@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.batch_id, o.product_id, p.name_nl, o.planned_pieces, o.actual_pieces,\n            o.waste_pieces\n        FROM batch_output o JOIN product p ON p.id = o.product_id\n        WHERE o.batch_id = ANY($1) ORDER BY o.batch_id, p.name_nl, o.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "batch_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch_output",
+            "name": "batch_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch_output",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "planned_pieces",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch_output",
+            "name": "planned_pieces"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "actual_pieces",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch_output",
+            "name": "actual_pieces"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "waste_pieces",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch_output",
+            "name": "waste_pieces"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "b1ff465324953c735e1d864f4f0bc7f72f677985d85a5ac8095587acfe2466c9"
+}

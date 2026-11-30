@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, (date - date 'epoch') AS \"days!\", status,\n            (extract(epoch FROM opens_at) * 1000000)::bigint AS opens_us,\n            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_us\n        FROM bake_day\n        WHERE online_ordering AND (\n            (status IN ('open', 'closed', 'done')\n                AND opens_at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n                AND opens_at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond')\n            OR (status IN ('closed', 'done')\n                AND cutoff_at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n                AND cutoff_at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))\n        ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "bake_day",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "days!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bake_day",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "opens_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cutoff_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "a53669030ba24a95cc7fb17f7cee2e3718311ffa612208d6a1f6d647874b6bff"
+}
