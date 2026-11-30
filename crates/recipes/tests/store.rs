@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Allergen, IngredientId, ProductId, RecipeId, RecipeVersionId};
+use domain::{Allergen, IngredientId, Money, ProductId, RecipeId, RecipeVersionId};
 use jiff::{SignedDuration, Timestamp};
+use recipes::cost::UnitPrice;
+use recipes::prices::{self, NewPrice};
 use recipes::{
-    DraftInput, Error, IngredientInput, IngredientRole, LineInput, LinePart, Part, Pct,
+    DraftInput, Error, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Part, Pct,
     RecipeInput, RecipeKind, Version, ingredients, recipes as store,
 };
 use sqlx::pool::PoolConnection;
@@ -1292,4 +1294,90 @@ async fn a_draft_keeps_its_main_dough_percentages_when_an_ingredient_becomes_a_s
         .map(|s| s.grams)
         .collect();
     assert_eq!(scaled_grams, vec![1500, 375, 15], "the grams stay");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_change_edits_the_row_as_stored_now(mut conn: PoolConnection<Postgres>) {
+    let id = ingredient(&mut conn, "Speltbloem", IngredientRole::Flour).await;
+    let stale = ingredients::get(&mut conn, id).await.unwrap();
+    ingredients::change(&mut conn, id, |current| IngredientInput {
+        supplier_name: "Molen De Hoop".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    let renamed = ingredients::change(&mut conn, id, |current| IngredientInput {
+        name: "Speltbloem grof".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Speltbloem grof");
+    assert_eq!(renamed.supplier_name, "Molen De Hoop");
+    assert_eq!(stale.input().supplier_name, "");
+
+    let blank = ingredients::change(&mut conn, id, |current| IngredientInput {
+        name: " ".to_owned(),
+        ..current.input()
+    })
+    .await;
+    assert!(matches!(blank, Err(Error::Invalid("name"))), "{blank:?}");
+    let missing = ingredients::change(&mut conn, IngredientId::new(999), Ingredient::input).await;
+    assert!(matches!(missing, Err(Error::NotFound)), "{missing:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_unused_ingredient_can_be_deleted(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (levain_id, _) = levain(&mut conn, &k).await;
+    let (bread_id, bread) = recipe(&mut conn, "Brood", RecipeKind::Dough).await;
+    store::save_draft(
+        &mut conn,
+        bread.id,
+        &draft(vec![line(LinePart::Ingredient(k.flour), 100)]),
+    )
+    .await
+    .unwrap();
+
+    let used = ingredients::usage(&mut conn, k.flour).await.unwrap();
+    let names: Vec<(RecipeId, &str)> = used
+        .recipes
+        .iter()
+        .map(|r| (r.recipe_id, r.name.as_str()))
+        .collect();
+    assert_eq!(names, vec![(bread_id, "Brood"), (levain_id, "Desem")]);
+    assert!(!used.is_empty());
+    let refused = ingredients::delete(&mut conn, k.flour).await;
+    assert!(matches!(refused, Err(Error::InUse)), "{refused:?}");
+
+    prices::add(
+        &mut conn,
+        &FakeClock::new(ts("2026-12-01T10:00:00Z")),
+        &NewPrice {
+            ingredient_id: k.salt,
+            price: UnitPrice::per_kg(Money::from_cents(120)),
+            valid_from: "2026-12-01".parse().unwrap(),
+            by: None,
+        },
+    )
+    .await
+    .unwrap();
+    let priced = ingredients::usage(&mut conn, k.salt).await.unwrap();
+    assert!(priced.recipes.is_empty());
+    assert_eq!(priced.prices, 1);
+    let refused = ingredients::delete(&mut conn, k.salt).await;
+    assert!(matches!(refused, Err(Error::InUse)), "{refused:?}");
+
+    let spare = ingredient(&mut conn, "Maanzaad", IngredientRole::Other).await;
+    assert!(
+        ingredients::usage(&mut conn, spare)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    ingredients::delete(&mut conn, spare).await.unwrap();
+    let gone = ingredients::get(&mut conn, spare).await;
+    assert!(matches!(gone, Err(Error::NotFound)), "{gone:?}");
+    let again = ingredients::delete(&mut conn, spare).await;
+    assert!(matches!(again, Err(Error::NotFound)), "{again:?}");
 }
