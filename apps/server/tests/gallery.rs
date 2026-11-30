@@ -124,7 +124,7 @@ async fn gallery_shows_every_component_and_state() {
         "<span class=\"segmented-count\">",
         "<a class=\"chip\" href=\"#gallery-staff\" aria-current=\"true\">",
         "<a class=\"chip\" href=\"#gallery-staff\">",
-        "<td class=\"table-edge-ok\">",
+        "<tr class=\"table-row-saved\"><td class=\"table-edge-ok\">",
         "<td class=\"table-edge-warn\">",
         "<td class=\"table-edge-alert\">",
         "<div class=\"card\">",

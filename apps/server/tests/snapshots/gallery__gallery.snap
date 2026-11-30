@@ -1157,7 +1157,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <caption class="table-caption" id="batches-caption">Bestellingen voor de Bread Drop</caption>
 <thead><tr><th scope="col">Product</th><th scope="col">Labels en status</th><th scope="col" class="table-number">Aantal</th></tr></thead>
 <tbody>
-<tr><td class="table-edge-ok"><a href="#batches-caption">Zuurdesemvolkorenbrood met zonnebloempitten</a></td><td>Betaald</td><td class="table-number">24</td></tr>
+<tr class="table-row-saved"><td class="table-edge-ok"><a href="#batches-caption">Zuurdesemvolkorenbrood met zonnebloempitten</a></td><td>Betaald</td><td class="table-number">24</td></tr>
 <tr><td class="table-edge-warn">Desem wit</td><td>Bijna op</td><td class="table-number">3</td></tr>
 <tr><td class="table-edge-alert">Desem wit</td><td>Geblokkeerd</td><td class="table-number">0</td></tr>
 <tr><td>Desem wit</td><td><span class="field-hint">Concept</span></td><td class="table-number">12</td></tr>

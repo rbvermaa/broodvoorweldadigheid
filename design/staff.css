@@ -253,15 +253,15 @@
   box-shadow: inset var(--border-thick) 0 0 var(--color-staff-text);
 }
 
-.staff-shell .table-edge-ok {
+.staff-shell .table td.table-edge-ok {
   box-shadow: inset var(--border-thick) 0 0 var(--color-status-ok-edge);
 }
 
-.staff-shell .table-edge-warn {
+.staff-shell .table td.table-edge-warn {
   box-shadow: inset var(--border-thick) 0 0 var(--color-status-warn-edge);
 }
 
-.staff-shell .table-edge-alert {
+.staff-shell .table td.table-edge-alert {
   box-shadow: inset var(--border-thick) 0 0 var(--color-status-alert-edge);
 }
 

@@ -256,7 +256,7 @@
 {% endcall %}
 
 <h3>{{ layout.t("gallery-tables")? }}</h3>
-{% call t::table(staff_table) %}{% endcall %}
+{% call t::table(staff_table, "#batches-caption") %}{% endcall %}
 <div class="card"><h3>{{ layout.t("gallery-card-title")? }}</h3><p>{{ layout.t("gallery-card-text")? }}</p></div>
 
 <h3>{{ layout.t("gallery-alerts")? }}</h3>
