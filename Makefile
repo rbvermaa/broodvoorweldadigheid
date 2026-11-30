@@ -287,13 +287,13 @@ linux-check: ## Run every ARCH check (images, restore test, ...) on the Linux bu
 	nix build --no-link --print-build-logs $(LINUX_NIX) $(foreach c,$(LINUX_CHECKS),.\#checks.$(ARCH).$(c))
 
 # The tar tags its image with a content hash, so loading it moves no tag in use. The recipe
-# adds BVW_IMAGE_TAG and then drops the hash tag; no other tag changes.
+# adds BVW_IMAGE_TAG and keeps the hash tag, since removing it would race with a concurrent
+# load of the same image.
 $(addprefix image-,$(IMAGES)): image-%:
 	@out=$$($(call IMAGE_BUILD,$*)) && echo "loading $$out" \
 		&& loaded=$$($(IMAGE_CAT) $$out | docker load | sed -n 's/^Loaded image: //p') \
 		&& case "$$loaded" in bvw-$*:?*) ;; *) echo "docker load gave '$$loaded', want bvw-$*:<hash>" >&2; exit 1 ;; esac \
 		&& docker tag "$$loaded" bvw-$*:$(BVW_IMAGE_TAG) \
-		&& if [ "$$loaded" != bvw-$*:$(BVW_IMAGE_TAG) ]; then docker rmi "$$loaded" > /dev/null; fi \
 		&& echo "tagged bvw-$*:$(BVW_IMAGE_TAG)"
 
 db-up: ## Start a local PostgreSQL in .pg/ on PG_PORT (default 54331)

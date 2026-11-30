@@ -1,5 +1,5 @@
 # Runs the Makefile `image-%` recipe against a fake nix build and a fake docker, and checks
-# that it tags only the requested tag and drops the hash tag the tar loads under.
+# that it adds only the requested tag to the hash tag the tar loads under.
 { pkgs }:
 pkgs.runCommand "image-load"
   {
@@ -15,7 +15,7 @@ pkgs.runCommand "image-load"
     mkdir bin
     cat > bin/docker <<EOF
     #!${pkgs.runtimeShell}
-    echo "\$*" >> "$TMPDIR/docker.log"
+    echo "\$*" >> "$PWD/docker.log"
     if [ "\$1" = load ]; then
       cat > /dev/null
       echo "Loaded image: bvw-server:0123456789abcdfghijklmnpqrsvwxyz"
@@ -33,8 +33,7 @@ pkgs.runCommand "image-load"
 
     run BVW_IMAGE_TAG=s9
     expected="load
-    tag bvw-server:0123456789abcdfghijklmnpqrsvwxyz bvw-server:s9
-    rmi bvw-server:0123456789abcdfghijklmnpqrsvwxyz"
+    tag bvw-server:0123456789abcdfghijklmnpqrsvwxyz bvw-server:s9"
     [ "$(cat docker.log)" = "$expected" ] || fail "BVW_IMAGE_TAG=s9, docker calls: $(cat docker.log)"
 
     run
