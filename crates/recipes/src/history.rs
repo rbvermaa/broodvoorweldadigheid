@@ -41,7 +41,7 @@ impl VersionUse {
 /// or all along for a recipe never switched since recording started, is approximated
 /// (ADR 0059): the frozen versions up to the one then current, each from when it was
 /// frozen, the first from the start; a draft then current counts from the start on its
-/// own. Approximated uses from the first recorded switch on are dropped.
+/// own, and so does a version frozen only after the first recorded switch replaced it.
 ///
 /// # Errors
 /// [`Error::NotFound`] for an unknown recipe; [`Error::Db`] or [`Error::Corrupt`].
@@ -65,10 +65,22 @@ pub async fn version_uses(
         return Ok(approximate_uses(&versions, current));
     };
     let mut uses: Vec<VersionUse> = match first.replaced {
-        Some(earlier) => approximate_uses(&versions, find(earlier)?)
-            .into_iter()
-            .filter(|used| used.from.is_none_or(|from| from < first.at))
-            .collect(),
+        Some(earlier) => {
+            let earlier = find(earlier)?;
+            let guessed = approximate_uses(&versions, earlier);
+            if guessed
+                .last()
+                .is_some_and(|last| last.from.is_none_or(|from| from < first.at))
+            {
+                guessed
+            } else {
+                vec![VersionUse {
+                    version_id: earlier.id,
+                    version: earlier.version,
+                    from: None,
+                }]
+            }
+        }
         None => Vec::new(),
     };
     uses.extend(recorded.iter().map(|taken| VersionUse {

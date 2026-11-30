@@ -411,8 +411,7 @@ pub async fn approve_allergens(
     Ok(product)
 }
 
-/// The `audit_log` entity and action of an allergen approval; one entry per approval, so
-/// earlier approvals stay readable after `allergens_approved_at` is replaced or cleared.
+/// The `audit_log` entity and action of an allergen approval; one entry per approval.
 pub const AUDIT_ENTITY: &str = "product";
 pub const AUDIT_ALLERGENS_APPROVED: &str = "allergens_approved";
 

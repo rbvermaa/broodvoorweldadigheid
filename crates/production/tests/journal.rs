@@ -1028,3 +1028,42 @@ async fn versions_in_use_and_every_approval_get_a_line(pool: PgPool) {
         "both approvals, the current one only once"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_opening_from_before_recording_stays_scheduled_next_to_a_recorded_close(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    sqlx::query(
+        "UPDATE bake_day SET status = 'open', opens_at = '2026-12-01T05:00:00Z' WHERE id = $1",
+    )
+    .bind(k.day.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let clock = clock("2026-12-03T19:00:05Z");
+    days::close(&mut conn, &clock, k.day, Actor::System("bake-days"))
+        .await
+        .unwrap();
+
+    clock.set(ts("2026-12-20T12:00:00Z"));
+    let opened = journal::day(&mut conn, &clock, date(2026, 12, 1))
+        .await
+        .unwrap()
+        .lines;
+    assert_eq!(
+        drop_lines(&opened),
+        [("drop-opened", ts("2026-12-01T05:00:00Z"), false, true)]
+    );
+    let closed = journal::day(&mut conn, &clock, date(2026, 12, 3))
+        .await
+        .unwrap()
+        .lines;
+    assert_eq!(
+        drop_lines(&closed),
+        [("drop-closed", ts("2026-12-03T19:00:05Z"), true, false)],
+        "no scheduled close at the deadline next to the recorded one"
+    );
+    let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
+    let days: Vec<Date> = page.months[0].days.iter().map(|d| d.day).collect();
+    assert_eq!(days, [date(2026, 12, 3), date(2026, 12, 1)]);
+}

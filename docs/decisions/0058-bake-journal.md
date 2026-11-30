@@ -39,7 +39,8 @@ rolled-back change leaves no entry. The writer moved from `orders::audit` down t
 sit below `orders` and could not call it there. One table with an index on
 `(entity, action, at)` instead of a table per crate: the rows have the same shape, and the
 log is already append-only. `bakedays::days::{open, close, finish, cancel}` take the
-`Actor`: staff by hand, `system:bake-days` for the jobs tick. `recipes::recipes::set_current`
+`Actor`: staff by hand, `system:bake-days` for the jobs tick. Recorded drop lines include production-only
+days (closed from draft, cancelled, done): they are real bake-day activity. `recipes::recipes::set_current`
 takes the clock and the staff user, and records nothing when the version is already current.
 `recipes::recipes::taken_into_use` gives the history per recipe.
 

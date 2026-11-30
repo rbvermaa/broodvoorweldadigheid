@@ -752,7 +752,7 @@ async fn two_switches_on_one_day_are_one_event_with_the_final_version(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_approximation_counts_only_until_the_first_recorded_switch(
+async fn the_replaced_version_stays_when_it_froze_after_the_first_recorded_switch(
     mut conn: PoolConnection<Postgres>,
 ) {
     let k = kitchen(&mut conn).await;
@@ -767,11 +767,32 @@ async fn the_approximation_counts_only_until_the_first_recorded_switch(
     switch(&mut conn, k.recipe, v2, "2026-07-01T08:00:00Z").await;
     assert_eq!(
         uses(&mut conn, k.recipe).await,
+        [(3, None), (2, Some(ts("2026-07-01T08:00:00Z")))],
+        "version 3 froze only after it was replaced: from the start on its own"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_guess_before_the_first_recorded_switch_ends_with_the_version_it_replaced(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-06-02T10:00:00Z",
+        "2026-06-20T10:00:00Z",
+    )
+    .await;
+    unrecorded_switch(&mut conn, k.recipe, v2).await;
+    switch(&mut conn, k.recipe, v3, "2026-07-01T08:00:00Z").await;
+    assert_eq!(
+        uses(&mut conn, k.recipe).await,
         [
             (1, None),
             (2, Some(ts("2026-06-02T10:00:00Z"))),
-            (2, Some(ts("2026-07-01T08:00:00Z"))),
+            (3, Some(ts("2026-07-01T08:00:00Z"))),
         ],
-        "version 3 froze after the first recorded switch, so its guess is dropped"
+        "version 3 counts from its switch, not from when it froze"
     );
 }

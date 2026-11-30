@@ -1239,9 +1239,8 @@ pub struct TakenIntoUse {
 }
 
 /// When each version of the recipe was taken into use, oldest first. A version is in use
-/// from its `at` until the next one's. Only [`set_current`] calls are recorded: version 1,
-/// current from the recipe's creation, and changes made before this was recorded
-/// (ADR 0058) have no line.
+/// from its `at` until the next one's. Only [`set_current`] calls are recorded, so version 1,
+/// current from the recipe's creation, has no line.
 ///
 /// # Errors
 /// [`Error::Db`] or [`Error::Corrupt`].
