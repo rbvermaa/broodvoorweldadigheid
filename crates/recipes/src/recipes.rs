@@ -8,7 +8,10 @@ use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
 use crate::error::unique;
-use crate::formula::{Formula, IngredientRef, Line, Part, Pct, RecipeKind, SubRecipe};
+use crate::flour::{self, Amount, Edit, Share};
+use crate::formula::{
+    Formula, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind, SubRecipe,
+};
 use crate::{Error, Ingredient, IngredientInput, MAX_NESTING};
 
 /// The highest lead time a version may record, in hours.
@@ -728,16 +731,20 @@ pub(crate) async fn set_pcts(
 
 /// One change to one line of a draft. `position` counts from 0 in the version's order,
 /// and `part` is what the line held when the page showed it, so a page that is out of
-/// date changes nothing.
+/// date changes nothing. A change to a flour line moves the other flour lines so they stay
+/// at 100% together ([`crate::flour::apply`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEdit {
-    SetPct {
+    Set {
         position: usize,
         part: LinePart,
-        pct: Pct,
+        amount: Amount,
     },
     /// Adds the line at the end.
-    Add(LineInput),
+    Add {
+        part: LinePart,
+        amount: Amount,
+    },
     Remove {
         position: usize,
         part: LinePart,
@@ -763,30 +770,75 @@ pub(crate) async fn lock_draft(
     Ok(RecipeId::new(row.recipe_id))
 }
 
-fn apply(lines: &mut Vec<LineInput>, edit: &LineEdit) -> Result<(), Error> {
-    let at = |lines: &[LineInput], position: usize, part: LinePart| {
+/// The version's lines as the flour rules see them; `formula` holds the same lines in the
+/// same order.
+fn shares(formula: &Formula) -> Vec<Share> {
+    formula
+        .lines
+        .iter()
+        .map(|line| Share {
+            pct: line.pct,
+            flour: matches!(&line.part, Part::Ingredient(i) if i.role == IngredientRole::Flour),
+        })
+        .collect()
+}
+
+async fn is_flour_part(conn: &mut PgConnection, part: LinePart) -> Result<bool, Error> {
+    let LinePart::Ingredient(id) = part else {
+        return Ok(false);
+    };
+    match crate::ingredients::get(conn, id).await {
+        Ok(ingredient) => Ok(ingredient.role == IngredientRole::Flour),
+        Err(Error::NotFound) => Err(Error::Invalid("line")),
+        Err(other) => Err(other),
+    }
+}
+
+/// The lines after `edit`; `formula` holds what `lines` hold, with their ingredients.
+async fn apply(
+    conn: &mut PgConnection,
+    lines: &[LineInput],
+    formula: &Formula,
+    edit: &LineEdit,
+) -> Result<Vec<LineInput>, Error> {
+    let at = |position: usize, part: LinePart| {
         lines
             .get(position)
             .filter(|line| line.part == part)
             .map(|_| position)
             .ok_or(Error::Invalid("line"))
     };
-    match *edit {
-        LineEdit::SetPct {
+    let mut new_lines = lines.to_vec();
+    let edit = match *edit {
+        LineEdit::Set {
             position,
             part,
-            pct,
-        } => {
-            let index = at(lines, position, part)?;
-            lines[index].pct = pct;
+            amount,
+        } => Edit::Set {
+            index: at(position, part)?,
+            amount,
+        },
+        LineEdit::Add { part, amount } => {
+            new_lines.push(LineInput {
+                pct: Pct::default(),
+                part,
+            });
+            Edit::Add {
+                flour: is_flour_part(conn, part).await?,
+                amount,
+            }
         }
-        LineEdit::Add(line) => lines.push(line),
         LineEdit::Remove { position, part } => {
-            let index = at(lines, position, part)?;
-            lines.remove(index);
+            let index = at(position, part)?;
+            new_lines.remove(index);
+            Edit::Remove { index }
         }
+    };
+    let pcts = flour::apply(&shares(formula), &edit)?;
+    for (line, pct) in new_lines.iter_mut().zip(pcts) {
+        line.pct = pct;
     }
-    Ok(())
+    Ok(new_lines)
 }
 
 /// A short fingerprint of a version's lines in order (FNV-1a, 64 bits). A page sends back
@@ -819,7 +871,8 @@ pub fn stamp(lines: &[LineInput]) -> String {
 /// [`Error::Stale`] when the lines are no longer the ones `seen` stamps;
 /// [`Error::Invalid`] (`"line"`) when the line at that position holds something else or
 /// the new line names an unknown ingredient or version, or as for [`save_draft`];
-/// [`Error::Nesting`] as for [`save_draft`].
+/// [`Error::Nesting`] as for [`save_draft`]; [`Error::FlourOnly`] or [`Error::FlourTooHigh`]
+/// for a flour percentage that cannot keep the flour at 100% ([`crate::flour::apply`]).
 pub async fn edit_line(
     conn: &mut PgConnection,
     id: RecipeVersionId,
@@ -829,11 +882,12 @@ pub async fn edit_line(
     let mut tx = conn.begin().await?;
     lock_graph(&mut tx).await?;
     let recipe_id = lock_draft(&mut tx, id).await?;
-    let mut new_lines = lines(&mut tx, id).await?;
-    if stamp(&new_lines) != seen {
+    let old_lines = lines(&mut tx, id).await?;
+    if stamp(&old_lines) != seen {
         return Err(Error::Stale);
     }
-    apply(&mut new_lines, edit)?;
+    let old = formula(&mut tx, id).await?;
+    let new_lines = apply(&mut tx, &old_lines, &old, edit).await?;
     validate_draft(&DraftInput {
         lines: new_lines.clone(),
         lead_time_hours: None,
@@ -845,7 +899,62 @@ pub async fn edit_line(
     Ok(saved)
 }
 
-/// Creates an ingredient and adds it as the last line of a draft at `pct`, in one
+/// "Bloem herverdelen naar 100%": scales the version's own flour lines in proportion to
+/// exactly 100% ([`crate::flour::to_hundred`]); the other lines keep their percentages. A
+/// draft changes in place. A frozen version stays as it is: the next version is made
+/// with the rebalanced lines, its lead time, notes and method, as saving a frozen version
+/// does. Returns the version that holds the result.
+///
+/// # Errors
+/// [`Error::NotFound`] when the version does not belong to the recipe; [`Error::Stale`]
+/// as for [`edit_line`]; [`Error::DraftExists`] for a frozen version whose recipe already
+/// has a draft; [`Error::Invalid`] (`"lines"`) when there is nothing to rebalance.
+pub async fn rebalance_flour(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+    id: RecipeVersionId,
+    seen: &str,
+) -> Result<Version, Error> {
+    let mut tx = conn.begin().await?;
+    lock_graph(&mut tx).await?;
+    let found = version(&mut tx, recipe_id, id).await?;
+    let old_lines = lines(&mut tx, id).await?;
+    if stamp(&old_lines) != seen {
+        return Err(Error::Stale);
+    }
+    let shares = shares(&formula(&mut tx, id).await?);
+    if flour::is_hundred(&shares) {
+        return Err(Error::Invalid("lines"));
+    }
+    let new_lines: Vec<LineInput> = old_lines
+        .iter()
+        .zip(flour::to_hundred(&shares))
+        .map(|(line, pct)| LineInput { pct, ..*line })
+        .collect();
+    validate_draft(&DraftInput {
+        lines: new_lines.clone(),
+        lead_time_hours: None,
+        notes: String::new(),
+    })?;
+    let target = if found.is_frozen() {
+        lock_recipe(&mut tx, recipe_id).await?;
+        if let Some(draft) = draft_of(&mut tx, recipe_id).await? {
+            return Err(Error::DraftExists(draft));
+        }
+        let next = insert_next(&mut tx, recipe_id, found.lead_time_hours, &found.notes).await?;
+        crate::method::copy(&mut tx, id, next).await?;
+        next
+    } else {
+        lock_draft(&mut tx, id).await?;
+        id
+    };
+    write_lines(&mut tx, recipe_id, target, &new_lines).await?;
+    let saved = version(&mut tx, recipe_id, target).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// Creates an ingredient and adds it as the last line of a draft at `amount`, in one
 /// transaction. The graph lock comes first, in the same order as an ingredient update.
 ///
 /// # Errors
@@ -855,16 +964,16 @@ pub async fn add_new_ingredient(
     id: RecipeVersionId,
     seen: &str,
     input: &IngredientInput,
-    pct: Pct,
+    amount: Amount,
 ) -> Result<Ingredient, Error> {
     let mut tx = conn.begin().await?;
     lock_graph(&mut tx).await?;
     let created = crate::ingredients::create(&mut tx, input).await?;
-    let line = LineInput {
-        pct,
+    let add = LineEdit::Add {
         part: LinePart::Ingredient(created.id),
+        amount,
     };
-    edit_line(&mut tx, id, seen, &LineEdit::Add(line)).await?;
+    edit_line(&mut tx, id, seen, &add).await?;
     tx.commit().await?;
     Ok(created)
 }
@@ -1137,9 +1246,45 @@ pub async fn freeze(
     id: RecipeVersionId,
     clock: &dyn Clock,
 ) -> Result<Version, Error> {
+    freeze_if(conn, recipe_id, id, clock, false).await
+}
+
+/// [`freeze`] for "Vastzetten": a draft whose own flour lines do not add up to exactly
+/// 100% stays a draft (ADR 0053). Production keeps [`freeze`], so a batch is never held
+/// up by an old version.
+///
+/// # Errors
+/// As for [`freeze`]; [`Error::FlourNotHundred`] with the flour's sum.
+pub async fn freeze_checked(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+    id: RecipeVersionId,
+    clock: &dyn Clock,
+) -> Result<Version, Error> {
+    freeze_if(conn, recipe_id, id, clock, true).await
+}
+
+async fn freeze_if(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+    id: RecipeVersionId,
+    clock: &dyn Clock,
+    flour_checked: bool,
+) -> Result<Version, Error> {
     let mut tx = conn.begin().await?;
-    version(&mut tx, recipe_id, id).await?;
+    let found = version(&mut tx, recipe_id, id).await?;
     lock_graph(&mut tx).await?;
+    if flour_checked && !found.is_frozen() {
+        let shares = shares(&formula(&mut tx, id).await?);
+        if !flour::is_hundred(&shares) {
+            let sum = shares
+                .iter()
+                .filter(|share| share.flour)
+                .map(|share| share.pct.thousandths())
+                .fold(0, u32::saturating_add);
+            return Err(Error::FlourNotHundred(Pct::from_thousandths(sum)));
+        }
+    }
     let reach = reach_of(&mut tx, id).await?;
     sqlx::query!(
         "UPDATE recipe_version

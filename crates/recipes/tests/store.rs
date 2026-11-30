@@ -7,8 +7,8 @@ use jiff::{SignedDuration, Timestamp};
 use recipes::cost::UnitPrice;
 use recipes::prices::{self, NewPrice};
 use recipes::{
-    DraftInput, Error, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Part, Pct,
-    RecipeInput, RecipeKind, Version, ingredients, recipes as store,
+    Amount, DraftInput, Error, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart,
+    Part, Pct, RecipeInput, RecipeKind, Version, ingredients, recipes as store,
 };
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
@@ -906,13 +906,13 @@ async fn a_draft_line_is_edited_added_and_removed_on_its_own(mut conn: PoolConne
     .await
     .unwrap();
 
-    let set = store::LineEdit::SetPct {
+    let set = store::LineEdit::Set {
         position: 1,
         part: water,
-        pct: pct(75),
+        amount: Amount::Pct(pct(75)),
     };
     edit_now(&mut conn, v1.id, &set).await.unwrap();
-    let add = store::LineEdit::Add(line(salt, 2));
+    let add = add_line(salt, 2);
     edit_now(&mut conn, v1.id, &add).await.unwrap();
     assert_eq!(
         store::lines(&mut conn, v1.id).await.unwrap(),
@@ -930,19 +930,19 @@ async fn a_draft_line_is_edited_added_and_removed_on_its_own(mut conn: PoolConne
         edit_now(&mut conn, v1.id, &stale).await,
         Err(Error::Invalid("line"))
     ));
-    let past_end = store::LineEdit::SetPct {
+    let past_end = store::LineEdit::Set {
         position: 9,
         part: salt,
-        pct: pct(3),
+        amount: Amount::Pct(pct(3)),
     };
     assert!(matches!(
         edit_now(&mut conn, v1.id, &past_end).await,
         Err(Error::Invalid("line"))
     ));
-    let zero = store::LineEdit::SetPct {
+    let zero = store::LineEdit::Set {
         position: 2,
         part: salt,
-        pct: pct(0),
+        amount: Amount::Pct(pct(0)),
     };
     assert!(matches!(
         edit_now(&mut conn, v1.id, &zero).await,
@@ -994,12 +994,12 @@ async fn a_frozen_version_refuses_line_edits(mut conn: PoolConnection<Postgres>)
         .await
         .unwrap();
     for edit in [
-        store::LineEdit::SetPct {
+        store::LineEdit::Set {
             position: 0,
             part: flour,
-            pct: pct(90),
+            amount: Amount::Pct(pct(90)),
         },
-        store::LineEdit::Add(line(LinePart::Ingredient(k.salt), 2)),
+        add_line(LinePart::Ingredient(k.salt), 2),
         store::LineEdit::Remove {
             position: 0,
             part: flour,
@@ -1022,13 +1022,20 @@ async fn an_added_line_cannot_use_the_recipe_itself(mut conn: PoolConnection<Pos
     let k = kitchen(&mut conn).await;
     let (_, l1) = levain(&mut conn, &k).await;
     let (_, d1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
-    let add = store::LineEdit::Add(line(LinePart::Sub(l1.id), 20));
+    let add = add_line(LinePart::Sub(l1.id), 20);
     edit_now(&mut conn, d1.id, &add).await.unwrap();
-    let back = store::LineEdit::Add(line(LinePart::Sub(d1.id), 5));
+    let back = add_line(LinePart::Sub(d1.id), 5);
     assert!(matches!(
         edit_now(&mut conn, l1.id, &back).await,
         Err(Error::Nesting)
     ));
+}
+
+fn add_line(part: LinePart, percent: u32) -> store::LineEdit {
+    store::LineEdit::Add {
+        part,
+        amount: Amount::Pct(pct(percent)),
+    }
 }
 
 /// Edits as a page showing the lines as they are now would.
@@ -1089,18 +1096,23 @@ async fn a_new_ingredient_is_created_and_added_together(mut conn: PoolConnection
     let seen = store::stamp(&[flour]);
     let spelt = ingredient_input("Speltbloem", IngredientRole::Flour);
 
-    let stale = store::add_new_ingredient(&mut conn, v1.id, "oud", &spelt, pct(10)).await;
+    let stale =
+        store::add_new_ingredient(&mut conn, v1.id, "oud", &spelt, Amount::Pct(pct(10))).await;
     assert!(matches!(stale, Err(Error::Stale)), "{stale:?}");
     assert_eq!(ingredients::list(&mut conn).await.unwrap().len(), 3);
 
-    let created = store::add_new_ingredient(&mut conn, v1.id, &seen, &spelt, pct(10))
+    let created = store::add_new_ingredient(&mut conn, v1.id, &seen, &spelt, Amount::Pct(pct(10)))
         .await
         .unwrap();
     assert_eq!(
         store::lines(&mut conn, v1.id).await.unwrap(),
-        vec![flour, line(LinePart::Ingredient(created.id), 10)]
+        vec![
+            line(LinePart::Ingredient(k.flour), 90),
+            line(LinePart::Ingredient(created.id), 10)
+        ]
     );
-    let again = store::add_new_ingredient(&mut conn, v1.id, &seen, &spelt, pct(10)).await;
+    let again =
+        store::add_new_ingredient(&mut conn, v1.id, &seen, &spelt, Amount::Pct(pct(10))).await;
     assert!(matches!(again, Err(Error::Duplicate)), "{again:?}");
 }
 
@@ -1380,4 +1392,225 @@ async fn only_an_unused_ingredient_can_be_deleted(mut conn: PoolConnection<Postg
     assert!(matches!(gone, Err(Error::NotFound)), "{gone:?}");
     let again = ingredients::delete(&mut conn, spare).await;
     assert!(matches!(again, Err(Error::NotFound)), "{again:?}");
+}
+
+fn thousandths(lines: &[LineInput]) -> Vec<u32> {
+    lines.iter().map(|l| l.pct.thousandths()).collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let rye = ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await;
+    let spelt = ingredient(&mut conn, "Speltbloem", IngredientRole::Flour).await;
+    let (_, v1) = recipe(&mut conn, "Landbrood", RecipeKind::Dough).await;
+    let (wheat, rye, spelt) = (
+        LinePart::Ingredient(k.flour),
+        LinePart::Ingredient(rye),
+        LinePart::Ingredient(spelt),
+    );
+    let water = LinePart::Ingredient(k.water);
+    store::save_draft(
+        &mut conn,
+        v1.id,
+        &draft(vec![line(wheat, 80), line(rye, 20), line(water, 70)]),
+    )
+    .await
+    .unwrap();
+
+    let set_rye = store::LineEdit::Set {
+        position: 1,
+        part: rye,
+        amount: Amount::Pct(pct(30)),
+    };
+    edit_now(&mut conn, v1.id, &set_rye).await.unwrap();
+    let lines = store::lines(&mut conn, v1.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![70_000, 30_000, 70_000]);
+
+    edit_now(&mut conn, v1.id, &add_line(spelt, 10))
+        .await
+        .unwrap();
+    let lines = store::lines(&mut conn, v1.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![63_000, 27_000, 70_000, 10_000]);
+
+    let remove_wheat = store::LineEdit::Remove {
+        position: 0,
+        part: wheat,
+    };
+    edit_now(&mut conn, v1.id, &remove_wheat).await.unwrap();
+    let lines = store::lines(&mut conn, v1.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![72_973, 70_000, 27_027]);
+
+    // 1000 g of flour at a dough of 1700 g; spelt 270 g → 400 g makes 1130 g of flour.
+    let spelt_grams = store::LineEdit::Set {
+        position: 2,
+        part: spelt,
+        amount: Amount::Grams {
+            grams: 400,
+            dough_grams: 1700,
+        },
+    };
+    edit_now(&mut conn, v1.id, &spelt_grams).await.unwrap();
+    let lines = store::lines(&mut conn, v1.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![64_593, 70_000, 35_407]);
+
+    let too_high = store::LineEdit::Set {
+        position: 0,
+        part: rye,
+        amount: Amount::Pct(pct(100)),
+    };
+    let refused = edit_now(&mut conn, v1.id, &too_high).await;
+    assert!(
+        matches!(refused, Err(Error::FlourTooHigh(max)) if max.thousandths() == 99_999),
+        "{refused:?}"
+    );
+    let remove_spelt = store::LineEdit::Remove {
+        position: 2,
+        part: spelt,
+    };
+    edit_now(&mut conn, v1.id, &remove_spelt).await.unwrap();
+    let only = store::LineEdit::Set {
+        position: 0,
+        part: rye,
+        amount: Amount::Pct(pct(90)),
+    };
+    let refused = edit_now(&mut conn, v1.id, &only).await;
+    assert!(matches!(refused, Err(Error::FlourOnly)), "{refused:?}");
+    assert_eq!(
+        store::lines(&mut conn, v1.id).await.unwrap(),
+        vec![line(rye, 100), line(water, 70)]
+    );
+    let unknown = store::LineEdit::Add {
+        part: LinePart::Ingredient(IngredientId::new(999)),
+        amount: Amount::Pct(pct(5)),
+    };
+    let refused = edit_now(&mut conn, v1.id, &unknown).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("line"))),
+        "{refused:?}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_needs_the_flour_at_exactly_a_hundred(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (dough, v1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    let flour = LinePart::Ingredient(k.flour);
+    let water = LinePart::Ingredient(k.water);
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    let off = LineInput {
+        pct: Pct::from_thousandths(99_999),
+        part: flour,
+    };
+    store::save_draft(&mut conn, v1.id, &draft(vec![off, line(water, 70)]))
+        .await
+        .unwrap();
+    let refused = store::freeze_checked(&mut conn, dough, v1.id, &clock).await;
+    assert!(
+        matches!(refused, Err(Error::FlourNotHundred(sum)) if sum.thousandths() == 99_999),
+        "{refused:?}"
+    );
+    assert!(
+        !store::version(&mut conn, dough, v1.id)
+            .await
+            .unwrap()
+            .is_frozen()
+    );
+
+    store::save_draft(
+        &mut conn,
+        v1.id,
+        &draft(vec![line(flour, 100), line(water, 70)]),
+    )
+    .await
+    .unwrap();
+    let frozen = store::freeze_checked(&mut conn, dough, v1.id, &clock)
+        .await
+        .unwrap();
+    assert!(frozen.is_frozen());
+
+    let (levain, l1) = levain(&mut conn, &k).await;
+    store::save_draft(&mut conn, l1.id, &draft(vec![line(water, 100)]))
+        .await
+        .unwrap();
+    store::freeze_checked(&mut conn, levain, l1.id, &clock)
+        .await
+        .unwrap();
+
+    let (other, o1) = recipe(&mut conn, "Oud brood", RecipeKind::Dough).await;
+    store::save_draft(&mut conn, o1.id, &draft(vec![line(flour, 113)]))
+        .await
+        .unwrap();
+    store::freeze(&mut conn, other, o1.id, &clock)
+        .await
+        .unwrap();
+    store::freeze_checked(&mut conn, other, o1.id, &clock)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rebalancing_fixes_a_draft_and_makes_the_next_version_of_a_frozen_one(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let rye =
+        LinePart::Ingredient(ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await);
+    let wheat = LinePart::Ingredient(k.flour);
+    let water = LinePart::Ingredient(k.water);
+    let (dough, v1) = recipe(&mut conn, "Landbrood", RecipeKind::Dough).await;
+    let migrated = vec![
+        LineInput {
+            pct: Pct::from_thousandths(90_667),
+            part: wheat,
+        },
+        LineInput {
+            pct: Pct::from_thousandths(22_667),
+            part: rye,
+        },
+        line(water, 79),
+    ];
+    let typed = DraftInput {
+        lead_time_hours: Some(20),
+        notes: "Koud rijzen".to_owned(),
+        ..draft(migrated.clone())
+    };
+    store::save_draft(&mut conn, v1.id, &typed).await.unwrap();
+
+    let stale = store::rebalance_flour(&mut conn, dough, v1.id, "oud").await;
+    assert!(matches!(stale, Err(Error::Stale)), "{stale:?}");
+    let seen = store::stamp(&migrated);
+    let fixed = store::rebalance_flour(&mut conn, dough, v1.id, &seen)
+        .await
+        .unwrap();
+    assert_eq!(fixed.id, v1.id);
+    let lines = store::lines(&mut conn, v1.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![80_000, 20_000, 79_000]);
+    let again = store::rebalance_flour(&mut conn, dough, v1.id, &store::stamp(&lines)).await;
+    assert!(matches!(again, Err(Error::Invalid("lines"))), "{again:?}");
+
+    store::save_draft(&mut conn, v1.id, &typed).await.unwrap();
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    store::freeze(&mut conn, dough, v1.id, &clock)
+        .await
+        .unwrap();
+    let v2 = store::rebalance_flour(&mut conn, dough, v1.id, &seen)
+        .await
+        .unwrap();
+    assert_eq!(v2.version, 2);
+    assert!(!v2.is_frozen());
+    assert_eq!(v2.notes, "Koud rijzen");
+    assert_eq!(v2.lead_time_hours, Some(20));
+    let lines = store::lines(&mut conn, v2.id).await.unwrap();
+    assert_eq!(thousandths(&lines), vec![80_000, 20_000, 79_000]);
+    assert_eq!(store::lines(&mut conn, v1.id).await.unwrap(), migrated);
+
+    let exists = store::rebalance_flour(&mut conn, dough, v1.id, &seen).await;
+    assert!(
+        matches!(exists, Err(Error::DraftExists(id)) if id == v2.id),
+        "{exists:?}"
+    );
+    let (other, _) = recipe(&mut conn, "Ander brood", RecipeKind::Dough).await;
+    let elsewhere = store::rebalance_flour(&mut conn, other, v1.id, &seen).await;
+    assert!(matches!(elsewhere, Err(Error::NotFound)), "{elsewhere:?}");
 }

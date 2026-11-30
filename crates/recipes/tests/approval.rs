@@ -543,3 +543,53 @@ async fn every_recipe_change_counts_even_without_an_approval(mut conn: PoolConne
         "never approved, so no reason to show"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rebalancing_the_flour_clears_the_approval_only_where_lines_in_use_change(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let wheat = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
+    let rye = ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await;
+    let (dough, v1) = recipe(&mut conn, "Landbrood", RecipeKind::Dough).await;
+    let off = [
+        (LinePart::Ingredient(wheat), 90),
+        (LinePart::Ingredient(rye), 20),
+    ];
+    save(&mut conn, v1, &off).await;
+    let bread = product(&mut conn, "Brood").await;
+    link(&mut conn, dough, bread).await;
+    approve(&mut conn, bread).await;
+
+    let seen = store::stamp(&draft(&off).lines);
+    store::rebalance_flour(&mut conn, dough, v1, &seen)
+        .await
+        .unwrap();
+    assert_eq!(state(&mut conn, bread).await, cleared("recipe"), "draft");
+
+    save(&mut conn, v1, &off).await;
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    store::freeze(&mut conn, dough, v1, &clock).await.unwrap();
+    approve(&mut conn, bread).await;
+    let v2 = store::rebalance_flour(&mut conn, dough, v1, &seen)
+        .await
+        .unwrap();
+    assert_ne!(v2.id, v1);
+    assert_eq!(state(&mut conn, bread).await, APPROVED, "a new draft");
+
+    let edit = store::LineEdit::Set {
+        position: 1,
+        part: LinePart::Ingredient(rye),
+        amount: recipes::Amount::Pct(Pct::from_thousandths(30_000)),
+    };
+    let lines = store::lines(&mut conn, v2.id).await.unwrap();
+    store::set_current(&mut conn, dough, v2.id).await.unwrap();
+    approve(&mut conn, bread).await;
+    store::edit_line(&mut conn, v2.id, &store::stamp(&lines), &edit)
+        .await
+        .unwrap();
+    assert_eq!(
+        state(&mut conn, bread).await,
+        cleared("recipe"),
+        "flour edit"
+    );
+}
