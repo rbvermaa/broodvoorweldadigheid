@@ -24,6 +24,9 @@ pub struct VersionUse {
     pub version: i32,
     /// `None`: in use from the start.
     pub from: Option<Timestamp>,
+    /// From the approximation before the first recorded switch (ADR 0059), not from a
+    /// recorded switch.
+    pub approximate: bool,
 }
 
 impl VersionUse {
@@ -78,6 +81,7 @@ pub async fn version_uses(
                     version_id: earlier.id,
                     version: earlier.version,
                     from: None,
+                    approximate: true,
                 }]
             }
         }
@@ -87,6 +91,7 @@ pub async fn version_uses(
         version_id: taken.version_id,
         version: taken.version,
         from: Some(taken.at),
+        approximate: false,
     }));
     Ok(uses)
 }
@@ -107,6 +112,7 @@ fn approximate_uses(versions: &[Version], current: &Version) -> Vec<VersionUse> 
             version_id: v.id,
             version: v.version,
             from: if index == 0 { None } else { v.frozen_at },
+            approximate: true,
         })
         .collect()
 }
@@ -118,6 +124,8 @@ pub enum CostChange {
     Version {
         version_id: RecipeVersionId,
         version: i32,
+        /// As [`VersionUse::approximate`]: the day is a guess.
+        approximate: bool,
     },
     /// An ingredient of the version in use has another price from this day; `old` is
     /// `None` when it had no price the day before.
@@ -231,6 +239,7 @@ impl CostTimeline {
             changes.push(CostChange::Version {
                 version_id: used.version_id,
                 version: used.version,
+                approximate: used.approximate,
             });
         }
         let old_prices = self.prices_on(before_day);

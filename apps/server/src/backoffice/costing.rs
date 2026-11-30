@@ -736,7 +736,7 @@ struct ProductPage<'a> {
     /// The cost is known but for missing prices, so the breakdown waits for them.
     priced: bool,
     history: Option<Table>,
-    /// A version event is in the history, whose date is approximate (ADR 0059).
+    /// A version event in the history has an approximate date (ADR 0059).
     approximate: bool,
 }
 
@@ -829,10 +829,15 @@ async fn product_page(
                 breakdown(&state, piece),
             ),
         };
-        let approximate = events
-            .iter()
-            .flat_map(|e| &e.changes)
-            .any(|c| matches!(c, CostChange::Version { .. }));
+        let approximate = events.iter().flat_map(|e| &e.changes).any(|c| {
+            matches!(
+                c,
+                CostChange::Version {
+                    approximate: true,
+                    ..
+                }
+            )
+        });
         let unknown = || t(&state, "margin-unknown");
         Ok::<_, Rejection>(pages::render(
             &state,
