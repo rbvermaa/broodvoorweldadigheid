@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n            (SELECT count(*) FROM batch_line WHERE ingredient_id = $1) AS \"batch_lines!\",\n            (SELECT count(*) FROM ingredient_price WHERE ingredient_id = $1) AS \"prices!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "batch_lines!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "prices!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "cd0ee9994910456be41cd5c3364365d8c97e772611acfcc48cd9b6cb20ac1fe7"
+}

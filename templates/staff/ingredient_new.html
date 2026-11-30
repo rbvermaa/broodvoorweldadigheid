@@ -1,0 +1,19 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("ingredient-new")? }}{% endblock %}
+{% block page %}
+<a class="detail-back" href="/staff/ingredients">{{ layout.icon("arrow-left")? }}{{ layout.t("staff-nav-ingredients")? }}</a>
+{% call st::page_header(layout.t("ingredient-new")?, layout.t("ingredient-new-hint")?) %}{% endcall %}
+{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+<form class="new-form" method="post" action="/staff/ingredients/new">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "name", layout.t("ingredient-name")?, value = form.name, error = errors.get("name"), required = true, autofocus = true) %}{% endcall %}
+{% call f::select("role", layout.t("ingredient-role")?, roles, hint = layout.t("ingredient-role-hint")?, error = errors.get("role"), required = true) %}{% endcall %}
+{% call f::field("text", "hydration", layout.t("ingredient-hydration")?, value = form.hydration, hint = layout.t("ingredient-hydration-hint")?, error = errors.get("hydration")) %}{% endcall %}
+{% call b::button(layout.t("ingredient-add")?, kind = "submit") %}{% endcall %}
+</form>
+{% endblock %}

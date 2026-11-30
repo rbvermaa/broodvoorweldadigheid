@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Allergen, IngredientId, RecipeVersionId};
+use domain::{Allergen, IngredientId, RecipeId, RecipeVersionId};
 use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
@@ -35,6 +35,19 @@ pub struct Ingredient {
 }
 
 impl Ingredient {
+    /// The input that stores this ingredient as it is.
+    #[must_use]
+    pub fn input(&self) -> IngredientInput {
+        IngredientInput {
+            name: self.name.clone(),
+            label_name: self.label_name.clone(),
+            role: self.role,
+            hydration: self.hydration,
+            supplier_name: self.supplier_name.clone(),
+            allergens: self.allergens.clone(),
+        }
+    }
+
     #[must_use]
     pub fn label(&self) -> &str {
         if self.label_name.is_empty() {
@@ -143,7 +156,19 @@ pub async fn update(
     id: IngredientId,
     input: &IngredientInput,
 ) -> Result<Ingredient, Error> {
-    let hydration = validate(input)?;
+    change(conn, id, |_| input.clone()).await
+}
+
+/// [`update`] with the input made from the ingredient as stored, read under the same
+/// lock, so saving one field keeps what another save just changed (ADR 0056).
+///
+/// # Errors
+/// As [`update`].
+pub async fn change(
+    conn: &mut PgConnection,
+    id: IngredientId,
+    edit: impl FnOnce(&Ingredient) -> IngredientInput + Send,
+) -> Result<Ingredient, Error> {
     let mut tx = conn.begin().await?;
     // Taken before reading, so no freeze or other edit can slip in before the update.
     lock_graph(&mut tx).await?;
@@ -156,6 +181,8 @@ pub async fn update(
     .fetch_optional(&mut *tx)
     .await?;
     let current = get(&mut tx, id).await?;
+    let input = &edit(&current);
+    let hydration = validate(input)?;
     let counts_differently = current.role != input.role || current.hydration != hydration;
     let mut drafts = Vec::new();
     if counts_differently {
@@ -233,6 +260,82 @@ async fn versions_using(
     .into_iter()
     .map(RecipeVersionId::new)
     .collect())
+}
+
+/// A recipe with a version, draft or frozen, that holds the ingredient on a line of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsedIn {
+    pub recipe_id: RecipeId,
+    pub name: String,
+}
+
+/// What still refers to an ingredient, so it cannot be deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// By name.
+    pub recipes: Vec<UsedIn>,
+    pub batch_lines: i64,
+    pub prices: i64,
+}
+
+impl Usage {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.recipes.is_empty() && self.batch_lines == 0 && self.prices == 0
+    }
+}
+
+/// # Errors
+/// [`Error::Db`].
+pub async fn usage(conn: &mut PgConnection, id: IngredientId) -> Result<Usage, Error> {
+    let recipes = sqlx::query!(
+        r#"SELECT r.id, r.name FROM recipe r
+        WHERE EXISTS (SELECT 1 FROM recipe_version v
+            JOIN recipe_line l ON l.recipe_version_id = v.id
+            WHERE v.recipe_id = r.id AND l.ingredient_id = $1)
+        ORDER BY lower(r.name), r.id"#,
+        id.get(),
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|row| UsedIn {
+        recipe_id: RecipeId::new(row.id),
+        name: row.name,
+    })
+    .collect();
+    let counts = sqlx::query!(
+        r#"SELECT
+            (SELECT count(*) FROM batch_line WHERE ingredient_id = $1) AS "batch_lines!",
+            (SELECT count(*) FROM ingredient_price WHERE ingredient_id = $1) AS "prices!""#,
+        id.get(),
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(Usage {
+        recipes,
+        batch_lines: counts.batch_lines,
+        prices: counts.prices,
+    })
+}
+
+/// Deletes an ingredient that nothing refers to.
+///
+/// # Errors
+/// [`Error::InUse`] when a recipe line, batch line or price refers to it (the foreign
+/// keys decide, so a line added meanwhile counts), [`Error::NotFound`].
+pub async fn delete(conn: &mut PgConnection, id: IngredientId) -> Result<(), Error> {
+    let deleted = sqlx::query!("DELETE FROM ingredient WHERE id = $1", id.get())
+        .execute(conn)
+        .await
+        .map_err(|err| match &err {
+            sqlx::Error::Database(db) if db.is_foreign_key_violation() => Error::InUse,
+            _ => Error::Db(err),
+        })?;
+    if deleted.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
 }
 
 /// # Errors

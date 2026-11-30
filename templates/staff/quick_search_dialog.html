@@ -1,0 +1,14 @@
+{#- ⌘K (ADR 0056): design/app.js opens this dialog; without JavaScript the rail links to
+   the same search as a page. #}
+<dialog class="quick-search" id="zoek-overal" aria-labelledby="zoek-overal-titel">
+<div class="quick-search-head">
+<h2 class="quick-search-title" id="zoek-overal-titel">{{ layout.t("quick-search-title")? }}</h2>
+<button class="toast-close" type="button" data-dialog-close>{{ layout.icon("x")? }}<span class="visually-hidden">{{ layout.t("quick-search-close")? }}</span></button>
+</div>
+<form class="quick-search-form" method="get" action="/staff/zoeken" role="search" hx-get="/staff/zoeken" hx-trigger="submit, input changed delay:200ms from:#zoek-overal-q, search from:#zoek-overal-q" hx-sync="this:replace" hx-target="#zoek-overal-resultaten" hx-swap="innerHTML">
+<label class="visually-hidden" for="zoek-overal-q">{{ layout.t("search-label")? }}</label>
+<input class="field-input" type="search" id="zoek-overal-q" name="q" maxlength="100" autocomplete="off" aria-describedby="zoek-overal-hint" aria-controls="zoek-overal-resultaten">
+<p class="field-hint" id="zoek-overal-hint">{{ layout.t("quick-search-hint")? }}</p>
+</form>
+<div class="quick-search-results" id="zoek-overal-resultaten"></div>
+</dialog>

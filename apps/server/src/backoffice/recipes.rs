@@ -114,7 +114,7 @@ const fn kind_label(kind: RecipeKind) -> &'static str {
     }
 }
 
-fn recipe_path(id: RecipeId) -> String {
+pub(super) fn recipe_path(id: RecipeId) -> String {
     format!("{LIST}/{}", id.get())
 }
 

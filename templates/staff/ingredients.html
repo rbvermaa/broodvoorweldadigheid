@@ -2,18 +2,18 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-nav-ingredients")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-ingredients")? }}</h1>
+{% call st::page_header(layout.t("staff-nav-ingredients")?, layout.t("ingredients-description")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
-<p><a href="/staff/ingredients/new">{{ layout.t("ingredient-new")? }}</a></p>
-{% call se::search(search) %}{% endcall %}
+{% call st::list_toolbar(search, "/staff/ingredients/new", layout.t("ingredient-new")?) %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("ingredients-empty-title")?, layout.t("ingredients-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}
 {% else %}
-{% call tb::table(table, saved.href) %}{% endcall %}
+{% call tb::table(table) %}{% endcall %}
 {% endif %}
 </div>
 {% endblock %}

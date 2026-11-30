@@ -638,8 +638,8 @@ async fn the_staff_shell_shows_the_section_colour_and_remembers_a_narrow_rail(po
     assert!(menu.starts_with(wide), "{menu}");
     assert_eq!(
         menu.matches("<a class=\"staff-nav-link\"").count(),
-        menu.matches("<svg class=\"icon\"").count() - 2,
-        "an icon per entry, two on the toggle: {menu}"
+        menu.matches("<svg class=\"icon\"").count() - 3,
+        "an icon per entry, one on Zoeken, two on the toggle: {menu}"
     );
     assert!(menu.contains("aria-pressed=\"false\""), "{menu}");
     assert!(

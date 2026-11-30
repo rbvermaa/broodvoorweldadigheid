@@ -63,10 +63,11 @@ pub enum Flow {
     PickupList,
     GalleryAxe,
     RecipeEditor,
+    IngredientAutosave,
 }
 
 impl Flow {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -75,6 +76,7 @@ impl Flow {
         Self::PickupList,
         Self::GalleryAxe,
         Self::RecipeEditor,
+        Self::IngredientAutosave,
     ];
 
     #[must_use]
@@ -89,6 +91,9 @@ impl Flow {
             Self::GalleryAxe => "the gallery passes axe-core (WCAG 2.2 AA)",
             Self::RecipeEditor => {
                 "edit a recipe line, add one by name and add a step on a phone (F14)"
+            }
+            Self::IngredientAutosave => {
+                "an ingredient saves field by field, shows a refused save, is deleted in place (ADR 0056)"
             }
         }
     }
@@ -116,6 +121,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::PickupList => pickup_list(ctx, &driver).await,
         Flow::GalleryAxe => gallery_is_accessible(ctx, &driver).await,
         Flow::RecipeEditor => recipe_editor(ctx, &driver).await,
+        Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -634,6 +640,99 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
     wait_for_text(driver, "#werkwijze .method-end", "21:45").await?;
     axe(ctx, driver, "recipe").await
+}
+
+async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let recipe = seed::recipe(&ctx.pool).await?;
+    let tag = seed::unique();
+    let stored = async |name: String| -> Result<Option<(String, Vec<String>)>, Error> {
+        Ok(
+            sqlx::query_as("SELECT supplier_name, allergens FROM ingredient WHERE name = $1")
+                .bind(name)
+                .fetch_optional(&ctx.pool)
+                .await?,
+        )
+    };
+    staff_sign_in(ctx, driver, recipe.owner).await?;
+
+    driver.goto(ctx.url("/staff/ingredients")).await?;
+    wait_for_text(driver, "h1", &ctx.t("staff-nav-ingredients")?).await?;
+    axe(ctx, driver, "ingredients").await?;
+    driver.action_chain().send_keys("n").perform().await?;
+    wait_for("Nieuw after the n key", || async {
+        Ok((path(driver).await? == "/staff/ingredients/new").then_some(()))
+    })
+    .await?;
+    let name = format!("Maanzaad {tag}");
+    fill(driver, "#name", &name).await?;
+    choose(driver, "#role", "other").await?;
+    click(driver, "form.new-form button[type=\"submit\"]").await?;
+    wait_for_text(driver, "#detail-titel", &name).await?;
+    axe(ctx, driver, "ingredient").await?;
+
+    fill(driver, "#supplier", &format!("Molen {tag}")).await?;
+    driver
+        .find(By::Css("#supplier"))
+        .await?
+        .send_keys(Key::Tab)
+        .await?;
+    wait_for("the supplier saved on leaving the field", || async {
+        let row = stored(name.clone()).await?;
+        Ok(row
+            .filter(|(supplier, _)| *supplier == format!("Molen {tag}"))
+            .map(|_| ()))
+    })
+    .await?;
+    click(driver, "#allergen_sesame_seeds").await?;
+    wait_for("the allergen saved on a click", || async {
+        let row = stored(name.clone()).await?;
+        Ok(row
+            .filter(|(_, allergens)| allergens == &["sesame_seeds".to_owned()])
+            .map(|_| ()))
+    })
+    .await?;
+
+    // Clearing a field fires its change event, so this already sends the empty name.
+    driver.find(By::Css("#name")).await?.clear().await?;
+    wait_for_text(driver, "#toasts", &ctx.t("ingredient-error-name")?).await?;
+    wait_for_text(
+        driver,
+        "#veld-name .field-error",
+        &ctx.t("ingredient-error-name")?,
+    )
+    .await?;
+    axe(ctx, driver, "ingredient with a refused save").await?;
+    if stored(name.clone()).await?.is_none() {
+        return Err("a refused name was stored".into());
+    }
+    let renamed = format!("Blauwmaanzaad {tag}");
+    let name_field = driver.find(By::Css("#name")).await?;
+    name_field.send_keys(&renamed).await?;
+    name_field.send_keys(Key::Tab).await?;
+    wait_for_text(driver, "#detail-titel", &renamed).await?;
+    if driver.find(By::Css("#toast-veld-name")).await.is_ok() {
+        return Err("the toast stayed after the name saved".into());
+    }
+
+    click(driver, ".inline-delete-link").await?;
+    wait_for_text(driver, ".inline-delete-ask", &ctx.t("inline-delete-ask")?).await?;
+    axe(ctx, driver, "ingredient delete question").await?;
+    click(driver, ".inline-delete-yes").await?;
+    wait_for_text(driver, "#status", &ctx.t("ingredient-deleted")?).await?;
+    if stored(renamed).await?.is_some() {
+        return Err("the ingredient is still there".into());
+    }
+
+    driver
+        .action_chain()
+        .key_down(Key::Control)
+        .send_keys("k")
+        .key_up(Key::Control)
+        .perform()
+        .await?;
+    fill(driver, "#zoek-overal-q", &recipe.seeds_name).await?;
+    wait_for_text(driver, "#zoek-overal-resultaten", &recipe.seeds_name).await?;
+    axe(ctx, driver, "search everywhere").await
 }
 
 /// Runs axe-core's WCAG 2.2 AA rules on the current page; any violation fails the flow.

@@ -18,7 +18,7 @@
 {%- if disabled %} disabled{% endif %}
 {%- endmacro %}
 
-{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false) %}
+{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false) %}
 <div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call label(name, label, required, kind == "money") %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
@@ -31,7 +31,7 @@
 {%- else if kind == "number" %}
 <input class="field-input field-input-number" type="number" inputmode="numeric" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else %}
-<input class="field-input" type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
+<input class="field-input" type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- endif %}
 </div>
 {% endmacro %}
@@ -55,10 +55,10 @@
 </div>
 {% endmacro %}
 
-{% macro checkbox(name, label, checked = false, error = "", required = false, disabled = false) %}
+{% macro checkbox(name, label, checked = false, error = "", required = false, disabled = false, autofocus = false) %}
 <div class="field field-check{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call help(name, "", error) %}{% endcall %}
-<input class="field-checkbox" type="checkbox" id="{{ name }}" name="{{ name }}" value="ja"{% if checked %} checked{% endif %}{% call described(name, "", error, required, disabled) %}{% endcall %}>
+<input class="field-checkbox" type="checkbox" id="{{ name }}" name="{{ name }}" value="ja"{% if autofocus %} autofocus{% endif %}{% if checked %} checked{% endif %}{% call described(name, "", error, required, disabled) %}{% endcall %}>
 {% call label(name, label, required) %}{% endcall %}
 </div>
 {% endmacro %}
