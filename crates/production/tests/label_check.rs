@@ -426,3 +426,41 @@ async fn a_mixed_batch_can_still_be_approved(pool: PgPool) {
         computed.allergens
     );
 }
+
+async fn blocked_codes(conn: &mut PgConnection, day: BakeDayId) -> Vec<(BatchId, ProductId)> {
+    label_check::blocked_on_day(conn, day)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.batch_id, b.product_id))
+        .collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_blocked_labels_of_a_day_match_the_check_per_batch(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    assert_eq!(blocked_codes(&mut conn, k.day).await, []);
+
+    let first = batch(&mut conn, &k).await;
+    let second = batch(&mut conn, &k).await;
+    let all = label_check::blocked_on_day(&mut conn, k.day).await.unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].block, LabelBlock::ProductNotApproved);
+    assert_eq!(all[0].product, "Desem wit");
+    assert_eq!(all[0].code.to_string(), "261205-1");
+
+    approve_product(&mut conn, k.bread).await;
+    assert_eq!(blocked_codes(&mut conn, k.day).await, []);
+
+    batches::add_line(&mut conn, second, k.sesame, pct(5), None, BAKER, &clock())
+        .await
+        .unwrap();
+    let day = label_check::blocked_on_day(&mut conn, k.day).await.unwrap();
+    assert_eq!(day.len(), 1);
+    assert_eq!((day[0].batch_id, day[0].product_id), (second, k.bread));
+    assert_eq!(day[0].block, blocked(&mut conn, second, k.bread).await);
+    label_check::label_allowed(&mut conn, first, k.bread)
+        .await
+        .unwrap();
+}

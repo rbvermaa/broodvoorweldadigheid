@@ -1,7 +1,8 @@
 //! The production list (F7), the pickup list (F8) and the ingredient needs (F15): their
 //! data and their PDFs. See ADR 0016 and ADR 0041. Batches (F14a, ADR 0042) and their cost
-//! (F16, ADR 0045), and the bake journal (F26, ADR 0058). Also lays out the B2B invoice
-//! overview (F11a) for `reports` (ADR 0034).
+//! (F16, ADR 0045), the bake journal (F26, ADR 0058) and the progress per product on
+//! Vandaag (F25, ADR 0057). Also lays out the B2B invoice overview (F11a) for `reports`
+//! (ADR 0034).
 #![forbid(unsafe_code)]
 
 pub mod batches;
@@ -16,6 +17,7 @@ mod paper;
 mod pdf;
 pub mod pickup;
 pub mod production;
+pub mod progress;
 
 pub use error::Error;
 pub use invoice::{invoice_overview_pdf, invoice_overview_text};

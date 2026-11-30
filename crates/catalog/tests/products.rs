@@ -702,3 +702,23 @@ async fn a_product_with_a_recipe_takes_only_computed_values(mut conn: PoolConnec
     .unwrap();
     assert!(approved.approval.is_some());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unapproved_counts_only_active_products_without_approval(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-11-01T10:00:00Z"));
+    assert_eq!(products::unapproved_count(&mut conn).await.unwrap(), 0);
+    approved(&mut conn, &clock).await;
+    products::create(&mut conn, &sourdough()).await.unwrap();
+    products::create(
+        &mut conn,
+        &ProductInput {
+            active: false,
+            ..sourdough()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(products::unapproved_count(&mut conn).await.unwrap(), 1);
+}

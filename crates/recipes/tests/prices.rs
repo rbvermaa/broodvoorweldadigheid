@@ -467,4 +467,32 @@ async fn standard_cost_is_the_version_in_use_at_the_prices_of_a_date(
         .await
         .unwrap();
     assert_eq!(before[0].per_piece(), None);
+
+    let gaps = |without_recipe, without_cost| prices::CostGaps {
+        without_recipe,
+        without_cost,
+    };
+    assert_eq!(
+        prices::cost_gaps(&mut conn, date(2026, 12, 1))
+            .await
+            .unwrap(),
+        gaps(1, 3)
+    );
+    assert_eq!(
+        prices::cost_gaps(&mut conn, date(2026, 11, 30))
+            .await
+            .unwrap(),
+        gaps(1, 4)
+    );
+    sqlx::query("UPDATE product SET active = false WHERE id = ANY($1)")
+        .bind(vec![no_recipe.get(), empty.get()])
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        prices::cost_gaps(&mut conn, date(2026, 12, 1))
+            .await
+            .unwrap(),
+        gaps(0, 2)
+    );
 }

@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ordered AS (\n            SELECT ol.product_id, sum(ol.qty)::bigint AS qty\n            FROM \"order\" o JOIN order_line ol ON ol.order_id = o.id\n            WHERE o.bake_day_id = $1 AND o.status IN ('paid', 'confirmed', 'picked_up')\n            GROUP BY ol.product_id\n        ), extra AS (\n            SELECT product_id, sum(qty)::bigint AS qty\n            FROM production_extra WHERE bake_day_id = $1\n            GROUP BY product_id\n        ), made AS (\n            SELECT bo.product_id,\n                sum(bo.planned_pieces) FILTER (WHERE b.status <> 'baked')::bigint AS in_batches,\n                sum(bo.actual_pieces) FILTER (WHERE b.status = 'baked')::bigint AS baked\n            FROM batch b JOIN batch_output bo ON bo.batch_id = b.id\n            WHERE b.bake_day_id = $1\n            GROUP BY bo.product_id\n        )\n        SELECT p.id, p.name_nl,\n            coalesce(o.qty, 0) AS \"ordered!\", coalesce(e.qty, 0) AS \"extras!\",\n            coalesce(m.in_batches, 0) AS \"in_batches!\", coalesce(m.baked, 0) AS \"baked!\"\n        FROM product p\n        LEFT JOIN ordered o ON o.product_id = p.id\n        LEFT JOIN extra e ON e.product_id = p.id\n        LEFT JOIN made m ON m.product_id = p.id\n        WHERE o.product_id IS NOT NULL OR e.product_id IS NOT NULL OR m.product_id IS NOT NULL\n        ORDER BY lower(p.name_nl), p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ordered!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "extras!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "in_batches!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "baked!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "01f04e0e210760cef571d10630ea57ceb8578e450bbc83779f8923e39402ff64"
+}

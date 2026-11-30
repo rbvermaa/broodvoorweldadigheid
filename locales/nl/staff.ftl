@@ -1,9 +1,7 @@
-staff-title = Medewerkers
 staff-signed-in-as = Je bent ingelogd als
 staff-role-owner = eigenaar
 staff-role-baker = bakker
 staff-role-counter = toonbank
-staff-intro = Kies hierboven wat je wilt beheren.
 staff-logout = Uitloggen
 staff-not-allowed-title = Geen toegang
 staff-not-allowed-text = Dit account hoort niet bij een medewerker. Vraag de eigenaar om je toe te voegen.

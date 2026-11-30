@@ -358,48 +358,12 @@ pub async fn logout(State(state): State<AppState>, session: Session) -> Response
     Redirect::to("/").into_response()
 }
 
-#[derive(Template)]
-#[template(path = "staff/home.html")]
-struct Home<'a> {
-    layout: Layout<'a>,
-    name: &'a str,
-    role: &'static str,
-    kitchen_unapproved: bool,
-    can_edit_allergens: bool,
-}
-
-fn role_message(role: Role) -> &'static str {
+pub fn role_message(role: Role) -> &'static str {
     match role {
         Role::Owner => "staff-role-owner",
         Role::Baker => "staff-role-baker",
         Role::Counter => "staff-role-counter",
     }
-}
-
-pub async fn home(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
-    let token = match csrf::token(&session).await {
-        Ok(token) => token,
-        Err(error) => return server_error(&state, &error),
-    };
-    let kitchen = match state.pool.acquire().await {
-        Ok(mut conn) => catalog::company::kitchen_may_contain(&mut conn).await,
-        Err(error) => return server_error(&state, &error),
-    };
-    let kitchen = match kitchen {
-        Ok(kitchen) => kitchen,
-        Err(error) => return server_error(&state, &error),
-    };
-    pages::render(
-        &state,
-        StatusCode::OK,
-        &Home {
-            layout: Layout::new(&state).with_csrf_token(token),
-            name: &staff.0.name,
-            role: role_message(staff.0.role),
-            kitchen_unapproved: kitchen.approval.is_none(),
-            can_edit_allergens: staff.0.role.can(Permission::EditAllergens),
-        },
-    )
 }
 
 #[cfg(test)]

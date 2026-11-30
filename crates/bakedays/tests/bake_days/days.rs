@@ -1051,3 +1051,82 @@ async fn concurrent_copies_to_one_date_make_one_day(pool: sqlx::PgPool) {
     let copied = task.await.unwrap();
     assert!(matches!(copied, Err(Error::DateTaken(_))), "{copied:?}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_current_drop_is_todays_or_the_next_one_not_cancelled(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    assert_eq!(
+        days::current_or_next(&mut conn, date("2026-10-31"))
+            .await
+            .unwrap(),
+        None
+    );
+    let first = create_day(&mut conn, &saturday()).await;
+    let second = create_day(&mut conn, &next_saturday()).await;
+    for (today, expected) in [
+        ("2026-10-25", first.id),
+        ("2026-10-31", first.id),
+        ("2026-11-01", second.id),
+    ] {
+        let current = days::current_or_next(&mut conn, date(today)).await.unwrap();
+        assert_eq!(current.map(|d| d.id), Some(expected), "{today}");
+    }
+    days::cancel(&mut conn, &clock, first.id, "Ziek")
+        .await
+        .unwrap();
+    assert_eq!(
+        days::current_or_next(&mut conn, date("2026-10-31"))
+            .await
+            .unwrap()
+            .map(|d| d.id),
+        Some(second.id)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_next_deadline_skips_passed_closed_and_offline_days(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let first = create_day(&mut conn, &saturday()).await;
+    let second = create_day(&mut conn, &next_saturday()).await;
+    create_day(
+        &mut conn,
+        &NewBakeDay {
+            date: date("2026-10-27"),
+            online_ordering: false,
+            ..saturday()
+        },
+    )
+    .await;
+    // At the deadline itself ordering is over.
+    for (now, expected) in [
+        ("2026-10-20T10:00:00Z", first.id),
+        ("2026-10-29T18:59:59Z", first.id),
+        ("2026-10-29T19:00:00Z", second.id),
+    ] {
+        let next = days::next_deadline(&mut conn, ts(now)).await.unwrap();
+        assert_eq!(next.map(|d| d.id), Some(expected), "{now}");
+    }
+    days::close(&mut conn, &clock, first.id).await.unwrap_err();
+    days::open(&mut conn, &clock, first.id).await.unwrap();
+    days::close(&mut conn, &clock, first.id).await.unwrap();
+    assert_eq!(
+        days::next_deadline(&mut conn, ts("2026-10-20T10:00:00Z"))
+            .await
+            .unwrap()
+            .map(|d| d.id),
+        Some(second.id)
+    );
+    days::cancel(&mut conn, &clock, second.id, "Ziek")
+        .await
+        .unwrap();
+    assert_eq!(
+        days::next_deadline(&mut conn, ts("2026-10-20T10:00:00Z"))
+            .await
+            .unwrap(),
+        None
+    );
+}
