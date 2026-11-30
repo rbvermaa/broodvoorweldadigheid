@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use domain::{BatchId, Clock, IngredientId, ProductId, RecipeId, RecipeVersionId};
+use db::audit::{self, Actor};
+use domain::{BatchId, Clock, IngredientId, ProductId, RecipeId, RecipeVersionId, StaffUserId};
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
@@ -1326,19 +1327,28 @@ async fn reach_of(conn: &mut PgConnection, id: RecipeVersionId) -> Result<Vec<i6
     .await?)
 }
 
-/// Makes `id` the version production uses.
+/// The `audit_log` entity and action that [`set_current`] records.
+pub const AUDIT_ENTITY: &str = "recipe";
+pub const AUDIT_TAKEN_INTO_USE: &str = "taken_into_use";
+
+/// Makes `id` the version production uses and records the change in `audit_log`, in the
+/// same transaction ([`taken_into_use`]). Choosing the current version again records
+/// nothing.
 ///
 /// # Errors
 /// [`Error::NotFound`] when the version does not belong to the recipe.
 pub async fn set_current(
     conn: &mut PgConnection,
+    clock: &dyn Clock,
     recipe_id: RecipeId,
     id: RecipeVersionId,
+    by: StaffUserId,
 ) -> Result<Recipe, Error> {
     let mut tx = conn.begin().await?;
     lock_graph(&mut tx).await?;
-    version(&mut tx, recipe_id, id).await?;
-    let recipe = sqlx::query_as!(
+    let chosen = version(&mut tx, recipe_id, id).await?;
+    let before = get(&mut tx, recipe_id).await?.current_version_id;
+    let recipe: Recipe = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET current_version_id = $2 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name",
@@ -1348,8 +1358,73 @@ pub async fn set_current(
     .fetch_one(&mut *tx)
     .await?
     .try_into()?;
+    if before != Some(id) {
+        audit::record(
+            &mut tx,
+            &audit::Entry {
+                entity: AUDIT_ENTITY,
+                entity_id: recipe_id.get(),
+                action: AUDIT_TAKEN_INTO_USE,
+                before: Some(serde_json::json!({
+                    "version_id": before.map(RecipeVersionId::get),
+                })),
+                after: Some(serde_json::json!({
+                    "version_id": id.get(),
+                    "version": chosen.version,
+                })),
+                actor: Actor::Staff(by),
+                at: clock.now(),
+            },
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(recipe)
+}
+
+/// A version taken into use with [`set_current`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenIntoUse {
+    pub version_id: RecipeVersionId,
+    pub version: i32,
+    pub at: Timestamp,
+    /// The version current until then; `None` when the recipe had none.
+    pub replaced: Option<RecipeVersionId>,
+}
+
+/// When each version of the recipe was taken into use, oldest first. A version is in use
+/// from its `at` until the next one's. Only [`set_current`] calls are recorded, so version 1,
+/// current from the recipe's creation, has no line.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn taken_into_use(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+) -> Result<Vec<TakenIntoUse>, Error> {
+    sqlx::query!(
+        r#"SELECT v.id, v.version, (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!",
+            (a.before ->> 'version_id')::bigint AS replaced
+        FROM audit_log a
+        JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint
+        WHERE a.entity = $1 AND a.action = $2 AND a.entity_id = $3
+        ORDER BY a.at, a.id"#,
+        AUDIT_ENTITY,
+        AUDIT_TAKEN_INTO_USE,
+        recipe_id.get(),
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(TakenIntoUse {
+            version_id: RecipeVersionId::new(row.id),
+            version: row.version,
+            at: db::time::from_micros(row.at_us)?,
+            replaced: row.replaced.map(RecipeVersionId::new),
+        })
+    })
+    .collect()
 }
 
 /// Versions of other recipes that a line of `recipe_id` can use, by recipe name and newest

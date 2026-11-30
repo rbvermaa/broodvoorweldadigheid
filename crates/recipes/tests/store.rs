@@ -2,16 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Allergen, IngredientId, Money, ProductId, RecipeId, RecipeVersionId};
+use domain::{Allergen, IngredientId, Money, ProductId, RecipeId, RecipeVersionId, StaffUserId};
 use jiff::{SignedDuration, Timestamp};
 use recipes::cost::UnitPrice;
 use recipes::prices::{self, NewPrice};
+use recipes::recipes::TakenIntoUse;
 use recipes::{
     Amount, DraftInput, Error, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart,
     Part, Pct, RecipeInput, RecipeKind, Version, ingredients, recipes as store,
 };
 use sqlx::pool::PoolConnection;
-use sqlx::{PgConnection, Postgres};
+use sqlx::{Acquire, PgConnection, Postgres};
 use testkit::FakeClock;
 
 fn ts(s: &str) -> Timestamp {
@@ -746,9 +747,12 @@ async fn current_version_products_and_sub_choices(mut conn: PoolConnection<Postg
         .unwrap();
     let v2 = store::new_version(&mut conn, dough).await.unwrap();
 
-    let current = store::set_current(&mut conn, dough, v2.id).await.unwrap();
+    let current = store::set_current(&mut conn, &clock, dough, v2.id, StaffUserId::new(1))
+        .await
+        .unwrap();
     assert_eq!(current.current_version_id, Some(v2.id));
-    let wrong = store::set_current(&mut conn, dough, levain_v1.id).await;
+    let wrong =
+        store::set_current(&mut conn, &clock, dough, levain_v1.id, StaffUserId::new(1)).await;
     assert!(matches!(wrong, Err(Error::NotFound)), "{wrong:?}");
 
     let product: i64 = sqlx::query_scalar(
@@ -1651,4 +1655,76 @@ async fn vastzetten_also_checks_the_draft_sub_recipes_it_freezes(
     store::freeze_checked(&mut conn, dough, d1.id, &clock)
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn taking_a_version_into_use_is_logged(mut conn: PoolConnection<Postgres>) {
+    let baker = StaffUserId::new(4);
+    let clock = FakeClock::new(ts("2026-12-01T09:00:00Z"));
+    let k = kitchen(&mut conn).await;
+    let (_, levain_v1) = levain(&mut conn, &k).await;
+    let (dough, v1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::freeze(&mut conn, dough, v1.id, &clock)
+        .await
+        .unwrap();
+    let v2 = store::new_version(&mut conn, dough).await.unwrap();
+    assert_eq!(store::taken_into_use(&mut conn, dough).await.unwrap(), []);
+
+    store::set_current(&mut conn, &clock, dough, v1.id, baker)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::taken_into_use(&mut conn, dough).await.unwrap(),
+        [],
+        "already current"
+    );
+    clock.set(ts("2026-12-02T10:00:00Z"));
+    store::set_current(&mut conn, &clock, dough, v2.id, baker)
+        .await
+        .unwrap();
+    clock.set(ts("2026-12-03T11:00:00Z"));
+    store::set_current(&mut conn, &clock, dough, v1.id, baker)
+        .await
+        .unwrap();
+    assert!(
+        store::set_current(&mut conn, &clock, dough, levain_v1.id, baker)
+            .await
+            .is_err()
+    );
+    let mut tx = conn.begin().await.unwrap();
+    store::set_current(&mut tx, &clock, dough, v2.id, baker)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::taken_into_use(&mut tx, dough).await.unwrap().len(),
+        3
+    );
+    tx.rollback().await.unwrap();
+
+    let history = store::taken_into_use(&mut conn, dough).await.unwrap();
+    assert_eq!(
+        history,
+        [
+            TakenIntoUse {
+                version_id: v2.id,
+                version: 2,
+                at: ts("2026-12-02T10:00:00Z"),
+                replaced: Some(v1.id),
+            },
+            TakenIntoUse {
+                version_id: v1.id,
+                version: 1,
+                at: ts("2026-12-03T11:00:00Z"),
+                replaced: Some(v2.id),
+            },
+        ]
+    );
+    let actors: Vec<String> = sqlx::query_scalar(
+        "SELECT actor FROM audit_log WHERE entity = 'recipe' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(dough.get())
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(actors, ["staff:4", "staff:4"]);
 }

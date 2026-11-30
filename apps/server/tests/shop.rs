@@ -1,6 +1,8 @@
 //! The webshop over HTTP, with a fake clock and a fake Mollie (F1a, F4, F4b, F4c, F5).
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
+use domain::StaffUserId;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -259,7 +261,9 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id).await.unwrap();
+    days::open(conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     Drop {
         day: day.id,
@@ -650,9 +654,15 @@ async fn a_recipe_change_blocks_checkout_until_the_baker_approves_again(pool: Pg
     let v2 = recipes::recipes::new_version(&mut conn, recipe.id)
         .await
         .unwrap();
-    recipes::recipes::set_current(&mut conn, recipe.id, v2.id)
-        .await
-        .unwrap();
+    recipes::recipes::set_current(
+        &mut conn,
+        &*shop.clock,
+        recipe.id,
+        v2.id,
+        StaffUserId::new(1),
+    )
+    .await
+    .unwrap();
     let reply = browser.checkout(drop.day, &drop.slot).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
@@ -1845,9 +1855,15 @@ async fn a_payment_for_a_cancelled_day_gets_the_refund_email(pool: PgPool) {
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
     browser.add(drop.day, bread, "1", None).await;
     browser.checkout(drop.day, &drop.slot).await;
-    days::cancel(&mut conn, shop.clock.as_ref(), drop.day, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        shop.clock.as_ref(),
+        drop.day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
 
     shop.mollie
         .pay(&ProviderPaymentId::new("tr_fake1").unwrap());

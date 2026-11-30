@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -160,7 +161,7 @@ async fn a_day_without_pickup_slots_is_refused_and_the_rest_still_opens(
 async fn cancelled_days_are_left_alone(mut conn: PoolConnection<Postgres>) {
     let day = day_opening_at(&mut conn, &saturday(), "2026-10-26T08:00:00Z").await;
     let clock = FakeClock::new(ts("2026-10-25T12:00:00Z"));
-    days::cancel(&mut conn, &clock, day.id, "Ziek")
+    days::cancel(&mut conn, &clock, day.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     clock.set(ts("2026-10-27T12:00:00Z"));
@@ -299,5 +300,36 @@ async fn two_servers_work_the_queue_and_open_the_day_once(pool: PgPool) {
             ["bake-day-ticks-server-a", "bake-day-ticks-server-b"].contains(&worker)
         }),
         "the tick ran on {ran_on:?}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_tick_logs_its_opens_and_closes_as_the_job(mut conn: PoolConnection<Postgres>) {
+    let day = day_opening_at(&mut conn, &saturday(), "2026-10-26T08:00:00Z").await;
+    let clock = FakeClock::new(ts("2026-10-26T08:00:30Z"));
+    tick_at(&mut conn, &clock, "2026-10-26T08:00:30Z").await;
+    tick_at(&mut conn, &clock, "2026-10-29T19:00:10Z").await;
+    let logged: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT action, actor, (extract(epoch FROM at) * 1000000)::bigint
+        FROM audit_log WHERE entity = 'bake_day' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(day.id.get())
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        logged,
+        [
+            (
+                "opened".to_owned(),
+                "system:bake-days".to_owned(),
+                db::time::to_micros(ts("2026-10-26T08:00:30Z"))
+            ),
+            (
+                "closed".to_owned(),
+                "system:bake-days".to_owned(),
+                db::time::to_micros(ts("2026-10-29T19:00:10Z"))
+            ),
+        ]
     );
 }

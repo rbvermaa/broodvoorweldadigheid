@@ -24,6 +24,9 @@ pub struct VersionUse {
     pub version: i32,
     /// `None`: in use from the start.
     pub from: Option<Timestamp>,
+    /// From the approximation before the first recorded switch (ADR 0059), not from a
+    /// recorded switch.
+    pub approximate: bool,
 }
 
 impl VersionUse {
@@ -36,10 +39,12 @@ impl VersionUse {
 
 /// The versions a recipe had in use, the first first, ending with its current version.
 ///
-/// Nothing records yet when a version was put in use, so this is an approximation
-/// (ADR 0059): the frozen versions up to the current one, each from when it was frozen,
-/// the first from the start. A current version that is still a draft counts from the
-/// start on its own.
+/// Each switch made with [`crate::recipes::set_current`] counts from when it was made
+/// ([`crate::recipes::taken_into_use`]). What was in use before the first recorded switch,
+/// or all along for a recipe never switched since recording started, is approximated
+/// (ADR 0059): the frozen versions up to the one then current, each from when it was
+/// frozen, the first from the start; a draft then current counts from the start on its
+/// own, and so does a version frozen only after the first recorded switch replaced it.
 ///
 /// # Errors
 /// [`Error::NotFound`] for an unknown recipe; [`Error::Db`] or [`Error::Corrupt`].
@@ -51,12 +56,44 @@ pub async fn version_uses(
         return Ok(Vec::new());
     };
     let versions = crate::recipes::versions(conn, recipe).await?;
-    let Some(current) = versions.iter().find(|v| v.id == current) else {
-        return Err(Error::Corrupt(
-            "current version of another recipe".to_owned(),
-        ));
+    let find = |id: RecipeVersionId| {
+        versions
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| Error::Corrupt("current version of another recipe".to_owned()))
     };
-    Ok(approximate_uses(&versions, current))
+    let current = find(current)?;
+    let recorded = crate::recipes::taken_into_use(conn, recipe).await?;
+    let Some(first) = recorded.first() else {
+        return Ok(approximate_uses(&versions, current));
+    };
+    let mut uses: Vec<VersionUse> = match first.replaced {
+        Some(earlier) => {
+            let earlier = find(earlier)?;
+            let guessed = approximate_uses(&versions, earlier);
+            if guessed
+                .last()
+                .is_some_and(|last| last.from.is_none_or(|from| from < first.at))
+            {
+                guessed
+            } else {
+                vec![VersionUse {
+                    version_id: earlier.id,
+                    version: earlier.version,
+                    from: None,
+                    approximate: true,
+                }]
+            }
+        }
+        None => Vec::new(),
+    };
+    uses.extend(recorded.iter().map(|taken| VersionUse {
+        version_id: taken.version_id,
+        version: taken.version,
+        from: Some(taken.at),
+        approximate: false,
+    }));
+    Ok(uses)
 }
 
 fn approximate_uses(versions: &[Version], current: &Version) -> Vec<VersionUse> {
@@ -75,6 +112,7 @@ fn approximate_uses(versions: &[Version], current: &Version) -> Vec<VersionUse> 
             version_id: v.id,
             version: v.version,
             from: if index == 0 { None } else { v.frozen_at },
+            approximate: true,
         })
         .collect()
 }
@@ -86,6 +124,8 @@ pub enum CostChange {
     Version {
         version_id: RecipeVersionId,
         version: i32,
+        /// As [`VersionUse::approximate`]: the day is a guess.
+        approximate: bool,
     },
     /// An ingredient of the version in use has another price from this day; `old` is
     /// `None` when it had no price the day before.
@@ -199,6 +239,7 @@ impl CostTimeline {
             changes.push(CostChange::Version {
                 version_id: used.version_id,
                 version: used.version,
+                approximate: used.approximate,
             });
         }
         let old_prices = self.prices_on(before_day);

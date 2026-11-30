@@ -2,6 +2,7 @@
 //! nobody chose for to the next drop's charity with an email.
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
 use std::sync::Arc;
 
 use bakedays::{NewBakeDay, Schedule, days};
@@ -78,7 +79,9 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id).await.unwrap();
+    days::open(conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     day.id
 }
 

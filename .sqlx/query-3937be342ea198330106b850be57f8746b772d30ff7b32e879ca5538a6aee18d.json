@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name_nl,\n            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS \"approved_us!\"\n        FROM product\n        WHERE allergens_approved_at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND allergens_approved_at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY id",
+  "query": "WITH t (id, at) AS (\n            SELECT entity_id, at FROM audit_log\n            WHERE entity = 'product' AND action = 'allergens_approved'\n            UNION\n            SELECT id, allergens_approved_at FROM product\n            WHERE allergens_approved_at IS NOT NULL\n        )\n        SELECT p.id, p.name_nl, (extract(epoch FROM t.at) * 1000000)::bigint AS \"approved_us!\"\n        FROM t JOIN product p ON p.id = t.id\n        WHERE t.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND t.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY t.at, p.id",
   "describe": {
     "columns": [
       {
@@ -44,5 +44,5 @@
       null
     ]
   },
-  "hash": "46ba19933f8baf3fcbd082d05285c318cf85bc90db26f83cab687bf5438fb600"
+  "hash": "3937be342ea198330106b850be57f8746b772d30ff7b32e879ca5538a6aee18d"
 }

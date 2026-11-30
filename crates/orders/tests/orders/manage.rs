@@ -1,5 +1,6 @@
 use bakedays::OrderSource;
 use bakedays::{PickupSlotInput, days};
+use db::audit::Actor;
 use domain::{Clock, Money, OrderId, PickupLocationId, PickupSlotId, ProductId, StaffUserId};
 use orders::audit;
 use orders::manage::{
@@ -236,9 +237,15 @@ async fn moving_needs_an_open_order_and_a_slot_of_the_same_day(mut conn: PoolCon
         Err(Error::NotFound)
     ));
 
-    days::cancel(&mut conn, &clock, shop.day.id, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        shop.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         move_pickup(&mut conn, &clock, order.id, shop.slot, BAS).await,
         Err(Error::DayFinal)
@@ -408,9 +415,15 @@ async fn staff_cannot_mark_an_order_of_a_cancelled_day_picked_up(
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, &shop, bread, None).await;
     let order = paid_order(&mut conn, &clock, &shop, bread, "tr_1").await;
-    days::cancel(&mut conn, &clock, shop.day.id, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        shop.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         mark_picked_up(&mut conn, &clock, order.id, BAS).await,
         Err(Error::DayFinal)

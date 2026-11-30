@@ -352,6 +352,7 @@ dependencies = [
  "insta",
  "jiff",
  "proptest",
+ "serde_json",
  "sqlx",
  "testkit",
  "thiserror 2.0.21",
@@ -525,6 +526,7 @@ dependencies = [
  "db",
  "domain",
  "jiff",
+ "serde_json",
  "sqlx",
  "testkit",
  "thiserror 2.0.21",
@@ -665,6 +667,7 @@ name = "cli"
 version = "0.1.0"
 dependencies = [
  "auth",
+ "base64 0.22.1",
  "clap",
  "db",
  "domain",
@@ -961,7 +964,9 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 name = "db"
 version = "0.1.0"
 dependencies = [
+ "domain",
  "jiff",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -3394,6 +3399,7 @@ dependencies = [
  "domain",
  "jiff",
  "proptest",
+ "serde_json",
  "sqlx",
  "testkit",
  "thiserror 2.0.21",

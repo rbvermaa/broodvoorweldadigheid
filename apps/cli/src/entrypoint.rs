@@ -5,9 +5,15 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use jiff::Timestamp;
+
+use crate::kanidm_tls::{self, KanidmTls, Renewal};
+
 pub const DEFAULT_PGDATA: &str = "/var/lib/postgresql/data";
 pub const DEFAULT_KANIDM_TLS_CHAIN: &str = "/data/chain.pem";
 pub const DEFAULT_KANIDM_TLS_KEY: &str = "/data/key.pem";
+/// Where the kanidm container copies its CA for the server (deploy/compose.yaml).
+pub const KANIDM_CA_EXPORT: &str = "BVW_KANIDM_CA_EXPORT";
 /// Written to PGDATA only after initdb and the pg_hba.conf update both succeed.
 pub const INIT_DONE_MARKER: &str = ".bvw-init-done";
 /// Written by the postmaster on every start but never by initdb, so its presence means initdb finished.
@@ -18,8 +24,14 @@ const REMOTE_SCRAM: [&str; 5] = ["host", "all", "all", "samenet", "scram-sha-256
 pub enum Service {
     /// Initialise PGDATA on first start, then exec postgres
     Postgres,
-    /// Generate a self-signed TLS cert on first start, then exec kanidmd server
+    /// Generate or renew Kanidm's self-signed TLS cert, start the renewer, then exec kanidmd server
     Kanidm,
+    /// Renew Kanidm's TLS cert before it expires; checks every hour. Started by `entrypoint kanidm`
+    KanidmRenew {
+        /// Check and renew once now, without waiting, then exit
+        #[arg(long)]
+        once: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,11 +42,17 @@ pub struct Step {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
+    /// Removed before `init`.
+    pub remove: Vec<PathBuf>,
     pub init: Option<Step>,
     /// PGDATA to pass to [`finish_init`] after `init`, if any, succeeds.
     pub finish: Option<PathBuf>,
     /// Created (mode 0750) before `exec` if missing: Kanidm refuses a missing online backup path.
     pub backup_dir: Option<PathBuf>,
+    /// Kanidm's CA is copied here after `init`, for the server's OIDC_CA_FILE.
+    pub export_ca: Option<(KanidmTls, PathBuf)>,
+    /// Spawned just before `exec`; it lives on as a child of the exec'd service.
+    pub companion: Option<Step>,
     pub exec: Step,
 }
 
@@ -62,9 +80,12 @@ pub fn postgres_plan(lookup: impl Fn(&str) -> Option<String>) -> Result<Plan, Pl
             return Err(PlanError::InitUnfinished(pgdata));
         }
         return Ok(Plan {
+            remove: Vec::new(),
             init: None,
             finish: Some(pgdata.clone()),
             backup_dir: None,
+            export_ca: None,
+            companion: None,
             exec: postgres_exec(pgdata),
         });
     } else {
@@ -92,9 +113,12 @@ pub fn postgres_plan(lookup: impl Fn(&str) -> Option<String>) -> Result<Plan, Pl
         })
     };
     Ok(Plan {
+        remove: Vec::new(),
         finish: init.as_ref().map(|_| pgdata.clone()),
         init,
         backup_dir: None,
+        export_ca: None,
+        companion: None,
         exec: postgres_exec(pgdata),
     })
 }
@@ -111,17 +135,40 @@ fn postgres_exec(pgdata: PathBuf) -> Step {
     }
 }
 
-pub fn kanidm_plan(lookup: impl Fn(&str) -> Option<String>) -> Plan {
-    let chain = non_empty(&lookup, "KANIDM_TLS_CHAIN").unwrap_or(DEFAULT_KANIDM_TLS_CHAIN.into());
-    let key = non_empty(&lookup, "KANIDM_TLS_KEY").unwrap_or(DEFAULT_KANIDM_TLS_KEY.into());
-    let has_cert = Path::new(&chain).is_file() && Path::new(&key).is_file();
+pub fn kanidm_tls(lookup: &impl Fn(&str) -> Option<String>) -> KanidmTls {
+    KanidmTls {
+        chain: non_empty(lookup, "KANIDM_TLS_CHAIN")
+            .unwrap_or(DEFAULT_KANIDM_TLS_CHAIN.into())
+            .into(),
+        key: non_empty(lookup, "KANIDM_TLS_KEY")
+            .unwrap_or(DEFAULT_KANIDM_TLS_KEY.into())
+            .into(),
+    }
+}
+
+pub fn kanidm_plan(lookup: impl Fn(&str) -> Option<String>, now: Timestamp) -> Plan {
+    let tls = kanidm_tls(&lookup);
+    let renewal = kanidm_tls::renewal(&tls, now);
+    if renewal != Renewal::Keep {
+        eprintln!("entrypoint: {}", renewal.describe());
+    }
     Plan {
-        init: (!has_cert).then(|| Step {
+        remove: renewal
+            .stale_files(&tls)
+            .into_iter()
+            .chain([tls.reload_marker()])
+            .collect(),
+        init: (renewal != Renewal::Keep).then(|| Step {
             program: "kanidmd",
             args: vec!["cert-generate".into()],
         }),
         finish: None,
         backup_dir: non_empty(&lookup, "KANIDM_ONLINE_BACKUP_PATH").map(PathBuf::from),
+        export_ca: non_empty(&lookup, KANIDM_CA_EXPORT).map(|target| (tls, target.into())),
+        companion: Some(Step {
+            program: "cli",
+            args: vec!["entrypoint".into(), "kanidm-renew".into()],
+        }),
         exec: Step {
             program: "kanidmd",
             args: vec!["server".into()],
@@ -129,11 +176,25 @@ pub fn kanidm_plan(lookup: impl Fn(&str) -> Option<String>) -> Plan {
     }
 }
 
-pub fn run(service: Service) -> ExitCode {
+pub fn run(service: Service, now: Timestamp) -> ExitCode {
     let lookup = |key: &str| std::env::var(key).ok();
     let plan = match service {
         Service::Postgres => postgres_plan(lookup),
-        Service::Kanidm => Ok(kanidm_plan(lookup)),
+        Service::Kanidm => Ok(kanidm_plan(lookup, now)),
+        Service::KanidmRenew { once } => {
+            let tls = kanidm_tls(&lookup);
+            let export = non_empty(&lookup, KANIDM_CA_EXPORT).map(PathBuf::from);
+            if !once {
+                kanidm_tls::renew_forever(&tls, export.as_deref())
+            }
+            return match kanidm_tls::renew_once(&tls, export.as_deref(), now, kanidm_tls::KANIDMD) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("kanidm-renew: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
     };
     let plan = match plan {
         Ok(plan) => plan,
@@ -142,6 +203,10 @@ pub fn run(service: Service) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(error) = kanidm_tls::remove_files(&plan.remove) {
+        eprintln!("entrypoint: {error}");
+        return ExitCode::FAILURE;
+    }
     if let Some(init) = plan.init {
         match Command::new(init.program).args(&init.args).status() {
             Ok(status) if status.success() => {}
@@ -171,6 +236,19 @@ pub fn run(service: Service) -> ExitCode {
             "entrypoint: cannot finish init of {}: {error}",
             pgdata.display()
         );
+        return ExitCode::FAILURE;
+    }
+    if let Some((tls, target)) = &plan.export_ca
+        && let Err(error) = kanidm_tls::export_ca(tls, target)
+    {
+        eprintln!("entrypoint: STAFF LOGIN WILL FAIL, the server cannot get Kanidm's CA: {error}");
+    }
+    if let Some(companion) = &plan.companion
+        && let Err(error) = Command::new(companion.program)
+            .args(&companion.args)
+            .spawn()
+    {
+        eprintln!("entrypoint: cannot start {}: {error}", companion.program);
         return ExitCode::FAILURE;
     }
     let error = Command::new(plan.exec.program).args(&plan.exec.args).exec();
@@ -452,23 +530,63 @@ mod tests {
         );
     }
 
+    fn now() -> Timestamp {
+        "2026-11-30T12:00:00Z".parse().expect("timestamp")
+    }
+
+    fn kanidm_files(dir: &TempDir, leaf_until: &str) -> Vec<(&'static str, String)> {
+        use crate::kanidm_tls::tests::{certificate, pem};
+        let ca = certificate(1, "2026-12-24T10:00:00Z".parse().expect("timestamp"));
+        let leaf = certificate(2, leaf_until.parse().expect("timestamp"));
+        fs::write(dir.path("ca.pem"), pem(std::slice::from_ref(&ca))).expect("write ca");
+        fs::write(dir.path("chain.pem"), pem(&[leaf, ca])).expect("write chain");
+        dir.file("cakey.pem");
+        vec![
+            ("KANIDM_TLS_CHAIN", dir.path("chain.pem")),
+            ("KANIDM_TLS_KEY", dir.file("key.pem")),
+        ]
+    }
+
+    fn renewer() -> Option<Step> {
+        Some(Step {
+            program: "cli",
+            args: args(&["entrypoint", "kanidm-renew"]),
+        })
+    }
+
     #[test]
-    fn kanidm_generates_cert_when_chain_or_key_is_missing() {
+    fn kanidm_generates_ca_and_cert_when_missing() {
         let dir = TempDir::new("kanidm-missing");
         let chain = dir.file("chain.pem");
-        let plan = kanidm_plan(lookup(vec![
-            ("KANIDM_TLS_CHAIN", chain),
-            ("KANIDM_TLS_KEY", dir.path("key.pem")),
-        ]));
+        let plan = kanidm_plan(
+            lookup(vec![
+                ("KANIDM_TLS_CHAIN", chain.clone()),
+                ("KANIDM_TLS_KEY", dir.path("key.pem")),
+            ]),
+            now(),
+        );
         assert_eq!(
             plan,
             Plan {
+                remove: [
+                    "chain.pem",
+                    "key.pem",
+                    "cert.pem",
+                    "ca.pem",
+                    "cakey.pem",
+                    ".bvw-reload-due",
+                ]
+                .into_iter()
+                .map(|name| PathBuf::from(dir.path(name)))
+                .collect(),
                 init: Some(Step {
                     program: "kanidmd",
                     args: args(&["cert-generate"]),
                 }),
                 finish: None,
                 backup_dir: None,
+                export_ca: None,
+                companion: renewer(),
                 exec: Step {
                     program: "kanidmd",
                     args: args(&["server"]),
@@ -478,33 +596,73 @@ mod tests {
     }
 
     #[test]
-    fn kanidm_keeps_an_existing_cert() {
+    fn kanidm_keeps_a_valid_cert_and_still_starts_the_renewer() {
         let dir = TempDir::new("kanidm-ready");
-        let plan = kanidm_plan(lookup(vec![
-            ("KANIDM_TLS_CHAIN", dir.file("chain.pem")),
-            ("KANIDM_TLS_KEY", dir.file("key.pem")),
-        ]));
+        let plan = kanidm_plan(lookup(kanidm_files(&dir, "2026-12-05T10:00:00Z")), now());
+        assert_eq!(
+            plan.remove,
+            vec![PathBuf::from(dir.path(".bvw-reload-due"))]
+        );
         assert_eq!(plan.init, None);
+        assert_eq!(plan.companion, renewer());
         assert_eq!(plan.exec.args, args(&["server"]));
+    }
+
+    #[test]
+    fn kanidm_renews_an_expired_cert_and_keeps_the_ca() {
+        let dir = TempDir::new("kanidm-expired");
+        let plan = kanidm_plan(lookup(kanidm_files(&dir, "2026-11-29T10:00:00Z")), now());
+        assert_eq!(
+            plan.remove,
+            ["chain.pem", "key.pem", "cert.pem", ".bvw-reload-due"]
+                .into_iter()
+                .map(|name| PathBuf::from(dir.path(name)))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            plan.init.map(|step| step.args),
+            Some(args(&["cert-generate"]))
+        );
+    }
+
+    #[test]
+    fn kanidm_exports_the_ca_when_asked() {
+        let dir = TempDir::new("kanidm-export");
+        let mut vars = kanidm_files(&dir, "2026-12-05T10:00:00Z");
+        vars.push((KANIDM_CA_EXPORT, dir.path("export/ca.pem")));
+        let plan = kanidm_plan(lookup(vars.clone()), now());
+        assert_eq!(
+            plan.export_ca,
+            Some((
+                kanidm_tls(&lookup(vars)),
+                PathBuf::from(dir.path("export/ca.pem"))
+            ))
+        );
     }
 
     #[test]
     fn kanidm_creates_the_online_backup_path_when_set() {
         let dir = TempDir::new("kanidm-backups");
-        let plan = kanidm_plan(lookup(vec![(
-            "KANIDM_ONLINE_BACKUP_PATH",
-            dir.path("backups"),
-        )]));
+        let plan = kanidm_plan(
+            lookup(vec![("KANIDM_ONLINE_BACKUP_PATH", dir.path("backups"))]),
+            now(),
+        );
         assert_eq!(plan.backup_dir, Some(PathBuf::from(dir.path("backups"))));
-        let plan = kanidm_plan(lookup(vec![("KANIDM_ONLINE_BACKUP_PATH", String::new())]));
+        let plan = kanidm_plan(
+            lookup(vec![("KANIDM_ONLINE_BACKUP_PATH", String::new())]),
+            now(),
+        );
         assert_eq!(plan.backup_dir, None);
     }
 
     #[test]
     fn kanidm_defaults_to_cert_paths_under_data() {
-        if Path::new(DEFAULT_KANIDM_TLS_CHAIN).exists() {
-            return;
-        }
-        assert!(kanidm_plan(lookup(vec![])).init.is_some());
+        assert_eq!(
+            kanidm_tls(&lookup(vec![])),
+            KanidmTls {
+                chain: DEFAULT_KANIDM_TLS_CHAIN.into(),
+                key: DEFAULT_KANIDM_TLS_KEY.into(),
+            }
+        );
     }
 }

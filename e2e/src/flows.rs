@@ -645,7 +645,43 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .await?;
     wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
     wait_for_text(driver, "#werkwijze .method-end", "21:45").await?;
-    axe(ctx, driver, "recipe").await
+    axe(ctx, driver, "recipe").await?;
+    product_cost(ctx, driver, &recipe).await
+}
+
+/// The recipe in use for the basics' product, with a price per ingredient that went up
+/// today: the cost page shows its margin, breakdown and history (F16a).
+async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> Result<(), Error> {
+    sqlx::query("UPDATE recipe SET current_version_id = $2 WHERE id = $1")
+        .bind(recipe.recipe)
+        .bind(recipe.version)
+        .execute(&ctx.pool)
+        .await?;
+    sqlx::query("UPDATE product SET recipe_id = $1 WHERE id = $2")
+        .bind(recipe.recipe)
+        .bind(recipe.product)
+        .execute(&ctx.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO ingredient_price (ingredient_id, price_per_kg_cents, valid_from, created_at)
+         SELECT l.ingredient_id, 100 + p.step * 20, current_date - 7 * (1 - p.step), now()
+         FROM recipe_line l, (VALUES (0), (1)) AS p(step)
+         WHERE l.recipe_version_id = $1 AND l.ingredient_id IS NOT NULL",
+    )
+    .bind(recipe.version)
+    .execute(&ctx.pool)
+    .await?;
+    driver
+        .goto(ctx.url(&format!("/staff/costing/products/{}", recipe.product)))
+        .await?;
+    wait_for_text(driver, "#opbouw", &ctx.t("margin-group-flour")?).await?;
+    wait_for_text(
+        driver,
+        "#kostprijsgeschiedenis-caption",
+        &ctx.t("margin-history-caption")?,
+    )
+    .await?;
+    axe(ctx, driver, "product cost").await
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and

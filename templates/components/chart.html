@@ -17,3 +17,20 @@
 <figcaption class="chart-caption">{{ chart.caption }}</figcaption>
 </figure>
 {% endmacro %}
+
+{# stacked_bar: components::StackedBar, in the back office. The legend names each part with
+   its value, so the bar itself is hidden from screen readers. #}
+{% macro stacked_bar(bar) %}
+<div>
+<svg class="chart-stack-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
+{%- for part in bar.parts %}
+<rect class="{% if part.key == "flour" %}chart-stack-flour{% else if part.key == "water" %}chart-stack-water{% else if part.key == "starter" %}chart-stack-starter{% else %}chart-stack-other{% endif %}" x="{{ part.x }}" y="0" width="{{ part.width }}" height="8"></rect>
+{%- endfor %}
+</svg>
+<ul class="chart-stack-legend">
+{%- for part in bar.parts %}
+<li><span class="chart-stack-key {% if part.key == "flour" %}chart-stack-flour{% else if part.key == "water" %}chart-stack-water{% else if part.key == "starter" %}chart-stack-starter{% else %}chart-stack-other{% endif %}"></span>{{ part.text }}</li>
+{%- endfor %}
+</ul>
+</div>
+{% endmacro %}

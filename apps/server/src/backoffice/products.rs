@@ -17,6 +17,7 @@ use domain::{Allergen, Money, PayWhatYouWant, ProductId, VatRate};
 use serde::Deserialize;
 use tower_sessions::Session;
 
+use super::costing;
 use super::form::{Errors, Fields, money_value, parse_money};
 use super::{
     Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
@@ -473,24 +474,54 @@ async fn run_list(
     let kitchen = catalog::company::kitchen_may_contain(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
+    let margins = if staff.0.role.can(Permission::Costing) {
+        let threshold = catalog::company::margin_threshold(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let today = recipes::prices::today(state.clock.as_ref());
+        Some(
+            recipes::margin::margins(&mut conn, &all, today, threshold)
+                .await
+                .map_err(|e| fail(state, &e))?,
+        )
+    } else {
+        None
+    };
+    let margin_of = |id: ProductId| {
+        margins
+            .iter()
+            .flatten()
+            .find(|m| m.standard.product.product_id == id)
+            .map(|m| &m.margin)
+    };
     let yes_no = |b: bool| t(state, if b { "form-yes" } else { "form-no" });
     let table = Table {
         id: "producten".to_owned(),
         caption: t(state, "products-caption"),
-        head: vec![
+        head: [
             Cell::text(t(state, "product-name")),
             Cell::number(t(state, "product-price")),
             Cell::number(t(state, "product-vat")),
             Cell::text(t(state, "product-sold-online")),
             Cell::text(t(state, "product-active")),
             Cell::text(t(state, "product-allergen-status")),
-        ],
+        ]
+        .into_iter()
+        .chain(
+            margins
+                .as_ref()
+                .map(|_| costing::margin_heads(state))
+                .into_iter()
+                .flatten(),
+        )
+        .collect(),
         rows: all
             .iter()
             .filter(|p| search.matches(&[&p.name_nl]))
             .map(|p| {
-                vec![
-                    Cell::link(p.name_nl.clone(), product_path(p.id)),
+                let margin = margin_of(p.id);
+                let mut row = vec![
+                    costing::name_cell(p.name_nl.clone(), product_path(p.id), margin),
                     Cell::number(i18n::money(p.pricing.price_incl().cents())),
                     Cell::number(format!("{}%", p.vat_rate.percent())),
                     Cell::text(yes_no(p.sold_online)),
@@ -503,7 +534,16 @@ async fn run_list(
                             "product-not-approved"
                         },
                     )),
-                ]
+                ];
+                if margins.is_some() {
+                    match margin {
+                        Some(m) => row.extend(costing::margin_cells(state, m)),
+                        None => {
+                            row.extend([Cell::number(String::new()), Cell::text(String::new())])
+                        }
+                    }
+                }
+                row
             })
             .collect(),
     };

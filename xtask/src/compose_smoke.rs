@@ -17,6 +17,8 @@ const CADDY_ROOT_CA: &str = "caddy:/data/caddy/pki/authorities/local/root.crt";
 const BACKUP_REPO: &str = "--repo=/backup/repo";
 const RUSTIC_PASSWORD: &str = "--password-file=/run/secrets/rustic_password";
 const KANIDM_BACKUPS: &str = "--kanidm=/kanidm/backups";
+/// A certificate that expired on 2026-01-02, put in Kanidm's place to test renewal.
+const EXPIRED_KANIDM_CERT: &str = "xtask/fixtures/expired-kanidm-cert.pem";
 /// The `make backup` policy (Makefile BACKUP_KEEP).
 const KEEP: [&str; 3] = ["--keep-hourly=24", "--keep-daily=14", "--keep-weekly=8"];
 const SEED_SQL: &str = "CREATE TABLE IF NOT EXISTS smoke_check (id integer PRIMARY KEY); \
@@ -129,6 +131,16 @@ pub fn session_ok(stdout: &str) -> bool {
     })
 }
 
+/// `written` is curl's `--write-out "%{http_code} %{redirect_url}"` for `/staff/login`: the
+/// server sends the browser on to Kanidm only after it read Kanidm's OIDC discovery document.
+pub fn staff_login_ok(written: &str, https_port: u16) -> bool {
+    written.split_once(' ').is_some_and(|(status, url)| {
+        matches!(status, "302" | "303" | "307")
+            && url.starts_with(&format!("https://idm.localhost:{https_port}/"))
+            && url.contains("client_id=bvw-staff")
+    })
+}
+
 /// `written` is curl's `--write-out "%{http_code} %{redirect_url}"`.
 pub fn redirect_ok(written: &str, location: &str) -> bool {
     written.split_once(' ').is_some_and(|(status, url)| {
@@ -194,6 +206,41 @@ impl Stack {
 
     pub fn copy_ca(&self) -> Step {
         self.compose(&["cp", CADDY_ROOT_CA, &self.ca_file().display().to_string()])
+    }
+
+    pub fn copy_from_kanidm(&self, file: &str, to: &Path) -> Step {
+        self.compose(&[
+            "cp",
+            &format!("kanidm:/data/{file}"),
+            &to.display().to_string(),
+        ])
+    }
+
+    pub fn copy_to_kanidm(&self, from: &Path, file: &str) -> Step {
+        self.compose(&[
+            "cp",
+            &from.display().to_string(),
+            &format!("kanidm:/data/{file}"),
+        ])
+    }
+
+    /// `make kanidm-setup`: prints the client secret.
+    pub fn oauth2_client(&self) -> Step {
+        let port = self.options.https_port;
+        self.compose(&[
+            "exec",
+            "-T",
+            "kanidm",
+            "cli",
+            "kanidm",
+            "oauth2-client",
+            "--url",
+            &format!("https://idm.localhost:{port}"),
+            "--landing-url",
+            &format!("https://localhost:{port}/staff"),
+            "--redirect-url",
+            &format!("https://localhost:{port}/staff/oidc/callback"),
+        ])
     }
 
     /// Prints only the rows, unaligned, so one value comes out as itself.
@@ -312,6 +359,28 @@ impl Stack {
         }
     }
 
+    pub fn curl_location(&self, host: &str, path: &str) -> Step {
+        let port = self.options.https_port;
+        Step {
+            program: "curl",
+            args: vec![
+                "--silent".into(),
+                "--show-error".into(),
+                "--max-time".into(),
+                "10".into(),
+                "--cacert".into(),
+                self.ca_file().display().to_string(),
+                "--resolve".into(),
+                format!("{host}:{port}:127.0.0.1"),
+                "--output".into(),
+                "/dev/null".into(),
+                "--write-out".into(),
+                "%{http_code} %{redirect_url}".into(),
+                format!("https://{host}:{port}{path}"),
+            ],
+        }
+    }
+
     pub fn curl_redirect(&self, host: &str, path: &str) -> Step {
         let port = self.options.http_port;
         Step {
@@ -422,6 +491,8 @@ fn smoke(stack: &Stack) -> Result<(), String> {
             !body.trim().is_empty()
         })
     })?;
+    expect_cert_renewal(stack)?;
+    expect_staff_login(stack)?;
     expect_redirect(stack, "localhost", "/health")?;
     expect_redirect(stack, "idm.localhost", "/status")?;
     expect_session(stack)?;
@@ -452,8 +523,8 @@ fn smoke(stack: &Stack) -> Result<(), String> {
     }
     expect(stack, "localhost", "/health", health_ok)?;
     println!(
-        "compose-smoke: health, Kanidm, redirects, session, drops, backup with Kanidm, prune, \
-         restore test and restore passed"
+        "compose-smoke: health, Kanidm, certificate renewal, staff login, redirects, session, drops, \
+         backup with Kanidm, prune, restore test and restore passed"
     );
     Ok(())
 }
@@ -483,6 +554,79 @@ fn expect(stack: &Stack, host: &str, path: &str, body_ok: fn(&str) -> bool) -> R
             "https://{host}{path}: unexpected curl output {stdout:?}"
         )),
     }
+}
+
+/// Puts an expired certificate in Kanidm's place twice: once for the renewer in the running
+/// container, which must reload kanidmd, and once for a restart, where the entrypoint renews
+/// it. Each time Kanidm must issue a new one from the same CA.
+fn expect_cert_renewal(stack: &Stack) -> Result<(), String> {
+    let running = stack.compose(&[
+        "exec",
+        "-T",
+        "kanidm",
+        "cli",
+        "entrypoint",
+        "kanidm-renew",
+        "--once",
+    ]);
+    let restart = stack.compose(&["restart", "kanidm"]);
+    for (how, step) in [("renewer", running), ("restart", restart)] {
+        let fixture = workspace_root()?.join(EXPIRED_KANIDM_CERT);
+        let ca_before = stack.work_dir.join("kanidm-ca-before.pem");
+        let ca_after = stack.work_dir.join("kanidm-ca-after.pem");
+        let chain = stack.work_dir.join("kanidm-chain.pem");
+        execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_before))?;
+        execute(stack, &stack.copy_to_kanidm(&fixture, "chain.pem"))?;
+        execute(stack, &step)?;
+        retry(
+            &format!("https://idm.localhost/status after the {how}"),
+            || {
+                expect(stack, "idm.localhost", "/status", |body| {
+                    body.trim() == "true"
+                })
+            },
+        )?;
+        execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_after))?;
+        execute(stack, &stack.copy_from_kanidm("chain.pem", &chain))?;
+        if read(&chain)? == read(&fixture)? {
+            return Err(format!("{how}: Kanidm still has the expired certificate"));
+        }
+        if read(&ca_before)? != read(&ca_after)? {
+            return Err(format!(
+                "{how}: Kanidm's CA changed, but only its certificate had expired"
+            ));
+        }
+        println!("compose-smoke: {how}: Kanidm replaced an expired certificate and kept its CA");
+    }
+    Ok(())
+}
+
+/// Registers the staff client like `make kanidm-setup`, then checks that the server reads
+/// Kanidm's discovery document over TLS, trusting the CA from the kanidm_ca volume.
+fn expect_staff_login(stack: &Stack) -> Result<(), String> {
+    let output = execute(stack, &stack.oauth2_client())?;
+    let secret = stack.secrets_dir().join("oidc").join("client-secret");
+    std::fs::write(&secret, &output.stdout)
+        .map_err(|error| format!("cannot write {}: {error}", secret.display()))?;
+    std::fs::set_permissions(&secret, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+        .map_err(|error| format!("cannot set the mode of {}: {error}", secret.display()))?;
+    let port = stack.options.https_port;
+    retry("https://localhost/staff/login", || {
+        let output = execute(stack, &stack.curl_location("localhost", "/staff/login"))?;
+        let written = String::from_utf8_lossy(&output.stdout);
+        if staff_login_ok(&written, port) {
+            println!("compose-smoke: https://localhost/staff/login -> Kanidm");
+            Ok(())
+        } else {
+            Err(format!(
+                "https://localhost/staff/login: expected a redirect to Kanidm, got {written:?}"
+            ))
+        }
+    })
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }
 
 fn expect_session(stack: &Stack) -> Result<(), String> {
@@ -782,6 +926,57 @@ mod tests {
                 "/tmp/smoke/caddy-root.crt"
             ])
         );
+    }
+
+    #[test]
+    fn kanidm_files_are_copied_through_compose() {
+        let stack = stack();
+        assert_eq!(
+            stack
+                .copy_from_kanidm("ca.pem", Path::new("/tmp/smoke/ca.pem"))
+                .args,
+            with_prefix(&["cp", "kanidm:/data/ca.pem", "/tmp/smoke/ca.pem"])
+        );
+        assert_eq!(
+            stack
+                .copy_to_kanidm(Path::new("/repo/expired.pem"), "chain.pem")
+                .args,
+            with_prefix(&["cp", "/repo/expired.pem", "kanidm:/data/chain.pem"])
+        );
+    }
+
+    #[test]
+    fn oauth2_client_uses_the_smoke_ports() {
+        assert_eq!(
+            stack().oauth2_client().args,
+            with_prefix(&[
+                "exec",
+                "-T",
+                "kanidm",
+                "cli",
+                "kanidm",
+                "oauth2-client",
+                "--url",
+                "https://idm.localhost:28443",
+                "--landing-url",
+                "https://localhost:28443/staff",
+                "--redirect-url",
+                "https://localhost:28443/staff/oidc/callback",
+            ])
+        );
+    }
+
+    #[test]
+    fn staff_login_must_redirect_to_kanidm() {
+        let to_kanidm = "303 https://idm.localhost:28443/ui/oauth2?response_type=code&client_id=bvw-staff&state=x";
+        assert!(staff_login_ok(to_kanidm, 28443));
+        assert!(!staff_login_ok(to_kanidm, 8443));
+        assert!(!staff_login_ok(
+            "303 https://idm.localhost:28443/ui/oauth2?client_id=other",
+            28443
+        ));
+        assert!(!staff_login_ok("503 ", 28443));
+        assert!(!staff_login_ok("", 28443));
     }
 
     #[test]

@@ -20,7 +20,7 @@ Staff log in at https://localhost:8443/staff through Kanidm with a passkey. Pass
 real browser, so these steps are manual. Run them once per fresh `kanidm` volume:
 
     make up
-    make kanidm-setup        # group bvw_staff and OAuth2 client bvw-staff; writes secrets/oidc/client-secret and kanidm-ca.pem
+    make kanidm-setup        # group bvw_staff and OAuth2 client bvw-staff; writes secrets/oidc/client-secret
     make kanidm-person NAME=bas DISPLAY_NAME="Bas" MAIL=bas@example.org
 
 `kanidm-person` adds the person to `bvw_staff`, the only group that may log in, and prints
@@ -43,6 +43,11 @@ the browser, or accept the warnings for localhost and idm.localhost.
 `make kanidm-setup` resets the `idm_admin` password each time it runs; nothing else uses it
 locally. Kanidm has the network alias `idm.localhost` and listens on the published HTTPS port
 number, so the server reaches the same issuer URL as the browser (ADR 0010).
+
+Kanidm's own TLS certificate is self-signed and short-lived (CA 30 days, certificate 5 days).
+The kanidm container renews both on its own: at start and every hour, with no restart. It
+copies the CA to the `kanidm_ca` volume, where the server reads it. Nothing to do by hand;
+see ADR 0010, "TLS certificate renewal".
 
 If postgres stops with "PG_VERSION but no .bvw-init-done and no postmaster.opts", an
 earlier first start was interrupted or the volume holds something else. Remove only the
