@@ -457,6 +457,7 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "cancel",
         Action,
     ),
+    ("today.rs", "NOTE_PATH", "add_note", Settings),
 ];
 
 /// (file, route, handler) of every `.route(...)` with a `post(handler)` in the back office.

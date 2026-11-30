@@ -105,6 +105,14 @@ async fn uninvoiced_orders_are_listed_then_locked_by_the_invoice(
         "2026-10-21T09:00:00Z",
     )
     .await;
+    let open = |orders, cents| invoices::ToInvoice {
+        orders,
+        total: domain::Money::from_cents(cents),
+    };
+    assert_eq!(
+        invoices::to_invoice(&mut conn).await.unwrap(),
+        open(3, 2361 + 545 + 545)
+    );
 
     let october = Period::new(date("2026-10-01"), date("2026-10-31")).unwrap();
     let overview = invoices::uninvoiced(&mut conn, c, october).await.unwrap();
@@ -162,6 +170,10 @@ async fn uninvoiced_orders_are_listed_then_locked_by_the_invoice(
         .await
         .unwrap();
     assert_eq!(made.total.cents(), 1635 + 726);
+    assert_eq!(
+        invoices::to_invoice(&mut conn).await.unwrap(),
+        open(2, 545 + 545)
+    );
     assert!(matches!(
         invoices::mark_invoiced(&mut conn, &clock, STAFF, &invoice(vec![a], "2026-002")).await,
         Err(Error::AlreadyInvoiced(id)) if id == a

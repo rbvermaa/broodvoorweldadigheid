@@ -70,7 +70,6 @@ pub fn router(state: AppState) -> Router {
         .merge(donation::routes())
         .merge(privacy::routes())
         .merge(public_donations::routes())
-        .route("/staff", get(staff::home))
         .route("/staff/logout", post(staff::logout))
         .merge(backoffice::routes());
     if state.config.dev_staff_login {

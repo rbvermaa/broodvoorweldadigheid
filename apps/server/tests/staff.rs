@@ -536,7 +536,7 @@ async fn a_request_in_flight_cannot_undo_logout(pool: PgPool) {
     };
     let state = state(pool, &[]);
     let routes = Router::new()
-        .route("/staff", get(staff::home))
+        .route("/staff", get(server::backoffice::today::page))
         .route("/staff/logout", axum::routing::post(staff::logout))
         .route("/staff/held", get(held))
         .layer(axum::Extension(gate.clone()));

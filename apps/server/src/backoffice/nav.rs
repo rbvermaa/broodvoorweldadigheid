@@ -82,7 +82,7 @@ use Accent::{Blue, Butter, Cocoa, Lilac, Mint, Peach, Sage, Terracotta};
 // One line per entry, sorted by path; `order` sets the menu order (ADR 0044).
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
-    entry(0, "/staff", "staff-title", "user-cog", Accent::None),
+    entry(0, "/staff", "vandaag-title", "house", Accent::None),
     entry(10, "/staff/bake-days", "staff-nav-bake-days", "calendar-days", Terracotta),
     entry(100, "/staff/business-accounts", "staff-nav-b2b", "building-2", Lilac),
     entry(80, "/staff/charities", "staff-nav-charities", "heart-handshake", Butter),

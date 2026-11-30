@@ -5,10 +5,12 @@
 //! approved exactly these values for the batch. Anything else blocks the label, also a
 //! change in the order by weight alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use catalog::{Approval, ComputedAllergens, Difference, IngredientList, Product, company};
-use domain::{Allergen, BatchId, Clock, ProductId, StaffUserId};
+use catalog::{
+    Approval, ComputedAllergens, Difference, IngredientList, KitchenMayContain, Product, company,
+};
+use domain::{Allergen, BakeDayId, BatchId, Clock, ProductId, StaffUserId};
 use orders::audit::{self, Actor, Entry};
 use serde_json::json;
 use sqlx::{Acquire, PgConnection};
@@ -118,6 +120,7 @@ impl LabelCheck {
 }
 
 struct BatchValues {
+    id: i64,
     allergens: Option<Vec<String>>,
     ingredient_names: Option<Vec<String>>,
     ingredient_emphasis: Option<Vec<bool>>,
@@ -177,7 +180,7 @@ pub async fn check(
     let product = catalog::products::get(&mut tx, product).await?;
     let row = sqlx::query_as!(
         BatchValues,
-        r#"SELECT allergens, ingredient_names, ingredient_emphasis, ingredient_depth,
+        r#"SELECT id, allergens, ingredient_names, ingredient_emphasis, ingredient_depth,
             allergens_approved_by,
             (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS approved_at_us
         FROM batch WHERE id = $1"#,
@@ -185,7 +188,15 @@ pub async fn check(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let (batch_values, batch_approval) = match row {
+    let stored = stored_approval(row)?;
+    tx.commit().await?;
+    Ok(assemble(product, computed, stored, &kitchen))
+}
+
+type StoredApproval = (Option<ComputedAllergens>, Option<Approval>);
+
+fn stored_approval(row: BatchValues) -> Result<StoredApproval, Error> {
+    Ok(match row {
         BatchValues {
             allergens: Some(allergens),
             ingredient_names: Some(names),
@@ -193,6 +204,7 @@ pub async fn check(
             ingredient_depth: depth,
             allergens_approved_by: Some(by),
             approved_at_us: Some(at),
+            ..
         } => (
             Some(ComputedAllergens {
                 allergens: allergens_from_db(&allergens)?,
@@ -204,7 +216,15 @@ pub async fn check(
             }),
         ),
         _ => (None, None),
-    };
+    })
+}
+
+fn assemble(
+    product: Product,
+    computed: Option<ComputedAllergens>,
+    (batch_values, batch_approval): StoredApproval,
+    kitchen: &KitchenMayContain,
+) -> LabelCheck {
     let product_values = product
         .approval
         .and(product.ingredient_list.as_ref())
@@ -212,16 +232,99 @@ pub async fn check(
             allergens: product.allergen_info.allergens.clone(),
             ingredients: list.clone(),
         });
-    tx.commit().await?;
-    Ok(LabelCheck {
+    LabelCheck {
         product,
         computed,
         product_values,
         batch_values,
         batch_approval,
         kitchen_approved: kitchen.approval.is_some(),
-        kitchen: kitchen.allergens,
-    })
+        kitchen: kitchen.allergens.clone(),
+    }
+}
+
+/// A product of a batch that may not get a label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedLabel {
+    pub batch_id: BatchId,
+    pub code: batches::BatchCode,
+    pub product_id: ProductId,
+    pub product: String,
+    pub block: LabelBlock,
+}
+
+/// Every batch product of a bake day whose label is blocked, by batch code and product.
+/// The same outcome as [`check`] per product, read in one snapshot: the ingredients,
+/// products and batch approvals once for the whole day.
+///
+/// # Errors
+/// [`Error::Db`], [`Error::Corrupt`] or [`Error::Recipes`].
+pub async fn blocked_on_day(
+    conn: &mut PgConnection,
+    day: BakeDayId,
+) -> Result<Vec<BlockedLabel>, Error> {
+    let mut tx = crate::snapshot(conn).await?;
+    let day_batches = batches::list(&mut tx, day).await?;
+    if day_batches.is_empty() {
+        tx.commit().await?;
+        return Ok(Vec::new());
+    }
+    let kitchen = company::kitchen_may_contain(&mut tx).await?;
+    let book: HashMap<_, _> = recipes::ingredients::list(&mut tx)
+        .await?
+        .into_iter()
+        .map(|i| (i.id, i))
+        .collect();
+    let compounds = recipes::recipes::compound_names(&mut tx).await?;
+    let products: HashMap<ProductId, Product> = catalog::products::list_all(&mut tx)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect();
+    let mut approvals: HashMap<i64, BatchValues> = sqlx::query_as!(
+        BatchValues,
+        r#"SELECT id, allergens, ingredient_names, ingredient_emphasis, ingredient_depth,
+            allergens_approved_by,
+            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS approved_at_us
+        FROM batch WHERE bake_day_id = $1"#,
+        day.get(),
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|row| (row.id, row))
+    .collect();
+    let mut blocked = Vec::new();
+    for batch in &day_batches {
+        let formula = batches::formula(&mut tx, batch).await?;
+        let computed = match recipes::rollup::compute(&formula, &book, &compounds) {
+            Ok(computed) => Some(computed),
+            Err(recipes::Error::Unweighable) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let row = approvals
+            .remove(&batch.id.get())
+            .ok_or_else(|| Error::Corrupt(format!("batch {} vanished", batch.id.get())))?;
+        let stored = stored_approval(row)?;
+        for output in &batch.outputs {
+            let product = products
+                .get(&output.product_id)
+                .cloned()
+                .ok_or_else(|| Error::Corrupt(format!("product {}", output.product_id.get())))?;
+            let check = assemble(product, computed.clone(), stored.clone(), &kitchen);
+            if let Err(block) = check.outcome() {
+                blocked.push(BlockedLabel {
+                    batch_id: batch.id,
+                    code: batch.code,
+                    product_id: output.product_id,
+                    product: output.name.clone(),
+                    block,
+                });
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(blocked)
 }
 
 /// What a label for `product` from `batch` carries, or why it may not be printed. The

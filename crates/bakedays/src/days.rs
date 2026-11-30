@@ -432,6 +432,63 @@ pub async fn list_between(
     .collect()
 }
 
+/// The first bake day on or after `today` that is not cancelled: today's while it lasts.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn current_or_next(
+    conn: &mut PgConnection,
+    today: Date,
+) -> Result<Option<BakeDay>, Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id, date - date 'epoch' AS "date_days!", online_ordering, charity_id,
+            (extract(epoch FROM menu_publish_at) * 1000000)::bigint AS menu_publish_at_us,
+            (extract(epoch FROM opens_at) * 1000000)::bigint AS opens_at_us,
+            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_at_us,
+            (extract(epoch FROM bake_starts_at) * 1000000)::bigint AS "bake_starts_at_us!",
+            status, cancel_message
+        FROM bake_day
+        WHERE date >= date 'epoch' + $1::integer AND status <> 'cancelled'
+        ORDER BY date, id
+        LIMIT 1"#,
+        to_epoch_days(today),
+    )
+    .fetch_optional(conn)
+    .await?
+    .map(BakeDay::try_from)
+    .transpose()
+}
+
+/// The online bake day, draft or open, whose bestel-deadline comes first after `now`.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn next_deadline(
+    conn: &mut PgConnection,
+    now: Timestamp,
+) -> Result<Option<BakeDay>, Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id, date - date 'epoch' AS "date_days!", online_ordering, charity_id,
+            (extract(epoch FROM menu_publish_at) * 1000000)::bigint AS menu_publish_at_us,
+            (extract(epoch FROM opens_at) * 1000000)::bigint AS opens_at_us,
+            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_at_us,
+            (extract(epoch FROM bake_starts_at) * 1000000)::bigint AS "bake_starts_at_us!",
+            status, cancel_message
+        FROM bake_day
+        WHERE online_ordering AND status IN ('draft', 'open')
+            AND cutoff_at > timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+        ORDER BY cutoff_at, id
+        LIMIT 1"#,
+        to_micros(now),
+    )
+    .fetch_optional(conn)
+    .await?
+    .map(BakeDay::try_from)
+    .transpose()
+}
+
 async fn has_slots(conn: &mut PgConnection, id: BakeDayId) -> Result<bool, Error> {
     Ok(sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM pickup_slot WHERE bake_day_id = $1) AS "exists!""#,

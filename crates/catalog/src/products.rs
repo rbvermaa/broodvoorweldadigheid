@@ -613,6 +613,20 @@ pub async fn list_sold_online(conn: &mut PgConnection) -> Result<Vec<Product>, E
     .collect()
 }
 
+/// Active products whose allergen data is not approved, so the shop cannot sell them.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn unapproved_count(conn: &mut PgConnection) -> Result<u32, Error> {
+    let count = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM product
+        WHERE active AND allergens_approved_by IS NULL"#
+    )
+    .fetch_one(conn)
+    .await?;
+    u32::try_from(count).map_err(|_| Error::Corrupt(format!("product count {count}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

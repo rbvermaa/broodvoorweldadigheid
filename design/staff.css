@@ -715,3 +715,203 @@
 .staff-shell[data-accent] .staff-nav-link[aria-current] {
   box-shadow: inset var(--border-thick) 0 0 currentColor;
 }
+
+/* Vandaag (F25, ADR 0057): tiles after choc-collab's Today page, a two-part progress bar
+   per product and the quick note. */
+.staff-shell .today-header {
+  margin: 0 0 var(--space-5);
+}
+
+.staff-shell .today-header h1 {
+  margin: 0;
+}
+
+.staff-shell .today-subtitle,
+.staff-shell .today-muted {
+  margin: var(--space-1) 0 0;
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .today-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+}
+
+.staff-shell .tile {
+  display: flex;
+  flex: 1 1 var(--size-sidebar);
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: var(--size-tile-max);
+  padding: var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+  text-decoration: none;
+}
+
+.staff-shell .tile:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.staff-shell .tile-value {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-tightest);
+}
+
+.staff-shell .tile-text {
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .tile-action {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: var(--space-1) var(--space-3);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .tile-empty {
+  border-style: dashed;
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .tile-empty :is(.tile-value, .tile-action) {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .today-drop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.staff-shell .today-drop-head h2 {
+  margin: 0;
+}
+
+.staff-shell .today-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .today-key {
+  display: inline-block;
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.staff-shell .today-key-made {
+  background: var(--color-status-ok);
+}
+
+.staff-shell .today-key-busy {
+  background: var(--color-status-warn-edge);
+}
+
+.staff-shell .progress-list,
+.staff-shell .today-notes {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .progress-row {
+  padding: var(--space-3) 0;
+  border-top: var(--border-thin) solid var(--color-staff-line);
+}
+
+.staff-shell .progress-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+.staff-shell .progress-name {
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-shell :is(.progress-count, .progress-detail, .today-note-measured) {
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .progress-bar {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.staff-shell .progress-track {
+  fill: var(--color-staff-muted);
+}
+
+.staff-shell .progress-made {
+  fill: var(--color-status-ok);
+}
+
+.staff-shell .progress-busy {
+  fill: var(--color-status-warn-edge);
+}
+
+.staff-shell .progress-detail {
+  margin: var(--space-1) 0 0;
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .today-measure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.staff-shell .today-measure > * {
+  flex: 1 1 var(--size-control);
+}
+
+.staff-shell .today-notes-title {
+  margin: var(--space-5) 0 var(--space-2);
+}
+
+.staff-shell .today-note-item {
+  padding: var(--space-2) 0;
+  border-top: var(--border-thin) solid var(--color-staff-line);
+}
+
+.staff-shell .today-note-item p {
+  margin: 0;
+}
+
+.staff-shell .today-note-text {
+  white-space: pre-line;
+}
+
+.staff-shell .today-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-6) 0 0;
+  color: var(--color-staff-text-muted);
+}

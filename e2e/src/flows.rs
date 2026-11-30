@@ -270,7 +270,7 @@ async fn staff_sign_in(ctx: &Ctx, driver: &WebDriver, staff: i64) -> Result<(), 
         "form[action=\"/staff/dev-login\"] button[type=submit]",
     )
     .await?;
-    wait_for_text(driver, "h1", &ctx.t("staff-title")?).await
+    wait_for_text(driver, "h1", &ctx.t("vandaag-title")?).await
 }
 
 async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
@@ -317,6 +317,7 @@ async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
 async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let basics = seed::basics(&ctx.pool).await?;
     staff_sign_in(ctx, driver, basics.owner).await?;
+    axe(ctx, driver, "Vandaag").await?;
 
     driver.goto(ctx.url("/staff/bake-days/new")).await?;
     wait_for_text(driver, "h1", &ctx.t("day-new")?).await?;
@@ -516,6 +517,7 @@ async fn pickup_list(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let Paid { order, .. } = order_and_pay(ctx, driver, &drop, &email, None, false).await?;
 
     staff_sign_in(ctx, driver, drop.owner).await?;
+    axe(ctx, driver, "Vandaag with a Bread Drop").await?;
     driver
         .goto(ctx.url(&format!("/staff/bake-days/{}/pickup-list", drop.day)))
         .await?;

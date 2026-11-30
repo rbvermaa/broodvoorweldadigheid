@@ -250,3 +250,34 @@ pub async fn standard_costs(
     }
     Ok(costs)
 }
+
+/// Active products that have no standard cost on a date.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CostGaps {
+    pub without_recipe: u32,
+    /// With a recipe, but no version in use, no lines, no dough weight, or an ingredient
+    /// without a price.
+    pub without_cost: u32,
+}
+
+/// [`standard_costs`] of every active product, counted by what is missing.
+///
+/// # Errors
+/// As [`standard_costs`].
+pub async fn cost_gaps(conn: &mut PgConnection, date: Date) -> Result<CostGaps, Error> {
+    let active: Vec<ProductId> = sqlx::query_scalar!("SELECT id FROM product WHERE active")
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(ProductId::new)
+        .collect();
+    let mut gaps = CostGaps::default();
+    for cost in standard_costs(conn, &active, date).await? {
+        match cost.cost {
+            Err(NoCost::NoRecipe) => gaps.without_recipe += 1,
+            _ if cost.per_piece().is_none() => gaps.without_cost += 1,
+            _ => {}
+        }
+    }
+    Ok(gaps)
+}

@@ -742,3 +742,32 @@ pub fn csv(overview: &InvoiceOverview, t: &Translator) -> Result<String, Error> 
     }
     out.finish()
 }
+
+/// On-account orders still to invoice, over all business accounts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToInvoice {
+    pub orders: u32,
+    /// Including BTW.
+    pub total: Money,
+}
+
+/// Every confirmed or picked-up on-account order without an invoice, as
+/// [`uninvoiced`] counts them, for any customer and any date.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn to_invoice(conn: &mut PgConnection) -> Result<ToInvoice, Error> {
+    let row = sqlx::query!(
+        r#"SELECT count(*) AS "orders!", coalesce(sum(total_cents), 0)::bigint AS "total!"
+        FROM "order"
+        WHERE payment_mode = 'on_account' AND manual_invoice_id IS NULL
+            AND status IN ('confirmed', 'picked_up')"#
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(ToInvoice {
+        orders: u32::try_from(row.orders)
+            .map_err(|_| Error::Corrupt(format!("order count {}", row.orders)))?,
+        total: Money::from_cents(row.total),
+    })
+}

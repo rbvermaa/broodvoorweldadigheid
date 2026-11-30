@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"orders!\", coalesce(sum(total_cents), 0)::bigint AS \"total!\"\n        FROM \"order\"\n        WHERE payment_mode = 'on_account' AND manual_invoice_id IS NULL\n            AND status IN ('confirmed', 'picked_up')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "orders!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "d13f8c410ec3b99cc13e46bad4b1e7b73c3d63c85e3dcd13b2df4b0c86a179e3"
+}

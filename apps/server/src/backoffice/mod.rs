@@ -27,6 +27,7 @@ pub mod recipes;
 pub mod reports;
 pub mod settings;
 pub mod sick_day;
+pub mod today;
 
 use std::fmt::Display;
 
@@ -69,6 +70,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     reports::routes,
     settings::routes,
     sick_day::routes,
+    today::routes,
 ];
 
 pub fn routes() -> Router<AppState> {
