@@ -139,6 +139,18 @@ impl Reply {
             .unwrap_or_else(|| panic!("expected {list}?{key}=<id>, got {location}"))
     }
 
+    /// After a Nieuw form: a 303 to the new object's page under `list` (ADR 0056).
+    #[track_caller]
+    fn opens_new(&self, list: &str) -> i64 {
+        assert_eq!(self.status, StatusCode::SEE_OTHER, "{}", self.text);
+        let location = self.header(LOCATION.as_str());
+        location
+            .strip_prefix(&format!("{list}/"))
+            .and_then(|rest| rest.strip_suffix("?nieuw=1"))
+            .and_then(|id| id.parse().ok())
+            .unwrap_or_else(|| panic!("expected {list}/<id>?nieuw=1, got {location}"))
+    }
+
     /// The path of the object a create form added, from the list it went back to.
     #[track_caller]
     fn added_path(&self, list: &str) -> String {
@@ -4696,7 +4708,7 @@ async fn products_ingredients_recipes_and_polls_are_searched_by_name(pool: PgPoo
         baker
             .post("/staff/ingredients/new", &[("name", name), ("role", role)])
             .await
-            .back_to_list("/staff/ingredients", "toegevoegd");
+            .opens_new("/staff/ingredients");
     }
     let page = baker.get("/staff/ingredients?q=spelt").await;
     page.shows("Speltbloem");
@@ -4864,6 +4876,7 @@ async fn a_searched_email_address_never_reaches_the_logs(pool: PgPool) {
         "/staff/recipes",
         "/staff/charities",
         "/staff/polls",
+        "/staff/zoeken",
     ] {
         let path = format!("{list}?q=geheim%40example.nl");
         assert_eq!(owner.get(&path).await.status, StatusCode::OK, "{path}");
@@ -4871,4 +4884,109 @@ async fn a_searched_email_address_never_reaches_the_logs(pool: PgPool) {
     let logs = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("utf-8");
     assert!(logs.contains("search log test starts"), "the capture works");
     assert!(!logs.contains("geheim"), "{logs}");
+}
+
+/// ⌘K (ADR 0056): one search over the lists you may open, grouped by type.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Balie Bo", Role::Counter).await;
+    let ingredient = owner
+        .post(
+            "/staff/ingredients/new",
+            &[("name", "Desem"), ("role", "starter"), ("hydration", "100")],
+        )
+        .await
+        .opens_new("/staff/ingredients");
+    let recipe = owner
+        .post(
+            "/staff/recipes/new",
+            &[("name", "Desembrood"), ("kind", "dough")],
+        )
+        .await
+        .back_to_list("/staff/recipes", "toegevoegd");
+    let charity: i64 = sqlx::query_scalar(
+        "INSERT INTO charity (name, description, url)
+        VALUES ('Desem voor iedereen', 'Brood voor wie het nodig heeft.', 'https://example.org/desem')
+        RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("charity");
+    let account = business_account(&owner).await;
+    let bread: i64 = sqlx::query_scalar("SELECT id FROM product LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .expect("product");
+
+    let found = owner.get("/staff/zoeken?q=desem").await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.text);
+    let groups = [
+        ("quick-search-products", format!("/staff/products/{bread}")),
+        (
+            "quick-search-ingredients",
+            format!("/staff/ingredients/{ingredient}"),
+        ),
+        ("quick-search-recipes", format!("/staff/recipes/{recipe}")),
+        (
+            "quick-search-charities",
+            format!("/staff/charities/{charity}"),
+        ),
+    ];
+    let mut at = 0;
+    for (heading, href) in &groups {
+        let heading = dutch(heading);
+        let next = found.text[at..]
+            .find(&format!(">{heading}</h3>"))
+            .unwrap_or_else(|| panic!("{heading} after the groups before it"));
+        at += next;
+        found.shows(&format!("href=\"{href}\""));
+    }
+    found.lacks(&format!(">{}</h3>", dutch("quick-search-drops")));
+
+    let day = owner.get("/staff/zoeken?q=5+december").await;
+    day.shows(&format!(">{}</h3>", dutch("quick-search-drops")));
+    day.shows(&format!("href=\"/staff/bake-days/{}\"", paid.day.get()));
+
+    owner
+        .get("/staff/zoeken?q=hoek")
+        .await
+        .shows(&format!("href=\"{account}\""));
+    owner
+        .get("/staff/zoeken?q=12345678")
+        .await
+        .shows(&format!("href=\"{account}\""));
+    let by_email = owner.get("/staff/zoeken?q=factuur%40dehoek").await;
+    by_email.lacks(&format!("href=\"{account}\""));
+    let customer = owner.get("/staff/zoeken?q=klant").await;
+    customer.lacks("Test Klant");
+    customer.lacks("klant@example.org");
+    customer.shows(&dutch_with("search-none", &[("q", "klant")]));
+
+    let baked = baker.get("/staff/zoeken?q=desem").await;
+    baked.shows(&format!("href=\"/staff/ingredients/{ingredient}\""));
+    baked.lacks(&format!("href=\"/staff/charities/{charity}\""));
+    let counted = counter.get("/staff/zoeken?q=desem").await;
+    assert_eq!(counted.status, StatusCode::OK);
+    counted.lacks(&format!("href=\"/staff/ingredients/{ingredient}\""));
+    counted.lacks(&format!("href=\"/staff/products/{bread}\""));
+
+    let fragment = owner
+        .send(
+            Request::get("/staff/zoeken?q=desem")
+                .header(COOKIE, &owner.cookie)
+                .header("hx-request", "true")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(fragment.status, StatusCode::OK);
+    fragment.lacks("<html");
+    fragment.shows(&format!("href=\"/staff/ingredients/{ingredient}\""));
+    let empty = owner.get("/staff/zoeken").await;
+    assert_eq!(empty.status, StatusCode::OK);
+    empty.lacks(&format!("href=\"/staff/ingredients/{ingredient}\""));
 }

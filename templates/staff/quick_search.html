@@ -1,0 +1,16 @@
+{% extends "staff/layout.html" %}
+{% import "components/staff.html" as st %}
+{% block title %}{{ layout.t("quick-search-title")? }}{% endblock %}
+{% block page %}
+{% call st::page_header(layout.t("quick-search-title")?, layout.t("quick-search-hint")?) %}{% endcall %}
+<form class="search" method="get" action="/staff/zoeken" role="search" hx-get="/staff/zoeken" hx-trigger="submit, input changed delay:250ms from:#q, search from:#q" hx-sync="this:replace" hx-target="#zoekresultaten" hx-swap="innerHTML" hx-replace-url="true">
+<label class="field-label" for="q">{{ layout.t("search-label")? }}</label>
+<div class="search-row">
+<input class="field-input" type="search" id="q" name="q" value="{{ results.q }}" maxlength="100" autocomplete="off" data-search>
+<button class="button button-secondary" type="submit"><span class="button-label">{{ layout.t("search-submit")? }}</span></button>
+</div>
+</form>
+<div class="quick-search-results" id="zoekresultaten">
+{% include "staff/quick_search_results.html" %}
+</div>
+{% endblock %}

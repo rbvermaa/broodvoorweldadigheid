@@ -2,6 +2,7 @@
 # Lucide icons named here (nix/lucide.nix) into the server binary and fails the build on
 # a name Lucide does not have. Templates use them through `layout.icon("name")`.
 lucide = [
+  "arrow-left",
   "book-open",
   "building-2",
   "calculator",
@@ -24,7 +25,9 @@ lucide = [
   "package",
   "panel-left-close",
   "panel-left-open",
+  "plus",
   "receipt",
+  "search",
   "settings",
   "shopping-basket",
   "thermometer",

@@ -135,6 +135,25 @@ impl PickupWindow {
     }
 }
 
+/// A chip in a detail page's header (ADR 0056); `tone` as in the `pill` macro.
+pub struct Pill {
+    pub text: String,
+    pub tone: &'static str,
+}
+
+/// The `inline_delete` macro (ADR 0056): a link that asks first, in place.
+pub struct InlineDelete {
+    pub label: String,
+    /// Where "Ja" posts.
+    pub action: String,
+    /// The page with the question open, and without it.
+    pub ask_href: String,
+    pub cancel_href: String,
+    pub confirming: bool,
+    /// Why it cannot be deleted; shown instead of the link.
+    pub refused: Vec<String>,
+}
+
 pub struct Table {
     /// Unique on the page; the caption gets the id `{id}-caption`.
     pub id: String,

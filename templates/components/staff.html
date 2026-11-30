@@ -1,4 +1,5 @@
 {# Back-office building blocks (ADR 0055); design/staff.css styles them inside .staff-shell. #}
+{% import "components/search.html" as se %}
 
 {# pill: a small status label. tone: "ok", "warn", "alert" or "" for neutral. #}
 {% macro pill(text, tone = "") %}
@@ -38,3 +39,139 @@
 {% macro chip(text, href, on = false) %}
 <a class="chip" href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ text }}</a>
 {%- endmacro %}
+
+{# Page patterns (ADR 0056). #}
+
+{# page_header: the title of a list page and one line about it. #}
+{% macro page_header(title, description) %}
+<header class="page-header">
+<h1>{{ title }}</h1>
+{%- if !description.is_empty() %}<p class="page-header-text">{{ description }}</p>{% endif %}
+</header>
+{% endmacro %}
+
+{# list_toolbar: the search above a list (ADR 0051) and a round "+" to Nieuw, which the
+   key n opens (design/app.js). #}
+{% macro list_toolbar(search, new_href, new_label) %}
+<div class="list-toolbar">
+{% call se::search(search) %}{% endcall %}
+<a class="list-toolbar-new" href="{{ new_href }}" title="{{ new_label }}" aria-keyshortcuts="n" data-new>{{ layout.icon("plus")? }}<span class="visually-hidden">{{ new_label }}</span></a>
+</div>
+{% endmacro %}
+
+{# detail: an object's page: detail_header, then the caller block with detail_main and
+   detail_aside: one column on a phone, two from lg. #}
+{% macro detail(back_href, back_label, title, subtitle, chips) %}
+{% call detail_header(back_href, back_label, title, subtitle, chips) %}{% endcall %}
+<div class="detail-grid">
+{{ caller() }}
+</div>
+{% endmacro %}
+
+{# detail_header: a back link named after the list, the title, chips (components::Pill)
+   and one subtitle line. `oob` marks it for an out-of-band swap after a save. #}
+{% macro detail_header(back_href, back_label, title, subtitle, chips, oob = false) %}
+<header class="detail-header" id="detail-kop"{% if oob %} hx-swap-oob="true"{% endif %}>
+<a class="detail-back" href="{{ back_href }}">{{ layout.icon("arrow-left")? }}{{ back_label }}</a>
+<h1 id="detail-titel">{{ title }}</h1>
+{%- if !chips.is_empty() %}
+<p class="detail-chips">{% for chip in chips.iter() %}{% call pill(chip.text, chip.tone) %}{% endcall %} {% endfor %}</p>
+{%- endif %}
+{%- if !subtitle.is_empty() %}<p class="detail-subtitle">{{ subtitle }}</p>{% endif %}
+</header>
+{% endmacro %}
+
+{# detail_main: what you edit, fields that save on their own (autosave). #}
+{% macro detail_main() %}
+<div class="detail-main">
+{{ caller() }}
+</div>
+{% endmacro %}
+
+{# detail_aside: what the app tells you; sticky from lg. #}
+{% macro detail_aside() %}
+<aside class="detail-aside">
+{{ caller() }}
+</aside>
+{% endmacro %}
+
+{# aside_card: a titled block in the aside, such as "Gebruikt in". #}
+{% macro aside_card(title, id = "") %}
+<section class="aside-card"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
+<h2 class="aside-card-title">{{ title }}</h2>
+{{ caller() }}
+</section>
+{% endmacro %}
+
+{# derived_card: values the app works out, read only, on a tinted card. The caller block
+   holds derived_row calls. `oob` marks it for an out-of-band swap after a save. #}
+{% macro derived_card(title, id, oob = false) %}
+<section class="aside-card derived-card" id="{{ id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+<h2 class="aside-card-title">{{ title }}</h2>
+<dl class="derived-list">
+{{ caller() }}
+</dl>
+</section>
+{% endmacro %}
+
+{% macro derived_row(label, value) %}
+<div class="derived-row"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{% endmacro %}
+
+{# autosave: one field, or fields that only make sense together, in a form of its own
+   that posts to `action` when the field changes (ADR 0056). trigger: "change" for
+   selects, checkboxes, text and numbers; "keyup changed delay:600ms, change" for long
+   notes. `label` names the field in a toast. Without JavaScript it is a normal form. #}
+{% macro autosave(name, action, label, trigger = "change") %}
+<form class="autosave" id="veld-{{ name }}" method="post" action="{{ action }}" novalidate hx-post="{{ action }}" hx-trigger="{{ trigger }}, submit" hx-target="this" hx-swap="outerHTML" hx-sync="this:queue last" data-autosave="{{ label }}">
+{%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
+{{ caller() }}
+</form>
+{% endmacro %}
+
+{# inline_delete: components::InlineDelete. A quiet link; htmx swaps it for "Verwijderen?
+   Ja / Annuleren" in place, without htmx the link opens the page with the question. When
+   something still uses the object, the reasons show instead. #}
+{% macro inline_delete(d) %}
+<div class="inline-delete" id="verwijderen">
+{%- if !d.refused.is_empty() %}
+{% for reason in d.refused %}<p class="inline-delete-refused">{{ reason }}</p>{% endfor %}
+{%- else if d.confirming %}
+<form class="inline-delete-ask" method="post" action="{{ d.action }}">
+{%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
+<span>{{ layout.t("inline-delete-ask")? }}</span>
+<button class="inline-delete-yes" type="submit">{{ layout.t("inline-delete-yes")? }}</button>
+<a class="inline-delete-cancel" href="{{ d.cancel_href }}" hx-get="{{ d.cancel_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.t("inline-delete-cancel")? }}</a>
+</form>
+{%- else %}
+<a class="inline-delete-link" href="{{ d.ask_href }}" hx-get="{{ d.ask_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.icon("trash-2")? }}{{ d.label }}</a>
+{%- endif %}
+</div>
+{% endmacro %}
+
+{# toasts: the one region for toasts on a staff page, and the toast app.js shows when a
+   field could not be sent at all. #}
+{% macro toasts() %}
+<div class="toast-region" id="toasts" aria-live="polite"></div>
+<template id="toast-mislukt">
+<div class="toast toast-error" role="alert">
+<p class="toast-text"><strong data-toast-field></strong> {{ layout.t("toast-failed")? }}</p>
+<button class="toast-action" type="submit" data-toast-retry>{{ layout.t("toast-retry")? }}</button>
+<button class="toast-close" type="button" data-toast-close>{{ layout.icon("x")? }}<span class="visually-hidden">{{ layout.t("toast-close")? }}</span></button>
+</div>
+</template>
+{% endmacro %}
+
+{# toast: one toast, sent out of band into #toasts. tone "error" stays until it is closed
+   or its field saves; "" is neutral. href: a link such as "Naar het veld"; undo: the
+   action of an "Ongedaan maken" form, where an undo exists. #}
+{% macro toast(id, text, tone = "", href = "", link = "", undo = "") %}
+<div hx-swap-oob="beforeend:#toasts">
+<div class="toast{% if tone == "error" %} toast-error{% endif %}" id="{{ id }}"{% if tone == "error" %} role="alert"{% endif %}>
+<p class="toast-text">{{ text }}</p>
+{%- if !href.is_empty() %}<a class="toast-action" href="{{ href }}">{{ link }}</a>{% endif %}
+{%- if !undo.is_empty() %}<form method="post" action="{{ undo }}">{% if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}<button class="toast-action" type="submit">{{ layout.t("toast-undo")? }}</button></form>{% endif %}
+<button class="toast-close" type="button" data-toast-close>{{ layout.icon("x")? }}<span class="visually-hidden">{{ layout.t("toast-close")? }}</span></button>
+</div>
+</div>
+{% endmacro %}

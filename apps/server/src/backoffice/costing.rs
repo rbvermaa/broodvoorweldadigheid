@@ -48,7 +48,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/costing/batches/{id}", get(batch_page))
 }
 
-fn ingredient_path(id: IngredientId) -> String {
+pub(super) fn ingredient_path(id: IngredientId) -> String {
     format!("/staff/costing/ingredients/{}", id.get())
 }
 
@@ -84,7 +84,7 @@ fn as_entered(state: &AppState, price: UnitPrice) -> String {
 }
 
 /// One gram to a thousandth of a cent, `€ 0,00085`, so cheap ingredients still show.
-fn per_gram(price: UnitPrice) -> String {
+pub(super) fn per_gram(price: UnitPrice) -> String {
     let millicents = i64::try_from(price.per_gram().get()).unwrap_or(i64::MAX);
     format!("€\u{a0}{}", i18n::decimal(millicents, 5))
 }

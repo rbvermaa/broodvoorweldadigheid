@@ -69,7 +69,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/bake-days/{id}/close", post(close))
 }
 
-const DAYS_AHEAD: i32 = 366;
+pub(super) const DAYS_AHEAD: i32 = 366;
 
 /// `DayForms::edit_slot` and the field suffix of the form that adds a pickup slot.
 const NEW_SLOT: &str = "new";

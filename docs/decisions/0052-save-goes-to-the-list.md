@@ -1,6 +1,8 @@
 # 0052 Saving an object goes back to its list
 
-Status: accepted, 2026-11-26
+Status: accepted, 2026-11-26. Superseded for detail pages by ADR 0056 (2026-11-30): a page whose
+fields save on their own stays in place, and its Nieuw form opens the new object. The
+rule below still holds for the forms that remain; Ingrediënten is the first area moved.
 
 Owner request: after saving a recipe (or another object) the back office should not stay
 on the same page but go one level up, for a recipe to the recipe list, and the same

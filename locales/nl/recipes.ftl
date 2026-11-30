@@ -136,3 +136,33 @@ recipe-edit-new-version = Nieuwe versie bewerken
 recipe-done = Klaar met aanpassen
 recipe-details = Over deze versie
 recipe-error-stale = Het recept is intussen veranderd, bijvoorbeeld in een ander scherm. Kijk het na en probeer het opnieuw.
+ingredients-description = Alles wat in je recepten gaat, met allergenen en leverancier.
+ingredient-new-hint = Een naam en wat het is. De rest vul je daarna in; alles wordt meteen bewaard.
+ingredient-add = Toevoegen
+ingredient-allergen-count = { $n ->
+    [0] Geen allergenen
+    [one] 1 allergeen
+   *[other] { $n } allergenen
+}
+ingredient-derived-recipes = In recepten
+ingredient-recipe-count = { $n ->
+    [0] Geen recepten
+    [one] 1 recept
+   *[other] { $n } recepten
+}
+ingredient-derived-price = Prijs nu
+ingredient-derived-price-value = { $kg } per kg · { $gram } per gram
+ingredient-derived-no-price = Nog geen prijs
+ingredient-derived-starter = 100 g desem
+ingredient-derived-split = { $flour } g bloem + { $water } g water
+ingredient-used-in-none = Nog in geen enkel recept.
+ingredient-prices-link = Prijzen
+ingredient-delete = Ingrediënt verwijderen
+ingredient-deleted = Ingrediënt verwijderd.
+ingredient-delete-refused = Verwijderen kan niet: { $reasons }.
+ingredient-delete-in-use = { $n ->
+    [one] het staat in 1 recept
+   *[other] het staat in { $n } recepten
+}
+ingredient-delete-in-batches = een batch gebruikt het
+ingredient-delete-has-prices = er zijn prijzen voor ingevoerd

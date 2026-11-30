@@ -387,7 +387,7 @@ pub struct EditFlash {
     herkeuren: Option<String>,
 }
 
-fn product_path(id: ProductId) -> String {
+pub(super) fn product_path(id: ProductId) -> String {
     format!("/staff/products/{}", id.get())
 }
 

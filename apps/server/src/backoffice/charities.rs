@@ -126,7 +126,7 @@ struct CharityPage<'a> {
     archived: bool,
 }
 
-fn charity_path(id: CharityId) -> String {
+pub(super) fn charity_path(id: CharityId) -> String {
     format!("/staff/charities/{}", id.get())
 }
 

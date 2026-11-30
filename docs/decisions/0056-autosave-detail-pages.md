@@ -1,0 +1,53 @@
+# 0056 Detail pages that save as you go
+
+Status: accepted, 2026-11-30. Replaces ADR 0052 for detail pages; 0052 still holds for
+the forms that remain.
+
+Slice B of the choc-collab plan (ADR 0055). The owner wants detail pages without a Save
+button, like choc-collab: every field saves when you leave it. Ingrediënten is the pilot;
+the other areas follow in their own PRs with the same pattern.
+
+## The pattern
+
+| Part | What |
+|---|---|
+| List page | `page_header(title, description)`, then `list_toolbar(search, new_href, new_label)`: the search from ADR 0051 and a round "+" in the section's accent. `n` opens "Nieuw" (the "+" carries `data-new`) |
+| Nieuw | A small form: the name and at most one key field. It creates the object and goes to its detail page with `?nieuw=1`, where the first empty field has `autofocus` |
+| Detail page | `detail(back_href, back_label, title, subtitle, chips)` with `detail_main()` and `detail_aside()` inside: one column on a phone, two from `lg`, the aside sticky. The aside holds `derived_card(title)` with `derived_row(label, value)` (values the app works out, read only) and `aside_card(title)` (such as "Gebruikt in"). Quiet links at the bottom of the main column |
+| A field | `autosave(name, action, trigger)` wraps one field in its own `<form>` that posts to `/staff/<area>/{id}/veld/{name}`. Fields that only make sense together (role and starter hydration) share one form |
+| Triggers | `change` for selects, checkboxes, text and numbers (a text field fires it when you leave it or press Enter, and only when the value changed); `keyup changed delay:600ms, change` for long notes. `submit` always, so Enter and "Opnieuw" save too |
+| Server | Validates with the module's own parser and Fluent errors, then changes only that field inside a transaction that reads the row it changes, so two fields saved at once never undo each other |
+| Answer | 200 with the field as saved, plus out-of-band updates of what depends on it (the title, the Berekend card). 422 with the field as typed and its error, plus a toast that stays (`role="alert"`). A success shows nothing else: the value is the confirmation |
+| Without JavaScript | The same form posts normally: 303 back to the detail page, or the whole page with the field's error (422) |
+| Delete | `inline_delete(d)`: a quiet link; htmx swaps it for "Verwijderen? Ja / Annuleren" in place. Without htmx the link opens the page with the question. An object that is still used shows why instead of the link, and the server refuses it too (409) |
+| Toasts | One region per staff page (`toasts()`), polite. An error toast stays until you close it or the field saves; "Opnieuw" sends the field again. A neutral toast may carry "Ongedaan maken" where an undo exists |
+
+| Choice | Why |
+|---|---|
+| One `<form>` per field, not `hx-include` | A form works without JavaScript, carries its CSRF field, and Enter submits it. A text field fires `change` only when its value changed, so leaving a field saves nothing new |
+| htmx swaps a 422 (app.js) | htmx swaps only 2xx by default. 422 keeps the status honest for tests and for plain posts |
+| A swap never throws away typing: app.js remembers what a field form sent; if the field changed since, the answer is not swapped in | You may type on after Enter, or click a second checkbox while the first saves. The newer value is saved by its own request (`hx-sync="this:queue last"`) |
+| A failed request (network, 500) keeps the field as typed and adds an error toast from a `<template>`; "Opnieuw" submits the field's form again | The value never disappears. The toast says which field did not save |
+| Approval actions never autosave: allergen approval, vastzetten of a recipe version, label approval stay explicit buttons with their own revision checks | They are decisions, not edits. Editing allergens of an ingredient still clears product approvals through the database trigger, as before |
+| Optimistic concurrency only where the module already has it (recipe lines: `seen` stamps) | Ingredients have no revision; a field write is small and changes one column of the row it reads, so last write wins per field |
+| Routes are declared `Autosave` (stays in place) or `Detail` (Nieuw) in `apps/server/tests/save_to_list.rs` | The route table from ADR 0052 keeps every POST route accounted for |
+
+## ⌘K
+
+⌘K or Ctrl-K opens a search dialog on every staff page; the rail has a "Zoeken" link to
+the same search as a page (`/staff/zoeken`), which also works without JavaScript.
+`/staff/zoeken?q=` reuses `backoffice::Search` and `i18n::search_key` (ADR 0051) and
+groups results: Bread Drops, producten, ingrediënten, recepten, goede doelen, zakelijk.
+Each group needs the permission of its list, and matches the same fields as that list,
+except Bread Drops, which match on date and charity but not on pickup location. At most
+eight results per group. Arrow keys move through the results; Escape closes.
+
+Customers are never listed: they keep the exact email lookup (ADR 0031). The term is
+not logged, the same as in ADR 0051.
+
+## Rolling out
+
+Each area gets its own PR: a `veld/{name}` route with the module's parser, a fragment
+template for its fields, a Nieuw form, the detail layout, and its rows in
+`save_to_list.rs`. Archiving, where an area has it, uses the inline two-step with an undo
+toast. The full edit route of an area is removed when its detail page autosaves.
