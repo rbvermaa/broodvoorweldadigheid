@@ -27,7 +27,11 @@ pub enum Service {
     /// Generate or renew Kanidm's self-signed TLS cert, start the renewer, then exec kanidmd server
     Kanidm,
     /// Renew Kanidm's TLS cert before it expires; checks every hour. Started by `entrypoint kanidm`
-    KanidmRenew,
+    KanidmRenew {
+        /// Check and renew once now, without waiting, then exit
+        #[arg(long)]
+        once: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -173,9 +177,25 @@ pub fn run(service: Service, now: Timestamp) -> ExitCode {
     let plan = match service {
         Service::Postgres => postgres_plan(lookup),
         Service::Kanidm => Ok(kanidm_plan(lookup, now)),
-        Service::KanidmRenew => {
+        Service::KanidmRenew { once } => {
+            let tls = kanidm_tls(&lookup);
             let export = non_empty(&lookup, KANIDM_CA_EXPORT).map(PathBuf::from);
-            kanidm_tls::renew_forever(&kanidm_tls(&lookup), export.as_deref())
+            if !once {
+                kanidm_tls::renew_forever(&tls, export.as_deref())
+            }
+            return match kanidm_tls::renew_once(
+                &tls,
+                export.as_deref(),
+                &mut false,
+                now,
+                kanidm_tls::KANIDMD,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("kanidm-renew: {error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
     };
     let plan = match plan {
@@ -231,6 +251,7 @@ pub fn run(service: Service, now: Timestamp) -> ExitCode {
             .spawn()
     {
         eprintln!("entrypoint: cannot start {}: {error}", companion.program);
+        return ExitCode::FAILURE;
     }
     let error = Command::new(plan.exec.program).args(&plan.exec.args).exec();
     eprintln!("entrypoint: cannot exec {}: {error}", plan.exec.program);

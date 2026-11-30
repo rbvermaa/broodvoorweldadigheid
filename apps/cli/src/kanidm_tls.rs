@@ -18,6 +18,7 @@ pub const LEAF_MARGIN: SignedDuration = SignedDuration::from_hours(2 * 24);
 /// certificate's 5 days, so a certificate never outlives the CA that signed it.
 pub const CA_MARGIN: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+pub const KANIDMD: &str = "kanidmd";
 
 const SEQUENCE: u8 = 0x30;
 const INTEGER: u8 = 0x02;
@@ -138,9 +139,9 @@ pub fn renewal(tls: &KanidmTls, now: Timestamp) -> Renewal {
 ///
 /// # Errors
 /// When a file cannot be removed or cert-generate fails.
-pub fn renew(tls: &KanidmTls, renewal: Renewal) -> Result<(), String> {
+pub fn renew(tls: &KanidmTls, renewal: Renewal, kanidmd: &str) -> Result<(), String> {
     remove_files(&renewal.stale_files(tls))?;
-    run("kanidmd", &["cert-generate"])
+    run(kanidmd, &["cert-generate"])
 }
 
 /// # Errors
@@ -187,30 +188,79 @@ pub fn export_ca(tls: &KanidmTls, target: &Path) -> Result<(), String> {
             file.sync_all()
         })
         .and_then(|()| std::fs::rename(&temp, target));
-    written.map_err(|error| format!("cannot write {}: {error}", target.display()))
+    written.map_err(|error| {
+        format!(
+            "cannot write {}: {error}. If its directory belongs to root, the volume was first \
+             mounted by another container: stop the stack and remove the kanidm_ca volume",
+            target.display()
+        )
+    })
 }
 
 /// Started by `entrypoint kanidm` next to kanidmd: checks every hour and renews before
 /// expiry. `kanidmd scripting reload` makes the running server read the new files.
 pub fn renew_forever(tls: &KanidmTls, export: Option<&Path>) -> ! {
+    let mut reload_due = false;
     loop {
         std::thread::sleep(CHECK_EVERY);
-        let renewal = renewal(tls, Timestamp::now());
-        if renewal == Renewal::Keep {
-            continue;
-        }
-        eprintln!("kanidm-renew: {}", renewal.describe());
-        let renewed = renew(tls, renewal).and_then(|()| {
-            if let Some(target) = export {
-                export_ca(tls, target)?;
-            }
-            run("kanidmd", &["scripting", "reload"])
-        });
-        match renewed {
-            Ok(()) => eprintln!("kanidm-renew: done"),
-            Err(error) => eprintln!("kanidm-renew: {error}; trying again in an hour"),
+        if let Err(error) = renew_once(tls, export, &mut reload_due, Timestamp::now(), KANIDMD) {
+            eprintln!("kanidm-renew: {error}; trying again in an hour");
         }
     }
+}
+
+/// One check: renew if due, copy the CA (every time, so a failed copy is retried), and
+/// reload kanidmd until a reload after the last renewal succeeded.
+///
+/// # Errors
+/// When renewing, copying or reloading fails.
+pub fn renew_once(
+    tls: &KanidmTls,
+    export: Option<&Path>,
+    reload_due: &mut bool,
+    now: Timestamp,
+    kanidmd: &str,
+) -> Result<(), String> {
+    let renewal = renewal(tls, now);
+    if renewal != Renewal::Keep {
+        eprintln!("kanidm-renew: {}", renewal.describe());
+        *reload_due = true;
+        renew(tls, renewal, kanidmd)?;
+    }
+    if let Some(target) = export {
+        export_ca(tls, target)?;
+    }
+    if *reload_due {
+        reload(kanidmd)?;
+        *reload_due = false;
+        eprintln!("kanidm-renew: kanidmd uses the new certificate");
+    }
+    Ok(())
+}
+
+/// `kanidmd scripting reload` exits 0 even when it fails; only its JSON output tells.
+fn reload(kanidmd: &str) -> Result<(), String> {
+    let output = Command::new(kanidmd)
+        .args(["scripting", "reload"])
+        .output()
+        .map_err(|error| format!("cannot run {kanidmd}: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && reload_ok(&stdout) {
+        Ok(())
+    } else {
+        Err(format!(
+            "kanidmd scripting reload failed ({}): {}",
+            output.status,
+            stdout.trim()
+        ))
+    }
+}
+
+pub fn reload_ok(stdout: &str) -> bool {
+    stdout.lines().any(|line| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|value| value.get("status").and_then(|s| s.as_str()) == Some("ok"))
+    })
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
@@ -520,6 +570,46 @@ udpcPAPQEx5DIy3YTpQ=
             None
         );
         assert_eq!(pem_certificates("no pem"), Some(vec![]));
+    }
+
+    const NO_KANIDMD: &str = "/nonexistent/kanidmd";
+
+    #[test]
+    fn a_check_with_nothing_due_still_copies_the_ca() {
+        let dir = Dir::new("once-keep");
+        let tls = dir.generated(at(CA_UNTIL), at("2026-12-05T10:00:00Z"));
+        let target = dir.0.join("export.pem");
+        let mut reload_due = false;
+        renew_once(&tls, Some(&target), &mut reload_due, at(NOW), NO_KANIDMD).expect("check");
+        assert!(!reload_due);
+        assert_eq!(fs::read(&target).ok(), fs::read(tls.ca()).ok());
+    }
+
+    #[test]
+    fn a_failed_renewal_or_reload_leaves_the_reload_due() {
+        let dir = Dir::new("once-fail");
+        let tls = dir.generated(at(CA_UNTIL), at("2026-11-29T10:00:00Z"));
+        let mut reload_due = false;
+        let error =
+            renew_once(&tls, None, &mut reload_due, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
+        assert!(error.contains(NO_KANIDMD), "{error}");
+        assert!(reload_due);
+        let tls = dir.generated(at(CA_UNTIL), at("2026-12-05T10:00:00Z"));
+        let error =
+            renew_once(&tls, None, &mut reload_due, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
+        assert!(error.contains(NO_KANIDMD), "{error}");
+        assert!(reload_due);
+    }
+
+    #[test]
+    fn reload_needs_an_ok_status() {
+        assert!(reload_ok("{\"status\":\"ok\"}\n"));
+        assert!(reload_ok("starting\n{\"status\":\"ok\"}"));
+        assert!(!reload_ok(
+            "{\"status\":\"error\",\"reason\":\"No such file\",\"message\":\"Unable to connect to socket path.\"}"
+        ));
+        assert!(!reload_ok(""));
+        assert!(!reload_ok("status ok"));
     }
 
     #[test]

@@ -556,30 +556,48 @@ fn expect(stack: &Stack, host: &str, path: &str, body_ok: fn(&str) -> bool) -> R
     }
 }
 
-/// Puts an expired certificate in Kanidm's place and restarts it: the entrypoint must
-/// issue a new one from the same CA.
+/// Puts an expired certificate in Kanidm's place twice: once for the renewer in the running
+/// container, which must reload kanidmd, and once for a restart, where the entrypoint renews
+/// it. Each time Kanidm must issue a new one from the same CA.
 fn expect_cert_renewal(stack: &Stack) -> Result<(), String> {
-    let fixture = workspace_root()?.join(EXPIRED_KANIDM_CERT);
-    let ca_before = stack.work_dir.join("kanidm-ca-before.pem");
-    let ca_after = stack.work_dir.join("kanidm-ca-after.pem");
-    let chain = stack.work_dir.join("kanidm-chain.pem");
-    execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_before))?;
-    execute(stack, &stack.copy_to_kanidm(&fixture, "chain.pem"))?;
-    execute(stack, &stack.compose(&["restart", "kanidm"]))?;
-    retry("https://idm.localhost/status after the restart", || {
-        expect(stack, "idm.localhost", "/status", |body| {
-            body.trim() == "true"
-        })
-    })?;
-    execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_after))?;
-    execute(stack, &stack.copy_from_kanidm("chain.pem", &chain))?;
-    if read(&chain)? == read(&fixture)? {
-        return Err("Kanidm still has the expired certificate".to_string());
+    let running = stack.compose(&[
+        "exec",
+        "-T",
+        "kanidm",
+        "cli",
+        "entrypoint",
+        "kanidm-renew",
+        "--once",
+    ]);
+    let restart = stack.compose(&["restart", "kanidm"]);
+    for (how, step) in [("renewer", running), ("restart", restart)] {
+        let fixture = workspace_root()?.join(EXPIRED_KANIDM_CERT);
+        let ca_before = stack.work_dir.join("kanidm-ca-before.pem");
+        let ca_after = stack.work_dir.join("kanidm-ca-after.pem");
+        let chain = stack.work_dir.join("kanidm-chain.pem");
+        execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_before))?;
+        execute(stack, &stack.copy_to_kanidm(&fixture, "chain.pem"))?;
+        execute(stack, &step)?;
+        retry(
+            &format!("https://idm.localhost/status after the {how}"),
+            || {
+                expect(stack, "idm.localhost", "/status", |body| {
+                    body.trim() == "true"
+                })
+            },
+        )?;
+        execute(stack, &stack.copy_from_kanidm("ca.pem", &ca_after))?;
+        execute(stack, &stack.copy_from_kanidm("chain.pem", &chain))?;
+        if read(&chain)? == read(&fixture)? {
+            return Err(format!("{how}: Kanidm still has the expired certificate"));
+        }
+        if read(&ca_before)? != read(&ca_after)? {
+            return Err(format!(
+                "{how}: Kanidm's CA changed, but only its certificate had expired"
+            ));
+        }
+        println!("compose-smoke: {how}: Kanidm replaced an expired certificate and kept its CA");
     }
-    if read(&ca_before)? != read(&ca_after)? {
-        return Err("Kanidm's CA changed, but only its certificate had expired".to_string());
-    }
-    println!("compose-smoke: Kanidm replaced an expired certificate and kept its CA");
     Ok(())
 }
 
