@@ -1267,6 +1267,65 @@
   font-size: var(--font-size-xs);
 }
 
+/* Cost by ingredient group (F16a, ADR 0059): one bar and a legend with the values. */
+.staff-shell .chart-stack-bar {
+  display: block;
+  width: 100%;
+  height: var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--color-staff-muted);
+  overflow: hidden;
+}
+
+.staff-shell .chart-stack-legend {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .chart-stack-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.staff-shell .chart-stack-key {
+  display: inline-block;
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.staff-shell .chart-stack-flour {
+  fill: var(--color-section-terracotta-text);
+  background: var(--color-section-terracotta-text);
+}
+
+.staff-shell .chart-stack-water {
+  fill: var(--color-section-blue-text);
+  background: var(--color-section-blue-text);
+}
+
+.staff-shell .chart-stack-starter {
+  fill: var(--color-section-sage-text);
+  background: var(--color-section-sage-text);
+}
+
+.staff-shell .chart-stack-other {
+  fill: var(--color-staff-control);
+  background: var(--color-staff-control);
+}
+
+.staff-shell .margin-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
 .staff-shell .today-measure {
   display: flex;
   flex-wrap: wrap;
