@@ -1,0 +1,701 @@
+/* The back office look (ADR 0055), loaded only by templates/staff/layout.html and the
+   gallery. Every rule sits inside .staff-shell, .staff-app or .staff-rail, so the shop
+   keeps style Stempel (ADR 0023). Tokens only, mobile first.
+
+   Adapted from choc-collab (https://github.com/choc-collab/app, src/app/globals.css and
+   its components), MIT License, Copyright (c) 2026 Choc-collab contributors. The full
+   notice is in THIRD_PARTY_NOTICES.md. */
+
+.staff-shell {
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+  font-family: var(--font-body);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: var(--letter-spacing-tight);
+}
+
+.staff-shell * {
+  font-family: var(--font-body);
+  letter-spacing: inherit;
+  text-transform: none;
+}
+
+.staff-shell a {
+  color: var(--color-staff-text);
+}
+
+.staff-shell :is(h1, h2, h3) {
+  margin: 0 0 var(--space-3);
+  font-weight: var(--font-weight-book);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-tighter);
+}
+
+.staff-shell h1 {
+  font-size: var(--font-size-2xl);
+  letter-spacing: var(--letter-spacing-tightest);
+}
+
+.staff-shell h2 {
+  font-size: var(--font-size-lg);
+}
+
+.staff-shell h3 {
+  font-size: var(--font-size-md);
+}
+
+.staff-shell :is(.table-number, .price, .segmented-count, time) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focus: a dashed line on everything you click, a solid edge on fields you type in. */
+.staff-shell :focus-visible {
+  outline: var(--border-thick) dashed var(--color-staff-text);
+  outline-offset: var(--border-thick);
+}
+
+.staff-shell :is(.field-input, .recipe-input):focus-visible {
+  border-color: var(--color-staff-text);
+  outline: var(--border-thick) solid transparent;
+  box-shadow: inset 0 0 0 var(--border-thin) var(--color-staff-text);
+}
+
+/* Buttons: pills. The primary one takes the section accent, see the end of the file. */
+.staff-shell .button {
+  min-height: var(--size-control);
+  padding: var(--space-2) var(--space-5);
+  border: var(--border-thin) solid var(--color-staff-line);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-book);
+}
+
+.staff-shell a.button {
+  text-decoration: none;
+}
+
+.staff-shell .button-secondary {
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+}
+
+.staff-shell .button-secondary:hover {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .button-danger {
+  border-color: var(--color-staff-destructive);
+  background: var(--color-staff-destructive);
+  color: var(--color-staff-frame);
+}
+
+.staff-shell .button-small {
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .button:disabled {
+  border-color: var(--color-grey-200);
+  background: var(--color-grey-200);
+  color: var(--color-grey-600);
+}
+
+/* Fields: small uppercase labels, inputs with a 6px corner. */
+.staff-shell .field {
+  margin: 0 0 var(--space-4);
+}
+
+.staff-shell :is(.field-label, .label) {
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.staff-shell .field-label .field-required {
+  text-transform: uppercase;
+}
+
+.staff-shell .field-check .field-label {
+  color: var(--color-staff-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: var(--letter-spacing-tight);
+  text-transform: none;
+}
+
+.staff-shell .field-hint {
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .field-error {
+  color: var(--color-staff-destructive);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .field-input {
+  min-height: var(--size-control);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-thin) solid var(--color-staff-control);
+  border-radius: var(--radius-input);
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+  font-size: var(--font-size-md);
+}
+
+.staff-shell textarea.field-input {
+  border-radius: var(--radius-input);
+}
+
+.staff-shell .field-invalid .field-input {
+  border: var(--border-thin) solid var(--color-staff-destructive);
+  box-shadow: inset 0 0 0 var(--border-thin) var(--color-staff-destructive);
+}
+
+.staff-shell .field-input:disabled {
+  border-color: var(--color-staff-line);
+  background: var(--color-staff-muted);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .table .field-input {
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-2);
+}
+
+.staff-shell .field-checkbox {
+  accent-color: var(--color-staff-text);
+}
+
+.staff-shell .field-prefix {
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-shell .mono-label {
+  color: var(--color-staff-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+  line-height: 1;
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+/* Tables: a card with a muted head row of small capitals. */
+.staff-shell .table-wrap {
+  margin: 0 0 var(--space-5);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-frame);
+}
+
+.staff-shell .table-caption {
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.staff-shell .table th,
+.staff-shell .table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-thin) solid var(--color-staff-line);
+  font-size: var(--font-size-sm);
+  vertical-align: middle;
+}
+
+.staff-shell .table th,
+.staff-shell .recipe-table thead :is(th, td) {
+  border-bottom: var(--border-thin) solid var(--color-staff-line);
+  background: var(--color-staff-muted);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-2xs);
+  font-family: var(--font-body);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.staff-shell .recipe-table :is(th, td) {
+  border-bottom-color: var(--color-staff-line);
+}
+
+.staff-shell .recipe-table tfoot tr:first-child td {
+  border-top: var(--border-thin) solid var(--color-staff-control);
+}
+
+.staff-shell .recipe-input {
+  border-color: var(--color-staff-control);
+  border-radius: var(--radius-input);
+}
+
+.staff-shell .recipe-add {
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+}
+
+.staff-shell .table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.staff-shell .table tbody tr:hover td {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .table-row-saved td:first-child {
+  box-shadow: inset var(--border-thick) 0 0 var(--color-staff-text);
+}
+
+.staff-shell .table-edge-ok {
+  box-shadow: inset var(--border-thick) 0 0 var(--color-status-ok-edge);
+}
+
+.staff-shell .table-edge-warn {
+  box-shadow: inset var(--border-thick) 0 0 var(--color-status-warn-edge);
+}
+
+.staff-shell .table-edge-alert {
+  box-shadow: inset var(--border-thick) 0 0 var(--color-status-alert-edge);
+}
+
+/* Cards, alerts, empty states and dialogs: thin lines, 8px corners, no stamp border. */
+.staff-shell .card {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-frame);
+}
+
+.staff-shell .alert {
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-muted);
+  color: var(--color-staff-text);
+}
+
+.staff-shell .alert-info .icon {
+  color: var(--color-staff-text);
+}
+
+.staff-shell .alert-success {
+  border-color: var(--color-status-ok-edge);
+  background: var(--color-status-ok-bg);
+}
+
+.staff-shell .alert-success .icon {
+  color: var(--color-status-ok);
+}
+
+.staff-shell .alert-warning {
+  border-color: var(--color-status-warn-edge);
+  background: var(--color-status-warn-bg);
+}
+
+.staff-shell .alert-warning .icon {
+  color: var(--color-status-warn);
+}
+
+.staff-shell .alert-error {
+  border-color: var(--color-status-alert-edge);
+  background: var(--color-status-alert-bg);
+}
+
+.staff-shell .alert-error .icon {
+  color: var(--color-status-alert);
+}
+
+.staff-shell .empty-state {
+  border: var(--border-thin) dashed var(--color-staff-control);
+  border-radius: var(--radius-md);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .empty-state-title {
+  color: var(--color-staff-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.staff-shell .saved {
+  color: var(--color-status-ok);
+  font-weight: var(--font-weight-semibold);
+}
+
+.staff-shell .dialog {
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.staff-shell .dialog-title {
+  font-size: var(--font-size-xl);
+}
+
+/* Pills: a small status label, neutral or ok, warn and alert. */
+.staff-shell .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-full);
+  background: var(--color-staff-muted);
+  color: var(--color-staff-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-normal);
+  white-space: nowrap;
+}
+
+.staff-shell .pill-ok {
+  border-color: var(--color-status-ok-edge);
+  background: var(--color-status-ok-bg);
+  color: var(--color-status-ok);
+}
+
+.staff-shell .pill-warn {
+  border-color: var(--color-status-warn-edge);
+  background: var(--color-status-warn-bg);
+  color: var(--color-status-warn);
+}
+
+.staff-shell .pill-alert {
+  border-color: var(--color-status-alert-edge);
+  background: var(--color-status-alert-bg);
+  color: var(--color-status-alert);
+}
+
+/* Segmented tabs and filter chips: rows of pill links; the current one is filled. */
+.staff-shell .segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 0 0 var(--space-4);
+  padding: var(--border-thick);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-full);
+  background: var(--color-staff-frame);
+}
+
+.staff-shell .segmented-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-3);
+  border: var(--border-thin) solid transparent;
+  border-radius: var(--radius-full);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+
+.staff-shell .segmented-item:hover {
+  color: var(--color-staff-text);
+}
+
+.staff-shell .segmented-count {
+  font-size: var(--font-size-2xs);
+}
+
+.staff-shell .chips {
+  margin: 0 0 var(--space-4);
+}
+
+.staff-shell .chips-label {
+  margin: 0 0 var(--space-1);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.staff-shell .chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-6);
+  padding: 0 var(--space-3);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-full);
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+
+.staff-shell .chip:hover {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .link-row a {
+  min-height: var(--size-control);
+  padding: 0 var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  background: var(--color-staff-frame);
+  font-size: var(--font-size-sm);
+}
+
+.staff-shell .link-row a:hover {
+  background: var(--color-staff-muted);
+  text-decoration: none;
+}
+
+/* The side rail: icons only on a phone, icons and labels from lg, narrow again when
+   the toggle left the staff_nav cookie. */
+.staff-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-staff-nav);
+}
+
+.staff-rail-brand,
+.staff-rail .staff-nav-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: var(--size-control);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+}
+
+.staff-rail-brand {
+  min-height: var(--size-target);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.staff-rail-brand .logo {
+  width: var(--size-icon-lg);
+}
+
+.staff-rail .staff-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-rail .staff-nav-link {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-rail .staff-nav-link:hover {
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+}
+
+.staff-rail .staff-nav-link[aria-current] {
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-rail-label {
+  position: absolute;
+  width: var(--border-thin);
+  height: var(--border-thin);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.staff-rail-toggle,
+.staff-rail-when-compact {
+  display: none;
+}
+
+.staff-app .staff-rail {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: var(--size-rail);
+  overflow-y: auto;
+}
+
+.staff-app .staff-main {
+  min-width: 0;
+  max-width: var(--size-page);
+  margin-left: var(--size-rail);
+  padding: var(--space-5) var(--space-4);
+}
+
+@media (min-width: 64rem) {
+  .staff-rail {
+    padding: var(--space-3);
+  }
+
+  .staff-rail-brand,
+  .staff-rail .staff-nav-link {
+    justify-content: flex-start;
+    padding: 0 var(--space-3);
+  }
+
+  .staff-rail-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .staff-rail-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-end;
+    width: var(--size-control);
+    height: var(--size-control);
+    margin-top: auto;
+    padding: 0;
+    border: var(--border-thin) solid var(--color-staff-line);
+    border-radius: var(--radius-full);
+    background: var(--color-staff-frame);
+    color: var(--color-staff-text);
+    cursor: pointer;
+  }
+
+  .staff-rail-when-wide {
+    display: inline-flex;
+  }
+
+  .staff-app .staff-rail {
+    width: var(--size-sidebar);
+  }
+
+  .staff-app .staff-main {
+    margin-left: var(--size-sidebar);
+    padding: var(--space-6);
+  }
+
+  .staff-app .staff-main p {
+    max-width: var(--size-content);
+  }
+
+  .staff-rail-compact {
+    padding: var(--space-2);
+  }
+
+  .staff-app .staff-rail-compact {
+    width: var(--size-rail);
+  }
+
+  .staff-app .staff-rail-compact ~ .staff-main {
+    margin-left: var(--size-rail);
+  }
+
+  .staff-rail-compact .staff-rail-brand,
+  .staff-rail-compact .staff-nav-link {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .staff-rail-compact .staff-rail-label {
+    position: absolute;
+    width: var(--border-thin);
+    height: var(--border-thin);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .staff-rail-compact .staff-rail-toggle {
+    align-self: center;
+  }
+
+  .staff-rail-compact .staff-rail-when-wide {
+    display: none;
+  }
+
+  .staff-rail-compact .staff-rail-when-compact {
+    display: inline-flex;
+  }
+
+  .staff-shell .field-input {
+    font-size: var(--font-size-sm);
+  }
+}
+
+@media (min-width: 48rem) {
+  .staff-shell .card-grid > * {
+    border: var(--border-thin) solid var(--color-staff-line);
+    border-radius: var(--radius-md);
+  }
+}
+
+/* The section accent (nav::Accent): primary buttons, the current menu entry, the current
+   tab and the chosen chip. Black where a section has no colour. */
+.staff-shell :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-staff-text);
+  background: var(--color-staff-text);
+  color: var(--color-staff-frame);
+}
+
+.staff-shell[data-accent="blue"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-blue-bg);
+  background: var(--color-section-blue-bg);
+  color: var(--color-section-blue-text);
+}
+
+.staff-shell[data-accent="butter"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-butter-bg);
+  background: var(--color-section-butter-bg);
+  color: var(--color-section-butter-text);
+}
+
+.staff-shell[data-accent="cocoa"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-cocoa-bg);
+  background: var(--color-section-cocoa-bg);
+  color: var(--color-section-cocoa-text);
+}
+
+.staff-shell[data-accent="lilac"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-lilac-bg);
+  background: var(--color-section-lilac-bg);
+  color: var(--color-section-lilac-text);
+}
+
+.staff-shell[data-accent="mint"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-mint-bg);
+  background: var(--color-section-mint-bg);
+  color: var(--color-section-mint-text);
+}
+
+.staff-shell[data-accent="peach"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-peach-bg);
+  background: var(--color-section-peach-bg);
+  color: var(--color-section-peach-text);
+}
+
+.staff-shell[data-accent="sage"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-sage-bg);
+  background: var(--color-section-sage-bg);
+  color: var(--color-section-sage-text);
+}
+
+.staff-shell[data-accent="taupe"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-taupe-bg);
+  background: var(--color-section-taupe-bg);
+  color: var(--color-section-taupe-text);
+}
+
+.staff-shell[data-accent="terracotta"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+  border-color: var(--color-section-terracotta-bg);
+  background: var(--color-section-terracotta-bg);
+  color: var(--color-section-terracotta-text);
+}

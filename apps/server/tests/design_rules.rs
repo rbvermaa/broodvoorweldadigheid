@@ -857,3 +857,71 @@ fn message_scanner_finds_literal_ids() {
         ["g", "h", "i"]
     );
 }
+
+/// design/staff.css only styles the back office (ADR 0055): every selector starts inside
+/// the staff shell or its rail, so a shop page that loaded it would still look the same.
+#[test]
+fn staff_styles_stay_inside_the_staff_shell() {
+    let css = std::fs::read_to_string(repo().join("design/staff.css")).expect("staff.css");
+    let mut selectors = 0;
+    for (selector, _) in css_rules(&css) {
+        if selector.is_empty() || selector.starts_with('@') {
+            continue;
+        }
+        let mut depth = 0;
+        let parts = selector.split(|c: char| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            c == ',' && depth == 0
+        });
+        for part in parts {
+            let part = part.trim();
+            selectors += 1;
+            assert!(
+                [".staff-shell", ".staff-app", ".staff-rail"]
+                    .iter()
+                    .any(|scope| part.starts_with(scope)),
+                "design/staff.css: {part} is outside the staff shell"
+            );
+        }
+    }
+    assert!(selectors > 50, "found only {selectors} selectors");
+}
+
+#[test]
+fn only_the_staff_layout_and_the_gallery_load_the_staff_style() {
+    for (name, source) in templates() {
+        let loads = source.contains("asset(\"staff.css\")");
+        let allowed = name.ends_with("templates/staff/layout.html")
+            || name.ends_with("templates/gallery.html");
+        assert_eq!(loads, allowed, "{name}");
+    }
+}
+
+#[test]
+fn every_section_accent_colours_the_staff_controls() {
+    let css = std::fs::read_to_string(repo().join("design/staff.css")).expect("staff.css");
+    let rules = css_rules(&css);
+    for accent in server::backoffice::nav::Accent::ALL {
+        let name = accent.name();
+        let selector = format!(".staff-shell[data-accent=\"{name}\"]");
+        let found = rules.iter().find(|(s, _)| s.starts_with(&selector));
+        if accent == server::backoffice::nav::Accent::None {
+            assert!(found.is_none(), "{name} keeps the black default");
+            continue;
+        }
+        let (_, declarations) = found.unwrap_or_else(|| panic!("no rule for {selector}"));
+        for token in [
+            format!("var(--color-section-{name}-bg)"),
+            format!("var(--color-section-{name}-text)"),
+        ] {
+            assert!(
+                declarations.iter().any(|d| d.contains(&token)),
+                "{selector} does not use {token}"
+            );
+        }
+    }
+}
