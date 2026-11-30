@@ -925,3 +925,24 @@ fn every_section_accent_colours_the_staff_controls() {
         }
     }
 }
+
+/// The skip link must show above the fixed staff rail when it gets focus.
+#[test]
+fn the_skip_link_stacks_above_the_staff_rail() {
+    let z_index = |file: &str, selector: &str| -> i32 {
+        let css = std::fs::read_to_string(repo().join(file)).expect("css");
+        css_rules(&css)
+            .into_iter()
+            .filter(|(s, _)| s == selector)
+            .flat_map(|(_, declarations)| declarations)
+            .find_map(|d| {
+                let (property, value) = d.split_once(':')?;
+                (property.trim() == "z-index").then(|| value.trim().parse().expect("number"))
+            })
+            .unwrap_or_else(|| panic!("{file}: {selector} has no z-index"))
+    };
+    assert!(
+        z_index("design/app.css", ".skip-link")
+            > z_index("design/staff.css", ".staff-app .staff-rail")
+    );
+}

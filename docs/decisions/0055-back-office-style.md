@@ -15,7 +15,7 @@ in later slices. The shop keeps style Stempel and is unchanged.
 | Fields and controls use `staff-control`, 3.45:1 on white, not the light line | WCAG 1.4.11 asks 3:1 for the edge of a field. Declared as a large-text pair, so the build checks it |
 | Status tokens `status-{ok,warn,alert}` with `-bg` and `-edge`: pills, alerts, and a 2px row edge in tables (`Cell::with_edge`) | One set of status colours. The edge colours are decoration next to text, so they have no contrast pair |
 | Nine accents `section-{name}-bg` / `-text`: cocoa, peach, sage, blue, lilac, butter, mint, terracotta, taupe. Sage text is #4a663a instead of choc's #4f6b3e | Every accent text is a `[[pair]]` on its background; #4f6b3e is 4.36:1 on sage, below AA. Named `section-`, not `accent-`: the shop has no accent colour |
-| `nav::Entry` has an icon and an accent; the layout sets `data-accent` on the shell. staff.css has one rule per accent for primary buttons, the current menu entry, the current tab and the chosen chip. No accent is black | The design rules forbid custom properties, so choc's `--color-accent` switch becomes one selector list per accent. A test checks each accent has its rule |
+| `nav::Entry` has an icon and an accent; the layout sets `data-accent` on the shell. staff.css has one rule per accent for primary buttons, the current menu entry, the current tab and the chosen chip; selected items also get an edge in the accent text colour. No accent is black | The design rules forbid custom properties, so choc's `--color-accent` switch becomes one selector list per accent. A test checks each accent has its rule |
 | Accent map: Bread Drops (and batches, production) terracotta; recipes peach; ingredients and costing sage; products cocoa; orders blue; customers and Zakelijk lilac; charities and polls butter; pickup locations mint; Medewerkers, reports and settings none. Taupe is unused for now | The owner's map. Batches and production live under `/staff/bake-days`, so they share its colour |
 | Type: Inter only, 14px base, headings weight 450 with tracking -0.02em (-0.03em for h1), table heads 11px uppercase, `.mono-label`, tabular numbers. Letter-spacing tokens may now be negative | choc-collab's type. Other lengths still refuse a minus |
 | Shape: pill buttons, tabs and chips; 8px cards, tables and alerts; 6px fields (`radius.input`); 16px dialogs; 1px lines; no stamp borders or soft shadows except the dialog | choc-collab's geometry |
@@ -27,5 +27,3 @@ in later slices. The shop keeps style Stempel and is unchanged.
 Open:
 
 - The `/staff` entry is still "Medewerkers"; slice C turns it into the Vandaag dashboard.
-- Hover states have no contrast pair: the menu entry turns black on white, secondary
-  buttons and rows get `staff-muted`.

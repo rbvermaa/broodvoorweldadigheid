@@ -44,6 +44,7 @@ a {
 
 .skip-link {
   position: absolute;
+  z-index: 1;
   left: var(--space-2);
   top: 0;
   padding: var(--space-2) var(--space-3);

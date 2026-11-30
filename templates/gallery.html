@@ -193,8 +193,8 @@
 <div class="staff-shell" data-accent="terracotta">
 <h3>{{ layout.t("gallery-staff-nav")? }}</h3>
 <div class="gallery-row">
-{%- for compact in [false, true] %}
-<nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" aria-label="{{ layout.t("gallery-staff-nav")? }}">
+{%- for (compact, name) in [(false, "gallery-staff-nav"), (true, "gallery-staff-nav-narrow")] %}
+<nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" aria-label="{{ layout.t(name)? }}">
 <a class="staff-rail-brand" href="#gallery-staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
 <ul class="staff-nav">
 {%- for entry in crate::backoffice::nav::entries() %}
@@ -273,7 +273,7 @@
 {%- for accent in accents %}
 <li class="staff-shell" data-accent="{{ accent }}"><div class="gallery-row"><code>{{ accent }}</code>
 {% call b::button(layout.t("gallery-primary")?) %}{% endcall %}
-{% call s::segmented(accent) %}
+{% call s::segmented(layout.t("gallery-staff-tabs")?) %}
 {% call s::segment(layout.t("gallery-tab-all")?, "#gallery-staff", true) %}{% endcall %}
 {% call s::segment(layout.t("gallery-tab-open")?, "#gallery-staff") %}{% endcall %}
 {% endcall %}

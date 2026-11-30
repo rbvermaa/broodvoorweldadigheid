@@ -967,7 +967,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <li><a class="staff-nav-link" href="#gallery-staff" title="Instellingen"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg><span class="staff-rail-label">Instellingen</span></a></li>
 </ul>
 </nav>
-<nav class="staff-rail staff-rail-compact" aria-label="Zijbalk">
+<nav class="staff-rail staff-rail-compact" aria-label="Smalle zijbalk">
 <a class="staff-rail-brand" href="#gallery-staff">
 <img class="logo logo-header" src="/static/logo.png?v=HASH" alt="">
 <span class="staff-rail-label">Brood voor Weldadigheid</span></a>
@@ -1203,7 +1203,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="none">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1220,7 +1220,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="blue">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1237,7 +1237,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="butter">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1254,7 +1254,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="cocoa">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1271,7 +1271,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="lilac">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1288,7 +1288,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="mint">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1305,7 +1305,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="peach">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1322,7 +1322,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="sage">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1339,7 +1339,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="taupe">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>
@@ -1356,7 +1356,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
 
 
-<nav class="segmented" aria-label="terracotta">
+<nav class="segmented" aria-label="Tabs en filters">
 
 
 <a class="segmented-item" href="#gallery-staff" aria-current="page">Alles</a>

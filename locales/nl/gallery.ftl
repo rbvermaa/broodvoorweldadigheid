@@ -94,6 +94,7 @@ gallery-cart-remove = Weghalen: Desem wit
 gallery-staff = Beheer
 gallery-staff-intro = Zo zien de beheerpagina's eruit: Inter, dunne lijnen en per onderdeel één zachte kleur.
 gallery-staff-nav = Zijbalk
+gallery-staff-nav-narrow = Smalle zijbalk
 gallery-staff-labels = Labels en status
 gallery-staff-tabs = Tabs en filters
 gallery-staff-accents = Kleur per onderdeel

@@ -155,6 +155,11 @@
   box-shadow: inset 0 0 0 var(--border-thin) var(--color-staff-destructive);
 }
 
+.staff-shell .field-invalid .field-input:focus-visible {
+  border-color: var(--color-staff-text);
+  box-shadow: inset 0 0 0 var(--border-thin) var(--color-staff-text);
+}
+
 .staff-shell .field-input:disabled {
   border-color: var(--color-staff-line);
   background: var(--color-staff-muted);
@@ -244,7 +249,7 @@
   background: var(--color-staff-muted);
 }
 
-.staff-shell .table-row-saved td:first-child {
+.staff-shell .table-row-saved td:first-child:not(.table-edge-ok, .table-edge-warn, .table-edge-alert) {
   box-shadow: inset var(--border-thick) 0 0 var(--color-staff-text);
 }
 
@@ -522,7 +527,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  z-index: 1;
+  z-index: 0;
   width: var(--size-rail);
   overflow-y: auto;
 }
@@ -698,4 +703,15 @@
   border-color: var(--color-section-terracotta-bg);
   background: var(--color-section-terracotta-bg);
   color: var(--color-section-terracotta-text);
+}
+
+/* A pale accent alone does not show the selected item (WCAG 1.4.11): an edge in its text colour does. */
+.staff-shell :is(.segmented-item, .chip)[aria-current],
+.staff-shell[data-accent] :is(.segmented-item, .chip)[aria-current] {
+  border-color: currentColor;
+}
+
+.staff-shell .staff-nav-link[aria-current],
+.staff-shell[data-accent] .staff-nav-link[aria-current] {
+  box-shadow: inset var(--border-thick) 0 0 currentColor;
 }
