@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t (at) AS (\n            SELECT opens_at FROM bake_day\n            WHERE online_ordering AND status IN ('open', 'closed', 'done')\n            UNION ALL\n            SELECT cutoff_at FROM bake_day\n            WHERE online_ordering AND status IN ('closed', 'done')\n            UNION ALL SELECT created_at FROM batch\n            UNION ALL SELECT mixed_at FROM batch\n            UNION ALL SELECT baked_at FROM batch\n            UNION ALL SELECT allergens_approved_at FROM batch\n            UNION ALL SELECT frozen_at FROM recipe_version\n            UNION ALL SELECT at FROM audit_log WHERE entity = 'batch' AND action = 'promote'\n            UNION ALL SELECT created_at FROM ingredient_price\n            UNION ALL SELECT allergens_approved_at FROM product\n        )\n        SELECT (extract(epoch FROM max(at)) * 1000000)::bigint AS at_us FROM t\n        WHERE at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND ($2::bigint IS NULL\n                OR at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "581d5e39c6e869989fb5b7d3f5a490d9f536da062bf014631125bf147c75f427"
+}

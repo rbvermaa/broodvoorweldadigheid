@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (max(day) - date 'epoch') AS days FROM journal_entry\n        WHERE $1::integer IS NULL OR day < date 'epoch' + $1::integer",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "days",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0043a7448803a8f78c656d5b799fad05093b4391e633dd47e8a0eeb94d768954"
+}
