@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 auth = { path = "../../crates/auth" }
+base64.workspace = true
 clap = { workspace = true, features = ["env"] }
 db = { path = "../../crates/db" }
 domain = { path = "../../crates/domain" }

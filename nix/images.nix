@@ -139,7 +139,10 @@ let
         "KANIDM_TLS_KEY=/data/key.pem"
         "KANIDM_ADMIN_BIND_PATH=/data/kanidmd.sock"
       ];
-      dirs."/data" = "0750";
+      dirs = {
+        "/data" = "0750";
+        "/ca" = "0755";
+      };
       ports = [ 8443 ];
       volumes = [ "/data" ];
     };
