@@ -148,9 +148,9 @@ impl<'a> Layout<'a> {
         self.i18n.money(cents.whole())
     }
 
-    /// `<html lang>`: `en` in the back office, `nl` elsewhere.
+    /// `<html lang>`: `en-GB` in the back office, `nl` elsewhere.
     pub fn lang(&self) -> &'static str {
-        self.i18n.locale().lang()
+        self.i18n.locale().html_lang()
     }
 
     /// The name of a domain allergen code.

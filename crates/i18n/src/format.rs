@@ -15,12 +15,21 @@ pub enum Locale {
 }
 
 impl Locale {
-    /// For `<html lang>` and Typst's `lang`.
+    /// Typst's `lang`.
     #[must_use]
     pub const fn lang(self) -> &'static str {
         match self {
             Self::Dutch => "nl",
             Self::English => "en",
+        }
+    }
+
+    /// `<html lang>`; the English texts use British spelling.
+    #[must_use]
+    pub const fn html_lang(self) -> &'static str {
+        match self {
+            Self::Dutch => "nl",
+            Self::English => "en-GB",
         }
     }
 

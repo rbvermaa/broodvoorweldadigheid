@@ -20,6 +20,7 @@ fn each_translator_knows_its_locale() {
     assert_eq!(nl().locale(), Locale::Dutch);
     assert_eq!(Locale::English.lang(), "en");
     assert_eq!(Locale::Dutch.lang(), "nl");
+    assert_eq!(Locale::English.html_lang(), "en-GB");
 }
 
 #[test]

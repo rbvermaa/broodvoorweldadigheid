@@ -717,7 +717,7 @@ async fn staff_pages_are_english_and_the_shop_stays_dutch(pool: PgPool) {
     ] {
         let page = get_with(&app, path, Some(&cookie)).await;
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-        assert!(page.body.contains("<html lang=\"en\">"), "{path}");
+        assert!(page.body.contains("<html lang=\"en-GB\">"), "{path}");
         assert!(page.body.contains(&english(heading)), "{path}: {heading}");
         assert!(page.body.contains(&english("quick-search-open")), "{path}");
         assert!(!page.body.contains(&dutch("quick-search-open")), "{path}");
@@ -725,13 +725,13 @@ async fn staff_pages_are_english_and_the_shop_stays_dutch(pool: PgPool) {
 
     let missing = get_with(&app, "/staff/does-not-exist", Some(&cookie)).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    assert!(missing.body.contains("<html lang=\"en\">"));
+    assert!(missing.body.contains("<html lang=\"en-GB\">"));
     assert!(missing.body.contains(&english("error-not-found-title")));
 
     let refused = post_form(&app, "/staff/logout", Some(&cookie), "").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert!(
-        refused.body.contains("<html lang=\"en\">"),
+        refused.body.contains("<html lang=\"en-GB\">"),
         "{}",
         refused.body
     );
