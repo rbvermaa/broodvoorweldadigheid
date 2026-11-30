@@ -239,9 +239,8 @@ staff-add: ## Let a person into the back office: SUB (their Kanidm UUID), NAME, 
 	STAFF_SUB="$$SUB" STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
 		$(COMPOSE) run --rm --no-deps -e STAFF_SUB -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
 
-kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/ (stack must be up)
+kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/client-secret (stack must be up)
 	@mkdir -p $(OIDC_DIR) && chmod 755 $(OIDC_DIR)
-	$(COMPOSE) exec -T kanidm cli kanidm ca > $(OIDC_DIR)/.kanidm-ca.pem && chmod 644 $(OIDC_DIR)/.kanidm-ca.pem && mv $(OIDC_DIR)/.kanidm-ca.pem $(OIDC_DIR)/kanidm-ca.pem
 	$(COMPOSE) exec -T kanidm cli kanidm oauth2-client --url $(IDM_URL) \
 		--landing-url $(SHOP_URL)/staff --redirect-url $(SHOP_URL)/staff/oidc/callback \
 		> $(OIDC_DIR)/.client-secret && chmod 644 $(OIDC_DIR)/.client-secret && mv $(OIDC_DIR)/.client-secret $(OIDC_DIR)/client-secret

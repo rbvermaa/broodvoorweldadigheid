@@ -38,11 +38,14 @@ services:
       KANIDM_ONLINE_BACKUP_PATH: /data/backups
       KANIDM_ONLINE_BACKUP_SCHEDULE: "${BVW_KANIDM_BACKUP_SCHEDULE:-*/15 * * * *}"
       KANIDM_ONLINE_BACKUP_VERSIONS: "4"
+      # The server trusts this copy of Kanidm's CA, which the entrypoint renews (ADR 0010).
+      BVW_KANIDM_CA_EXPORT: /ca/ca.pem
     configs:
       - source: kanidm_server
         target: /etc/kanidm/server.toml
     volumes:
       - kanidm:/data
+      - kanidm_ca:/ca
     # The server reaches the issuer URL directly; Kanidm listens on the published HTTPS port
     # number so that the URL is the same inside and outside.
     networks:
@@ -82,11 +85,12 @@ services:
       OIDC_CLIENT_ID: bvw-staff
       OIDC_REDIRECT_URL: https://localhost:${BVW_HTTPS_PORT:-8443}/staff/oidc/callback
       OIDC_CLIENT_SECRET_FILE: /run/oidc/client-secret
-      OIDC_CA_FILE: /run/oidc/kanidm-ca.pem
+      OIDC_CA_FILE: /run/kanidm-ca/ca.pem
       BVW_BOOTSTRAP_OWNER_SUB: ${BVW_BOOTSTRAP_OWNER_SUB:-}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
     volumes:
       - ${BVW_SECRETS_DIR:-./secrets}/oidc:/run/oidc:ro
+      - kanidm_ca:/run/kanidm-ca:ro
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env
     depends_on:
@@ -94,6 +98,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      # Kanidm mounts kanidm_ca first, so the volume gets its app-owned /ca.
+      kanidm:
+        condition: service_started
     networks: [internal]
     healthcheck:
       test: ["CMD", "server", "healthcheck", "--url", "http://127.0.0.1:8080/health"]
@@ -183,6 +190,7 @@ configs:
 volumes:
   pgdata:
   kanidm:
+  kanidm_ca:
   caddy:
   backup:
 
