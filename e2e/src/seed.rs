@@ -285,3 +285,44 @@ async fn ingredient(conn: &mut PgConnection, name: &str, role: &str) -> Result<i
     .fetch_one(conn)
     .await?)
 }
+
+/// A draft with two flour lines, wheat 80% and rye 20%, and water 70%; `seeds` is the rye.
+///
+/// # Errors
+/// What the database reports.
+pub async fn flour_recipe(pool: &PgPool) -> Result<Recipe, Error> {
+    let basics = basics(pool).await?;
+    let mut conn = pool.acquire().await?;
+    let tag = unique();
+    let wheat = ingredient(&mut conn, &format!("Tarwebloem {tag}"), "flour").await?;
+    let rye_name = format!("Roggebloem {tag}");
+    let rye = ingredient(&mut conn, &rye_name, "flour").await?;
+    let water = ingredient(&mut conn, &format!("Water {tag}"), "water").await?;
+    let (recipe, version): (i64, i64) = sqlx::query_as(
+        "WITH r AS (INSERT INTO recipe (name, kind) VALUES ($1, 'dough') RETURNING id),
+         v AS (INSERT INTO recipe_version (recipe_id, version) SELECT id, 1 FROM r RETURNING id)
+         SELECT r.id, v.id FROM r, v",
+    )
+    .bind(format!("Landbrood {tag}"))
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO recipe_line (recipe_version_id, position, ingredient_id, bakers_pct_x1000)
+         VALUES ($1, 0, $2, 80000), ($1, 1, $3, 20000), ($1, 2, $4, 70000)",
+    )
+    .bind(version)
+    .bind(wheat)
+    .bind(rye)
+    .bind(water)
+    .execute(&mut *conn)
+    .await?;
+    Ok(Recipe {
+        owner: basics.owner,
+        recipe,
+        product: basics.product,
+        version,
+        path: format!("/staff/recipes/{recipe}/versions/{version}"),
+        seeds: rye,
+        seeds_name: rye_name,
+    })
+}

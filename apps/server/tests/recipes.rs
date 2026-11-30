@@ -510,23 +510,24 @@ async fn baker_writes_a_recipe_with_levain_and_scales_it(pool: PgPool) {
         .await
         .redirects_to(&format!("{version}/edit?gewicht=1000&opgeslagen=1"));
 
-    let page = baker.get(&format!("{version}?gewicht=1770&open=3")).await;
+    let page = baker.get(&format!("{version}?gewicht=1870&open=3")).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&english_with("recipe-lines-caption", &[("grams", "1,770")]));
+    page.shows(&english_with("recipe-lines-caption", &[("grams", "1,870")]));
     page.shows(&english_with(
         "recipe-sub-option",
         &[("name", "Desem"), ("n", "1")],
     ));
-    for grams in ["900", "650", "200", "100", "1,000", "750", "1,770"] {
+    for grams in ["1,000", "650", "200", "100", "1,100", "750", "1,870"] {
         page.shows(&format!("<td class=\"recipe-grams\">{grams}</td>"));
     }
-    page.shows("75%");
+    page.shows("68.2%");
     page.shows(&english_with("recipe-lead-time-value", &[("hours", "36")]));
     page.shows("Desem om 20:00 aanzetten");
     page.shows(&english("recipe-draft-info"));
-    // Typed against all flour, the old way: the main dough's flour is 90%.
-    page.shows(&english_with("recipe-main-flour-off", &[("pct", "90%")]));
+    // The first flour line is the main dough: 100%, whatever was typed.
+    page.lacks(&english_with("recipe-main-flour-off", &[("pct", "90%")]));
     page.shows("<td class=\"recipe-pct\">100%</td>");
+    page.shows("<td class=\"recipe-pct\">110%</td>");
 
     baker
         .post(&format!("{version}/freeze"), &[])
@@ -555,10 +556,10 @@ async fn baker_writes_a_recipe_with_levain_and_scales_it(pool: PgPool) {
     baker
         .post(
             &format!("{v2}/lines/1"),
-            &[("part", &water), ("pct", "74"), ("gewicht", "1770")],
+            &[("part", &water), ("pct", "74"), ("gewicht", "1870")],
         )
         .await
-        .redirects_to(&format!("{v2}/edit?gewicht=1860&opgeslagen=1"));
+        .redirects_to(&format!("{v2}/edit?gewicht=1960&opgeslagen=1"));
     assert_eq!(
         store::lines(&mut conn, k.dough_v1).await.expect("v1")[1].pct,
         Pct::from_thousandths(65_000)
@@ -1229,7 +1230,7 @@ async fn lines_are_added_from_the_list_or_as_a_new_ingredient_and_removed(pool: 
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.text);
     assert_eq!(
         removed.replace_url(),
-        format!("{version}/edit?gewicht=1800")
+        format!("{version}/edit?gewicht=1900")
     );
     assert_eq!(stored_lines(&pool, k.dough_v1).await.len(), 6);
     let gone = baker
@@ -1237,7 +1238,7 @@ async fn lines_are_added_from_the_list_or_as_a_new_ingredient_and_removed(pool: 
             &format!("{version}/lines/6/remove"),
             &[
                 ("part", &format!("i{}", spelt.id.get())),
-                ("gewicht", "1800"),
+                ("gewicht", "1900"),
             ],
         )
         .await;
@@ -1256,6 +1257,7 @@ async fn warnings_sit_on_the_line_they_are_about(pool: PgPool) {
         "recipe-warning-sub-draft",
         &[("name", "Desem"), ("n", "1")],
     ));
+    page.shows(&english_with("recipe-main-flour-off", &[("pct", "90%")]));
     let flour = format!("i{}", k.flour.get());
     baker
         .htmx_post(
@@ -1263,7 +1265,7 @@ async fn warnings_sit_on_the_line_they_are_about(pool: PgPool) {
             &[("part", &flour), ("pct", "95"), ("gewicht", "1770")],
         )
         .await
-        .shows(&english_with("recipe-main-flour-off", &[("pct", "95%")]));
+        .shows(&english("recipe-flour-only"));
     let tiny = baker.get(&format!("{version}?gewicht=10")).await;
     tiny.shows(&english("recipe-warning-zero"));
     let (empty, empty_v1) = recipe(&pool, "Leeg", RecipeKind::Dough).await;
@@ -2119,4 +2121,360 @@ async fn an_unused_ingredient_is_deleted_in_place(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
     refused.shows(&english_with("ingredient-delete-in-use", &[("n", "2")]));
     stored_ingredient(&pool, k.flour).await;
+}
+
+/// `lines` as the draft of a new recipe called `name`.
+async fn draft_with(
+    pool: &PgPool,
+    name: &str,
+    lines: Vec<LineInput>,
+) -> (RecipeId, RecipeVersionId) {
+    let (recipe, version) = recipe(pool, name, RecipeKind::Dough).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    store::save_draft(
+        &mut conn,
+        version,
+        &DraftInput {
+            lines,
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("draft");
+    (recipe, version)
+}
+
+fn rebalance_button() -> String {
+    english("recipe-flour-rebalance")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_flour_edit_moves_the_other_flour_and_keeps_a_hundred_percent(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let i = LinePart::Ingredient;
+    let (bread, v1) = draft_with(
+        &pool,
+        "Landbrood",
+        vec![
+            line(i(k.flour), 80_000),
+            line(i(rye), 20_000),
+            line(i(k.water), 70_000),
+        ],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+    let rye_part = format!("i{}", rye.get());
+    let wheat_part = format!("i{}", k.flour.get());
+
+    let by_pct = baker
+        .htmx_post(
+            &format!("{version}/lines/1"),
+            &[("part", &rye_part), ("pct", "30"), ("gewicht", "1700")],
+        )
+        .await;
+    assert_eq!(by_pct.status, StatusCode::OK, "{}", by_pct.text);
+    by_pct.shows("id=\"pct-0\" name=\"pct\" value=\"70\"");
+    by_pct.shows("id=\"pct-1\" name=\"pct\" value=\"30\"");
+    by_pct.shows(&grams_input("gram-0", "700"));
+    by_pct.shows(&grams_input("gram-1", "300"));
+    by_pct.shows("<td class=\"recipe-pct\">100%</td>");
+    by_pct.lacks(&rebalance_button());
+    assert_eq!(by_pct.replace_url(), format!("{version}/edit?gewicht=1700"));
+
+    // 700 g wheat to 800 g: 1100 g flour, the rye keeps its 300 g, water follows at 70%.
+    let by_grams = baker
+        .htmx_post(
+            &format!("{version}/lines/0"),
+            &[("part", &wheat_part), ("gram", "800"), ("gewicht", "1700")],
+        )
+        .await;
+    assert_eq!(by_grams.status, StatusCode::OK, "{}", by_grams.text);
+    by_grams.shows(&grams_input("gram-0", "800"));
+    by_grams.shows(&grams_input("gram-1", "300"));
+    by_grams.shows(&grams_input("gram-2", "770"));
+    assert_eq!(
+        by_grams.replace_url(),
+        format!("{version}/edit?gewicht=1870")
+    );
+    let lines = stored_lines(&pool, v1).await;
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| l.pct.thousandths())
+            .collect::<Vec<_>>(),
+        vec![72_727, 27_273, 70_000]
+    );
+
+    let too_high = baker
+        .htmx_post(
+            &format!("{version}/lines/1"),
+            &[("part", &rye_part), ("pct", "100"), ("gewicht", "1870")],
+        )
+        .await;
+    too_high.shows(&english_with(
+        "recipe-flour-too-high",
+        &[("max", "99.999%")],
+    ));
+
+    let shown = store::stamp(&lines);
+    baker
+        .htmx_post(
+            &format!("{version}/lines/0/remove"),
+            &[("part", &wheat_part), ("gewicht", "1870"), ("seen", &shown)],
+        )
+        .await
+        .shows("id=\"pct-0\" name=\"pct\" value=\"100\"");
+    let stale = baker
+        .htmx_post(
+            &format!("{version}/lines/0"),
+            &[
+                ("part", &rye_part),
+                ("pct", "50"),
+                ("gewicht", "1870"),
+                ("seen", &shown),
+            ],
+        )
+        .await;
+    stale.shows(&english("recipe-error-stale"));
+    let only = baker
+        .htmx_post(
+            &format!("{version}/lines/0"),
+            &[("part", &rye_part), ("pct", "90"), ("gewicht", "1870")],
+        )
+        .await;
+    only.shows(&english("recipe-flour-only"));
+
+    let added = baker
+        .htmx_post(
+            &format!("{version}/lines"),
+            &[("part", &wheat_part), ("pct", "40"), ("gewicht", "1700")],
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text);
+    added.shows("id=\"pct-0\" name=\"pct\" value=\"60\"");
+    added.shows("id=\"pct-2\" name=\"pct\" value=\"40\"");
+    assert_eq!(added.replace_url(), format!("{version}/edit?gewicht=1700"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn flour_off_a_hundred_is_rebalanced_and_blocks_vastzetten(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let i = LinePart::Ingredient;
+    let migrated = vec![
+        line(i(k.flour), 90_667),
+        line(i(rye), 22_667),
+        line(i(k.water), 79_000),
+    ];
+    let (bread, v1) = draft_with(&pool, "Landbrood", migrated.clone()).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+    let seen = store::stamp(&migrated);
+
+    let page = baker.get(&version).await;
+    page.shows(&english_with("recipe-main-flour-off", &[("pct", "113.3%")]));
+    page.shows(&format!("action=\"{version}/flour\""));
+    page.shows(&rebalance_button());
+    page.shows(&format!("name=\"seen\" value=\"{seen}\""));
+
+    let refused = baker.post(&format!("{version}/freeze"), &[]).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english_with(
+        "recipe-freeze-flour-off",
+        &[("pct", "113.3%")],
+    ));
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        !store::version(&mut conn, bread, v1)
+            .await
+            .expect("version")
+            .is_frozen()
+    );
+
+    let stale = baker
+        .post(
+            &format!("{version}/flour"),
+            &[("seen", "oud"), ("gewicht", "1500")],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    stale.shows(&english("recipe-error-stale"));
+    baker
+        .post(
+            &format!("{version}/flour"),
+            &[("seen", &seen), ("gewicht", "1500")],
+        )
+        .await
+        .redirects_to(&format!("{version}/edit?gewicht=1500&opgeslagen=1"));
+    let lines = stored_lines(&pool, v1).await;
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| l.pct.thousandths())
+            .collect::<Vec<_>>(),
+        vec![80_000, 20_000, 79_000]
+    );
+    let page = baker.get(&format!("{version}/edit")).await;
+    page.lacks(&rebalance_button());
+    let again = baker
+        .post(
+            &format!("{version}/flour"),
+            &[("seen", &store::stamp(&lines))],
+        )
+        .await;
+    again.shows(&english("recipe-flour-already-hundred"));
+    baker
+        .post(&format!("{version}/freeze"), &[])
+        .await
+        .redirects_to(&format!("{version}?opgeslagen=1"));
+
+    // A frozen version stays as it is; the next version gets the flour fixed.
+    let (old, old_v1) = draft_with(&pool, "Oud brood", migrated.clone()).await;
+    store::freeze(&mut conn, old, old_v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    let old_version = version_path(old, old_v1);
+    let page = baker.get(&old_version).await;
+    page.shows(&rebalance_button());
+    let made = baker
+        .post(&format!("{old_version}/flour"), &[("seen", &seen)])
+        .await;
+    let v2 = store::versions(&mut conn, old).await.expect("versions")[0].clone();
+    assert_eq!(v2.version, 2);
+    made.redirects_to(&format!(
+        "{}/edit?gewicht=1000&opgeslagen=1",
+        version_path(old, v2.id)
+    ));
+    assert_eq!(stored_lines(&pool, old_v1).await, migrated);
+    assert_eq!(
+        stored_lines(&pool, v2.id)
+            .await
+            .iter()
+            .map(|l| l.pct.thousandths())
+            .collect::<Vec<_>>(),
+        vec![80_000, 20_000, 79_000]
+    );
+    let exists = baker
+        .post(&format!("{old_version}/flour"), &[("seen", &seen)])
+        .await;
+    assert_eq!(exists.status, StatusCode::UNPROCESSABLE_ENTITY);
+    exists.shows(&english_with("recipe-flour-draft-exists", &[("n", "2")]));
+
+    // A thousandth off still shows, with the thousandth.
+    let (near, near_v1) = draft_with(
+        &pool,
+        "Bijna",
+        vec![line(i(k.flour), 99_999), line(i(k.water), 70_000)],
+    )
+    .await;
+    let page = baker.get(&version_path(near, near_v1)).await;
+    page.shows(&english_with(
+        "recipe-main-flour-off",
+        &[("pct", "99.999%")],
+    ));
+    page.shows(&rebalance_button());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rebalancing_needs_production_and_the_csrf_token(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let lines = vec![line(LinePart::Ingredient(k.flour), 90_000)];
+    let (bread, v1) = draft_with(&pool, "Landbrood", lines.clone()).await;
+    let version = version_path(bread, v1);
+    let seen = store::stamp(&lines);
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let fields = [("seen", seen.as_str())];
+    assert_eq!(
+        counter
+            .post(&format!("{version}/flour"), &fields)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        baker
+            .post_raw(&format!("{version}/flour"), &fields)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        baker
+            .post(
+                &format!("/staff/recipes/{}/versions/999999/flour", bread.get()),
+                &fields
+            )
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(stored_lines(&pool, v1).await, lines);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn uitrekenen_shows_only_without_javascript(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, k.dough_v1);
+    for path in [version.clone(), format!("{version}/edit")] {
+        let page = baker.get(&path).await;
+        assert_eq!(
+            page.text.matches("recipe-scale-submit").count(),
+            1,
+            "{path}"
+        );
+        page.shows(&format!(
+            "<noscript><button type=\"submit\" class=\"button button-secondary recipe-scale-submit\"><span class=\"button-label\">{}</span></button></noscript>",
+            english("recipe-calculate")
+        ));
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_from_the_dialog_answers_with_the_alert_only(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let (bread, v1) = draft_with(
+        &pool,
+        "Landbrood",
+        vec![line(LinePart::Ingredient(k.flour), 90_000)],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let refused = baker
+        .htmx_post(&format!("{}/freeze", version_path(bread, v1)), &[])
+        .await;
+    assert_eq!(refused.status, StatusCode::OK);
+    refused.shows(&english_with("recipe-freeze-flour-off", &[("pct", "90%")]));
+    refused.lacks("id=\"receptuur\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wrong_scale_says_so_in_the_part_that_updates_live(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, k.dough_v1);
+    for (query, error) in [
+        ("gewicht=0", "recipe-weight-error"),
+        ("stuks=0", "recipe-pieces-error"),
+    ] {
+        let page = baker.htmx_get(&format!("{version}?{query}")).await;
+        let live = page
+            .text
+            .split("<div id=\"receptuur-regels\">")
+            .nth(1)
+            .expect("live part");
+        assert!(live.contains(&english(error)), "{query}");
+    }
 }

@@ -93,7 +93,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/freeze",
-            post(freeze),
+            post(editor::freeze),
+        )
+        .route(
+            "/staff/recipes/{id}/versions/{version}/flour",
+            post(editor::rebalance_flour),
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/current",
@@ -709,24 +713,6 @@ fn sub_label(state: &AppState, name: &str, version: i32) -> String {
         "recipe-sub-option",
         &[("name", name.to_owned()), ("n", version.to_string())],
     )
-}
-
-pub async fn freeze(
-    State(state): State<AppState>,
-    staff: Staff,
-    headers: HeaderMap,
-    Path((id, version)): Path<(String, String)>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Production)?;
-        let (recipe, version) = load_version(&state, &id, &version).await?;
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        store::freeze(&mut conn, recipe.id, version.id, state.clock.as_ref())
-            .await
-            .map_err(|e| recipe_error(&state, &e))?;
-        Ok(saved(&headers, &version_path(recipe.id, version.id)))
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
 }
 
 pub async fn make_current(

@@ -2,7 +2,9 @@
 //! dough weight, and on a draft, line edits that save one line at a time through htmx.
 //!
 //! Every line edit keeps the grams per percent, so the other lines keep their grams and
-//! the dough weight follows the change.
+//! the dough weight follows the change. A flour line is the exception: the flour lines
+//! stay at 100% together, and grams typed on one keep the other flour lines' grams
+//! (ADR 0053).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -13,12 +15,13 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use catalog::products as catalog_products;
 use domain::{Allergen, IngredientId, ProductId, RecipeVersionId};
+use recipes::flour::{self, Edit};
 use recipes::recipes::{self as store, MAX_LEAD_TIME_HOURS, MAX_LINE_PCT};
 use recipes::schedule::default_start;
 use recipes::{
-    Base, FlourWater, Formula, Ingredient, IngredientInput, IngredientRole, Line, LineEdit,
-    LineInput, LinePart, Part, Pct, Recipe, ScaleError, Scaled, SubChoice, Version, dough_for_sum,
-    ingredients, leaf_grams, pct_for_grams,
+    Amount, Base, FlourWater, Formula, Ingredient, IngredientInput, IngredientRole, Line, LineEdit,
+    LineInput, LinePart, Part, Pct, Recipe, ScaleError, Scaled, Share, SubChoice, Version,
+    ingredients, leaf_grams,
 };
 use tower_sessions::Session;
 
@@ -175,6 +178,8 @@ pub struct FlourRow {
     pub grams: String,
     pub pct: String,
     pub warning: String,
+    /// Where "Bloem herverdelen naar 100%" posts; empty for none.
+    pub rebalance: String,
 }
 
 pub struct Footer {
@@ -479,12 +484,61 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale) -> Vec<Row> {
         .collect()
 }
 
-fn footer(state: &AppState, formula: &Formula, grams: u64) -> Option<Footer> {
+/// The version's own lines as the flour rules see them (ADR 0053).
+fn shares(formula: &Formula) -> Vec<Share> {
+    formula
+        .lines
+        .iter()
+        .map(|line| Share {
+            pct: line.pct,
+            flour: is_flour(line),
+        })
+        .collect()
+}
+
+fn is_flour(line: &Line) -> bool {
+    matches!(&line.part, Part::Ingredient(i) if i.role == IngredientRole::Flour)
+}
+
+/// A flour sum that is off: with three decimals when one would round to 100%.
+fn off_text(pct: Pct) -> String {
+    if pct.tenths() == Pct::HUNDRED.tenths() {
+        format!("{}%", pct_value(pct))
+    } else {
+        pct_text(pct)
+    }
+}
+
+fn footer(state: &AppState, formula: &Formula, grams: u64, rebalance: &str) -> Option<Footer> {
     let scaled = formula.scale(grams).ok()?;
     let analysis = formula.analysis().ok()?;
     let leaves = leaf_grams(&scaled);
-    // Off by less than what the screen shows is not off: a migrated version (ADR 0053)
-    // can be a thousandth away from 100%.
+    let main_grams: u64 = scaled
+        .iter()
+        .filter(|s| is_flour(s.line))
+        .map(|s| s.grams)
+        .sum();
+    let main_off = analysis.main_flour != Pct::HUNDRED;
+    let main_flour = (analysis.base == Base::MainFlour).then(|| FlourRow {
+        grams: grams_text(main_grams),
+        pct: pct_text(analysis.main_flour),
+        warning: if main_off {
+            t_with(
+                state,
+                "recipe-main-flour-off",
+                &[("pct", off_text(analysis.main_flour))],
+            )
+        } else {
+            String::new()
+        },
+        rebalance: if main_off {
+            rebalance.to_owned()
+        } else {
+            String::new()
+        },
+    });
+    // Off by less than what the screen shows is not off: a version without own flour can
+    // be a thousandth away from 100% (ADR 0053).
     let warning = |id: &str, pct: Pct| {
         if pct.tenths() == Pct::HUNDRED.tenths() {
             String::new()
@@ -492,16 +546,6 @@ fn footer(state: &AppState, formula: &Formula, grams: u64) -> Option<Footer> {
             t_with(state, id, &[("pct", pct_text(pct))])
         }
     };
-    let main_grams: u64 = scaled
-        .iter()
-        .filter(|s| matches!(&s.line.part, Part::Ingredient(i) if i.role == IngredientRole::Flour))
-        .map(|s| s.grams)
-        .sum();
-    let main_flour = (analysis.base == Base::MainFlour).then(|| FlourRow {
-        grams: grams_text(main_grams),
-        pct: pct_text(analysis.main_flour),
-        warning: warning("recipe-main-flour-off", analysis.main_flour),
-    });
     let all_flour = (analysis.base == Base::AllFlour
         || (analysis.base == Base::MainFlour && analysis.total_flour != analysis.main_flour))
         .then(|| FlourRow {
@@ -512,6 +556,7 @@ fn footer(state: &AppState, formula: &Formula, grams: u64) -> Option<Footer> {
             } else {
                 String::new()
             },
+            rebalance: String::new(),
         });
     Some(Footer {
         main_flour,
@@ -586,7 +631,15 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
             &[("grams", grams_text(scale.grams))],
         ),
         rows: rows(state, loaded, scale),
-        footer: footer(state, &loaded.formula, scale.grams),
+        footer: footer(
+            state,
+            &loaded.formula,
+            scale.grams,
+            &format!(
+                "{}/flour",
+                version_path(loaded.recipe.id, loaded.version.id)
+            ),
+        ),
         notice,
         saved,
         grams: scale.grams.to_string(),
@@ -833,85 +886,218 @@ pub async fn version_page(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let loaded = load(&state, &id, &version).await?;
-        let on_page = start_on_page(&headers, &uri);
-        let fields = on_page
-            .as_ref()
-            .and_then(|query| format!("{}?{query}", uri.path()).parse::<Uri>().ok())
-            .and_then(|page| Query::<Fields>::try_from_uri(&page).ok())
-            .map_or(fields, |Query(merged)| merged);
-        let scale = Scale::read(&state, &fields, &loaded.products);
-        let (recipe, version) = (&loaded.recipe, &loaded.version);
-        let path = version_path(recipe.id, version.id);
-        let status = match version.frozen_at {
-            Some(at) => t_with(
-                &state,
-                "recipe-frozen-info",
-                &[("date", date_text(&state, at))],
-            ),
-            None => t(&state, "recipe-draft-info"),
+        let asked = Asked {
+            state: &state,
+            session: &session,
+            headers: &headers,
+            uri: &uri,
         };
-        let editor = editor(
-            &state,
-            &loaded,
-            EditorInput {
-                scale: &scale,
-                page: path.clone(),
-                switch: (!version.is_frozen()).then(|| {
-                    (
-                        format!("{path}/edit?{}", scale.query()),
-                        t(&state, "recipe-edit"),
-                    )
-                }),
-                notice: None,
-                saved: false,
-                add: None,
-            },
-        );
-        let now = state.clock.now_in_bakery();
-        let method = load_view(
-            &state,
-            version.id,
-            &fields,
-            &Shown {
-                page: path.clone(),
-                form: "schaal",
-                base: &default_start(&now),
-            },
-        )
-        .await?;
-        let mut page = pages::render(
-            &state,
-            StatusCode::OK,
-            &VersionPage {
-                layout: layout(&state, &session).await?,
-                heading: t_with(
-                    &state,
-                    "recipe-version-title",
-                    &[
-                        ("name", recipe.name.clone()),
-                        ("n", version.version.to_string()),
-                    ],
-                ),
-                back: recipe_path(recipe.id),
-                saved: fields.checked("opgeslagen"),
-                frozen: version.is_frozen(),
-                status,
-                freeze: format!("{path}/freeze"),
-                current: (recipe.current_version_id != Some(version.id))
-                    .then(|| format!("{path}/current")),
-                new_version: format!("{}/versions", recipe_path(recipe.id)),
-                facts: facts(&state, &loaded),
-                editor,
-                notes: version.notes.clone(),
-                method,
-            },
-        );
-        if let Some(value) = on_page.and_then(|q| HeaderValue::try_from(format!("{path}?{q}")).ok())
-        {
-            page.headers_mut()
-                .insert(HeaderName::from_static("hx-replace-url"), value);
+        render_version(&asked, &loaded, fields, None, StatusCode::OK).await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// The request a version page answers.
+struct Asked<'a> {
+    state: &'a AppState,
+    session: &'a Session,
+    headers: &'a HeaderMap,
+    uri: &'a Uri,
+}
+
+/// The version page, with `notice` above its table when something was refused.
+async fn render_version(
+    asked: &Asked<'_>,
+    loaded: &Loaded,
+    fields: Fields,
+    notice: Option<Message>,
+    status: StatusCode,
+) -> Outcome {
+    let Asked {
+        state,
+        session,
+        headers,
+        uri,
+    } = *asked;
+    let on_page = start_on_page(headers, uri);
+    let fields = on_page
+        .as_ref()
+        .and_then(|query| format!("{}?{query}", uri.path()).parse::<Uri>().ok())
+        .and_then(|page| Query::<Fields>::try_from_uri(&page).ok())
+        .map_or(fields, |Query(merged)| merged);
+    let scale = Scale::read(state, &fields, &loaded.products);
+    let (recipe, version) = (&loaded.recipe, &loaded.version);
+    let path = version_path(recipe.id, version.id);
+    let info = match version.frozen_at {
+        Some(at) => t_with(
+            state,
+            "recipe-frozen-info",
+            &[("date", date_text(state, at))],
+        ),
+        None => t(state, "recipe-draft-info"),
+    };
+    let editor = editor(
+        state,
+        loaded,
+        EditorInput {
+            scale: &scale,
+            page: path.clone(),
+            switch: (!version.is_frozen()).then(|| {
+                (
+                    format!("{path}/edit?{}", scale.query()),
+                    t(state, "recipe-edit"),
+                )
+            }),
+            notice,
+            saved: false,
+            add: None,
+        },
+    );
+    let now = state.clock.now_in_bakery();
+    let method = load_view(
+        state,
+        version.id,
+        &fields,
+        &Shown {
+            page: path.clone(),
+            form: "schaal",
+            base: &default_start(&now),
+        },
+    )
+    .await?;
+    let mut page = pages::render(
+        state,
+        status,
+        &VersionPage {
+            layout: layout(state, session).await?,
+            heading: t_with(
+                state,
+                "recipe-version-title",
+                &[
+                    ("name", recipe.name.clone()),
+                    ("n", version.version.to_string()),
+                ],
+            ),
+            back: recipe_path(recipe.id),
+            saved: fields.checked("opgeslagen"),
+            frozen: version.is_frozen(),
+            status: info,
+            freeze: format!("{path}/freeze"),
+            current: (recipe.current_version_id != Some(version.id))
+                .then(|| format!("{path}/current")),
+            new_version: format!("{}/versions", recipe_path(recipe.id)),
+            facts: facts(state, loaded),
+            editor,
+            notes: version.notes.clone(),
+            method,
+        },
+    );
+    if let Some(value) = on_page.and_then(|q| HeaderValue::try_from(format!("{path}?{q}")).ok()) {
+        page.headers_mut()
+            .insert(HeaderName::from_static("hx-replace-url"), value);
+    }
+    Ok(page)
+}
+
+/// "Vastzetten" ([`store::freeze_checked`]); a version whose flour is not at 100% is
+/// shown again with why.
+pub async fn freeze(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    uri: Uri,
+    Path((id, version)): Path<(String, String)>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let loaded = load(&state, &id, &version).await?;
+        let (recipe, version) = (&loaded.recipe, &loaded.version);
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        match store::freeze_checked(&mut conn, recipe.id, version.id, state.clock.as_ref()).await {
+            Ok(_) => Ok(saved(&headers, &version_path(recipe.id, version.id))),
+            Err(error @ recipes::Error::FlourNotHundred(_)) => {
+                if is_htmx(&headers) {
+                    let text = error_text(&state, &error).unwrap_or_default();
+                    return Ok(super::super::bake_days::alert_fragment(&state, text));
+                }
+                let asked = Asked {
+                    state: &state,
+                    session: &session,
+                    headers: &headers,
+                    uri: &uri,
+                };
+                let notice = error_text(&state, &error).map(|text| Message {
+                    kind: "error",
+                    text,
+                });
+                let status = refused_status(&headers, Some(&error));
+                render_version(&asked, &loaded, Fields::default(), notice, status).await
+            }
+            Err(recipes::Error::NotFound) => Err(not_found(&state).into()),
+            Err(other) => Err(fail(&state, &other).into()),
         }
-        Ok(page)
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Bloem herverdelen naar 100%" ([`store::rebalance_flour`]): a draft is fixed in place,
+/// a frozen version gets the next version with its flour fixed. Either way the draft's
+/// edit page opens at the same dough weight.
+pub async fn rebalance_flour(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    uri: Uri,
+    Path((id, version)): Path<(String, String)>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let loaded = load(&state, &id, &version).await?;
+        let scale = Scale::read(&state, &fields, &loaded.products);
+        let recipe_id = loaded.recipe.id;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let result =
+            store::rebalance_flour(&mut conn, recipe_id, loaded.version.id, fields.text("seen"))
+                .await;
+        let error = match result {
+            Ok(target) => {
+                let path = version_path(recipe_id, target.id);
+                return Ok(saved(&headers, &format!("{path}/edit?{}", scale.query())));
+            }
+            Err(recipes::Error::NotFound) => return Err(not_found(&state).into()),
+            Err(error) => error,
+        };
+        let text = match &error {
+            recipes::Error::DraftExists(draft) => {
+                let n = store::versions(&mut conn, recipe_id)
+                    .await
+                    .map_err(|e| fail(&state, &e))?
+                    .into_iter()
+                    .find(|v| v.id == *draft)
+                    .map(|v| v.version.to_string())
+                    .unwrap_or_default();
+                t_with(&state, "recipe-flour-draft-exists", &[("n", n)])
+            }
+            recipes::Error::Invalid("lines") => t(&state, "recipe-flour-already-hundred"),
+            other => error_text(&state, other).ok_or_else(|| fail(&state, other))?,
+        };
+        drop(conn);
+        let notice = Some(Message {
+            kind: "error",
+            text,
+        });
+        let status = refused_status(&headers, Some(&error));
+        let current = load(&state, &id, &version).await?;
+        let asked = Asked {
+            state: &state,
+            session: &session,
+            headers: &headers,
+            uri: &uri,
+        };
+        render_version(&asked, &current, fields, notice, status).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -1105,6 +1291,22 @@ pub(super) fn refused_status(headers: &HeaderMap, error: Option<&recipes::Error>
 
 fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
     let id = match error {
+        recipes::Error::FlourTooHigh(max) => {
+            return Some(t_with(
+                state,
+                "recipe-flour-too-high",
+                &[("max", format!("{}%", pct_value(*max)))],
+            ));
+        }
+        recipes::Error::FlourNotHundred(sum) => {
+            return Some(t_with(
+                state,
+                "recipe-freeze-flour-off",
+                &[("pct", off_text(*sum))],
+            ));
+        }
+        recipes::Error::FlourOnly => "recipe-flour-only",
+        recipes::Error::Invalid("grams") => "recipe-line-error-grams",
         recipes::Error::Frozen => "recipe-error-frozen",
         recipes::Error::Stale => "recipe-error-stale",
         recipes::Error::Invalid("line") => "recipe-error-line-gone",
@@ -1179,8 +1381,8 @@ pub async fn save_details(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// A typed amount: a percentage, or grams that become one at the current scale.
-fn amount(state: &AppState, fields: &Fields, dough: u64, line_sum: u64) -> Result<Pct, String> {
+/// A typed amount: a percentage, or grams at the current scale.
+fn amount(state: &AppState, fields: &Fields, dough: u64, line_sum: u64) -> Result<Amount, String> {
     let pct = fields.text("pct");
     let gram = fields.text("gram");
     let by_grams = !gram.is_empty() || (fields.checked("gram") && !fields.checked("pct"));
@@ -1191,12 +1393,16 @@ fn amount(state: &AppState, fields: &Fields, dough: u64, line_sum: u64) -> Resul
         return gram
             .parse::<u64>()
             .ok()
-            .and_then(|g| pct_for_grams(g, dough, line_sum))
-            .filter(|p| p.thousandths() > 0 && *p <= MAX_LINE_PCT)
+            .filter(|grams| *grams > 0)
+            .map(|grams| Amount::Grams {
+                grams,
+                dough_grams: dough,
+            })
             .ok_or_else(|| t(state, "recipe-line-error-grams"));
     }
     parse_pct(pct)
         .filter(|p| p.thousandths() > 0 && *p <= MAX_LINE_PCT)
+        .map(Amount::Pct)
         .ok_or_else(|| t(state, "recipe-line-error-pct"))
 }
 
@@ -1227,7 +1433,7 @@ impl Request<'_> {
         (line_part(line) == posted).then_some(posted)
     }
 
-    fn amount(&self) -> Result<Pct, String> {
+    fn amount(&self) -> Result<Amount, String> {
         amount(
             self.state,
             self.fields,
@@ -1261,12 +1467,12 @@ impl Request<'_> {
     fn plan(&self, change: Change, add: &mut AddState) -> Step<Planned> {
         Ok(match change {
             Change::Set(position) => match self.line_at(position) {
-                Some(part) => self.amount().map(|pct| {
+                Some(part) => self.amount().map(|amount| {
                     (
-                        LineEdit::SetPct {
+                        LineEdit::Set {
                             position,
                             part,
-                            pct,
+                            amount,
                         },
                         None,
                     )
@@ -1286,7 +1492,7 @@ impl Request<'_> {
                 match part {
                     Some(part) => self
                         .amount()
-                        .map(|pct| (LineEdit::Add(LineInput { pct, part }), None)),
+                        .map(|amount| (LineEdit::Add { part, amount }, None)),
                     None => Err(t(self.state, "recipe-add-error-choose")),
                 }
             }
@@ -1297,7 +1503,7 @@ impl Request<'_> {
         if add.q.is_empty() {
             return Err(t(self.state, "ingredient-error-name"));
         }
-        let pct = self.amount()?;
+        let amount = self.amount()?;
         let Ok(role) = add.role.parse::<IngredientRole>() else {
             add.role_error = t(self.state, "ingredient-error-role");
             return Err(add.role_error.clone());
@@ -1321,10 +1527,10 @@ impl Request<'_> {
         };
         let placeholder = LinePart::Ingredient(IngredientId::new(0));
         Ok((
-            LineEdit::Add(LineInput {
-                pct,
+            LineEdit::Add {
                 part: placeholder,
-            }),
+                amount,
+            },
             Some(input),
         ))
     }
@@ -1340,14 +1546,12 @@ async fn apply(
 ) -> Step<Result<LineEdit, recipes::Error>> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     Ok(match (edit, new) {
-        (LineEdit::Add(line), Some(input)) => {
-            store::add_new_ingredient(&mut conn, version, seen, &input, line.pct)
+        (LineEdit::Add { amount, .. }, Some(input)) => {
+            store::add_new_ingredient(&mut conn, version, seen, &input, amount)
                 .await
-                .map(|created| {
-                    LineEdit::Add(LineInput {
-                        part: LinePart::Ingredient(created.id),
-                        ..line
-                    })
+                .map(|created| LineEdit::Add {
+                    part: LinePart::Ingredient(created.id),
+                    amount,
                 })
         }
         (edit, _) => store::edit_line(&mut conn, version, seen, &edit)
@@ -1356,24 +1560,28 @@ async fn apply(
     })
 }
 
-/// The scale after the edit: the same grams per percent, and the open sub-recipe lines
-/// following a removal.
-fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit) -> Scale {
-    let sum = formula.line_sum();
-    let old = |position: usize| {
-        formula
-            .lines
-            .get(position)
-            .map_or(0, |line| u64::from(line.pct.thousandths()))
-    };
-    let (new_sum, open) = match *edit {
-        LineEdit::SetPct { position, pct, .. } => (
-            sum - old(position) + u64::from(pct.thousandths()),
+/// The scale after the edit ([`flour::dough_after`]), and the open sub-recipe lines
+/// following a removal. `added_flour` says whether an added line is flour.
+fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, added_flour: bool) -> Scale {
+    let (edit, open) = match *edit {
+        LineEdit::Set {
+            position, amount, ..
+        } => (
+            Edit::Set {
+                index: position,
+                amount,
+            },
             scale.open.clone(),
         ),
-        LineEdit::Add(line) => (sum + u64::from(line.pct.thousandths()), scale.open.clone()),
+        LineEdit::Add { amount, .. } => (
+            Edit::Add {
+                flour: added_flour,
+                amount,
+            },
+            scale.open.clone(),
+        ),
         LineEdit::Remove { position, .. } => (
-            sum - old(position),
+            Edit::Remove { index: position },
             scale
                 .open
                 .iter()
@@ -1382,7 +1590,11 @@ fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit) -> Scale {
                 .collect(),
         ),
     };
-    let grams = match dough_for_sum(scale.grams, sum, new_sum) {
+    let shares = shares(formula);
+    let grams = flour::apply(&shares, &edit).map_or(scale.grams, |after| {
+        flour::dough_after(&shares, scale.grams, &edit, &after)
+    });
+    let grams = match grams {
         0 => DEFAULT_WEIGHT_G,
         grams => grams.min(MAX_WEIGHT_G),
     };
@@ -1436,9 +1648,23 @@ async fn change_line(
             };
             Some(request.plan(change, &mut add)?)
         };
+        let mut added_flour = false;
         let outcome = match planned {
             None => Err(recipes::Error::Frozen),
             Some(Ok((edit, new))) => {
+                added_flour = match (&edit, &new) {
+                    (_, Some(input)) => input.role == IngredientRole::Flour,
+                    (
+                        LineEdit::Add {
+                            part: LinePart::Ingredient(id),
+                            ..
+                        },
+                        None,
+                    ) => all
+                        .iter()
+                        .any(|i| i.id == *id && i.role == IngredientRole::Flour),
+                    _ => false,
+                };
                 apply(&state, loaded.version.id, fields.text("seen"), edit, new).await?
             }
             Some(Err(text)) => {
@@ -1470,7 +1696,7 @@ async fn change_line(
                 return render_edit(&reply, &current, EditView::refused(scale, text, add)).await;
             }
         };
-        let after = scale_after(&loaded.formula, &scale, &edit);
+        let after = scale_after(&loaded.formula, &scale, &edit, added_flour);
         let path = version_path(loaded.recipe.id, loaded.version.id);
         let url = format!("{path}/edit?{}", after.query());
         if !is_htmx(&headers) {
