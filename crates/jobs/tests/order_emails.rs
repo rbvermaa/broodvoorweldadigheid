@@ -1,6 +1,7 @@
 //! Pickup reminders and cancellation emails queued by jobs (F9, ADR 0022).
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
 use std::sync::Arc;
 
 use bakedays::{NewBakeDay, Schedule, days};
@@ -85,7 +86,9 @@ async fn shop(conn: &mut PgConnection) -> Shop {
     )
     .await
     .unwrap();
-    days::open(conn, &clock, day.id).await.unwrap();
+    days::open(conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     let product = bread(conn).await;
     bakedays::range::set_product(
@@ -320,9 +323,15 @@ async fn no_reminder_when_the_drop_is_cancelled_after_payment(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let shop = shop(&mut conn).await;
     order(&mut conn, &shop, "klant@example.org", true).await;
-    days::cancel(&mut conn, &shop.clock, shop.day, "De oven is stuk")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &shop.clock,
+        shop.day,
+        "De oven is stuk",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     assert!(
         remind_at(&mut conn, &shop.clock, "2026-10-30T17:00:00Z")
             .await

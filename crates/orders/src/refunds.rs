@@ -519,7 +519,7 @@ pub async fn cancel_day(
             if message.trim().is_empty() {
                 return Err(Error::Invalid("cancel message"));
             }
-            bakedays::days::cancel(&mut tx, clock, day, message)
+            bakedays::days::cancel(&mut tx, clock, day, message, Actor::Staff(staff))
                 .await?
                 .cancel_message
                 .unwrap_or_default()

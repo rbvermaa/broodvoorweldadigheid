@@ -238,7 +238,9 @@ async fn web_orders_stop_at_the_deadline_but_staff_can_still_order(
         .unwrap();
     assert_eq!(history[0].actor, "staff:4");
 
-    days::close(&mut conn, &clock, shop.day.id).await.unwrap();
+    days::close(&mut conn, &clock, shop.day.id, Actor::System("test"))
+        .await
+        .unwrap();
     assert!(matches!(
         checkout(
             &mut conn,
@@ -417,9 +419,15 @@ async fn refusals(mut conn: PoolConnection<Postgres>) {
         "{production_only:?}"
     );
 
-    days::cancel(&mut conn, &clock, other.day.id, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        other.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     let cancelled = checkout(
         &mut conn,
         &clock,

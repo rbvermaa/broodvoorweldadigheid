@@ -22,26 +22,38 @@ Activity kinds and where they come from:
 
 | Kind | Source | Link |
 |---|---|---|
-| `drop-opened` | `bake_day.opens_at`, when the status is open, closed or done (online drops) | `/staff/bake-days/{id}` |
-| `drop-closed` | `bake_day.cutoff_at`, when the status is closed or done (online drops) | `/staff/bake-days/{id}` |
+| `drop-opened`, `drop-closed`, `drop-cancelled`, `drop-done` | `audit_log` `bake_day` `opened`, `closed`, `cancelled`, `done`; `automatic` when a job made the change (`system:` actor). Fallback for drops changed before this was recorded: `opens_at` when the status is open, closed or done and no `opened` entry exists, `cutoff_at` when closed or done and no `closed` entry exists (online drops), marked `scheduled` | `/staff/bake-days/{id}` |
 | `batch-started`, `batch-mixed`, `batch-baked` | `batch.created_at`, `mixed_at`, `baked_at`, with planned, actual and wasted pieces per product | `/staff/bake-days/{day}/batches/{id}` |
 | `batch-label-approved` | `batch.allergens_approved_at` | same |
 | `recipe-version-frozen` | `recipe_version.frozen_at` | `/staff/recipes/{id}/versions/{version}` |
 | `recipe-version-from-batch` | `audit_log` batch `promote` | same, for the new version |
+| `recipe-version-in-use` | `audit_log` `recipe` `taken_into_use` (`recipes::recipes::set_current`) | same |
 | `ingredient-price-added` | `ingredient_price.created_at` | `/staff/ingredients/{id}` |
-| `product-approved` | `product.allergens_approved_at` | `/staff/products/{id}` |
+| `product-approved` | `audit_log` `product` `allergens_approved`, one per approval, plus the current `product.allergens_approved_at` when it has no entry | `/staff/products/{id}` |
+| `kitchen-may-contain-approved` | `audit_log` `company` `may_contain_approved`, plus the current `company.may_contain_approved_at` when it has no entry | `/staff/products/may-contain` |
 
-Gaps (nothing records them; we did not add logging for this slice):
+Recorded events (amended 2026-11-30). Bake day status changes, versions taken into use and
+allergen approvals are written to `audit_log` in the same transaction as the change, so a
+rolled-back change leaves no entry. The writer moved from `orders::audit` down to
+`db::audit` (layer 1); `orders::audit` re-exports it. `bakedays`, `recipes` and `catalog`
+sit below `orders` and could not call it there. One table with an index on
+`(entity, action, at)` instead of a table per crate: the rows have the same shape, and the
+log is already append-only. `bakedays::days::{open, close, finish, cancel}` take the
+`Actor`: staff by hand, `system:bake-days` for the jobs tick. Recorded drop lines include production-only
+days (closed from draft, cancelled, done): they are real bake-day activity. `recipes::recipes::set_current`
+takes the clock and the staff user, and records nothing when the version is already current.
+`recipes::recipes::taken_into_use` gives the history per recipe.
 
-- When a Bread Drop opened or closed. The status says it happened, not when. The lines use
-  the scheduled `opens_at` and `cutoff_at` and are marked `scheduled`; a drop opened or
-  closed by hand early shows at the planned time, and an open drop without `opens_at` shows
-  no opening line.
-- When a Bread Drop was cancelled. No time is stored, so there is no line.
-- When a recipe version was taken into use (`recipe.current_version_id`). No time is
-  stored. Freezing is recorded and shown.
-- Earlier product approvals. `product.allergens_approved_at` keeps only the current one; a
-  cleared approval leaves nothing. The kitchen may-contain approval is not shown.
+Nothing is backfilled: the times were never stored. The current approval of a product or
+the kitchen list is read from its own columns when no entry matches it, so it still shows.
+
+Gaps that remain:
+
+- Drops opened or closed before the recording started show at the scheduled time, marked
+  `scheduled`; a drop cancelled or done before then has no line.
+- Versions taken into use before the recording started have no line, nor has version 1,
+  current from the recipe's creation.
+- Approvals replaced or cleared before the recording started.
 - Corrections of actual pieces after baking: the baked line shows the current numbers at
   the first `baked_at`.
 

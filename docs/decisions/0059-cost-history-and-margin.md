@@ -10,7 +10,7 @@ follow in a later change. Standard cost is as in ADR 0045.
 | Choice | Why |
 |---|---|
 | No snapshot table. The history is worked out from the price history (`ingredient_price`, append-only) and the recipe's versions | Everything needed is already stored, except when a version was put in use (below) |
-| **Approximation:** nothing records when `set_current` puts a version in use. Until it does, `history::version_uses` takes the frozen versions up to the current version's number, in version order, each in use from when it froze; the first counts from the start. A current version that is still a draft counts from the start on its own. Versions after the current one are left out | `frozen_at` is the best existing source: a version freezes at its first batch or by hand, which is usually when it starts being baked. `audit_log` covers orders only. The rule always ends at the current version, so the history ends at what `prices::standard_costs` shows. Task D-events will record the real switches; only `version_uses` changes then |
+| **Versions in use** (amended 2026-11-30): `recipes::recipes::set_current` records each switch in `audit_log` (ADR 0058), and `history::version_uses` uses those switches, each from when it was made. **Approximation** for what was in use before the first recorded switch (switches made before recording started on 2026-11-30, and recipes never switched since): `history::version_uses` takes the frozen versions up to the number of the version current then (the version the first recorded switch replaced, or else the current one), in version order, each in use from when it froze; the first counts from the start. A version that is still a draft when it is the one current then counts from the start on its own, so making a draft current without a recorded switch collapses the history to that draft from the start. Versions after it are left out. A version the first recorded switch replaced but that froze only after that switch counts from the start on its own | `frozen_at` is the best existing source: a version freezes at its first batch or by hand, which is usually when it starts being baked. Nothing stored the switch times before. Both rules end at the current version, so the history ends at what `prices::standard_costs` shows |
 | A version counts from the day (Europe/Amsterdam) it froze, like a price counts from its valid-from day | The standard cost is a cost per day |
 | **Standard cost on a day**: the version in use that day at that day's prices, scaled with the dough per piece, exactly as ADR 0045 (`PieceCost::per_piece`) | One rule for today and the past; a property test checks every event against `PieceCost` on a separate price lookup |
 | **An event** is a day D in the period on which a price of an ingredient of the recipe (sub-recipes included, also a version used at some time) starts, or a version is put in use, and the cost per piece in cents on D differs from D − 1. Before = cost on D − 1, after = cost on D, difference = after − before when both are known. Its changes are the version put in use, then each ingredient of the version in use on D or D − 1 whose price differs from the day before (old price `None` when it had none) | Days whose changes leave the shown cost the same (the same price entered again, an ingredient the recipe does not use, a change under half a cent) are noise. A day with several changes is one event, so before and after stay the costing function's figures exactly |
@@ -27,8 +27,10 @@ Limits:
 - The dough per piece and the product's recipe link are today's; their past values are
   not kept. A changed dough weight moves the whole history.
 - A version still a draft can change its lines; the history uses its lines as they are now.
-- The version history is approximate (see above): a switch back to an older version, a
-  version frozen long before it was put in use, or a version that was never in use but
-  lies between two that were, all show wrongly until switches are recorded.
+- Before the first recorded switch the version history is approximate (see above): a
+  switch back to an older version, a version frozen long before it was put in use or out
+  of version order, or a version that was never in use but lies between two that were,
+  all show wrongly there. Recorded switches show them as they happened; several switches
+  on one day count as one change to the last version of that day.
 - F11e still uses the version in use now for its standard fallback (ADR 0045); it could
   use `CostTimeline::version_on` later.

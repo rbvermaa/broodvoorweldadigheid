@@ -4,10 +4,12 @@ use bakedays::{
     BakeDayProduct, BakeDayStatus, Error, ExtraInput, NewBakeDay, NoOrders, PickupSlotInput,
     PickupWindowInput, PublicStatus, Purpose, Schedule, Transition, days, extras, pickup, range,
 };
-use domain::{BakeDayId, Clock, PickupLocationId};
+use db::audit::Actor;
+use domain::{BakeDayId, Clock, PickupLocationId, StaffUserId};
+use jiff::Timestamp;
 use jiff::civil::{Weekday, time};
 use sqlx::pool::PoolConnection;
-use sqlx::{PgConnection, Postgres};
+use sqlx::{Acquire, PgConnection, Postgres};
 use testkit::FakeClock;
 
 use crate::common::{
@@ -192,14 +194,18 @@ async fn production_only_days_never_open(mut conn: PoolConnection<Postgres>) {
     assert!(!day.online_ordering);
     assert_eq!(day.public_status(clock.now(), false), None);
     assert!(matches!(
-        days::open(&mut conn, &clock, day.id).await,
+        days::open(&mut conn, &clock, day.id, Actor::System("test")).await,
         Err(Error::Transition(TransitionRefused::ProductionOnly))
     ));
-    let closed = days::close(&mut conn, &clock, day.id).await.unwrap();
+    let closed = days::close(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     assert_eq!(closed.status, BakeDayStatus::Closed);
 
     let online = create_day(&mut conn, &saturday()).await;
-    days::open(&mut conn, &clock, online.id).await.unwrap();
+    days::open(&mut conn, &clock, online.id, Actor::System("test"))
+        .await
+        .unwrap();
     let production_only = Schedule {
         online_ordering: false,
         ..schedule_of(&online)
@@ -262,7 +268,7 @@ async fn a_day_without_pickup_slots_never_sells_online(mut conn: PoolConnection<
     .await
     .unwrap();
     assert!(matches!(
-        days::open(&mut conn, &clock, friday.id).await,
+        days::open(&mut conn, &clock, friday.id, Actor::System("test")).await,
         Err(Error::NoPickupSlot)
     ));
     assert_eq!(
@@ -279,14 +285,16 @@ async fn status_moves_through_the_state_machine(mut conn: PoolConnection<Postgre
         day.public_status(clock.now(), false),
         Some(PublicStatus::Planned)
     );
-    let open = days::open(&mut conn, &clock, day.id).await.unwrap();
+    let open = days::open(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     assert_eq!(open.status, BakeDayStatus::Open);
     assert_eq!(
         open.public_status(clock.now(), true),
         Some(PublicStatus::SoldOut)
     );
     assert!(matches!(
-        days::open(&mut conn, &clock, day.id).await,
+        days::open(&mut conn, &clock, day.id, Actor::System("test")).await,
         Err(Error::Transition(TransitionRefused::NotAllowed {
             from: BakeDayStatus::Open,
             transition: Transition::Open
@@ -294,19 +302,24 @@ async fn status_moves_through_the_state_machine(mut conn: PoolConnection<Postgre
     ));
     clock.set(ts("2026-10-29T19:00:00Z"));
     assert_eq!(
-        days::close(&mut conn, &clock, day.id).await.unwrap().status,
+        days::close(&mut conn, &clock, day.id, Actor::System("test"))
+            .await
+            .unwrap()
+            .status,
         BakeDayStatus::Closed
     );
     clock.set(ts("2026-10-31T02:00:00Z"));
     assert!(matches!(
-        days::finish(&mut conn, &clock, day.id).await,
+        days::finish(&mut conn, &clock, day.id, Actor::System("test")).await,
         Err(Error::Transition(TransitionRefused::NotBaked))
     ));
     clock.set(ts("2026-10-31T12:00:00Z"));
-    let done = days::finish(&mut conn, &clock, day.id).await.unwrap();
+    let done = days::finish(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     assert_eq!(done.status, BakeDayStatus::Done);
     assert!(matches!(
-        days::cancel(&mut conn, &clock, day.id, "Ziek").await,
+        days::cancel(&mut conn, &clock, day.id, "Ziek", Actor::System("test")).await,
         Err(Error::Transition(_))
     ));
     assert!(matches!(
@@ -314,7 +327,13 @@ async fn status_moves_through_the_state_machine(mut conn: PoolConnection<Postgre
         Err(Error::Final)
     ));
     assert!(matches!(
-        days::open(&mut conn, &clock, BakeDayId::new(999)).await,
+        days::open(
+            &mut conn,
+            &clock,
+            BakeDayId::new(999),
+            Actor::System("test")
+        )
+        .await,
         Err(Error::NotFound)
     ));
 }
@@ -324,7 +343,7 @@ async fn opening_after_the_deadline_is_refused(mut conn: PoolConnection<Postgres
     let clock = FakeClock::new(ts("2026-10-29T19:00:00Z"));
     let day = create_day(&mut conn, &saturday()).await;
     assert!(matches!(
-        days::open(&mut conn, &clock, day.id).await,
+        days::open(&mut conn, &clock, day.id, Actor::System("test")).await,
         Err(Error::Transition(TransitionRefused::DeadlinePassed))
     ));
 }
@@ -334,12 +353,18 @@ async fn cancelling_keeps_the_message(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
     let day = create_day(&mut conn, &saturday()).await;
     assert!(matches!(
-        days::cancel(&mut conn, &clock, day.id, "  ").await,
+        days::cancel(&mut conn, &clock, day.id, "  ", Actor::System("test")).await,
         Err(Error::Invalid(_))
     ));
-    let cancelled = days::cancel(&mut conn, &clock, day.id, " De oven is kapot. ")
-        .await
-        .unwrap();
+    let cancelled = days::cancel(
+        &mut conn,
+        &clock,
+        day.id,
+        " De oven is kapot. ",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     assert_eq!(cancelled.status, BakeDayStatus::Cancelled);
     assert_eq!(
         cancelled.cancel_message.as_deref(),
@@ -447,7 +472,7 @@ async fn slots_change_per_drop(mut conn: PoolConnection<Postgres>) {
         days::add_slot(&mut conn, day.id, PickupLocationId::new(999), &later).await,
         Err(Error::NotFound)
     ));
-    days::cancel(&mut conn, &clock, day.id, "Ziek")
+    days::cancel(&mut conn, &clock, day.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     assert!(matches!(
@@ -593,9 +618,15 @@ async fn a_slot_is_removed_only_without_orders_and_an_online_day_keeps_one(
         days::remove_slot(&mut conn, only.id).await,
         Err(Error::DateTaken(_))
     ));
-    days::cancel(&mut conn, &clock, slotless.id, "Geen markt")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        slotless.id,
+        "Geen markt",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     days::remove_slot(&mut conn, only.id).await.unwrap();
     assert!(
         days::list_slots(&mut conn, production.id)
@@ -604,7 +635,7 @@ async fn a_slot_is_removed_only_without_orders_and_an_online_day_keeps_one(
             .is_empty()
     );
 
-    days::cancel(&mut conn, &clock, day.id, "Ziek")
+    days::cancel(&mut conn, &clock, day.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     assert!(matches!(
@@ -637,7 +668,9 @@ async fn copy_moves_times_by_local_days_and_brings_the_range(mut conn: PoolConne
     )
     .await
     .unwrap();
-    days::open(&mut conn, &clock, source.id).await.unwrap();
+    days::open(&mut conn, &clock, source.id, Actor::System("test"))
+        .await
+        .unwrap();
     let bread = product(&mut conn, "Desem").await;
     let rolls = product(&mut conn, "Bolletjes").await;
     for (product_id, max_qty) in [(bread, Some(12)), (rolls, None)] {
@@ -980,7 +1013,7 @@ async fn a_cancelled_day_does_not_block_a_copy(mut conn: PoolConnection<Postgres
         },
     )
     .await;
-    days::cancel(&mut conn, &clock, later.id, "Ziek")
+    days::cancel(&mut conn, &clock, later.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     days::copy_to(&mut conn, source.id, later.date)
@@ -1073,7 +1106,7 @@ async fn the_current_drop_is_todays_or_the_next_one_not_cancelled(
         let current = days::current_or_next(&mut conn, date(today)).await.unwrap();
         assert_eq!(current.map(|d| d.id), Some(expected), "{today}");
     }
-    days::cancel(&mut conn, &clock, first.id, "Ziek")
+    days::cancel(&mut conn, &clock, first.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     assert_eq!(
@@ -1110,9 +1143,15 @@ async fn the_next_deadline_skips_passed_closed_and_offline_days(
         let next = days::next_deadline(&mut conn, ts(now)).await.unwrap();
         assert_eq!(next.map(|d| d.id), Some(expected), "{now}");
     }
-    days::close(&mut conn, &clock, first.id).await.unwrap_err();
-    days::open(&mut conn, &clock, first.id).await.unwrap();
-    days::close(&mut conn, &clock, first.id).await.unwrap();
+    days::close(&mut conn, &clock, first.id, Actor::System("test"))
+        .await
+        .unwrap_err();
+    days::open(&mut conn, &clock, first.id, Actor::System("test"))
+        .await
+        .unwrap();
+    days::close(&mut conn, &clock, first.id, Actor::System("test"))
+        .await
+        .unwrap();
     assert_eq!(
         days::next_deadline(&mut conn, ts("2026-10-20T10:00:00Z"))
             .await
@@ -1120,7 +1159,7 @@ async fn the_next_deadline_skips_passed_closed_and_offline_days(
             .map(|d| d.id),
         Some(second.id)
     );
-    days::cancel(&mut conn, &clock, second.id, "Ziek")
+    days::cancel(&mut conn, &clock, second.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
     assert_eq!(
@@ -1128,5 +1167,142 @@ async fn the_next_deadline_skips_passed_closed_and_offline_days(
             .await
             .unwrap(),
         None
+    );
+}
+
+async fn status_log(
+    conn: &mut PgConnection,
+    day: BakeDayId,
+) -> Vec<(String, String, String, String, Timestamp)> {
+    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT action, before ->> 'status', after ->> 'status', actor,
+            (extract(epoch FROM at) * 1000000)::bigint
+        FROM audit_log WHERE entity = 'bake_day' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(day.get())
+    .fetch_all(conn)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(action, before, after, actor, at)| {
+            (
+                action,
+                before,
+                after,
+                actor,
+                db::time::from_micros(at).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn logged(
+    action: &str,
+    before: &str,
+    after: &str,
+    actor: &str,
+    at: &str,
+) -> (String, String, String, String, Timestamp) {
+    (
+        action.to_owned(),
+        before.to_owned(),
+        after.to_owned(),
+        actor.to_owned(),
+        ts(at),
+    )
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_status_change_is_logged_with_who_and_when(mut conn: PoolConnection<Postgres>) {
+    let baker = Actor::Staff(StaffUserId::new(7));
+    let clock = FakeClock::new(ts("2026-10-28T09:15:00Z"));
+    let day = create_day(&mut conn, &saturday()).await;
+    days::open(&mut conn, &clock, day.id, baker).await.unwrap();
+    clock.set(ts("2026-10-29T19:00:00Z"));
+    days::close(&mut conn, &clock, day.id, Actor::System("bake-days"))
+        .await
+        .unwrap();
+    clock.set(ts("2026-10-31T12:00:00Z"));
+    days::cancel(&mut conn, &clock, day.id, "Ziek", baker)
+        .await
+        .unwrap();
+    let other = create_day(
+        &mut conn,
+        &NewBakeDay {
+            date: date("2026-11-07"),
+            ..saturday()
+        },
+    )
+    .await;
+    clock.set(ts("2026-11-05T08:00:00Z"));
+    days::open(&mut conn, &clock, other.id, baker)
+        .await
+        .unwrap();
+    clock.set(ts("2026-11-05T19:00:00Z"));
+    days::close(&mut conn, &clock, other.id, baker)
+        .await
+        .unwrap();
+    clock.set(ts("2026-11-07T14:00:00Z"));
+    days::finish(&mut conn, &clock, other.id, baker)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        status_log(&mut conn, day.id).await,
+        [
+            logged("opened", "draft", "open", "staff:7", "2026-10-28T09:15:00Z"),
+            logged(
+                "closed",
+                "open",
+                "closed",
+                "system:bake-days",
+                "2026-10-29T19:00:00Z"
+            ),
+            logged(
+                "cancelled",
+                "closed",
+                "cancelled",
+                "staff:7",
+                "2026-10-31T12:00:00Z"
+            ),
+        ]
+    );
+    assert_eq!(
+        status_log(&mut conn, other.id).await,
+        [
+            logged("opened", "draft", "open", "staff:7", "2026-11-05T08:00:00Z"),
+            logged(
+                "closed",
+                "open",
+                "closed",
+                "staff:7",
+                "2026-11-05T19:00:00Z"
+            ),
+            logged("done", "closed", "done", "staff:7", "2026-11-07T14:00:00Z"),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_or_rolled_back_change_logs_nothing(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-29T19:00:00Z"));
+    let day = create_day(&mut conn, &saturday()).await;
+    let by = Actor::System("test");
+    assert!(days::open(&mut conn, &clock, day.id, by).await.is_err());
+    assert!(days::finish(&mut conn, &clock, day.id, by).await.is_err());
+
+    clock.set(ts("2026-10-28T12:00:00Z"));
+    let mut tx = conn.begin().await.unwrap();
+    days::open(&mut tx, &clock, day.id, by).await.unwrap();
+    days::cancel(&mut tx, &clock, day.id, "Ziek", by)
+        .await
+        .unwrap();
+    assert_eq!(status_log(&mut tx, day.id).await.len(), 2);
+    tx.rollback().await.unwrap();
+
+    assert_eq!(status_log(&mut conn, day.id).await, []);
+    assert_eq!(
+        days::get(&mut conn, day.id).await.unwrap().status,
+        BakeDayStatus::Draft
     );
 }

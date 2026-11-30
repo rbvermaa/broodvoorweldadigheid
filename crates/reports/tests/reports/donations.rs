@@ -1,3 +1,4 @@
+use db::audit::Actor;
 use domain::CharityId;
 use i18n::Translator;
 use reports::donations;
@@ -109,7 +110,7 @@ async fn the_public_totals_are_the_owner_reports_minus_requested_refunds(
         "a drop still taking orders is left out"
     );
     assert_eq!(page.total, Amount::Hidden);
-    bakedays::days::close(&mut conn, &clock, drop.day)
+    bakedays::days::close(&mut conn, &clock, drop.day, Actor::System("test"))
         .await
         .unwrap();
 

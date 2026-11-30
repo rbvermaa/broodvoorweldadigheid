@@ -467,7 +467,9 @@ async fn unbatched_pieces_count_paid_orders_and_not_pending_ones(pool: PgPool) {
     .await
     .unwrap();
     extra(&mut conn, k.day, k.bread, 1).await;
-    days::open(&mut conn, &clock, k.day).await.unwrap();
+    days::open(&mut conn, &clock, k.day, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(&mut conn, k.day).await.unwrap()[0].id;
     let mut placed = Vec::new();
     for (name, qty) in [("Sanne", 3), ("Joris", 5)] {
@@ -521,7 +523,7 @@ async fn a_new_version_in_use_does_not_plan_the_same_pieces_again(pool: PgPool) 
         .await
         .unwrap();
     let next = store::new_version(&mut conn, k.recipe).await.unwrap();
-    store::set_current(&mut conn, k.recipe, next.id)
+    store::set_current(&mut conn, &clock(), k.recipe, next.id, StaffUserId::new(1))
         .await
         .unwrap();
     assert!(
@@ -730,9 +732,15 @@ async fn promoting_saves_the_batch_formula_as_the_next_draft(pool: PgPool) {
     )
     .await
     .unwrap();
-    store::set_current(&mut conn, k.recipe, version.id)
-        .await
-        .unwrap();
+    store::set_current(
+        &mut conn,
+        &clock(),
+        k.recipe,
+        version.id,
+        StaffUserId::new(1),
+    )
+    .await
+    .unwrap();
     batches::start_manual(&mut conn, k.day, k.bread, 2, BAKER, &clock())
         .await
         .unwrap();

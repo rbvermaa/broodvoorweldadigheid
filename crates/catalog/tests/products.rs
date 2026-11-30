@@ -722,3 +722,71 @@ async fn unapproved_counts_only_active_products_without_approval(
     .unwrap();
     assert_eq!(products::unapproved_count(&mut conn).await.unwrap(), 1);
 }
+
+async fn approvals_logged(
+    conn: &mut PgConnection,
+    entity: &str,
+    id: i64,
+) -> Vec<(String, String, i64)> {
+    sqlx::query_as(
+        "SELECT actor, after::text, (extract(epoch FROM at) * 1000000)::bigint
+        FROM audit_log WHERE entity = $1 AND entity_id = $2 ORDER BY id",
+    )
+    .bind(entity)
+    .bind(id)
+    .fetch_all(conn)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_approval_is_logged_and_a_refused_one_is_not(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-11-02T09:00:00Z"));
+    let id = approved(&mut conn, &clock).await;
+    let product = products::get(&mut conn, id).await.unwrap();
+    clock.set(ts("2026-11-03T09:00:00Z"));
+    products::approve_allergens(
+        &mut conn,
+        id,
+        &product.allergen_info,
+        product.allergen_revision,
+        BAKER,
+        &clock,
+    )
+    .await
+    .unwrap();
+    let mut stale = product.allergen_info.clone();
+    stale.allergens.insert(Allergen::Milk);
+    assert!(
+        products::approve_allergens(
+            &mut conn,
+            id,
+            &stale,
+            product.allergen_revision,
+            BAKER,
+            &clock
+        )
+        .await
+        .is_err()
+    );
+
+    let after = format!(
+        r#"{{"revision": {}, "allergens": ["cereals_containing_gluten"]}}"#,
+        product.allergen_revision
+    );
+    assert_eq!(
+        approvals_logged(&mut conn, "product", id.get()).await,
+        [
+            (
+                "staff:7".to_owned(),
+                after.clone(),
+                db::time::to_micros(ts("2026-11-02T09:00:00Z"))
+            ),
+            (
+                "staff:7".to_owned(),
+                after,
+                db::time::to_micros(ts("2026-11-03T09:00:00Z"))
+            ),
+        ]
+    );
+}

@@ -1,5 +1,6 @@
 use bakedays::BakeDayProduct;
 use bakedays::{NewBakeDay, Schedule, days, range};
+use db::audit::Actor;
 use domain::{
     BakeDayId, CharityId, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId, ProductId,
 };
@@ -55,7 +56,9 @@ pub async fn drop_on(
     )
     .await
     .unwrap();
-    let day = days::open(conn, clock, day.id).await.unwrap();
+    let day = days::open(conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     Shop { day: day.id, slot }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use domain::{IngredientId, Money, ProductId, RecipeId, RecipeVersionId};
+use domain::{IngredientId, Money, ProductId, RecipeId, RecipeVersionId, StaffUserId};
 use jiff::Timestamp;
 use jiff::civil::{Date, date};
 use proptest::prelude::*;
@@ -77,7 +77,9 @@ fn formula_strategy() -> impl Strategy<Value = Formula> {
         })
 }
 
-/// The day version 2 is put in use, and the day version 1 is put back.
+/// The day version 2 is put in use, and the day version 1 is put back. `version_uses` gives
+/// a switch back from the recorded switches (ADR 0058); the frozen-at approximation for
+/// older switches never does.
 type Switches = (Option<i64>, Option<i64>);
 
 fn switches_strategy() -> impl Strategy<Value = Switches> {
@@ -296,6 +298,22 @@ fn a_change_on_the_first_day_compares_with_the_day_before() {
     assert!(t.events(day(4), day(2)).is_empty(), "an empty period");
 }
 
+const BAKER: StaffUserId = StaffUserId::new(1);
+
+/// A switch made before `set_current` was recorded: only the current version changes.
+async fn unrecorded_switch(conn: &mut PgConnection, recipe: RecipeId, version: RecipeVersionId) {
+    sqlx::query("UPDATE recipe SET current_version_id = $2 WHERE id = $1")
+        .bind(recipe.get())
+        .bind(version.get())
+        .execute(conn)
+        .await
+        .unwrap();
+}
+
+fn ts(at: &str) -> Timestamp {
+    at.parse().unwrap()
+}
+
 fn clock(at: &str) -> FakeClock {
     FakeClock::new(at.parse().unwrap())
 }
@@ -429,11 +447,13 @@ async fn price_changes_and_a_version_switch_give_events_in_order(
         &[(k.flour, 100), (k.water, 70), (k.salt, 2), (seeds, 10)],
     )
     .await;
-    // Frozen at 23:30 UTC on 9 June, which is 01:30 on 10 June in Amsterdam.
-    store::freeze(&mut conn, k.recipe, v2, &clock("2026-06-09T23:30:00Z"))
+    // Frozen and taken into use at 23:30 UTC on 9 June, which is 01:30 on 10 June in
+    // Amsterdam.
+    let at = clock("2026-06-09T23:30:00Z");
+    store::freeze(&mut conn, k.recipe, v2, &at).await.unwrap();
+    store::set_current(&mut conn, &at, k.recipe, v2, BAKER)
         .await
         .unwrap();
-    store::set_current(&mut conn, k.recipe, v2).await.unwrap();
 
     let events = history::cost_history(&mut conn, k.bread, date(2025, 11, 30), date(2026, 11, 30))
         .await
@@ -488,7 +508,7 @@ async fn price_changes_and_a_version_switch_give_events_in_order(
     assert_eq!(
         uses[1].from_date(),
         Some(date(2026, 6, 10)),
-        "from when it froze"
+        "from when it was taken into use"
     );
 
     let later = history::cost_history(&mut conn, k.bread, date(2026, 6, 11), date(2026, 11, 30))
@@ -533,7 +553,9 @@ async fn an_ingredient_without_a_price_keeps_the_cost_unknown(mut conn: PoolConn
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn versions_in_use_are_approximated_from_when_they_froze(mut conn: PoolConnection<Postgres>) {
+async fn versions_in_use_before_recording_are_approximated_from_when_they_froze(
+    mut conn: PoolConnection<Postgres>,
+) {
     let k = kitchen(&mut conn).await;
     let only = history::version_uses(&mut conn, k.recipe).await.unwrap();
     assert_eq!(only.len(), 1, "a draft in use: from the start");
@@ -560,17 +582,217 @@ async fn versions_in_use_are_approximated_from_when_they_froze(mut conn: PoolCon
         [(1, None)],
         "versions after the one in use do not count"
     );
-    store::set_current(&mut conn, k.recipe, v2).await.unwrap();
+    unrecorded_switch(&mut conn, k.recipe, v2).await;
     assert_eq!(
         seen(&mut conn).await,
         [(1, None), (2, Some(date(2026, 6, 2)))]
     );
-    store::set_current(&mut conn, k.recipe, v3).await.unwrap();
+    unrecorded_switch(&mut conn, k.recipe, v3).await;
     assert_eq!(
         seen(&mut conn).await,
         [(3, None)],
         "a draft in use: on its own"
     );
-    store::set_current(&mut conn, k.recipe, k.v1).await.unwrap();
+    unrecorded_switch(&mut conn, k.recipe, k.v1).await;
     assert_eq!(seen(&mut conn).await, [(1, None)]);
+}
+
+async fn uses(conn: &mut PgConnection, recipe: RecipeId) -> Vec<(i32, Option<Timestamp>)> {
+    history::version_uses(conn, recipe)
+        .await
+        .unwrap()
+        .iter()
+        .map(|u| (u.version, u.from))
+        .collect()
+}
+
+async fn switch(conn: &mut PgConnection, recipe: RecipeId, version: RecipeVersionId, at: &str) {
+    store::set_current(conn, &clock(at), recipe, version, BAKER)
+        .await
+        .unwrap();
+}
+
+/// Versions 2 and 3 of the kitchen's bread, frozen at `v2_frozen` and `v3_frozen`, each
+/// with more salt than the one before so each costs more.
+async fn three_versions(
+    conn: &mut PgConnection,
+    k: &Kitchen,
+    v2_frozen: &str,
+    v3_frozen: &str,
+) -> (RecipeVersionId, RecipeVersionId) {
+    store::freeze(conn, k.recipe, k.v1, &clock("2026-01-01T10:00:00Z"))
+        .await
+        .unwrap();
+    let mut made = Vec::new();
+    for (salt, frozen) in [(4, v2_frozen), (6, v3_frozen)] {
+        let v = store::new_version(conn, k.recipe).await.unwrap().id;
+        save(conn, v, &[(k.flour, 100), (k.water, 70), (k.salt, salt)]).await;
+        store::freeze(conn, k.recipe, v, &clock(frozen))
+            .await
+            .unwrap();
+        made.push(v);
+    }
+    (made[0], made[1])
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_switches_give_the_real_history_with_a_switch_back(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, _) = three_versions(
+        &mut conn,
+        &k,
+        "2026-02-01T10:00:00Z",
+        "2026-02-02T10:00:00Z",
+    )
+    .await;
+    switch(&mut conn, k.recipe, v2, "2026-06-05T08:00:00Z").await;
+    switch(&mut conn, k.recipe, k.v1, "2026-07-01T08:00:00Z").await;
+    assert_eq!(
+        uses(&mut conn, k.recipe).await,
+        [
+            (1, None),
+            (2, Some(ts("2026-06-05T08:00:00Z"))),
+            (1, Some(ts("2026-07-01T08:00:00Z"))),
+        ],
+        "not from when version 2 froze, and back to version 1"
+    );
+
+    price(&mut conn, k.flour, 95, date(2026, 1, 1)).await;
+    price(&mut conn, k.water, 0, date(2026, 1, 1)).await;
+    price(&mut conn, k.salt, 120, date(2026, 1, 1)).await;
+    let events = history::cost_history(&mut conn, k.bread, date(2026, 2, 1), date(2026, 11, 30))
+        .await
+        .unwrap();
+    let shown: Vec<(Date, Vec<CostChange>)> =
+        events.into_iter().map(|e| (e.date, e.changes)).collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                date(2026, 6, 5),
+                vec![CostChange::Version {
+                    version_id: v2,
+                    version: 2
+                }]
+            ),
+            (
+                date(2026, 7, 1),
+                vec![CostChange::Version {
+                    version_id: k.v1,
+                    version: 1
+                }]
+            ),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn versions_frozen_out_of_order_show_what_was_in_use(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    // Version 3 frozen by hand on 1 May, version 2 on 1 June.
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-06-01T10:00:00Z",
+        "2026-05-01T10:00:00Z",
+    )
+    .await;
+    switch(&mut conn, k.recipe, v3, "2026-05-02T08:00:00Z").await;
+    switch(&mut conn, k.recipe, v2, "2026-06-02T08:00:00Z").await;
+    assert_eq!(
+        uses(&mut conn, k.recipe).await,
+        [
+            (1, None),
+            (3, Some(ts("2026-05-02T08:00:00Z"))),
+            (2, Some(ts("2026-06-02T08:00:00Z"))),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_switches_on_one_day_are_one_event_with_the_final_version(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-02-01T10:00:00Z",
+        "2026-02-02T10:00:00Z",
+    )
+    .await;
+    price(&mut conn, k.flour, 95, date(2026, 1, 1)).await;
+    price(&mut conn, k.water, 0, date(2026, 1, 1)).await;
+    price(&mut conn, k.salt, 120, date(2026, 1, 1)).await;
+    // 08:00 and 22:30 UTC on 5 June: both 5 June in Amsterdam.
+    switch(&mut conn, k.recipe, v2, "2026-06-05T08:00:00Z").await;
+    switch(&mut conn, k.recipe, v3, "2026-06-05T21:30:00Z").await;
+    let events = history::cost_history(&mut conn, k.bread, date(2026, 2, 1), date(2026, 11, 30))
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].date, date(2026, 6, 5));
+    assert_eq!(
+        events[0].changes,
+        [CostChange::Version {
+            version_id: v3,
+            version: 3
+        }]
+    );
+    assert_eq!(
+        events[0].before,
+        standard(&mut conn, k.v1, date(2026, 6, 4)).await
+    );
+    assert_eq!(
+        events[0].after,
+        standard(&mut conn, v3, date(2026, 6, 5)).await
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_replaced_version_stays_when_it_froze_after_the_first_recorded_switch(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-06-02T10:00:00Z",
+        "2026-07-10T10:00:00Z",
+    )
+    .await;
+    unrecorded_switch(&mut conn, k.recipe, v3).await;
+    switch(&mut conn, k.recipe, v2, "2026-07-01T08:00:00Z").await;
+    assert_eq!(
+        uses(&mut conn, k.recipe).await,
+        [(3, None), (2, Some(ts("2026-07-01T08:00:00Z")))],
+        "version 3 froze only after it was replaced: from the start on its own"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_guess_before_the_first_recorded_switch_ends_with_the_version_it_replaced(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-06-02T10:00:00Z",
+        "2026-06-20T10:00:00Z",
+    )
+    .await;
+    unrecorded_switch(&mut conn, k.recipe, v2).await;
+    switch(&mut conn, k.recipe, v3, "2026-07-01T08:00:00Z").await;
+    assert_eq!(
+        uses(&mut conn, k.recipe).await,
+        [
+            (1, None),
+            (2, Some(ts("2026-06-02T10:00:00Z"))),
+            (3, Some(ts("2026-07-01T08:00:00Z"))),
+        ],
+        "version 3 counts from its switch, not from when it froze"
+    );
 }

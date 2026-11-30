@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use bakedays::{BakeDay, BakeDayProduct, NewBakeDay, Schedule, days, range};
+use db::audit::Actor;
 use domain::{CharityId, PickupLocationId, PickupSlotId, ProductId};
 use jiff::Timestamp;
 use orders::{Cart, CustomerInput, Error, Order, OrderedBy, checkout};
@@ -49,7 +50,9 @@ pub async fn open_day(conn: &mut PgConnection, clock: &FakeClock, input: &NewBak
     )
     .await
     .unwrap();
-    let day = days::open(conn, clock, day.id).await.unwrap();
+    let day = days::open(conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     OpenDay { day, slot }
 }
