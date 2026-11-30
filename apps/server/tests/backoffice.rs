@@ -4966,6 +4966,9 @@ async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
     customer.lacks("klant@example.org");
     customer.shows(&dutch_with("search-none", &[("q", "klant")]));
 
+    let ordering = baker.get("/staff/zoeken?q=hoek").await;
+    ordering.shows(&format!("href=\"{account}/order\""));
+    ordering.lacks(&format!("href=\"{account}\""));
     let baked = baker.get("/staff/zoeken?q=desem").await;
     baked.shows(&format!("href=\"/staff/ingredients/{ingredient}\""));
     baked.lacks(&format!("href=\"/staff/charities/{charity}\""));

@@ -126,6 +126,7 @@
 <form class="autosave" id="veld-{{ name }}" method="post" action="{{ action }}" novalidate hx-post="{{ action }}" hx-trigger="{{ trigger }}, submit" hx-target="this" hx-swap="outerHTML" hx-sync="this:queue last" data-autosave="{{ label }}">
 {%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
 {{ caller() }}
+<noscript><button class="button button-secondary button-small" type="submit"><span class="button-label">{{ layout.t("form-save")? }}</span></button></noscript>
 </form>
 {% endmacro %}
 
@@ -140,7 +141,7 @@
 <form class="inline-delete-ask" method="post" action="{{ d.action }}">
 {%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
 <span>{{ layout.t("inline-delete-ask")? }}</span>
-<button class="inline-delete-yes" type="submit">{{ layout.t("inline-delete-yes")? }}</button>
+<button class="inline-delete-yes" type="submit" autofocus>{{ layout.t("inline-delete-yes")? }}</button>
 <a class="inline-delete-cancel" href="{{ d.cancel_href }}" hx-get="{{ d.cancel_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.t("inline-delete-cancel")? }}</a>
 </form>
 {%- else %}

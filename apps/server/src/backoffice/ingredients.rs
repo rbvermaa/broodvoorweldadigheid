@@ -836,6 +836,10 @@ pub async fn save_field(
                 Ok(pages::render(&state, StatusCode::OK, &page))
             }
             (Err(errors), true) => {
+                // A role just set to starter asks for its hydration: the field opens with
+                // its hint, no toast, since nothing went wrong yet.
+                let asking =
+                    field == Field::Role && form.is_starter() && !fields.checked("hydration");
                 let error = field
                     .error_keys()
                     .iter()
@@ -843,17 +847,25 @@ pub async fn save_field(
                     .find(|message| !message.is_empty())
                     .unwrap_or_default()
                     .to_owned();
+                let mut v = FieldsView::new(&state, ingredient.id, form, errors);
+                if asking {
+                    v.focus = "hydration".to_owned();
+                }
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
                     field: field.slug(),
-                    toast: t_with(
-                        &state,
-                        "toast-not-saved",
-                        &[("field", t(&state, field.label())), ("error", error)],
-                    ),
+                    toast: if asking {
+                        String::new()
+                    } else {
+                        t_with(
+                            &state,
+                            "toast-not-saved",
+                            &[("field", t(&state, field.label())), ("error", error)],
+                        )
+                    },
                     toast_id: format!("toast-veld-{}", field.slug()),
                     toast_href: format!("#veld-{}", field.slug()),
-                    v: FieldsView::new(&state, ingredient.id, form, errors),
+                    v,
                     saved: None,
                 };
                 Ok(pages::render(

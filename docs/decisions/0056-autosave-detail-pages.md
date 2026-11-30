@@ -18,7 +18,7 @@ the other areas follow in their own PRs with the same pattern.
 | Triggers | `change` for selects, checkboxes, text and numbers (a text field fires it when you leave it or press Enter, and only when the value changed); `keyup changed delay:600ms, change` for long notes. `submit` always, so Enter and "Opnieuw" save too |
 | Server | Validates with the module's own parser and Fluent errors, then changes only that field inside a transaction that reads the row it changes, so two fields saved at once never undo each other |
 | Answer | 200 with the field as saved, plus out-of-band updates of what depends on it (the title, the Berekend card). 422 with the field as typed and its error, plus a toast that stays (`role="alert"`). A success shows nothing else: the value is the confirmation |
-| Without JavaScript | The same form posts normally: 303 back to the detail page, or the whole page with the field's error (422) |
+| Without JavaScript | The same form posts normally, with a "Opslaan" button inside `<noscript>`: 303 back to the detail page, or the whole page with the field's error (422) |
 | Delete | `inline_delete(d)`: a quiet link; htmx swaps it for "Verwijderen? Ja / Annuleren" in place. Without htmx the link opens the page with the question. An object that is still used shows why instead of the link, and the server refuses it too (409) |
 | Toasts | One region per staff page (`toasts()`), polite. An error toast stays until you close it or the field saves; "Opnieuw" sends the field again. A neutral toast may carry "Ongedaan maken" where an undo exists |
 
@@ -28,6 +28,8 @@ the other areas follow in their own PRs with the same pattern.
 | htmx swaps a 422 (app.js) | htmx swaps only 2xx by default. 422 keeps the status honest for tests and for plain posts |
 | A swap never throws away typing: app.js remembers what a field form sent; if the field changed since, the answer is not swapped in | You may type on after Enter, or click a second checkbox while the first saves. The newer value is saved by its own request (`hx-sync="this:queue last"`) |
 | A failed request (network, 500) keeps the field as typed and adds an error toast from a `<template>`; "Opnieuw" submits the field's form again | The value never disappears. The toast says which field did not save |
+| Every request is numbered; an out-of-band header or Berekend from an older answer never replaces a newer one. A link clicked while a save is under way waits for it, and leaving with a field that is unsaved or refused asks first (`beforeunload`) | Fields save in parallel, so answers can arrive out of order; with no Save button nothing else tells you an edit was lost |
+| Choosing the starter role asks for the hydration in place (422, hydration focused, no toast) | Nothing went wrong yet; an alert would read as a failure |
 | Approval actions never autosave: allergen approval, vastzetten of a recipe version, label approval stay explicit buttons with their own revision checks | They are decisions, not edits. Editing allergens of an ingredient still clears product approvals through the database trigger, as before |
 | Optimistic concurrency only where the module already has it (recipe lines: `seen` stamps) | Ingredients have no revision; a field write is small and changes one column of the row it reads, so last write wins per field |
 | Routes are declared `Autosave` (stays in place) or `Detail` (Nieuw) in `apps/server/tests/save_to_list.rs` | The route table from ADR 0052 keeps every POST route accounted for |

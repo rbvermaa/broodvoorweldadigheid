@@ -166,6 +166,7 @@ async fn find(state: &AppState, staff: &Staff, search: &Search) -> Step<Vec<Grou
         ));
     }
     if can(Permission::EditOrders) {
+        let invoicing = can(Permission::Invoicing);
         let all = invoices::list_accounts(&mut conn)
             .await
             .map_err(|e| err(&e))?;
@@ -173,11 +174,20 @@ async fn find(state: &AppState, staff: &Staff, search: &Search) -> Step<Vec<Grou
             state,
             "quick-search-business",
             all.into_iter()
+                .filter(|a| invoicing || a.on_account_allowed)
                 .filter(|a| search.matches(&[&a.company_name, &a.kvk]))
-                .map(|a| Hit {
-                    href: business::account_path(a.id),
-                    title: a.company_name,
-                    detail: a.kvk,
+                .map(|a| {
+                    let page = business::account_path(a.id);
+                    Hit {
+                        // Without Invoicing only the order form opens, as in the list.
+                        href: if invoicing {
+                            page
+                        } else {
+                            format!("{page}/order")
+                        },
+                        title: a.company_name,
+                        detail: a.kvk,
+                    }
                 }),
         ));
     }

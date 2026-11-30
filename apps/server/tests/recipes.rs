@@ -1845,7 +1845,7 @@ async fn each_ingredient_field_saves_on_its_own(pool: PgPool) {
     for field in ["name", "role", "allergens", "supplier", "label_name"] {
         page.shows(&format!("action=\"{}\"", field_path(k.salt, field)));
     }
-    page.lacks(&dutch("form-save"));
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
 
     let saved = baker
         .htmx_post(
@@ -1930,6 +1930,13 @@ async fn a_refused_field_keeps_what_was_typed_and_says_why(pool: PgPool) {
     starter.shows(&dutch("ingredient-error-hydration"));
     starter.shows("<option value=\"starter\" selected>");
     starter.shows("value=\"zeer nat\"");
+
+    let asked = baker
+        .htmx_post(&field_path(k.salt, "role"), &[("role", "starter")])
+        .await;
+    assert_eq!(asked.status, StatusCode::UNPROCESSABLE_ENTITY);
+    asked.shows("id=\"hydration\" name=\"hydration\" value=\"\" autofocus");
+    asked.lacks("role=\"alert\"");
 
     let salt = stored_ingredient(&pool, k.salt).await;
     assert_eq!(salt.name, "Zeezout");

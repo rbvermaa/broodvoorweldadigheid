@@ -37,7 +37,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 const typing = (event) => event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
-const plainKey = (event) => !typing(event) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.defaultPrevented;
+const plainKey = (event) => !typing(event) && !document.querySelector("dialog[open]") && !event.ctrlKey && !event.metaKey && !event.altKey && !event.defaultPrevented;
 
 // "/" jumps to the search field above a list (templates/components/search.html); "n"
 // opens Nieuw (list_toolbar in templates/components/staff.html).
@@ -95,17 +95,63 @@ document.addEventListener("keydown", (event) => {
 // A 422 brings the field back with its error, so it is swapped in. An answer is not
 // swapped over a field that changed since it was sent: that newer value is on its way.
 // A request that fails keeps the field as typed and shows a toast with "Opnieuw".
+// The header and Berekend come out of band with every save: an older answer never
+// replaces what a newer one showed. A link clicked while a save is under way waits for it.
 const sent = new WeakMap();
 const values = (form) => new URLSearchParams(new FormData(form)).toString();
+const shown = new Map();
+let sentCount = 0;
+let swapping = 0;
+let pending = 0;
+let leaveTo = "";
 document.addEventListener("htmx:beforeRequest", (event) => {
   const form = event.detail.elt;
   if (form.matches?.("[data-autosave]")) {
     sent.set(form, values(form));
     document.getElementById(`toast-${form.id}`)?.remove();
+    event.detail.xhr.autosave = ++sentCount;
+    pending += 1;
+    const xhr = event.detail.xhr;
+    xhr.addEventListener("loadend", () => {
+      pending -= 1;
+      if (xhr.status < 200 || xhr.status > 299) {
+        leaveTo = "";
+      }
+      if (pending === 0 && leaveTo) {
+        location.assign(leaveTo);
+      }
+    });
+  }
+});
+document.addEventListener("htmx:oobBeforeSwap", (event) => {
+  const id = event.detail.target?.id;
+  if (swapping && id && id !== "toasts") {
+    if ((shown.get(id) ?? 0) > swapping) {
+      event.detail.shouldSwap = false;
+    } else {
+      shown.set(id, swapping);
+    }
+  }
+});
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href]:not([hx-get])");
+  if (pending > 0 && link && !link.target && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.defaultPrevented) {
+    event.preventDefault();
+    leaveTo = link.href;
+  }
+});
+const unsaved = (input) => (input.type === "checkbox" ? input.checked !== input.defaultChecked : input.value !== input.defaultValue);
+const dirty = () => [...document.querySelectorAll("[data-autosave] input:not([type=hidden]), [data-autosave] textarea")].some(unsaved)
+  || [...document.querySelectorAll("[data-autosave] option")].some((option) => option.selected !== option.defaultSelected)
+  || Boolean(document.querySelector("[data-autosave] .field-invalid"));
+window.addEventListener("beforeunload", (event) => {
+  if ((pending > 0 || dirty()) && !leaveTo) {
+    event.preventDefault();
   }
 });
 document.addEventListener("htmx:beforeSwap", (event) => {
   const form = event.detail.elt;
+  swapping = event.detail.xhr.autosave ?? 0;
   if (!form.matches?.("[data-autosave]")) {
     return;
   }
