@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE journal_entry SET day = date 'epoch' + $2::integer, note = $3,\n            kitchen_temp_tenths_c = $4, humidity_pct = $5,\n            updated_at = timestamptz 'epoch' + $6::bigint * interval '1 microsecond'\n        WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "248090265020712d9f40411be055d727bd9bfbc6f602117722d39284ffc8a2e6"
+}

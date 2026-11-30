@@ -46,3 +46,15 @@ document.addEventListener("keydown", (event) => {
     field.select();
   }
 });
+
+// The staff rail toggle narrows the menu to icons. The server reads the cookie, so the
+// next page renders the same way without a flash (templates/staff/layout.html).
+document.addEventListener("click", (event) => {
+  const toggle = event.target.closest("[data-nav-toggle]");
+  if (!toggle) {
+    return;
+  }
+  const compact = document.getElementById(toggle.getAttribute("aria-controls"))?.classList.toggle("staff-rail-compact");
+  toggle.setAttribute("aria-pressed", String(Boolean(compact)));
+  document.cookie = `staff_nav=${compact ? "compact" : "wide"}; path=/staff; max-age=31536000; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`;
+});

@@ -1,0 +1,40 @@
+{# Back-office building blocks (ADR 0055); design/staff.css styles them inside .staff-shell. #}
+
+{# pill: a small status label. tone: "ok", "warn", "alert" or "" for neutral. #}
+{% macro pill(text, tone = "") %}
+<span class="pill{% if tone == "ok" %} pill-ok{% else if tone == "warn" %} pill-warn{% else if tone == "alert" %} pill-alert{% endif %}">{{ text }}</span>
+{%- endmacro %}
+
+{# mono_label: a small uppercase signpost, such as a code or a unit. #}
+{% macro mono_label(text) %}
+<span class="mono-label">{{ text }}</span>
+{%- endmacro %}
+
+{# segmented: tabs that switch a view of one page, as a row of pill links. The caller
+   block holds `segment` calls. #}
+{% macro segmented(label) %}
+<nav class="segmented" aria-label="{{ label }}">
+{{ caller() }}
+</nav>
+{% endmacro %}
+
+{# segment: one tab; `current` marks the view on screen. count: a number shown after it, or "". #}
+{% macro segment(text, href, current = false, count = "") %}
+<a class="segmented-item" href="{{ href }}"{% if current %} aria-current="page"{% endif %}>{{ text }}{% if !count.is_empty() %} <span class="segmented-count">{{ count }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{# chips: filters of a list, as links that switch one on or off. The caller block holds
+   `chip` calls. #}
+{% macro chips(id, label) %}
+<div class="chips" role="group" aria-labelledby="{{ id }}">
+<p class="chips-label" id="{{ id }}">{{ label }}</p>
+<div class="chips-row">
+{{ caller() }}
+</div>
+</div>
+{% endmacro %}
+
+{# chip: one filter; `on` marks a filter in use. #}
+{% macro chip(text, href, on = false) %}
+<a class="chip" href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ text }}</a>
+{%- endmacro %}

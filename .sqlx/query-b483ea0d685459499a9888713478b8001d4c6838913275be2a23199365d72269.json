@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT staff_user_id FROM journal_entry WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "staff_user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b483ea0d685459499a9888713478b8001d4c6838913275be2a23199365d72269"
+}

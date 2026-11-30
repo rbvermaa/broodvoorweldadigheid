@@ -33,12 +33,25 @@ tokio::task_local! {
     static SIGNED_IN: bool;
     static DONATIONS_LINK: bool;
     static REQUEST_PATH: String;
+    static STAFF_NAV_COMPACT: bool;
 }
 
-/// Tells the pages of this request their own path, for the staff menu.
+/// The cookie design/app.js sets when staff narrow the side rail to icons (ADR 0055).
+pub const STAFF_NAV_COOKIE: &str = "staff_nav";
+
+/// Tells the pages of this request their own path and whether the staff menu is narrowed.
 pub async fn request_path(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
-    REQUEST_PATH.scope(path, next.run(request)).await
+    let compact = request
+        .headers()
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .any(|(name, value)| name == STAFF_NAV_COOKIE && value == "compact");
+    let run = REQUEST_PATH.scope(path, next.run(request));
+    STAFF_NAV_COMPACT.scope(compact, run).await
 }
 
 /// Tells the pages of this request whether a customer is signed in, for the site header.
@@ -78,6 +91,7 @@ pub struct Layout<'a> {
     signed_in: bool,
     donations_link: bool,
     path: String,
+    staff_nav_compact: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -88,6 +102,9 @@ impl<'a> Layout<'a> {
             signed_in: SIGNED_IN.try_with(|signed_in| *signed_in).unwrap_or(false),
             donations_link: DONATIONS_LINK.try_with(|on| *on).unwrap_or(false),
             path: REQUEST_PATH.try_with(Clone::clone).unwrap_or_default(),
+            staff_nav_compact: STAFF_NAV_COMPACT
+                .try_with(|compact| *compact)
+                .unwrap_or(false),
         }
     }
 
@@ -157,6 +174,16 @@ impl<'a> Layout<'a> {
         } else {
             "true"
         }
+    }
+
+    /// The `data-accent` of the staff shell: the colour of the current section.
+    pub fn staff_accent(&self) -> &'static str {
+        crate::backoffice::nav::accent(&self.path).name()
+    }
+
+    /// Whether the staff side rail shows icons only, as its toggle last left it.
+    pub fn staff_nav_compact(&self) -> bool {
+        self.staff_nav_compact
     }
 
     /// Whether the site header links to "Mijn bestellingen" instead of the login page.

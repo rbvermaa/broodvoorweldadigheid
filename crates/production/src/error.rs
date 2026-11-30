@@ -12,6 +12,9 @@ pub enum Error {
     I18n(#[from] i18n::I18nError),
     #[error("not found")]
     NotFound,
+    /// A journal entry may only be changed by its author.
+    #[error("the entry belongs to someone else")]
+    NotYours,
     #[error("invalid {0}")]
     Invalid(&'static str),
     /// The bake day is cancelled or done.

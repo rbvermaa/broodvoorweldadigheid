@@ -65,7 +65,14 @@ async fn gallery_markup_matches_the_approved_snapshot() {
 
 #[tokio::test]
 async fn gallery_shows_every_component_and_state() {
-    let html = gallery_html(&state());
+    let html = without_asset_hashes(&gallery_html(&state()));
+    for accent in server::backoffice::nav::Accent::ALL {
+        let needle = format!(
+            "<li class=\"staff-shell\" data-accent=\"{}\">",
+            accent.name()
+        );
+        assert!(html.contains(&needle), "{needle} missing");
+    }
     for needle in [
         "class=\"button button-primary\"",
         "class=\"button button-secondary\"",
@@ -104,6 +111,23 @@ async fn gallery_shows_every_component_and_state() {
         "class=\"button button-secondary button-small\"",
         "<div class=\"field-inline\">",
         "<div class=\"field-inline field-invalid\">",
+        "/static/staff.css?v=HASH\">",
+        "<div class=\"staff-shell\" data-accent=\"terracotta\">",
+        "<nav class=\"staff-rail\" aria-label=",
+        "<nav class=\"staff-rail staff-rail-compact\" aria-label=",
+        "<span class=\"mono-label\">",
+        "<span class=\"pill\">",
+        "<span class=\"pill pill-ok\">",
+        "<span class=\"pill pill-warn\">",
+        "<span class=\"pill pill-alert\">",
+        "<a class=\"segmented-item\" href=\"#gallery-staff\" aria-current=\"page\">",
+        "<span class=\"segmented-count\">",
+        "<a class=\"chip\" href=\"#gallery-staff\" aria-current=\"true\">",
+        "<a class=\"chip\" href=\"#gallery-staff\">",
+        "<tr class=\"table-row-saved\"><td class=\"table-edge-ok\">",
+        "<td class=\"table-edge-warn\">",
+        "<td class=\"table-edge-alert\">",
+        "<div class=\"card\">",
     ] {
         assert!(html.contains(needle), "{needle} missing");
     }

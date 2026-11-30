@@ -589,12 +589,10 @@ async fn signing_in_on_a_shared_browser_ends_the_previous_login(pool: PgPool) {
     assert_eq!(left, [second.id.get()]);
 }
 
-/// The staff menu as served: a phone list that becomes a sidebar on wide screens, with the
-/// section of the current page marked for screen readers and the sidebar.
+/// The staff menu as served: a rail of icons on a phone that gets labels on wide screens,
+/// with the section of the current page marked for screen readers and the rail.
 fn staff_menu(page: &str) -> &str {
-    let start = page
-        .find("<div class=\"staff-shell\">")
-        .expect("staff shell");
+    let start = page.find("<nav class=\"staff-rail").expect("staff rail");
     let end = page[start..].find("</nav>").expect("end of the menu") + start + "</nav>".len();
     &page[start..end]
 }
@@ -612,7 +610,80 @@ async fn the_staff_menu_marks_the_section_of_the_page(pool: PgPool) {
     let menu = staff_menu(&deeper.body);
     assert_eq!(menu.matches("aria-current").count(), 1, "{menu}");
     assert!(
-        menu.contains("<a href=\"/staff/bake-days\" aria-current=\"true\">"),
+        menu.contains("<a class=\"staff-nav-link\" href=\"/staff/bake-days\" title=\"Bread Drops\" aria-current=\"true\">"),
         "{menu}"
     );
+}
+
+/// ADR 0055: the shell carries the colour of the section, every menu entry has an icon,
+/// and the rail stays narrow when the toggle in design/app.js left the cookie.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_staff_shell_shows_the_section_colour_and_remembers_a_narrow_rail(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+    let wide = "<nav class=\"staff-rail\" id=\"staff-rail\"";
+    let narrow = "<nav class=\"staff-rail staff-rail-compact\" id=\"staff-rail\"";
+
+    let page = get_with(&app, "/staff/bake-days/new", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body
+            .contains("<div class=\"staff-shell staff-app\" data-accent=\"terracotta\">"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("/static/staff.css?v="), "{}", page.body);
+    let menu = staff_menu(&page.body);
+    assert!(menu.starts_with(wide), "{menu}");
+    assert_eq!(
+        menu.matches("<a class=\"staff-nav-link\"").count(),
+        menu.matches("<svg class=\"icon\"").count() - 2,
+        "an icon per entry, two on the toggle: {menu}"
+    );
+    assert!(menu.contains("aria-pressed=\"false\""), "{menu}");
+    assert!(
+        menu.contains(&format!(
+            "<span class=\"staff-rail-label\">{}</span>",
+            dutch("staff-nav-bake-days")
+        )),
+        "{menu}"
+    );
+
+    let reports = get_with(&app, "/staff/reports", Some(&cookie)).await;
+    assert!(
+        reports.body.contains("data-accent=\"none\""),
+        "{}",
+        reports.body
+    );
+
+    let compact = format!("{cookie}; staff_nav=compact");
+    let page = get_with(&app, "/staff/orders", Some(&compact)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("data-accent=\"blue\""), "{}", page.body);
+    let menu = staff_menu(&page.body);
+    assert!(menu.starts_with(narrow), "{menu}");
+    assert!(menu.contains("aria-pressed=\"true\""), "{menu}");
+
+    let other = format!("{cookie}; staff_nav=wide");
+    let page = get_with(&app, "/staff/orders", Some(&other)).await;
+    assert!(staff_menu(&page.body).starts_with(wide), "{}", page.body);
+}
+
+/// The shop keeps its own look (ADR 0023): no staff stylesheet, shell or rail.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn shop_pages_do_not_load_the_staff_style(pool: PgPool) {
+    let app = app(pool, &[]);
+    for path in ["/", "/drops", "/contact"] {
+        let page = get_with(&app, path, Some("staff_nav=compact")).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        for needle in ["staff.css", "staff-shell", "staff-rail", "data-accent"] {
+            assert!(!page.body.contains(needle), "{path}: {needle}");
+        }
+        assert!(
+            page.body
+                .contains("<main id=\"inhoud\" class=\"site-main\">"),
+            "{path}"
+        );
+    }
 }

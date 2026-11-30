@@ -14,6 +14,7 @@ pub const TOKENS_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"
 pub const FONTS_CSS: &str = include_str!("../../../design/fonts.css");
 pub const APP_CSS: &str = include_str!("../../../design/app.css");
 pub const COMPONENTS_CSS: &str = include_str!("../../../design/components.css");
+pub const STAFF_CSS: &str = include_str!("../../../design/staff.css");
 pub const APP_JS: &str = include_str!("../../../design/app.js");
 /// The logo and the icons cut from it, made by `make logo` from docs/media/image1.png.
 pub const LOGO_PNG: &[u8] = include_bytes!("../../../design/logo.png");
@@ -102,6 +103,7 @@ pub static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
         Asset::new("tokens.css", CSS, TOKENS_CSS.as_bytes()),
         Asset::new("app.css", CSS, APP_CSS.as_bytes()),
         Asset::new("components.css", CSS, COMPONENTS_CSS.as_bytes()),
+        Asset::new("staff.css", CSS, STAFF_CSS.as_bytes()),
         Asset::new("htmx.min.js", JS, HTMX_JS.as_bytes()),
         Asset::new("app.js", JS, APP_JS.as_bytes()),
         Asset::new("logo.png", PNG, LOGO_PNG),
