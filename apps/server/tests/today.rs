@@ -450,7 +450,7 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
         ("costing", "/staff/costing"),
         ("deadline", "/staff/bake-days"),
         ("invoices", "/staff/business-accounts"),
-        ("margin", "/staff/costing?marge=dun"),
+        ("margin", "/staff/costing?marge=dun#marges"),
     ] {
         let tile = home.tile(id);
         assert!(tile.contains("tile-empty"), "{id} not dimmed: {tile}");
@@ -783,7 +783,10 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
         )),
         "{tile}"
     );
-    assert!(tile.contains("href=\"/staff/costing?marge=dun\""), "{tile}");
+    assert!(
+        tile.contains("href=\"/staff/costing?marge=dun#marges\""),
+        "{tile}"
+    );
     home.shows(&before);
 
     // € 10,00/kg: € 5,08 a piece, more than the price.
@@ -799,7 +802,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
         "{tile}"
     );
     assert!(
-        tile.contains("href=\"/staff/costing?marge=negatief\""),
+        tile.contains("href=\"/staff/costing?marge=negatief#marges\""),
         "{tile}"
     );
     home.shows(&dutch_count("vandaag-attention", 3));

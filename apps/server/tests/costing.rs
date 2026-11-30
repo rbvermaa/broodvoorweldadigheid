@@ -836,18 +836,22 @@ async fn the_costing_overview_filters_on_margin_health(pool: PgPool) {
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let all = owner.get("/staff/costing").await;
     for (chip, n, href) in [
-        ("margin-filter-all", "4", "/staff/costing"),
-        ("margin-filter-healthy", "1", "/staff/costing?marge=gezond"),
-        ("margin-filter-thin", "1", "/staff/costing?marge=dun"),
+        ("margin-filter-all", "4", "/staff/costing#marges"),
+        (
+            "margin-filter-healthy",
+            "1",
+            "/staff/costing?marge=gezond#marges",
+        ),
+        ("margin-filter-thin", "1", "/staff/costing?marge=dun#marges"),
         (
             "margin-filter-negative",
             "1",
-            "/staff/costing?marge=negatief",
+            "/staff/costing?marge=negatief#marges",
         ),
         (
             "margin-filter-unknown",
             "1",
-            "/staff/costing?marge=onbekend",
+            "/staff/costing?marge=onbekend#marges",
         ),
     ] {
         all.shows(&format!(
@@ -863,7 +867,7 @@ async fn the_costing_overview_filters_on_margin_health(pool: PgPool) {
     let thin = owner.get("/staff/costing?marge=dun").await;
     assert_eq!(thin.status, StatusCode::OK);
     thin.shows(&format!(
-        "href=\"/staff/costing?marge=dun\" aria-current=\"true\">{}</a>",
+        "href=\"/staff/costing?marge=dun#marges\" aria-current=\"true\">{}</a>",
         dutch_with("margin-filter-thin", &[("n", "1")])
     ));
     thin.shows(">Dun brood</a>");
@@ -875,7 +879,25 @@ async fn the_costing_overview_filters_on_margin_health(pool: PgPool) {
     }
     let unknown = owner.get("/staff/costing?marge=raar").await;
     assert_eq!(unknown.status, StatusCode::OK);
-    unknown.shows(">Goedkoop</a>");
+    for name in ["Desem wit", "Dun brood", "Goedkoop", "Koekjes"] {
+        unknown.shows(&format!(">{name}</a>"));
+    }
+    unknown.shows(&format!(
+        "href=\"/staff/costing#marges\" aria-current=\"true\">{}</a>",
+        dutch_with("margin-filter-all", &[("n", "4")])
+    ));
+
+    // A filter lists only active products, as the Vandaag tile counts them.
+    sqlx::query("UPDATE product SET active = false WHERE name_nl = 'Goedkoop'")
+        .execute(&pool)
+        .await
+        .expect("inactive");
+    let all = owner.get("/staff/costing").await;
+    all.shows(">Goedkoop</a>");
+    all.shows(&dutch_with("margin-filter-negative", &[("n", "0")]));
+    let negative = owner.get("/staff/costing?marge=negatief").await;
+    negative.lacks(">Goedkoop</a>");
+    negative.shows(&dutch("margin-filter-empty"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1038,6 +1060,7 @@ async fn a_product_without_history_shows_the_empty_state(pool: PgPool) {
         dutch("margin-health-unknown")
     ));
     page.lacks("chart-stack-flour");
+    page.lacks(&dutch("margin-breakdown-none"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

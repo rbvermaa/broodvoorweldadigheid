@@ -30,7 +30,7 @@
 {% call st::aside_card(layout.t("margin-breakdown-title")?, "opbouw") %}
 {% if let Some(bar) = breakdown %}
 {% call ch::stacked_bar(bar) %}{% endcall %}
-{% else %}
+{% else if priced %}
 <p class="margin-note">{{ layout.t("margin-breakdown-none")? }}</p>
 {% endif %}
 {% endcall %}

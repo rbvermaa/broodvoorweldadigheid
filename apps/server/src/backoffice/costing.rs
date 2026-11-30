@@ -195,7 +195,7 @@ pub(super) fn filtered_path(health: Health) -> String {
         .iter()
         .find(|(h, _)| *h == health)
         .map_or("", |(_, slug)| slug);
-    format!("/staff/costing?marge={slug}")
+    format!("/staff/costing?marge={slug}#marges")
 }
 
 pub(super) const fn health_tone(health: Health) -> Option<Tone> {
@@ -250,7 +250,7 @@ pub(super) fn margin_heads(state: &AppState) -> [Cell; 2] {
 pub(super) fn margin_cells(state: &AppState, margin: &Margin) -> [Cell; 2] {
     let health = margin.health();
     [
-        margin_pct(margin).map_or_else(|| Cell::text(String::new()), Cell::number),
+        margin_pct(margin).map_or_else(|| Cell::number(String::new()), Cell::number),
         Cell::pill(t(state, health_message(health)), health_tone(health)),
     ]
 }
@@ -287,11 +287,12 @@ impl MarginFilter {
     }
 }
 
-fn chips(state: &AppState, margins: &[ProductMargin], on: Option<Health>) -> Vec<Chip> {
+/// `rows`: whether each product is active, and its health. A health filter lists only active
+/// products, like the Vandaag tile (ADR 0057).
+fn chips(state: &AppState, rows: &[(bool, Health)], on: Option<Health>) -> Vec<Chip> {
     let count = |health: Option<Health>| {
-        margins
-            .iter()
-            .filter(|m| health.is_none_or(|h| m.margin.health() == h))
+        rows.iter()
+            .filter(|(active, h)| health.is_none_or(|wanted| *active && *h == wanted))
             .count()
             .to_string()
     };
@@ -300,7 +301,7 @@ fn chips(state: &AppState, margins: &[ProductMargin], on: Option<Health>) -> Vec
         .chain(HEALTHS.iter().map(|(h, _)| (Some(*h), filter_message(*h))))
         .map(|(health, message)| Chip {
             text: t_with(state, message, &[("n", count(health))]),
-            href: health.map_or_else(|| "/staff/costing".to_owned(), filtered_path),
+            href: health.map_or_else(|| "/staff/costing#marges".to_owned(), filtered_path),
             on: health == on,
         })
         .collect()
@@ -314,6 +315,7 @@ struct OverviewPage<'a> {
     prices: Table,
     chips: Vec<Chip>,
     products: Table,
+    filtered: bool,
     batches: Table,
 }
 
@@ -342,6 +344,15 @@ async fn overview(
             .await
             .map_err(|e| fail(&state, &e))?;
         let health = filter.health();
+        let health_rows: Vec<(bool, Health)> = margins
+            .iter()
+            .map(|m| {
+                let active = products
+                    .iter()
+                    .any(|p| p.id == m.standard.product.product_id && p.active);
+                (active, m.margin.health())
+            })
+            .collect();
         let since = today.saturating_sub(BATCH_DAYS.days());
         let baked = costing::baked_since(&mut conn, since)
             .await
@@ -388,7 +399,7 @@ async fn overview(
                     let m = margins
                         .iter()
                         .find(|m| m.standard.product.product_id == p.id)?;
-                    if health.is_some_and(|h| m.margin.health() != h) {
+                    if health.is_some_and(|h| !p.active || m.margin.health() != h) {
                         return None;
                     }
                     let cost = &m.standard;
@@ -448,7 +459,8 @@ async fn overview(
                     &[("date", i18n::numeric_date(today))],
                 ),
                 prices,
-                chips: chips(&state, &margins, health),
+                chips: chips(&state, &health_rows, health),
+                filtered: health.is_some(),
                 products,
                 batches,
             },
@@ -721,6 +733,8 @@ struct ProductPage<'a> {
     pct: String,
     threshold: String,
     breakdown: Option<StackedBar>,
+    /// The cost is known but for missing prices, so the breakdown waits for them.
+    priced: bool,
     history: Option<Table>,
     /// A version event is in the history, whose date is approximate (ADR 0059).
     approximate: bool,
@@ -797,7 +811,10 @@ async fn product_page(
         let events = history::cost_history(
             &mut conn,
             id,
-            today.saturating_sub(HISTORY_YEARS.years()),
+            today
+                .saturating_sub(HISTORY_YEARS.years())
+                .tomorrow()
+                .unwrap_or(today),
             today,
         )
         .await
@@ -840,13 +857,20 @@ async fn product_page(
                 price_excl: money(margin.price_excl),
                 cost: margin.cost.map_or_else(unknown, money),
                 amount: margin.amount().map_or_else(unknown, money),
-                pct: margin_pct(&margin).unwrap_or_else(unknown),
+                pct: margin_pct(&margin).unwrap_or_else(|| {
+                    if margin.cost.is_some() {
+                        "–".to_owned()
+                    } else {
+                        unknown()
+                    }
+                }),
                 threshold: t_with(
                     &state,
                     "margin-threshold-note",
                     &[("pct", threshold.percent().to_string())],
                 ),
                 breakdown: parts,
+                priced: cost.cost.is_ok(),
                 history: (!events.is_empty()).then(|| history_table(&state, &events)),
                 approximate,
             },

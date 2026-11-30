@@ -14,6 +14,7 @@ margin-filter-thin = Dun ({ $n })
 margin-filter-negative = Negatief ({ $n })
 margin-filter-unknown = Onbekend ({ $n })
 margin-filter-empty = Geen producten met deze marge.
+margin-products-empty = Nog geen producten.
 
 margin-card-title = Berekend
 margin-price-excl = Verkoopprijs excl. btw

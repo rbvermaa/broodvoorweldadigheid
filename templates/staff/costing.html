@@ -17,7 +17,7 @@
 {% for chip in chips %}{% call st::chip(chip.text, chip.href, chip.on) %}{% endcall %}{% endfor %}
 {% endcall %}
 {% if products.rows.is_empty() %}
-<p>{{ layout.t("margin-filter-empty")? }}</p>
+<p>{% if filtered %}{{ layout.t("margin-filter-empty")? }}{% else %}{{ layout.t("margin-products-empty")? }}{% endif %}</p>
 {% else %}
 {% call tb::table(products) %}{% endcall %}
 {% endif %}

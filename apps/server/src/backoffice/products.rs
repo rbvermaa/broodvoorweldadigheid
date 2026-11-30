@@ -538,7 +538,9 @@ async fn run_list(
                 if margins.is_some() {
                     match margin {
                         Some(m) => row.extend(costing::margin_cells(state, m)),
-                        None => row.extend([Cell::text(String::new()), Cell::text(String::new())]),
+                        None => {
+                            row.extend([Cell::number(String::new()), Cell::text(String::new())])
+                        }
                     }
                 }
                 row
