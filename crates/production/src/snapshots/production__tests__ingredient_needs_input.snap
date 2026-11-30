@@ -45,6 +45,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
     "recipe": "Recept",
     "sum": "Totaal"
   },
+  "lang": "nl",
   "missing": [
     {
       "name": "Granola",

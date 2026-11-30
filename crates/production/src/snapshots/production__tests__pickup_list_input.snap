@@ -12,6 +12,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
     "number": "Bestelling",
     "status": "Status"
   },
+  "lang": "nl",
   "slots": [
     {
       "heading": "za 31 okt, 11:00–12:00 · De Proef",

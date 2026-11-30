@@ -2,6 +2,8 @@
 //! day, on screen and as PDF.
 //! Ticking off on the pickup list uses the same action as the order page (ADR 0016).
 
+use std::sync::Arc;
+
 use askama::Template;
 use auth::Permission;
 use axum::Router;
@@ -83,7 +85,7 @@ async fn load_pickups(state: &AppState, day: &BakeDay) -> Step<PickupList> {
 }
 
 fn count(n: u64) -> String {
-    i18n::decimal(i64::try_from(n).unwrap_or(i64::MAX), 0)
+    crate::backoffice::decimal(i64::try_from(n).unwrap_or(i64::MAX), 0)
 }
 
 #[derive(Template)]
@@ -165,7 +167,7 @@ pub async fn production_page(
                 heading: t_with(
                     &state,
                     "lists-production-heading",
-                    &[("date", state.i18n.long_date(list.day.date))],
+                    &[("date", state.staff_i18n.long_date(list.day.date))],
                 ),
                 back: day_path(list.day.id),
                 pdf: format!("{path}/pdf"),
@@ -177,14 +179,21 @@ pub async fn production_page(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// Typst is CPU work, so it runs off the async workers.
-pub async fn pdf_response<T, E, F>(state: &AppState, list: T, file: String, render: F) -> Outcome
+/// Typst is CPU work, so it runs off the async workers. `i18n` is English for staff lists,
+/// Dutch for what goes to customers (ADR 0060).
+pub async fn pdf_response<T, E, F>(
+    state: &AppState,
+    i18n: &Arc<i18n::Translator>,
+    list: T,
+    file: String,
+    render: F,
+) -> Outcome
 where
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
     F: FnOnce(&T, &i18n::Translator) -> Result<Vec<u8>, E> + Send + 'static,
 {
-    let i18n = state.i18n.clone();
+    let i18n = Arc::clone(i18n);
     let bytes = tokio::task::spawn_blocking(move || render(&list, &i18n))
         .await
         .map_err(|e| fail(state, &e))?
@@ -209,8 +218,15 @@ pub async fn production_pdf(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let list = load_production(&state, &id).await?;
-        let file = format!("productielijst-{}.pdf", list.day.date);
-        pdf_response(&state, list, file, production::production_pdf).await
+        let file = format!("production-list-{}.pdf", list.day.date);
+        pdf_response(
+            &state,
+            &state.staff_i18n,
+            list,
+            file,
+            production::production_pdf,
+        )
+        .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -248,7 +264,7 @@ fn needs_tables(
     state: &AppState,
     needs: &IngredientNeeds,
 ) -> Result<NeedsTables, production::Error> {
-    let weight = |grams| production::weight(&state.i18n, grams);
+    let weight = |grams| production::weight(&state.staff_i18n, grams);
     let mut ingredients = Vec::with_capacity(needs.ingredients.len() + 1);
     for need in &needs.ingredients {
         ingredients.push(vec![
@@ -277,7 +293,7 @@ fn needs_tables(
             })
             .collect();
         doughs.push(vec![
-            Cell::text(production::needs::dough_name(&state.i18n, dough)?),
+            Cell::text(production::needs::dough_name(&state.staff_i18n, dough)?),
             Cell::text(products.join(", ")),
             Cell::number(weight(dough.grams.total())?),
         ]);
@@ -344,7 +360,7 @@ pub async fn needs_page(
                 heading: t_with(
                     &state,
                     "lists-needs-heading",
-                    &[("date", state.i18n.long_date(needs.day.date))],
+                    &[("date", state.staff_i18n.long_date(needs.day.date))],
                 ),
                 basis: t(&state, needs.basis.message_id()),
                 back: day_path(needs.day.id),
@@ -368,8 +384,15 @@ pub async fn needs_pdf(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let needs = load_needs(&state, &id).await?;
-        let file = format!("boodschappenlijst-{}.pdf", needs.day.date);
-        pdf_response(&state, needs, file, production::ingredient_needs_pdf).await
+        let file = format!("shopping-list-{}.pdf", needs.day.date);
+        pdf_response(
+            &state,
+            &state.staff_i18n,
+            needs,
+            file,
+            production::ingredient_needs_pdf,
+        )
+        .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -382,10 +405,10 @@ pub async fn needs_csv(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let needs = load_needs(&state, &id).await?;
-        let body =
-            production::ingredient_needs_csv(&needs, &state.i18n).map_err(|e| fail(&state, &e))?;
+        let body = production::ingredient_needs_csv(&needs, &state.staff_i18n)
+            .map_err(|e| fail(&state, &e))?;
         Ok(super::reports::csv_response(
-            &format!("boodschappenlijst-{}.csv", needs.day.date),
+            &format!("shopping-list-{}.csv", needs.day.date),
             body,
         ))
     };
@@ -585,7 +608,10 @@ async fn render_pickups(
                 state,
                 "pickup-list-slot",
                 &[
-                    ("day", state.i18n.short_date(zone.date(slot.slot.starts_at))),
+                    (
+                        "day",
+                        state.staff_i18n.short_date(zone.date(slot.slot.starts_at)),
+                    ),
                     (
                         "range",
                         zone.time_range(slot.slot.starts_at, slot.slot.ends_at)
@@ -620,7 +646,7 @@ async fn render_pickups(
             heading: t_with(
                 state,
                 "lists-pickup-heading",
-                &[("date", state.i18n.long_date(day.date))],
+                &[("date", state.staff_i18n.long_date(day.date))],
             ),
             back: orders_path(day),
             pdf: format!("{path}/pdf"),
@@ -680,8 +706,15 @@ pub async fn pickup_pdf(
         require(&state, &staff, Permission::PickupList)?;
         let day = bake_days::load(&state, &id).await?;
         let list = load_pickups(&state, &day).await?;
-        let file = format!("ophaallijst-{}.pdf", day.date);
-        pdf_response(&state, list, file, production::pickup_pdf).await
+        let file = format!("pickup-list-{}.pdf", day.date);
+        pdf_response(
+            &state,
+            &state.staff_i18n,
+            list,
+            file,
+            production::pickup_pdf,
+        )
+        .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

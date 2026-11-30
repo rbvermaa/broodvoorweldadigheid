@@ -205,7 +205,7 @@ impl ProductForm {
                     t_with(
                         state,
                         "product-error-price-high",
-                        &[("max", i18n::money(MAX_PRICE_CENTS))],
+                        &[("max", crate::backoffice::money(MAX_PRICE_CENTS))],
                     ),
                 ),
                 Some(_) => {}
@@ -424,7 +424,7 @@ pub(super) async fn approval_text(
             "product-approved-by",
             &[
                 ("name", by),
-                ("date", state.i18n.long_date(at.date())),
+                ("date", state.staff_i18n.long_date(at.date())),
                 ("time", i18n::time(at.time())),
             ],
         ),
@@ -491,7 +491,7 @@ async fn run_list(
             .map(|p| {
                 vec![
                     Cell::link(p.name_nl.clone(), product_path(p.id)),
-                    Cell::number(i18n::money(p.pricing.price_incl().cents())),
+                    Cell::number(crate::backoffice::money(p.pricing.price_incl().cents())),
                     Cell::number(format!("{}%", p.vat_rate.percent())),
                     Cell::text(yes_no(p.sold_online)),
                     Cell::text(yes_no(p.active)),

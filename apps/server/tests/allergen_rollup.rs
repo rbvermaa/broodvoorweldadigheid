@@ -59,18 +59,18 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
@@ -367,14 +367,14 @@ async fn the_approve_page_shows_computed_next_to_current_values(pool: PgPool) {
         .get(&format!("{}/approve", product_path(b.bread)))
         .await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("rollup-title"));
-    page.shows(&dutch_with(
+    page.shows(&english("rollup-title"));
+    page.shows(&english_with(
         "rollup-source",
         &[("recipe", "Desembrood"), ("n", "1")],
     ));
     page.shows("<strong>tarwebloem</strong>, water, zout");
-    page.shows(&dutch("rollup-differs"));
-    page.shows(&dutch("rollup-current"));
+    page.shows(&english("rollup-differs"));
+    page.shows(&english("rollup-current"));
     page.shows("BLOEM, water");
 
     let product = products::get(&mut pool.acquire().await.unwrap(), b.bread)
@@ -406,7 +406,7 @@ async fn approving_computed_values_makes_them_the_product_data(pool: PgPool) {
     );
 
     let again = baker.get(&format!("{path}/approve")).await;
-    again.shows(&dutch("rollup-same"));
+    again.shows(&english("rollup-same"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -430,7 +430,7 @@ async fn a_stale_or_tampered_computed_approval_is_refused(pool: PgPool) {
         )
         .await;
     assert_eq!(tampered.status, StatusCode::CONFLICT);
-    tampered.shows(&dutch("approve-changed"));
+    tampered.shows(&english("approve-changed"));
 
     let unpaired = baker
         .post(
@@ -454,7 +454,7 @@ async fn a_stale_or_tampered_computed_approval_is_refused(pool: PgPool) {
     .unwrap();
     let stale = baker.post_shown(&page, &action).await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
-    stale.shows(&dutch("approve-changed"));
+    stale.shows(&english("approve-changed"));
     let product = products::get(&mut pool.acquire().await.unwrap(), b.bread)
         .await
         .unwrap();
@@ -512,12 +512,15 @@ async fn a_swapped_flour_is_blocked_until_the_batch_is_approved(pool: PgPool) {
             id.get()
         ))
         .await;
-    batch_page.shows(&dutch_with("label-check-link", &[("product", "Desem wit")]));
+    batch_page.shows(&english_with(
+        "label-check-link",
+        &[("product", "Desem wit")],
+    ));
     let label = label_path(&b, id);
     baker
         .get(&label)
         .await
-        .shows(&dutch("label-check-ok-product"));
+        .shows(&english("label-check-ok-product"));
 
     {
         let mut conn = pool.acquire().await.unwrap();
@@ -548,11 +551,11 @@ async fn a_swapped_flour_is_blocked_until_the_batch_is_approved(pool: PgPool) {
         .unwrap();
     }
     let blocked = baker.get(&label).await;
-    blocked.shows(&dutch("label-check-differs"));
-    blocked.shows(&dutch("label-check-differs-ingredients"));
+    blocked.shows(&english("label-check-differs"));
+    blocked.shows(&english("label-check-differs-ingredients"));
     blocked.shows("<strong>speltbloem</strong>, water, zout");
-    blocked.shows(&dutch("label-check-product-values"));
-    blocked.lacks(&dutch("label-check-ok-batch"));
+    blocked.shows(&english("label-check-product-values"));
+    blocked.lacks(&english("label-check-ok-batch"));
     {
         let mut conn = pool.acquire().await.unwrap();
         assert!(matches!(
@@ -567,7 +570,7 @@ async fn a_swapped_flour_is_blocked_until_the_batch_is_approved(pool: PgPool) {
     baker
         .get(&label)
         .await
-        .shows(&dutch("label-check-ok-batch"));
+        .shows(&english("label-check-ok-batch"));
     let mut conn = pool.acquire().await.unwrap();
     let content = label_check::label_allowed(&mut conn, id, b.bread)
         .await
@@ -583,7 +586,7 @@ async fn a_batch_approval_of_old_values_is_refused(pool: PgPool) {
     let id = batch(&pool, &b, &app.clock).await;
     let label = label_path(&b, id);
     let page = baker.get(&label).await;
-    page.shows(&dutch("label-check-kitchen"));
+    page.shows(&english("label-check-kitchen"));
 
     {
         let mut conn = pool.acquire().await.unwrap();
@@ -606,7 +609,7 @@ async fn a_batch_approval_of_old_values_is_refused(pool: PgPool) {
         )
         .await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
-    stale.shows(&dutch("label-check-changed"));
+    stale.shows(&english("label-check-changed"));
 
     let elsewhere = format!(
         "/staff/bake-days/{}/batches/{}/etiket/{}",
@@ -624,10 +627,10 @@ async fn a_product_with_a_recipe_has_no_hand_approval(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let path = product_path(b.bread);
     let page = baker.get(&format!("{path}/approve")).await;
-    page.shows(&dutch("approve-computed-only"));
-    page.shows(&dutch("rollup-approve"));
+    page.shows(&english("approve-computed-only"));
+    page.shows(&english("rollup-approve"));
     page.lacks(&format!("action=\"{path}/approve\""));
-    page.lacks(&dutch("approve-submit"));
+    page.lacks(&english("approve-submit"));
 
     let hand = baker
         .post(
@@ -639,7 +642,7 @@ async fn a_product_with_a_recipe_has_no_hand_approval(pool: PgPool) {
         )
         .await;
     assert_eq!(hand.status, StatusCode::CONFLICT);
-    hand.shows(&dutch("approve-computed-only"));
+    hand.shows(&english("approve-computed-only"));
     let product = products::get(&mut pool.acquire().await.unwrap(), b.bread)
         .await
         .unwrap();
@@ -732,8 +735,8 @@ async fn a_filling_is_approved_and_labelled_as_a_compound_ingredient(pool: PgPoo
 
     let recipe = format!("/staff/recipes/{}", filling.get());
     let shown = baker.get(&recipe).await;
-    shown.shows(&dutch("recipe-label-heading"));
-    shown.shows(&dutch_with(
+    shown.shows(&english("recipe-label-heading"));
+    shown.shows(&english_with(
         "recipe-label-now-compound",
         &[("name", "Kaneelvulling")],
     ));
@@ -760,7 +763,7 @@ async fn a_filling_is_approved_and_labelled_as_a_compound_ingredient(pool: PgPoo
     baker
         .get(&label)
         .await
-        .shows(&dutch("label-check-ok-product"));
+        .shows(&english("label-check-ok-product"));
     {
         let mut conn = pool.acquire().await.unwrap();
         let stored = batches::get(&mut conn, id).await.unwrap();
@@ -780,7 +783,7 @@ async fn a_filling_is_approved_and_labelled_as_a_compound_ingredient(pool: PgPoo
         .unwrap();
     }
     let blocked = baker.get(&label).await;
-    blocked.shows(&dutch("label-check-differs"));
+    blocked.shows(&english("label-check-differs"));
     blocked.shows("vulling (suiker, <strong>boter</strong>), <strong>tarwebloem</strong>");
     baker
         .post_shown(&blocked, &format!("{label}/approve"))
@@ -819,7 +822,7 @@ async fn the_compound_setting_needs_allergen_rights_and_a_short_name(pool: PgPoo
         )
         .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    reply.shows(&dutch("recipe-error-label-name"));
+    reply.shows(&english("recipe-error-label-name"));
     reply.shows(&format!("value=\"{long}\""));
     reply.shows("value=\"samengesteld\" selected");
     baker
@@ -829,7 +832,7 @@ async fn the_compound_setting_needs_allergen_rights_and_a_short_name(pool: PgPoo
     baker
         .get(&recipe)
         .await
-        .shows(&dutch("recipe-label-now-merged"));
+        .shows(&english("recipe-label-now-merged"));
     let mut conn = pool.acquire().await.unwrap();
     let stored = store::get(&mut conn, filling).await.unwrap();
     assert_eq!(stored.label.compound, Some(false));

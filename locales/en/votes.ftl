@@ -1,0 +1,39 @@
+staff-nav-polls = Polls
+polls-caption = All polls
+polls-new = New poll
+polls-empty-title = No polls yet
+polls-empty-text = Create a poll to let visitors choose which bread you bake.
+poll-title = Question
+poll-title-hint = For example: Which bread shall we bake in December?
+poll-closes = Closes on
+poll-bake-day = For which Bread Drop? (optional)
+poll-public = Show results on the site
+poll-public-hint = Visitors only see the number of votes per bread, never addresses or wishes.
+poll-products = Products as candidates
+poll-options = Other candidates
+poll-options-hint = One bread per line. 2 to 12 candidates, including the products.
+poll-status = Status
+poll-votes = Votes
+poll-open = Open
+poll-closed = Closed
+poll-public-yes = Results public
+poll-public-no = Results only for you
+poll-results = Results
+poll-results-caption = Confirmed votes per bread
+poll-total = { $n ->
+    [one] { $n } confirmed vote
+   *[other] { $n } confirmed votes
+}
+poll-wishes = Wishes
+poll-wishes-empty = No wishes yet.
+poll-settings = Settings
+poll-settings-hint = Candidates no longer change, so every vote stays valid. Set the closing time in the past to close the poll now. A closed poll can’t be reopened.
+poll-site-link = View on the site
+poll-error-title = Enter a question of 200 characters at most.
+poll-error-closes = Choose a closing time in the future.
+poll-error-few = Give at least 2 candidates.
+poll-error-many = Give 12 candidates at most.
+poll-error-option = Each candidate needs a name of 100 characters at most.
+poll-error-duplicate = Each candidate can only appear once.
+poll-error-bake-day = Choose an existing Bread Drop.
+poll-error-reopen = A closed poll can’t be reopened. You can create a new one.

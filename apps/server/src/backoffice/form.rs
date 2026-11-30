@@ -79,7 +79,7 @@ impl Errors {
     }
 }
 
-/// Cents from a Dutch amount such as `6,50`, `6`, `1.234,50` or `6.50`, with or without
+/// Cents from an amount such as `6.50`, `1,234.50`, `6,50` or `1.234,50`, with or without
 /// `€`. Refuses negative amounts and more than two decimals.
 pub fn parse_money(input: &str) -> Option<i64> {
     let cleaned: String = input
@@ -88,13 +88,18 @@ pub fn parse_money(input: &str) -> Option<i64> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
+    let english = matches!((cleaned.rfind(','), cleaned.rfind('.')), (Some(comma), Some(point)) if comma < point);
     let (whole, fraction) = match cleaned.rsplit_once(',') {
-        Some((whole, fraction)) => (thousands(whole)?, fraction.to_owned()),
+        _ if english => {
+            let (whole, fraction) = cleaned.rsplit_once('.')?;
+            (thousands(whole, ',')?, fraction.to_owned())
+        }
+        Some((whole, fraction)) => (thousands(whole, '.')?, fraction.to_owned()),
         None => match cleaned.rsplit_once('.') {
             Some((whole, fraction)) if fraction.len() <= 2 && !whole.contains('.') => {
                 (whole.to_owned(), fraction.to_owned())
             }
-            _ => (thousands(&cleaned)?, String::new()),
+            _ => (thousands(&cleaned, '.')?, String::new()),
         },
     };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -106,9 +111,10 @@ pub fn parse_money(input: &str) -> Option<i64> {
     euros.checked_mul(100)?.checked_add(cents)
 }
 
-/// `1.234.567` without its dots; `None` unless every group after a dot has 3 digits.
-fn thousands(whole: &str) -> Option<String> {
-    let mut groups = whole.split('.');
+/// `1.234.567` or `1,234,567` without its separators; `None` unless every group after a
+/// separator has 3 digits.
+fn thousands(whole: &str, separator: char) -> Option<String> {
+    let mut groups = whole.split(separator);
     let first = groups.next()?;
     let mut out = first.to_owned();
     for group in groups {
@@ -120,14 +126,18 @@ fn thousands(whole: &str) -> Option<String> {
     Some(out)
 }
 
-/// The value a money field shows: `6,50`.
+/// The value a money field shows: `6.50`, `1234.50`; no thousands separator.
 pub fn money_value(cents: i64) -> String {
-    i18n::decimal(cents, 2)
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", cents / 100, cents % 100)
 }
 
-/// Whole grams such as `25000` or `25.000`; `None` for anything else.
+/// Whole grams such as `25000`, `25,000` or `25.000`; `None` for anything else.
 pub fn parse_grams(input: &str) -> Option<u32> {
-    let digits = thousands(input.trim())?;
+    let input = input.trim();
+    let separator = if input.contains(',') { ',' } else { '.' };
+    let digits = thousands(input, separator)?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -139,7 +149,7 @@ pub fn parse_count(input: &str) -> Option<u32> {
     input.trim().parse().ok()
 }
 
-/// A baker's percentage such as `2`, `0,5`, `0.125` or `75%`, in thousandths of a percent.
+/// A baker's percentage such as `2`, `0.5`, `0,125` or `75%`, in thousandths of a percent.
 /// Refuses more than three decimals and anything negative.
 pub fn parse_pct(input: &str) -> Option<recipes::Pct> {
     let cleaned = input.trim().trim_end_matches('%').trim_end();
@@ -155,7 +165,7 @@ pub fn parse_pct(input: &str) -> Option<recipes::Pct> {
     ))
 }
 
-/// A percentage as typed and shown: `75`, `0,5`, `66,667`.
+/// A percentage as typed and shown: `75`, `0.5`, `66.667`.
 pub fn pct_value(pct: recipes::Pct) -> String {
     let whole = pct.thousandths() / 1000;
     let fraction = format!("{:03}", pct.thousandths() % 1000);
@@ -163,17 +173,17 @@ pub fn pct_value(pct: recipes::Pct) -> String {
     if fraction.is_empty() {
         whole.to_string()
     } else {
-        format!("{whole},{fraction}")
+        format!("{whole}.{fraction}")
     }
 }
 
 /// A percentage as shown on screens and PDFs: at most one decimal, rounded half up, with
-/// no trailing `,0`: `113,3%`, `2,2%`, `100%`. Inputs keep [`pct_value`].
+/// no trailing `.0`: `113.3%`, `2.2%`, `100%`. Inputs keep [`pct_value`].
 pub fn pct_text(pct: recipes::Pct) -> String {
     let tenths = pct.tenths();
     match tenths % 10 {
         0 => format!("{}%", tenths / 10),
-        digit => format!("{},{digit}%", tenths / 10),
+        digit => format!("{}.{digit}%", tenths / 10),
     }
 }
 
@@ -208,7 +218,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dutch_amounts_become_cents() {
+    fn english_and_dutch_amounts_become_cents() {
         for (input, cents) in [
             ("6,50", 650),
             ("6,5", 650),
@@ -218,12 +228,27 @@ mod tests {
             ("6.50", 650),
             ("1.234", 123_400),
             ("0,05", 5),
+            ("1,234.50", 123_450),
+            ("1234.50", 123_450),
         ] {
             assert_eq!(parse_money(input), Some(cents), "{input}");
         }
         for input in [
-            "", "-1", "6,505", "zes", "6,5x", ",50", "1,2,3", "1.2.3", "1.234.5", "6.5000",
-            "6.5.0", "12.34,50", ".500",
+            "",
+            "-1",
+            "6,505",
+            "zes",
+            "6,5x",
+            ",50",
+            "1,2,3",
+            "1.2.3",
+            "1.234.5",
+            "6.5000",
+            "6.5.0",
+            "12.34,50",
+            ".500",
+            "1,23.50",
+            "1,234.5.0",
         ] {
             assert_eq!(parse_money(input), None, "{input}");
         }
@@ -231,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn percentages_read_dutch_and_round_trip() {
+    fn percentages_read_both_separators_and_round_trip() {
         for (input, thousandths) in [
             ("2", 2000),
             ("0,5", 500),
@@ -253,19 +278,19 @@ mod tests {
             let pct = recipes::Pct::from_thousandths(thousandths);
             assert_eq!(parse_pct(&pct_value(pct)), Some(pct));
         }
-        assert_eq!(pct_value(recipes::Pct::from_thousandths(75_500)), "75,5");
+        assert_eq!(pct_value(recipes::Pct::from_thousandths(75_500)), "75.5");
         assert_eq!(pct_value(recipes::Pct::from_thousandths(0)), "0");
     }
 
     #[test]
     fn percentages_show_with_at_most_one_decimal() {
         for (thousandths, shown) in [
-            (113_333, "113,3%"),
-            (79_050, "79,1%"),
-            (2_200, "2,2%"),
+            (113_333, "113.3%"),
+            (79_050, "79.1%"),
+            (2_200, "2.2%"),
             (100_000, "100%"),
             (99_960, "100%"),
-            (66_667, "66,7%"),
+            (66_667, "66.7%"),
             (40, "0%"),
             (1_000_000, "1000%"),
         ] {
@@ -300,6 +325,7 @@ mod tests {
         assert_eq!(parse_count("3"), Some(3));
         assert_eq!(parse_grams(" 25000 "), Some(25_000));
         assert_eq!(parse_grams("25.000"), Some(25_000));
+        assert_eq!(parse_grams("25,000"), Some(25_000));
         assert_eq!(parse_grams("1.000.000"), Some(1_000_000));
         for bad in ["", "25,5", "2.50", "-1", ".500", "25 000", "abc"] {
             assert_eq!(parse_grams(bad), None, "{bad}");

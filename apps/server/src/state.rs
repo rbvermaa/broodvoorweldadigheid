@@ -16,7 +16,11 @@ use crate::staff_login::StaffLogin;
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    /// Dutch: the shop and everything that goes to customers, business customers and
+    /// charities.
     pub i18n: Arc<Translator>,
+    /// English: the back office under `/staff` and its own PDFs and CSVs (ADR 0060).
+    pub staff_i18n: Arc<Translator>,
     pub config: Arc<Config>,
     pub payments: Arc<dyn PaymentProvider>,
     pub clock: Arc<dyn Clock>,
@@ -41,6 +45,9 @@ impl AppState {
         Self {
             pool,
             i18n,
+            staff_i18n: Arc::new(
+                Translator::english().expect("the English texts are compiled in and tested"),
+            ),
             config: Arc::new(config),
             order_emails: Arc::new(order_emails),
             payment_lookups: Arc::new(PaymentLookups::default()),

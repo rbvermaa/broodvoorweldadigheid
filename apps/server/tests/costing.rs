@@ -60,9 +60,9 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    Translator::dutch()
-        .expect("Dutch texts")
+fn english(id: &str) -> String {
+    Translator::english()
+        .expect("English texts")
         .t(id, None)
         .expect("message")
 }
@@ -198,7 +198,7 @@ struct Kitchen {
 }
 
 /// Bread from flour and water (100/80), 900 g a piece; one batch of 10 on Saturday
-/// 5 December, 9 good. Flour costs €1,00 per kg from 1 December, water nothing.
+/// 5 December, 9 good. Flour costs €1.00 per kg from 1 December, water nothing.
 async fn kitchen(pool: &PgPool) -> Kitchen {
     let mut conn = pool.acquire().await.expect("conn");
     let clock = FakeClock::new("2026-12-01T10:00:00Z".parse().expect("ts"));
@@ -330,7 +330,7 @@ async fn only_the_owner_sees_costs(pool: PgPool) {
         for path in paths(&k) {
             let reply = staff.get(&path).await;
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{name} {path}");
-            reply.shows(&dutch("staff-forbidden-text"));
+            reply.shows(&english("staff-forbidden-text"));
         }
         let reply = staff
             .post(
@@ -406,7 +406,7 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
     let page = owner.get(&path).await;
     assert_eq!(page.status, StatusCode::OK);
     page.shows("value=\"2026-12-06\"");
-    page.shows("€ 1,00");
+    page.shows("€1.00");
 
     let refused = owner
         .post(
@@ -419,9 +419,9 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("costing-error-price"));
-    refused.shows(&dutch("costing-error-weight"));
-    refused.shows(&dutch("costing-error-valid-from"));
+    refused.shows(&english("costing-error-price"));
+    refused.shows(&english("costing-error-weight"));
+    refused.shows(&english("costing-error-valid-from"));
 
     let reply = owner
         .post(
@@ -436,17 +436,17 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
     assert_eq!(reply.location, format!("{path}?opgeslagen=1"));
     let page = owner.get(&reply.location).await;
-    page.shows("06-12-2026");
-    page.shows("€ 1,25 per kg");
-    page.shows("€ 0,00125");
-    page.shows("01-12-2026");
+    page.shows("6 Dec 2026");
+    page.shows("€1.25 per kg");
+    page.shows("€0.00125");
+    page.shows("1 Dec 2026");
 
     let overview = owner.get("/staff/costing").await;
     assert_eq!(overview.status, StatusCode::OK);
-    overview.shows(&dutch("costing-title"));
+    overview.shows(&english("costing-title"));
     overview.shows("Desem wit");
-    // 500 g of flour at €1,25 per piece.
-    overview.shows("€ 0,63");
+    // 500 g of flour at €1.25 per piece.
+    overview.shows("€0.63");
     overview.shows("261205-1");
 
     let missing = owner.get("/staff/costing/ingredients/999").await;
@@ -463,21 +463,21 @@ async fn product_and_batch_pages_show_cost_and_variance(pool: PgPool) {
         .get(&format!("/staff/costing/products/{}", k.bread.get()))
         .await;
     assert_eq!(product.status, StatusCode::OK);
-    product.shows("Desembrood (versie 1)");
-    product.shows("500,0");
-    product.shows("€ 0,50");
+    product.shows("Desembrood (version 1)");
+    product.shows("500.0");
+    product.shows("€0.50");
 
     let batch = owner
         .get(&format!("/staff/costing/batches/{}", k.batch.get()))
         .await;
     assert_eq!(batch.status, StatusCode::OK, "{}", batch.text);
     batch.shows("261205-1");
-    // 5000 g flour: €5,00 for 9 good pieces.
-    batch.shows("€ 5,00");
-    batch.shows("€ 0,56");
-    batch.shows(&dutch("costing-variance-yield"));
-    // Standard for 9 good of 10: €4,50, so €0,50 yield.
-    batch.shows("€ 4,50");
+    // 5000 g flour: €5.00 for 9 good pieces.
+    batch.shows("€5.00");
+    batch.shows("€0.56");
+    batch.shows(&english("costing-variance-yield"));
+    // Standard for 9 good of 10: €4.50, so €0.50 yield.
+    batch.shows("€4.50");
 
     for path in ["/staff/costing/products/999", "/staff/costing/batches/999"] {
         assert_eq!(
@@ -497,10 +497,10 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
 
     let page = owner.get(&path).await;
     page.shows(&format!("hx-post=\"{path}/preview\""));
-    page.shows(&dutch("costing-conversion-empty"));
+    page.shows(&english("costing-conversion-empty"));
     // The price from before is per kilo.
-    page.shows("€ 1,00 per kg");
-    page.shows("€ 0,00100");
+    page.shows("€1.00 per kg");
+    page.shows("€0.00100");
 
     let reply = owner
         .post(
@@ -522,19 +522,19 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
     drop(conn);
 
     let page = owner.get(&reply.location).await;
-    page.shows("€ 21,37 per 25 kg");
-    page.shows("€ 0,85");
-    page.shows("€ 0,00085");
+    page.shows("€21.37 per 25 kg");
+    page.shows("€0.85");
+    page.shows("€0.00085");
 
-    // 500 g of flour a piece at €0,8548 a kilo: €0,4274.
+    // 500 g of flour a piece at €0.8548 a kilo: €0.4274.
     let overview = owner.get("/staff/costing").await;
-    overview.shows("€ 21,37 per 25 kg");
-    overview.shows("€ 0,43");
+    overview.shows("€21.37 per 25 kg");
+    overview.shows("€0.43");
     let product = owner
         .get(&format!("/staff/costing/products/{}", k.bread.get()))
         .await;
-    product.shows("€ 21,37 per 25 kg");
-    product.shows("€ 0,4274");
+    product.shows("€21.37 per 25 kg");
+    product.shows("€0.4274");
 
     let reply = owner
         .post(
@@ -548,9 +548,9 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
         .await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
     let page = owner.get(&reply.location).await;
-    page.shows("€ 3,99 per 750 g");
-    page.shows("€ 5,32");
-    page.shows("€ 0,00532");
+    page.shows("€3.99 per 750 g");
+    page.shows("€5.32");
+    page.shows("€0.00532");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -585,7 +585,7 @@ async fn a_price_and_weight_must_be_sensible(pool: PgPool) {
             StatusCode::UNPROCESSABLE_ENTITY,
             "{price} {weight}"
         );
-        reply.shows(&dutch(error));
+        reply.shows(&english(error));
         reply.shows(&format!(
             "id=\"weight_g\" name=\"weight_g\" value=\"{weight}\""
         ));
@@ -629,14 +629,14 @@ async fn the_price_per_kilo_and_gram_show_while_typing(pool: PgPool) {
         (
             "21,37",
             "25000",
-            "Dat is € 0,85 per kilo en € 0,00085 per gram.",
+            "That’s €0.85 per kilo and €0.00085 per gram.",
         ),
         (
             "3,99",
             "750",
-            "Dat is € 5,32 per kilo en € 0,00532 per gram.",
+            "That’s €5.32 per kilo and €0.00532 per gram.",
         ),
-        ("0", "1000", "Dat is € 0,00 per kilo en € 0,00000 per gram."),
+        ("0", "1000", "That’s €0.00 per kilo and €0.00000 per gram."),
     ] {
         let reply = owner
             .post(&preview, &[("price", price), ("weight_g", weight)])
@@ -645,22 +645,22 @@ async fn the_price_per_kilo_and_gram_show_while_typing(pool: PgPool) {
         reply.shows("id=\"omrekening\"");
         reply.shows(shown);
         assert!(
-            !reply.text.contains(&dutch("form-has-errors")),
+            !reply.text.contains(&english("form-has-errors")),
             "{price} {weight}"
         );
     }
     let half = owner
         .post(&preview, &[("price", "21,37"), ("weight_g", "")])
         .await;
-    half.shows(&dutch("costing-conversion-empty"));
+    half.shows(&english("costing-conversion-empty"));
     let too_high = owner
         .post(&preview, &[("price", "1000"), ("weight_g", "1")])
         .await;
-    too_high.shows(&dutch("costing-error-per-kg-high"));
+    too_high.shows(&english("costing-error-per-kg-high"));
     let bad_price = owner
         .post(&preview, &[("price", "veel"), ("weight_g", "25000")])
         .await;
-    bad_price.shows(&dutch("costing-error-price"));
+    bad_price.shows(&english("costing-error-price"));
 
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
@@ -700,11 +700,11 @@ async fn a_refused_weight_says_why_once(pool: PgPool) {
     assert_eq!(
         reply
             .text
-            .matches(&dutch("costing-error-per-kg-high"))
+            .matches(&english("costing-error-per-kg-high"))
             .count(),
         1
     );
-    reply.shows(&dutch("costing-conversion-empty"));
+    reply.shows(&english("costing-conversion-empty"));
     let mut conn = pool.acquire().await.expect("conn");
     let saved = prices::history(&mut conn, k.flour).await.expect("history");
     assert_eq!(saved[0].price, UnitPrice::per_kg(Money::from_cents(100)));

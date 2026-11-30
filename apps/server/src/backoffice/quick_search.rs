@@ -97,8 +97,8 @@ async fn find(state: &AppState, staff: &Staff, search: &Search) -> Step<Vec<Grou
             state,
             "quick-search-drops",
             list.iter().filter_map(|day| {
-                let date = state.i18n.long_date(day.date);
-                let numeric = i18n::numeric_date(day.date);
+                let date = state.staff_i18n.long_date(day.date);
+                let numeric = state.staff_i18n.compact_date(day.date);
                 let charity = day
                     .charity_id
                     .and_then(|id| charity_names.get(&id).cloned())

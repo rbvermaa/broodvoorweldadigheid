@@ -44,9 +44,9 @@ fn app(pool: PgPool, vars: &[(&str, &str)]) -> Router {
     server::router(state(pool, vars))
 }
 
-fn dutch(id: &str) -> String {
-    Translator::dutch()
-        .expect("Dutch texts")
+fn english(id: &str) -> String {
+    Translator::english()
+        .expect("English texts")
         .t(id, None)
         .expect("message")
 }
@@ -151,11 +151,15 @@ fn assert_page(reply: &Reply, status: StatusCode, title: &str, text: &str) {
     assert_eq!(reply.status, status, "{}", reply.body);
     assert_eq!(reply.header(CONTENT_TYPE), "text/html; charset=utf-8");
     assert!(
-        reply.body.contains(&dutch(title)),
+        reply.body.contains(&english(title)),
         "{title}: {}",
         reply.body
     );
-    assert!(reply.body.contains(&dutch(text)), "{text}: {}", reply.body);
+    assert!(
+        reply.body.contains(&english(text)),
+        "{text}: {}",
+        reply.body
+    );
 }
 
 /// The CSRF token in the page's meta tag.
@@ -181,8 +185,8 @@ async fn a_signed_in_staff_member_sees_the_staff_page(pool: PgPool) {
     let page = get_with(&app(pool, &[]), "/staff", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Bakker Bas"), "{}", page.body);
-    assert!(page.body.contains(&dutch("staff-role-baker")));
-    assert!(page.body.contains(&dutch("staff-logout")));
+    assert!(page.body.contains(&english("staff-role-baker")));
+    assert!(page.body.contains(&english("staff-logout")));
     assert!(page.body.contains(&format!("name=\"{}\"", csrf::FIELD)));
 }
 
@@ -195,7 +199,7 @@ async fn manage_staff(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_role_without_the_permission_gets_the_dutch_403(pool: PgPool) {
+async fn a_role_without_the_permission_gets_the_english_403(pool: PgPool) {
     let counter = add(&pool, "uuid-counter", "Toonbank Tineke", Role::Counter).await;
     let owner = add(&pool, "uuid-owner", "Eigenaar", Role::Owner).await;
     let routes = Router::new().route("/staff/medewerkers", get(manage_staff));
@@ -299,7 +303,7 @@ async fn without_dev_login_there_is_no_way_in(pool: PgPool) {
 async fn dev_login_page(app: &Router) -> (String, String) {
     let reply = get_with(app, staff::LOGIN_PATH, None).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert!(reply.body.contains(&dutch("staff-dev-login-title")));
+    assert!(reply.body.contains(&english("staff-dev-login-title")));
     assert!(reply.body.contains("name=\"staff_id\""));
     let cookie = reply.cookie().expect("the page starts a session");
     (cookie, token_in(&reply.body))
@@ -645,7 +649,7 @@ async fn the_staff_shell_shows_the_section_colour_and_remembers_a_narrow_rail(po
     assert!(
         menu.contains(&format!(
             "<span class=\"staff-rail-label\">{}</span>",
-            dutch("staff-nav-bake-days")
+            english("staff-nav-bake-days")
         )),
         "{menu}"
     );
@@ -685,5 +689,49 @@ async fn shop_pages_do_not_load_the_staff_style(pool: PgPool) {
                 .contains("<main id=\"inhoud\" class=\"site-main\">"),
             "{path}"
         );
+    }
+}
+
+fn dutch(id: &str) -> String {
+    Translator::dutch()
+        .expect("Dutch texts")
+        .t(id, None)
+        .expect("message")
+}
+
+/// ADR 0060: the back office is English, the shop stays Dutch.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_pages_are_english_and_the_shop_stays_dutch(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+    for (path, heading) in [
+        ("/staff", "vandaag-title"),
+        ("/staff/bake-days", "staff-nav-bake-days"),
+        ("/staff/products", "staff-nav-products"),
+        ("/staff/ingredients", "staff-nav-ingredients"),
+        ("/staff/recipes", "staff-nav-recipes"),
+        ("/staff/costing", "staff-nav-costing"),
+        ("/staff/reports", "reports-title"),
+        ("/staff/orders", "staff-nav-orders"),
+    ] {
+        let page = get_with(&app, path, Some(&cookie)).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        assert!(page.body.contains("<html lang=\"en\">"), "{path}");
+        assert!(page.body.contains(&english(heading)), "{path}: {heading}");
+        assert!(page.body.contains(&english("quick-search-open")), "{path}");
+        assert!(!page.body.contains(&dutch("quick-search-open")), "{path}");
+    }
+
+    let missing = get_with(&app, "/staff/does-not-exist", Some(&cookie)).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(missing.body.contains("<html lang=\"en\">"));
+    assert!(missing.body.contains(&english("error-not-found-title")));
+
+    for path in ["/", "/faq", "/does-not-exist"] {
+        let page = get_with(&app, path, None).await;
+        assert!(page.body.contains("<html lang=\"nl\">"), "{path}");
+        assert!(page.body.contains(&dutch("skip-to-content")), "{path}");
+        assert!(!page.body.contains(&english("skip-to-content")), "{path}");
     }
 }

@@ -56,18 +56,18 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
@@ -371,7 +371,7 @@ async fn counter_staff_cannot_see_or_change_batches(pool: PgPool) {
     for path in [list.clone(), batch.clone()] {
         let reply = counter.get(&path).await;
         assert_eq!(reply.status, StatusCode::FORBIDDEN, "{path}");
-        reply.shows(&dutch("staff-forbidden-text"));
+        reply.shows(&english("staff-forbidden-text"));
     }
     for path in [
         format!("{list}/new"),
@@ -425,7 +425,7 @@ async fn the_batches_page_lists_pieces_still_in_no_batch(pool: PgPool) {
 
     let page = baker.get(&list).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows("25 stuks Desem wit zitten nog niet in een batch.");
+    page.shows("25 pieces of Desem wit aren’t in a batch yet.");
     page.lacks("Maak batches");
 
     baker
@@ -444,7 +444,7 @@ async fn the_batches_page_lists_pieces_still_in_no_batch(pool: PgPool) {
     let page = baker.get(&batch_path(b.day, list[0].id)).await;
     assert_eq!(page.status, StatusCode::OK);
     page.shows("Batch 261205-1");
-    page.shows(&dutch_with("batch-lines-caption", &[("grams", "22.500")]));
+    page.shows(&english_with("batch-lines-caption", &[("grams", "22,500")]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -460,7 +460,7 @@ async fn grams_recalculate_on_the_server_without_saving(pool: PgPool) {
         "<div hx-post=\"{path}/preview\" hx-trigger=\"input delay:400ms\" hx-include=\"closest form\""
     ));
     page.lacks(&format!("<form method=\"post\" action=\"{path}\" hx-post"));
-    page.shows(&dutch_with("batch-lines-caption", &[("grams", "9.000")]));
+    page.shows(&english_with("batch-lines-caption", &[("grams", "9,000")]));
 
     let pct = |i: usize| format!("pct-{}", batch.lines[i].id.get());
     let pieces = format!("pieces-{}", b.bread.get());
@@ -474,11 +474,11 @@ async fn grams_recalculate_on_the_server_without_saving(pool: PgPool) {
     let reply = baker.post_htmx(&format!("{path}/preview"), &fields).await;
     assert_eq!(reply.status, StatusCode::OK);
     reply.shows("id=\"grams\"");
-    reply.shows(&dutch_with("batch-lines-caption", &[("grams", "10.800")]));
-    reply.shows(&dutch_with("batch-line-changed", &[("name", "Water")]));
+    reply.shows(&english_with("batch-lines-caption", &[("grams", "10,800")]));
+    reply.shows(&english_with("batch-line-changed", &[("name", "Water")]));
     // 10 800 g over 172%: flour 6 279, water 4 395, salt 126.
-    reply.shows("6.279");
-    reply.shows("4.395");
+    reply.shows("6,279");
+    reply.shows("4,395");
     let unchanged = stored(&pool, id).await;
     assert_eq!(unchanged, batch, "a preview saves nothing");
 }
@@ -506,7 +506,7 @@ async fn baker_adjusts_mixes_and_records_the_bake(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("batch-error-pct"));
+    wrong.shows(&english("batch-error-pct"));
     wrong.shows("value=\"veel\"");
 
     baker
@@ -545,20 +545,20 @@ async fn baker_adjusts_mixes_and_records_the_bake(pool: PgPool) {
         .await
         .redirects_to(&format!("{path}?opgeslagen=1"));
     let page = baker.get(&path).await;
-    page.shows(&dutch_with("batch-line-added", &[("name", "Roggebloem")]));
+    page.shows(&english_with("batch-line-added", &[("name", "Roggebloem")]));
 
     baker
         .post(&format!("{path}/mixed"), &[])
         .await
         .redirects_to(&format!("{path}?opgeslagen=1"));
     let page = baker.get(&path).await;
-    page.shows(&dutch("batch-locked"));
+    page.shows(&english("batch-locked"));
     page.lacks(&format!("hx-post=\"{path}/preview\""));
     let refused = baker
         .post(&path, &[(pct(1).as_str(), "60"), (pieces.as_str(), "10")])
         .await;
     assert_eq!(refused.status, StatusCode::CONFLICT);
-    refused.shows(&dutch("batch-locked"));
+    refused.shows(&english("batch-locked"));
     let refused = baker.post(&format!("{path}/mixed"), &[]).await;
     assert_eq!(refused.status, StatusCode::CONFLICT);
     assert_eq!(
@@ -575,7 +575,7 @@ async fn baker_adjusts_mixes_and_records_the_bake(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("batch-error-waste"));
+    wrong.shows(&english("batch-error-waste"));
     baker
         .post(
             &format!("{path}/actuals"),
@@ -604,7 +604,7 @@ async fn baker_starts_a_batch_by_hand(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("batches-manual-error-pieces"));
+    wrong.shows(&english("batches-manual-error-pieces"));
     let reply = baker
         .post(
             &format!("{list}/new"),
@@ -641,7 +641,7 @@ async fn baker_saves_an_adjusted_batch_as_the_next_recipe_version(pool: PgPool) 
 
     let unchanged = owner.post(&promote, &[]).await;
     assert_eq!(unchanged.status, StatusCode::UNPROCESSABLE_ENTITY);
-    unchanged.shows(&dutch("batch-promote-unchanged"));
+    unchanged.shows(&english("batch-promote-unchanged"));
 
     let pct = |i: usize| format!("pct-{}", batch.lines[i].id.get());
     let pieces = format!("pieces-{}", b.bread.get());
@@ -658,7 +658,7 @@ async fn baker_saves_an_adjusted_batch_as_the_next_recipe_version(pool: PgPool) 
         )
         .await
         .redirects_to(&format!("{path}?opgeslagen=1"));
-    owner.get(&path).await.shows(&dutch("batch-promote"));
+    owner.get(&path).await.shows(&english("batch-promote"));
 
     let reply = owner.post(&promote, &[]).await;
     let mut conn = pool.acquire().await.expect("conn");
@@ -682,7 +682,7 @@ async fn baker_saves_an_adjusted_batch_as_the_next_recipe_version(pool: PgPool) 
         .await
         .redirects_to(&format!("{version_path}?opgeslagen=1"));
     let page = owner.get(&path).await;
-    page.shows(&dutch_with("batch-promoted", &[("n", "2")]));
+    page.shows(&english_with("batch-promoted", &[("n", "2")]));
     page.shows(&version_path);
 }
 
@@ -715,7 +715,7 @@ async fn a_recipe_draft_blocks_saving_a_batch_as_a_version(pool: PgPool) {
         .post(&format!("{}/promote", batch_path(b.day, id)), &[])
         .await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
-    reply.shows(&dutch_with("batch-promote-draft-exists", &[("n", "2")]));
+    reply.shows(&english_with("batch-promote-draft-exists", &[("n", "2")]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -761,7 +761,7 @@ async fn the_batch_page_shows_the_steps_of_its_version_with_times(pool: PgPool) 
 
     let page = baker.get(&path).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("method-title"));
+    page.shows(&english("method-title"));
     page.shows("<span class=\"method-time\">11:00</span>");
     page.shows("<span class=\"method-time\">11:30</span>");
     page.shows("<span class=\"method-time\">15:30</span>");
@@ -770,6 +770,6 @@ async fn the_batch_page_shows_the_steps_of_its_version_with_times(pool: PgPool) 
     let late = baker.get(&format!("{path}?start=22:00")).await;
     late.shows("<span class=\"method-time\">22:30</span>");
     late.shows(
-        "<span class=\"method-time\">02:30 <span class=\"method-later\">+1 dag</span></span>",
+        "<span class=\"method-time\">02:30 <span class=\"method-later\">+1 day</span></span>",
     );
 }

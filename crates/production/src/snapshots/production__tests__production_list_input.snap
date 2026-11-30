@@ -17,6 +17,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
     "product": "Product",
     "sum": "Totaal"
   },
+  "lang": "nl",
   "products": [
     {
       "cells": [

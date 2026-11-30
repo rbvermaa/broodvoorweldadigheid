@@ -89,11 +89,15 @@ const fn refund_state_text(refund: RefundState) -> &'static str {
 
 /// What the customer sees on the refund at their bank.
 pub fn refund_description(state: &AppState, number: OrderNumber) -> String {
-    t_with(
-        state,
-        "refund-description",
-        &[("number", number.to_string())],
-    )
+    let mut args = i18n::FluentArgs::new();
+    args.set("number", number.to_string());
+    state
+        .i18n
+        .t("refund-description", Some(&args))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "missing text");
+            "refund-description".to_owned()
+        })
 }
 
 /// Sends `refunds` to the payment provider one by one. Runs after the cancel committed, so
@@ -185,13 +189,13 @@ pub async fn days_list(
             .iter()
             .filter(|day| {
                 search.matches(&[
-                    &state.i18n.long_date(day.date),
-                    &i18n::numeric_date(day.date),
+                    &state.staff_i18n.long_date(day.date),
+                    &state.staff_i18n.compact_date(day.date),
                 ])
             })
             .map(|day| {
                 vec![
-                    Cell::link(state.i18n.long_date(day.date), day_orders_path(day)),
+                    Cell::link(state.staff_i18n.long_date(day.date), day_orders_path(day)),
                     Cell::text(t(&state, status_message(day.status))),
                 ]
             })
@@ -315,7 +319,7 @@ pub async fn list(
                     customer_cell(&state, o.customer_erased, &o.customer_name),
                     Cell::text(format!("{range}, {}", o.location)),
                     Cell::number(o.pieces.to_string()),
-                    Cell::number(i18n::money(o.total.cents())),
+                    Cell::number(crate::backoffice::money(o.total.cents())),
                     Cell::text(t(&state, status_text(o.status))),
                 ]
             })
@@ -351,7 +355,7 @@ pub async fn list(
                 heading: t_with(
                     &state,
                     "staff-orders-day-heading",
-                    &[("date", state.i18n.long_date(day.date))],
+                    &[("date", state.staff_i18n.long_date(day.date))],
                 ),
                 search: search.view(&state, &day_orders_path(&day), table.rows.len()),
                 statuses,
@@ -430,7 +434,7 @@ fn payment_state(state: &AppState, payment: &Payment, refunds: &[Refund]) -> Str
         t_with(
             state,
             "staff-order-payment-refunded",
-            &[("amount", i18n::money(payment.refunded.cents()))],
+            &[("amount", crate::backoffice::money(payment.refunded.cents()))],
         )
     } else if payment.refund_reason.is_some() {
         t(state, "staff-order-payment-refund-due")
@@ -483,7 +487,9 @@ async fn render(
     let amsterdam = i18n::Amsterdam::new();
     let pickup = format!(
         "{} {}, {}",
-        state.i18n.long_date(amsterdam.date(details.pickup.starts)),
+        state
+            .staff_i18n
+            .long_date(amsterdam.date(details.pickup.starts)),
         amsterdam
             .time_range(details.pickup.starts, details.pickup.ends)
             .unwrap_or_default(),
@@ -510,7 +516,7 @@ async fn render(
     facts.push((t(state, "staff-order-pickup"), Cell::text(pickup)));
     facts.push((
         t(state, "staff-order-total"),
-        Cell::text(i18n::money(order.total.cents())),
+        Cell::text(crate::backoffice::money(order.total.cents())),
     ));
 
     let lines = Table {
@@ -529,7 +535,7 @@ async fn render(
                 vec![
                     Cell::text(name.clone()),
                     Cell::number(line.qty.to_string()),
-                    Cell::number(i18n::money(line.unit_price.cents())),
+                    Cell::number(crate::backoffice::money(line.unit_price.cents())),
                 ]
             })
             .collect(),
@@ -547,7 +553,7 @@ async fn render(
             .map(|p| {
                 vec![
                     Cell::text(p.provider_payment_id.clone()),
-                    Cell::number(i18n::money(p.amount.cents())),
+                    Cell::number(crate::backoffice::money(p.amount.cents())),
                     Cell::text(payment_state(state, p, &refunds)),
                 ]
             })
@@ -566,7 +572,7 @@ async fn render(
             .map(|r| {
                 vec![
                     Cell::text(when(r.requested_at)),
-                    Cell::number(i18n::money(r.amount.cents())),
+                    Cell::number(crate::backoffice::money(r.amount.cents())),
                     Cell::text(t(state, refund_state_text(r.state))),
                 ]
             })
@@ -603,7 +609,7 @@ async fn render(
                 value: s.id.get().to_string(),
                 label: format!(
                     "{} {}, {}",
-                    state.i18n.long_date(amsterdam.date(s.starts_at)),
+                    state.staff_i18n.long_date(amsterdam.date(s.starts_at)),
                     amsterdam
                         .time_range(s.starts_at, s.ends_at)
                         .unwrap_or_default(),
@@ -651,7 +657,7 @@ async fn render(
             .sum();
         let text = if paid > 0 {
             let mut args = who.to_vec();
-            args.push(("amount", i18n::money(paid)));
+            args.push(("amount", crate::backoffice::money(paid)));
             t_with(state, "staff-order-cancel-paid-text", &args)
         } else {
             t_with(state, "staff-order-cancel-text", &who)
@@ -672,7 +678,7 @@ async fn render(
                     state,
                     "staff-order-refund-retry-text",
                     &[
-                        ("amount", i18n::money(refund.amount.cents())),
+                        ("amount", crate::backoffice::money(refund.amount.cents())),
                         ("number", number.clone()),
                     ],
                 ),

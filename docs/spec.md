@@ -114,7 +114,7 @@ Removing modules does not remove the legal duties behind them. Bookkeeping, B2B 
 | GDPR (AVG) | Marketing consent, export and deletion of customer data, a processing register, processor agreements with Mollie and the email relay |
 | KvK and contact details | KvK number, trade name and address on the website, in emails and on receipts |
 | Payments: iDEAL moves to Wero, completion planned by 31 Dec 2027 | Take payment methods from Mollie's method list; never hard-code iDEAL |
-| Dutch language | Dutch UI, emails and labels; Dutch number and date formats (1.234,56 and dd-mm-jjjj) |
+| Language | Dutch shop, emails, labels, invoices, donation reports and everything else for customers, business customers and charities, with Dutch formats (1.234,56 and dd-mm-jjjj). The back office (`/staff`, its PDFs and CSVs) is English, with English formats (1,234.56, €1,234.50, Mon 30 Nov) (owner, 2026-11-30; ADR 0060) |
 | Frozen bread sold frozen (EU 1169/2011) | The freezer label is the customer's label: name, ingredients with allergens in bold, net weight, best-before date, a storage instruction such as “bewaren in de vriezer bij −18 °C”, and business name and address. “Ontdooid” is not needed, because nothing is sold thawed. Check with NBC or NVWA whether bags you pack yourself count as prepacked or packed for direct sale, as that sets what the label must carry |
 | Collecting donations to forward to charities | Ask the accountant before launch: money paid for bread is likely turnover with 9% BTW even when it is called a donation, forwarding the full amount is then the bakery's own gift, so BTW, fees and ingredients come out of the bakery's pocket (shown in F11e), and customers cannot deduct it. Tell Mollie about the donation model when signing up. Be open on the site about how the money is forwarded; the payout overview (F11b) keeps the records |
 
@@ -169,7 +169,7 @@ Everything we write is Rust. The few services we run but do not write are C, C++
 | Database access, migrations | SQLx, queries checked at compile time (SeaORM) | Rust |
 | Background jobs | apalis on PostgreSQL (a jobs table polled with SKIP LOCKED) | Rust |
 | Pages for shop and back office | Askama templates + HTMX, server-rendered (Leptos) | Rust, one small JS file |
-| Translations | Fluent (fluent-bundle), Dutch first | Rust |
+| Translations | Fluent (fluent-bundle), Dutch (shop) and English (back office) | Rust |
 | Money and dates | Integer cents with rust_decimal for maths; jiff with Europe/Amsterdam (chrono + chrono-tz) | Rust |
 | Email | lettre over an SMTP relay | Rust |
 | PDFs | Typst used as a library, also rendering label PNGs for the Niimbot app | Rust |
@@ -218,7 +218,7 @@ bakflow/
 ├── crates/
 │   ├── domain/           pure types: Money, VatRate, Allergen, ids, errors, PaymentProvider trait; no I/O
 │   ├── db/               SQLx pool, migrations/, test fixtures
-│   ├── i18n/             Fluent bundles, Dutch number and date formatting
+│   ├── i18n/             Fluent bundles (nl, en), Dutch and English number and date formatting
 │   ├── auth/             staff OIDC login, customer magic links, roles
 │   ├── catalog/          products, prices, BTW rates, allergens, ingredient text
 │   ├── bakedays/         bake days, cutoffs, pickup slots, per-product limits, sick-day cancel
@@ -565,9 +565,9 @@ The style is “Stempel”: ink #111111 on white, taken from the logo, with no a
 
 - Mobile-first: the shop and the pickup and extra-production screens are designed for iPhone first; recipes and costing work on both a phone and a desktop (owner, 2026-11-25).
 
-- One way to do each thing: forms check input as you type, with Dutch messages; destructive actions such as a sick-day cancel or a refund ask for confirmation and say exactly what will happen; every save shows the same short confirmation.
+- One way to do each thing: forms check input as you type, with Dutch messages in the shop and English ones in the back office; destructive actions such as a sick-day cancel or a refund ask for confirmation and say exactly what will happen; every save shows the same short confirmation.
 
-- Words: all text lives in the Fluent files, with a glossary (Bread Drop, plural Bread Drops, for a bake day; bakdatum for its date; bestel-deadline, ophaalmoment, bestelling, batch), one tone (“je”, friendly and short) and Dutch formats for money, dates and times.
+- Words: all text lives in the Fluent files: Dutch for the shop and everything customers, business customers and charities receive; English for the back office (ADR 0060). Dutch glossary: Bread Drop, plural Bread Drops, for a bake day; bakdatum for its date; bestel-deadline, ophaalmoment, bestelling, batch; tone “je”, friendly and short; Dutch formats for money, dates and times. English glossary: Bread Drop(s), bake date, order deadline, pickup slot, order, batch, recipe version, starter; tone “you”, short, friendly and plain; English formats.
 
 - One icon set: Lucide (ISC licence), plus one fixed set of 14 allergen icons.
 
@@ -598,7 +598,7 @@ Testing runs itself: every change is tested, deployed and checked automatically,
 | AI checks | A fixed set of 30–50 real Dutch recipes and spec sheets with expected output | Rerun automatically on every model change; a lower score blocks the switch |
 | Visual tests | Screenshots of every page and of the component gallery, compared with approved images at a small tolerance (image-compare) | Broken layouts, overflowing Dutch words, unintended style changes |
 | Accessibility tests | axe-core, run inside the browser tests | WCAG 2.2 AA: contrast, labels, keyboard use, focus order |
-| Design-system checks | A small Rust test over templates and CSS | No inline styles; no colours, sizes or classes outside the tokens and components; no missing or unused Dutch texts |
+| Design-system checks | A small Rust test over templates and CSS | No inline styles; no colours, sizes or classes outside the tokens and components; no missing or unused Dutch texts; every back office text also in English |
 
 **Built to be reliable, not flaky**
 

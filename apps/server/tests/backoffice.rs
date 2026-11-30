@@ -67,30 +67,41 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    Translator::dutch()
-        .expect("Dutch texts")
+fn english(id: &str) -> String {
+    Translator::english()
+        .expect("English texts")
         .t(id, None)
         .expect("message")
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, Some(&fluent))
         .expect("message")
 }
 
-fn dutch_count(id: &str, n: i64) -> String {
+fn english_count(id: &str, n: i64) -> String {
     let mut fluent = FluentArgs::new();
     fluent.set("n", n);
+    Translator::english()
+        .expect("English texts")
+        .t(id, Some(&fluent))
+        .expect("message")
+}
+
+fn english_money(cents: i64) -> String {
+    i18n::Locale::English.money(cents)
+}
+
+fn dutch(id: &str) -> String {
     Translator::dutch()
         .expect("Dutch texts")
-        .t(id, Some(&fluent))
+        .t(id, None)
         .expect("message")
 }
 
@@ -382,7 +393,7 @@ async fn counter_cannot_open_the_catalogue_or_bake_days(pool: PgPool) {
     let product = product(&pool).await;
     let day = saturday(&pool).await;
     let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
-    let forbidden = dutch("staff-forbidden-text");
+    let forbidden = english("staff-forbidden-text");
     for path in [
         "/staff/products".to_owned(),
         "/staff/products/new".to_owned(),
@@ -463,20 +474,20 @@ async fn a_new_product_is_saved_but_not_approved(pool: PgPool) {
 
     let page = baker.get("/staff/products/new").await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("allergen-cereals_containing_gluten"));
+    page.shows(&english("allergen-cereals_containing_gluten"));
     page.lacks("name=\"may_molluscs\"");
-    page.shows(&dutch("product-may-contain-kitchen"));
+    page.shows(&english("product-may-contain-kitchen"));
     page.lacks("name=\"lead_time\"");
 
     let reply = baker.post("/staff/products/new", &product_form(&[])).await;
     let id = reply.back_to_list("/staff/products", "toegevoegd");
     let saved = baker.get(&format!("/staff/products/{id}")).await;
-    saved.shows(&dutch("product-not-approved"));
+    saved.shows(&english("product-not-approved"));
 
     let list = baker.get("/staff/products").await;
     list.shows("Spelt");
-    list.shows(&dutch("product-not-approved"));
-    list.shows("€\u{a0}5,25");
+    list.shows(&english("product-not-approved"));
+    list.shows("€5.25");
 
     let mut conn = pool.acquire().await.expect("conn");
     let all = products::list_all(&mut conn).await.expect("list");
@@ -503,9 +514,9 @@ async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    reply.shows(&dutch("form-has-errors"));
-    reply.shows(&dutch("form-error-money"));
-    reply.shows(&dutch("product-error-weight"));
+    reply.shows(&english("form-has-errors"));
+    reply.shows(&english("form-error-money"));
+    reply.shows(&english("product-error-weight"));
     reply.shows("value=\"zes\"");
 
     let pwyw = baker
@@ -515,7 +526,7 @@ async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
         )
         .await;
     assert_eq!(pwyw.status, StatusCode::UNPROCESSABLE_ENTITY);
-    pwyw.shows(&dutch("product-error-pwyw"));
+    pwyw.shows(&english("product-error-pwyw"));
 
     let check = baker
         .htmx(
@@ -525,11 +536,11 @@ async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
         .await;
     assert_eq!(check.status, StatusCode::OK, "htmx only swaps 2xx");
     check.shows("id=\"f-price\"");
-    check.shows(&dutch("form-error-money"));
+    check.shows(&english("form-error-money"));
 
-    let too_high = dutch_with(
+    let too_high = english_with(
         "product-error-price-high",
-        &[("max", &i18n::money(100_000))],
+        &[("max", &english_money(100_000))],
     );
     for price in ["4.500", "1.000,01"] {
         let reply = baker
@@ -572,8 +583,8 @@ async fn pay_what_you_want_saves_its_bounds(pool: PgPool) {
         .await;
     let id = reply.back_to_list("/staff/products", "toegevoegd");
     let edit = baker.get(&format!("/staff/products/{id}")).await;
-    edit.shows("value=\"2,50\"");
-    edit.shows("value=\"25,00\"");
+    edit.shows("value=\"2.50\"");
+    edit.shows("value=\"25.00\"");
     let mut conn = pool.acquire().await.expect("conn");
     let product = &products::list_all(&mut conn).await.expect("list")[0];
     assert!(matches!(
@@ -592,7 +603,7 @@ async fn approving_allergens_approves_exactly_what_was_shown(pool: PgPool) {
 
     let page = baker.get(&format!("{path}/approve")).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("allergen-cereals_containing_gluten"));
+    page.shows(&english("allergen-cereals_containing_gluten"));
     page.shows("TARWEbloem, water, zout");
     page.shows("name=\"allergens\" value=\"cereals_containing_gluten\"");
     page.lacks("may_contain");
@@ -610,7 +621,7 @@ async fn approving_allergens_approves_exactly_what_was_shown(pool: PgPool) {
     reply.redirects_to(&format!("{path}?opgeslagen=1"));
 
     let edit = baker.get(&path).await;
-    edit.shows("Goedgekeurd door Bakker Bas op dinsdag 24 november 2026 om 11:00.");
+    edit.shows("Approved by Bakker Bas on Tuesday 24 November 2026 at 11:00.");
     let mut conn = pool.acquire().await.expect("conn");
     let approved = products::get(&mut conn, id).await.expect("product");
     assert_eq!(approved.approval.map(|a| a.at), Some(app.clock.now()));
@@ -635,8 +646,8 @@ async fn approving_allergens_approves_exactly_what_was_shown(pool: PgPool) {
         .await;
     changed.redirects_to(&format!("{path}?herkeuren=1&opgeslagen=1"));
     let after = baker.get(changed.header("location")).await;
-    after.shows(&dutch("product-recheck"));
-    after.shows(&dutch("product-not-approved"));
+    after.shows(&english("product-recheck"));
+    after.shows(&english("product-not-approved"));
     let mut conn = pool.acquire().await.expect("conn");
     let cleared = products::get(&mut conn, id).await.expect("product");
     assert_eq!(cleared.approval, None, "the trigger cleared the approval");
@@ -662,7 +673,7 @@ async fn approving_data_that_changed_meanwhile_is_refused(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
-    reply.shows(&dutch("approve-changed"));
+    reply.shows(&english("approve-changed"));
     reply.shows("TARWEbloem, water, zout");
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
@@ -712,7 +723,7 @@ async fn an_approve_page_opened_before_a_recipe_change_cannot_approve(pool: PgPo
 
     let stale = baker.post(&action, &fields("0")).await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
-    stale.shows(&dutch("approve-changed"));
+    stale.shows(&english("approve-changed"));
     stale.shows("name=\"revisie\" value=\"2\"");
     baker
         .post(&action, &fields("2"))
@@ -756,7 +767,7 @@ async fn owner_adds_edits_and_archives_a_charity(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("charity-error-url"));
+    wrong.shows(&english("charity-error-url"));
 
     let created = owner
         .post(
@@ -783,8 +794,8 @@ async fn owner_adds_edits_and_archives_a_charity(pool: PgPool) {
     edited.redirects_to(&format!("/staff/charities?opgeslagen={id}"));
 
     let page = owner.get(&path).await;
-    page.shows(&dutch("charity-archive"));
-    page.shows(&dutch_with(
+    page.shows(&english("charity-archive"));
+    page.shows(&english_with(
         "charity-archive-text",
         &[("name", "Voedselbank Frederiksoord")],
     ));
@@ -795,14 +806,14 @@ async fn owner_adds_edits_and_archives_a_charity(pool: PgPool) {
     assert_eq!(archived.header("hx-redirect"), back);
 
     let list = owner.get(&back).await;
-    list.shows(&dutch("charity-archived"));
+    list.shows(&english("charity-archived"));
     list.names_saved_row(
-        &dutch_with("archived-row", &[("name", "Voedselbank Frederiksoord")]),
+        &english_with("archived-row", &[("name", "Voedselbank Frederiksoord")]),
         &path,
     );
     let after = owner.get(&path).await;
-    after.shows(&dutch("charity-is-archived"));
-    after.lacks(&dutch("charity-archive-confirm"));
+    after.shows(&english("charity-is-archived"));
+    after.lacks(&english("charity-archive-confirm"));
 
     let mut conn = pool.acquire().await.expect("conn");
     assert!(
@@ -826,9 +837,9 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
     let page = baker
         .get(&format!("/staff/locations/{}", DE_PROEF.get()))
         .await;
-    page.shows("zaterdag");
+    page.shows("Saturday");
     page.shows("11:00–12:00");
-    page.shows(&dutch_with(
+    page.shows(&english_with(
         "window-deadline-rule",
         &[("days", "2"), ("time", "20:00")],
     ));
@@ -855,8 +866,8 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("window-error-order"));
-    wrong.shows(&dutch("window-error-days"));
+    wrong.shows(&english("window-error-order"));
+    wrong.shows(&english("window-error-days"));
 
     let window = baker
         .post(
@@ -873,7 +884,7 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
         .await;
     let window_id = window.back_to_list(&path, "toegevoegd");
     let page = baker.get(&format!("{path}?toegevoegd={window_id}")).await;
-    page.shows("vrijdag");
+    page.shows("Friday");
     page.shows("16:00–17:30");
 
     let check = baker
@@ -883,7 +894,7 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
         )
         .await;
     assert_eq!(check.status, StatusCode::OK);
-    check.shows(&dutch("form-error-time"));
+    check.shows(&english("form-error-time"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -902,9 +913,9 @@ async fn a_new_bake_day_gets_its_slots_and_deadline_from_the_location(pool: PgPo
         )
         .await;
     assert_eq!(friday.status, StatusCode::UNPROCESSABLE_ENTITY);
-    friday.shows(&dutch_with(
+    friday.shows(&english_with(
         "day-error-no-window",
-        &[("weekday", "vrijdag")],
+        &[("weekday", "Friday")],
     ));
 
     let created = baker
@@ -914,11 +925,11 @@ async fn a_new_bake_day_gets_its_slots_and_deadline_from_the_location(pool: PgPo
         )
         .await;
     let day = baker.get(&created.added_path("/staff/bake-days")).await;
-    day.shows("zaterdag 5 december 2026");
+    day.shows("Saturday 5 December 2026");
     day.shows("11:00–12:00, De Proef");
     day.shows("value=\"2026-12-03T20:00\"");
     day.lacks("name=\"bake_starts_at\"");
-    day.shows(&dutch("day-status-draft"));
+    day.shows(&english("day-status-draft"));
 
     let taken = baker
         .post(
@@ -927,14 +938,14 @@ async fn a_new_bake_day_gets_its_slots_and_deadline_from_the_location(pool: PgPo
         )
         .await;
     assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
-    taken.shows(&dutch_with(
+    taken.shows(&english_with(
         "day-error-date-taken",
-        &[("date", "zaterdag 5 december 2026")],
+        &[("date", "Saturday 5 December 2026")],
     ));
 
     let list = baker.get("/staff/bake-days").await;
-    list.shows("zaterdag 5 december 2026");
-    list.shows(&dutch("day-no-charity"));
+    list.shows("Saturday 5 December 2026");
+    list.shows(&english("day-no-charity"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -943,7 +954,7 @@ async fn the_only_pickup_location_is_chosen_for_a_new_bake_day(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let placeholder = format!(
         "<option value=\"\">{}</option>",
-        dutch("select-placeholder")
+        english("select-placeholder")
     );
     let location_select = |page: &Reply| {
         let from = page
@@ -1000,7 +1011,7 @@ async fn the_only_charity_is_suggested_for_a_new_bake_day_but_can_be_left_out(po
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let placeholder = format!(
         "<option value=\"\">{}</option>",
-        dutch("select-placeholder")
+        english("select-placeholder")
     );
     let chosen = format!(
         "<option value=\"{}\" selected>Voedselbank</option>",
@@ -1084,11 +1095,11 @@ async fn the_schedule_warns_only_for_the_sourdough_rule_and_refuses_bad_times(po
     baker.get(&path).await.lacks("zuurdesem");
 
     schedule("2026-12-04T10:00").await;
-    baker.get(&path).await.shows(&dutch_with(
+    baker.get(&path).await.shows(&english_with(
         "day-lead-time-warning-sourdough",
         &[
-            ("cutoff", "vr 4 dec om 10:00"),
-            ("latest", "do 3 dec om 20:00"),
+            ("cutoff", "Fri 4 Dec at 10:00"),
+            ("latest", "Thu 3 Dec at 20:00"),
         ],
     ));
 
@@ -1110,7 +1121,7 @@ async fn the_schedule_warns_only_for_the_sourdough_rule_and_refuses_bad_times(po
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch_with(
+    wrong.shows(&english_with(
         "day-error-deadline-after-bake",
         &[("time", "05:00")],
     ));
@@ -1123,7 +1134,7 @@ async fn the_schedule_warns_only_for_the_sourdough_rule_and_refuses_bad_times(po
         )
         .await;
     assert_eq!(production_only.status, StatusCode::UNPROCESSABLE_ENTITY);
-    production_only.shows(&dutch("day-error-opens-production-only"));
+    production_only.shows(&english("day-error-opens-production-only"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1160,7 +1171,7 @@ async fn charity_choice_refuses_archived_charities(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("day-error-charity-archived"));
+    refused.shows(&english("day-error-charity-archived"));
 
     let chosen = baker
         .post(
@@ -1341,7 +1352,7 @@ async fn a_day_without_pickup_slots_cannot_go_online(pool: PgPool) {
         )
         .await;
     assert_eq!(online.status, StatusCode::UNPROCESSABLE_ENTITY);
-    online.shows(&dutch("day-error-no-pickup-slot"));
+    online.shows(&english("day-error-no-pickup-slot"));
 
     sqlx::query(
         "UPDATE bake_day SET online_ordering = true, cutoff_at = '2026-12-02T19:00:00Z' WHERE id = $1",
@@ -1352,7 +1363,7 @@ async fn a_day_without_pickup_slots_cannot_go_online(pool: PgPool) {
     .expect("online");
     let opened = baker.htmx(&format!("{path}/open"), &[]).await;
     assert_eq!(opened.status, StatusCode::OK);
-    opened.shows(&dutch("day-error-no-pickup-slot"));
+    opened.shows(&english("day-error-no-pickup-slot"));
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
         days::get(&mut conn, friday).await.expect("day").status,
@@ -1371,9 +1382,9 @@ async fn copy_and_repeat_make_new_drops_and_refuse_taken_dates(pool: PgPool) {
         .post(&format!("{path}/copy"), &[("copy_date", "2026-12-05")])
         .await;
     assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
-    taken.shows(&dutch_with(
+    taken.shows(&english_with(
         "day-error-date-taken",
-        &[("date", "zaterdag 5 december 2026")],
+        &[("date", "Saturday 5 December 2026")],
     ));
 
     let copied = baker
@@ -1381,23 +1392,23 @@ async fn copy_and_repeat_make_new_drops_and_refuse_taken_dates(pool: PgPool) {
         .await;
     assert_eq!(copied.status, StatusCode::SEE_OTHER, "{}", copied.text);
     let copy = baker.get(copied.header("location")).await;
-    copy.shows("zaterdag 12 december 2026");
+    copy.shows("Saturday 12 December 2026");
     copy.shows("value=\"2026-12-10T20:00\"");
 
     let clash = baker
         .post(&format!("{path}/repeat"), &[("weeks", "2")])
         .await;
     assert_eq!(clash.status, StatusCode::UNPROCESSABLE_ENTITY);
-    clash.shows(&dutch_with(
+    clash.shows(&english_with(
         "day-error-date-taken",
-        &[("date", "zaterdag 12 december 2026")],
+        &[("date", "Saturday 12 December 2026")],
     ));
 
     let too_many = baker
         .post(&format!("{path}/repeat"), &[("weeks", "53")])
         .await;
     assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_many.shows(&dutch("day-error-weeks"));
+    too_many.shows(&english("day-error-weeks"));
 
     let source = copied
         .header("location")
@@ -1408,8 +1419,8 @@ async fn copy_and_repeat_make_new_drops_and_refuse_taken_dates(pool: PgPool) {
         .await;
     repeated.redirects_to("/staff/bake-days?herhaald=3");
     let list = baker.get(repeated.header("location")).await;
-    list.shows(&dutch_count("day-repeated", 3));
-    for day in ["19 december", "26 december", "2 januari 2027"] {
+    list.shows(&english_count("day-repeated", 3));
+    for day in ["19 December", "26 December", "2 January 2027"] {
         list.shows(day);
     }
 }
@@ -1423,22 +1434,22 @@ async fn opening_and_closing_ask_first_and_follow_the_rules(pool: PgPool) {
     let path = format!("/staff/bake-days/{}", day.get());
 
     let page = baker.get(&path).await;
-    page.shows(&dutch_with(
+    page.shows(&english_with(
         "day-open-text",
-        &[("date", "zaterdag 5 december 2026")],
+        &[("date", "Saturday 5 December 2026")],
     ));
     page.shows("data-dialog-open=\"day-open\"");
 
     let opened = baker.htmx(&format!("{path}/open"), &[]).await;
     assert_eq!(opened.header("hx-redirect"), format!("{path}?opgeslagen=1"));
-    baker.get(&path).await.shows(&dutch_with(
+    baker.get(&path).await.shows(&english_with(
         "day-close-text",
-        &[("date", "zaterdag 5 december 2026")],
+        &[("date", "Saturday 5 December 2026")],
     ));
 
     let again = baker.htmx(&format!("{path}/open"), &[]).await;
     assert_eq!(again.status, StatusCode::OK);
-    again.shows(&dutch("day-error-transition"));
+    again.shows(&english("day-error-transition"));
     again.shows("role=\"alert\"");
 
     let closed = baker.post(&format!("{path}/close"), &[]).await;
@@ -1460,7 +1471,7 @@ async fn opening_and_closing_ask_first_and_follow_the_rules(pool: PgPool) {
         .post(&format!("/staff/bake-days/{}/open", next.id.get()), &[])
         .await;
     assert_eq!(late.status, StatusCode::CONFLICT);
-    late.shows(&dutch("day-error-deadline-passed"));
+    late.shows(&english("day-error-deadline-passed"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1512,7 +1523,7 @@ async fn extra_production_counts_against_capacity(pool: PgPool) {
         )
         .await;
     assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_many.shows(&dutch_count("extra-error-capacity", 6));
+    too_many.shows(&english_count("extra-error-capacity", 6));
 
     let mut conn = pool.acquire().await.expect("conn");
     let extra = extras::list(&mut conn, day).await.expect("extras")[0].clone();
@@ -1528,13 +1539,13 @@ async fn extra_production_counts_against_capacity(pool: PgPool) {
         .await;
     assert_eq!(changed.status, StatusCode::OK);
     changed.shows(&format!("id=\"extra-{n}\""));
-    changed.shows(&dutch("saved"));
+    changed.shows(&english("saved"));
 
     let over = baker
         .htmx(&row, &[(&qty, "11"), (&purpose, "samples"), (&note, "")])
         .await;
     assert_eq!(over.status, StatusCode::OK);
-    over.shows(&dutch_count("extra-error-capacity-line", 10));
+    over.shows(&english_count("extra-error-capacity-line", 10));
     over.shows("value=\"11\"");
 
     let mut conn = pool.acquire().await.expect("conn");
@@ -1584,7 +1595,7 @@ async fn unknown_ids_get_the_dutch_404(pool: PgPool) {
     ] {
         let reply = baker.get(path).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
-        reply.shows(&dutch("error-not-found-title"));
+        reply.shows(&english("error-not-found-title"));
     }
 }
 
@@ -1692,7 +1703,7 @@ async fn an_extra_of_another_day_is_not_found_and_a_refused_removal_shows_an_ale
         )
         .await;
     assert_eq!(refused.status, StatusCode::OK);
-    refused.shows(&dutch("day-error-final"));
+    refused.shows(&english("day-error-final"));
     refused.lacks("<html");
 }
 
@@ -1795,7 +1806,7 @@ async fn orders_take_capacity_and_lock_the_charity(pool: PgPool) {
         )
         .await;
     assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_many.shows(&dutch_count("extra-error-capacity", 7));
+    too_many.shows(&english_count("extra-error-capacity", 7));
 
     let refused = baker
         .post(
@@ -1804,7 +1815,7 @@ async fn orders_take_capacity_and_lock_the_charity(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("day-error-orders-exist"));
+    refused.shows(&english("day-error-orders-exist"));
 }
 
 /// An open drop on Saturday 5 December with bread on the range, a second slot at another
@@ -1970,12 +1981,12 @@ async fn counter_sees_orders_and_ticks_off_pickups_but_cannot_change_them(pool: 
     assert_eq!(list.status, StatusCode::OK, "{}", list.text);
     list.shows("Test Klant");
     list.shows(&paid.order.number.to_string());
-    list.shows(&dutch("staff-order-status-paid"));
+    list.shows(&english("staff-order-status-paid"));
     let detail = counter.get(&order_path).await;
     assert_eq!(detail.status, StatusCode::OK);
     detail.shows("klant@example.org");
-    detail.lacks(&dutch("staff-order-cancel"));
-    detail.lacks(&dutch("staff-order-move-save"));
+    detail.lacks(&english("staff-order-cancel"));
+    detail.lacks(&english("staff-order-move-save"));
 
     let markt = paid.markt_slot.get().to_string();
     for (url, fields) in [
@@ -2001,7 +2012,7 @@ async fn counter_sees_orders_and_ticks_off_pickups_but_cannot_change_them(pool: 
         orders::OrderStatus::PickedUp
     );
     let history = counter.get(&order_path).await;
-    history.shows(&dutch("staff-order-action-picked_up"));
+    history.shows(&english("staff-order-action-picked_up"));
     history.shows("Toonbank Tineke");
 }
 
@@ -2055,7 +2066,7 @@ async fn a_baker_cancels_an_unpaid_order(pool: PgPool) {
     drop(conn);
     let pending_path = format!("/staff/orders/{}", pending.id.get());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
-    baker.get(&pending_path).await.shows(&dutch_with(
+    baker.get(&pending_path).await.shows(&english_with(
         "staff-order-cancel-text",
         &[
             ("number", &pending.number.to_string()),
@@ -2070,10 +2081,10 @@ async fn a_baker_cancels_an_unpaid_order(pool: PgPool) {
     assert_eq!(cancelled.status, orders::OrderStatus::Cancelled);
     assert_eq!(cancelled.cancel_reason, Some(orders::CancelReason::Staff));
     let after = baker.get(&pending_path).await;
-    after.shows(&dutch("staff-order-status-cancelled"));
-    after.shows(&dutch("staff-order-action-cancelled"));
+    after.shows(&english("staff-order-status-cancelled"));
+    after.shows(&english("staff-order-action-cancelled"));
     after.shows("Bakker Bas");
-    after.lacks(&dutch("staff-order-cancel"));
+    after.lacks(&english("staff-order-cancel"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -2096,7 +2107,7 @@ async fn a_baker_moves_an_order_and_the_list_filters_by_location_and_status(pool
     baker
         .get(&order_path)
         .await
-        .shows(&dutch("staff-order-action-pickup_moved"));
+        .shows(&english("staff-order-action-pickup_moved"));
 
     let mut conn = pool.acquire().await.expect("conn");
     let markt_id: i64 =
@@ -2129,7 +2140,7 @@ async fn a_baker_moves_an_order_and_the_list_filters_by_location_and_status(pool
         .post(&format!("{order_path}/pickup"), &[("slot", "999999")])
         .await;
     assert_eq!(other.status, StatusCode::UNPROCESSABLE_ENTITY);
-    other.shows(&dutch("staff-order-error-slot"));
+    other.shows(&english("staff-order-error-slot"));
 }
 
 async fn company_details(pool: &PgPool) {
@@ -2154,10 +2165,10 @@ async fn a_baker_cancels_a_paid_order_and_mollie_refunds_it_once(pool: PgPool) {
     company_details(&pool).await;
     let paid = paid_order(&app).await;
     let path = format!("/staff/orders/{}", paid.order.id.get());
-    let amount = i18n::money(paid.order.total.cents());
+    let amount = english_money(paid.order.total.cents());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
-    baker.get(&path).await.shows(&dutch_with(
+    baker.get(&path).await.shows(&english_with(
         "staff-order-cancel-paid-text",
         &[
             ("number", &paid.order.number.to_string()),
@@ -2179,16 +2190,22 @@ async fn a_baker_cancels_a_paid_order_and_mollie_refunds_it_once(pool: PgPool) {
         .filter(|(kind, _)| kind == "order_cancelled")
         .collect();
     assert_eq!(cancellation.len(), 1);
-    assert!(cancellation[0].1.contains(&amount), "{}", cancellation[0].1);
+    assert!(
+        cancellation[0]
+            .1
+            .contains(&i18n::money(paid.order.total.cents())),
+        "{}",
+        cancellation[0].1
+    );
 
     let page = baker.get(&path).await;
-    page.shows(&dutch("staff-order-refund-done"));
-    page.shows(&dutch("staff-order-action-refund_done"));
-    page.lacks(&dutch("staff-order-refund-retry"));
+    page.shows(&english("staff-order-refund-done"));
+    page.shows(&english("staff-order-action-refund_done"));
+    page.lacks(&english("staff-order-refund-retry"));
 
     let again = baker.post(&format!("{path}/cancel"), &[]).await;
     assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
-    again.shows(&dutch("staff-order-error-status"));
+    again.shows(&english("staff-order-error-status"));
     assert_eq!(app.mollie.refunds(&paid.payment).len(), 1);
     assert_eq!(
         emails_to(&pool, "klant@example.org").await.len(),
@@ -2213,8 +2230,8 @@ async fn a_failed_refund_shows_and_is_retried_once(pool: PgPool) {
     );
     assert!(app.mollie.refunds(&paid.payment).is_empty());
     let page = owner.get(&path).await;
-    page.shows(&dutch("staff-order-refund-failed"));
-    page.shows(&dutch("staff-order-refund-retry"));
+    page.shows(&english("staff-order-refund-failed"));
+    page.shows(&english("staff-order-refund-retry"));
     let refund: i64 = sqlx::query_scalar("SELECT id FROM refund")
         .fetch_one(&pool)
         .await
@@ -2257,7 +2274,7 @@ async fn a_failed_refund_shows_and_is_retried_once(pool: PgPool) {
     owner
         .get(&path)
         .await
-        .shows(&dutch("staff-order-refund-done"));
+        .shows(&english("staff-order-refund-done"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -2314,8 +2331,8 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
     page.shows(&format!(r#"name="{date_field}" value="2026-12-05""#));
     page.shows(&format!(r#"name="{starts_field}" value="11:00""#));
     page.shows(&format!(r#"name="{ends_field}" value="12:00""#));
-    page.shows(&dutch("slot-add"));
-    page.lacks(&dutch("slot-remove"));
+    page.shows(&english("slot-add"));
+    page.lacks(&english("slot-remove"));
 
     let fields = |date: &'static str, starts: &'static str, ends: &'static str| {
         vec![
@@ -2325,15 +2342,15 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
         ]
     };
     for (date, starts, ends, message) in [
-        ("2026-12-05", "13:00", "12:00", dutch("slot-error-order")),
+        ("2026-12-05", "13:00", "12:00", english("slot-error-order")),
         (
             "2026-12-05",
             "04:30",
             "06:00",
-            dutch_with("slot-error-before-bake", &[("time", "05:00")]),
+            english_with("slot-error-before-bake", &[("time", "05:00")]),
         ),
-        ("", "13:00", "14:00", dutch("form-error-date")),
-        ("2026-12-05", "", "14:00", dutch("form-error-time")),
+        ("", "13:00", "14:00", english("form-error-date")),
+        ("2026-12-05", "", "14:00", english("form-error-time")),
     ] {
         let refused = baker.post(&edit, &fields(date, starts, ends)).await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{starts}");
@@ -2370,7 +2387,7 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("slot-error-order"));
+    refused.shows(&english("slot-error-order"));
     baker
         .post(
             &add,
@@ -2394,7 +2411,7 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
             DE_PROEF
         )
     );
-    baker.get(&path).await.shows(&dutch("slot-remove"));
+    baker.get(&path).await.shows(&english("slot-remove"));
 
     let removed = baker
         .htmx(&format!("{path}/slots/{}/remove", added.id.get()), &[])
@@ -2408,10 +2425,10 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
     let last = format!("{edit}/remove");
     let refused = baker.htmx(&last, &[]).await;
     assert_eq!(refused.status, StatusCode::OK);
-    refused.shows(&dutch("day-error-no-pickup-slot"));
+    refused.shows(&english("day-error-no-pickup-slot"));
     let refused = baker.post(&last, &[]).await;
     assert_eq!(refused.status, StatusCode::CONFLICT);
-    refused.shows(&dutch("day-error-no-pickup-slot"));
+    refused.shows(&english("day-error-no-pickup-slot"));
     assert_eq!(slots_of(&pool, day).await, [moved]);
 
     // Saturday 5 December, 12:00 in Frederiksoord: baking has started.
@@ -2434,7 +2451,7 @@ async fn a_baker_edits_adds_and_removes_pickup_slots(pool: PgPool) {
             )
             .await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{url}");
-        refused.shows(&dutch("slot-error-past"));
+        refused.shows(&english("slot-error-past"));
     }
     assert_eq!(slots_of(&pool, day).await, [moved]);
 }
@@ -2521,7 +2538,7 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
     let page = baker.get(&path).await;
-    page.shows(&dutch_count("slot-move-text", 1));
+    page.shows(&english_count("slot-move-text", 1));
     page.shows(&format!(r#"data-dialog-open="slot-{id}""#));
     page.shows(&format!(r#"id="slot-{id}""#));
     page.shows(r#"name="bevestigd" value="ja""#);
@@ -2549,14 +2566,14 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
         .htmx(&format!("{path}/slots/{id}"), &move_to("16:00"))
         .await;
     assert_eq!(refused.status, StatusCode::OK);
-    refused.shows(&dutch("slot-error-order"));
+    refused.shows(&english("slot-error-order"));
     assert!(pickup_moved().await.is_empty());
 
     let unconfirmed = baker
         .post(&format!("{path}/slots/{id}"), &move_to("14:00")[..3])
         .await;
     assert_eq!(unconfirmed.status, StatusCode::CONFLICT);
-    unconfirmed.shows(&dutch("slot-error-confirm"));
+    unconfirmed.shows(&english("slot-error-confirm"));
     assert!(pickup_moved().await.is_empty());
     assert_eq!(
         slots_of(&pool, paid.day).await[0].starts_at,
@@ -2600,7 +2617,7 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
     );
 
     let refused = baker.htmx(&format!("{path}/slots/{id}/remove"), &[]).await;
-    refused.shows(&dutch("slot-error-has-orders"));
+    refused.shows(&english("slot-error-has-orders"));
 
     let markt = paid.markt_slot.get();
     baker
@@ -2649,11 +2666,11 @@ async fn bake_day_page_links_the_sick_day_cancel_for_the_owner_only(pool: PgPool
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
     let shown = owner.get(&page).await;
-    shown.shows(&dutch("staff-day-cancel-sick"));
+    shown.shows(&english("staff-day-cancel-sick"));
     shown.shows(&link);
     let hidden = baker.get(&page).await;
     assert_eq!(hidden.status, StatusCode::OK);
-    hidden.lacks(&dutch("staff-day-cancel-sick"));
+    hidden.lacks(&english("staff-day-cancel-sick"));
     hidden.lacks(&link);
 
     let mut conn = pool.acquire().await.expect("conn");
@@ -2689,7 +2706,7 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
     baker
         .get(&list)
         .await
-        .lacks(&dutch("staff-orders-cancel-day"));
+        .lacks(&english("staff-orders-cancel-day"));
     assert_eq!(baker.get(&cancel).await.status, StatusCode::FORBIDDEN);
     assert_eq!(
         baker.post(&cancel, &[("bericht", "Ziek")]).await.status,
@@ -2700,11 +2717,11 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
     owner
         .get(&list)
         .await
-        .shows(&dutch("staff-orders-cancel-day"));
+        .shows(&english("staff-orders-cancel-day"));
     let page = owner.get(&cancel).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("staff-sick-day-warning"));
-    page.shows(&i18n::money(paid.order.total.cents()));
+    page.shows(&english("staff-sick-day-warning"));
+    page.shows(&english_money(paid.order.total.cents()));
     let no_token = owner
         .send(
             Request::post(&cancel)
@@ -2717,7 +2734,7 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
     assert_eq!(no_token.status, StatusCode::FORBIDDEN);
     let empty = owner.post(&cancel, &[("bericht", " ")]).await;
     assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
-    empty.shows(&dutch("staff-sick-day-error-message"));
+    empty.shows(&english("staff-sick-day-error-message"));
     assert_eq!(
         stored_order(&pool, paid.order.id).await.status,
         orders::OrderStatus::Paid
@@ -2740,10 +2757,10 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
         Some(orders::CancelReason::DayCancelled)
     );
     let after = owner.get(&cancel).await;
-    after.shows(&dutch("staff-sick-day-cancelled"));
+    after.shows(&english("staff-sick-day-cancelled"));
     after.shows("Ik ben ziek, sorry!");
-    after.shows(&dutch("staff-order-refund-failed"));
-    after.shows(&dutch("staff-sick-day-retry"));
+    after.shows(&english("staff-order-refund-failed"));
+    after.shows(&english("staff-sick-day-retry"));
     assert!(app.mollie.refunds(&paid.payment).is_empty());
 
     app.mollie.refuse_refunds(false);
@@ -2757,7 +2774,7 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
     owner
         .get(&cancel)
         .await
-        .shows(&dutch("staff-sick-day-all-done"));
+        .shows(&english("staff-sick-day-all-done"));
     let sick: Vec<_> = emails_to(&pool, "klant@example.org")
         .await
         .into_iter()
@@ -2792,9 +2809,9 @@ async fn the_production_list_adds_extras_to_orders_on_screen_and_as_pdf(pool: Pg
 
     let page = baker.get(&path).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
-    page.shows(&dutch("production-title"));
+    page.shows(&english("production-title"));
     page.shows("Desembrood wit");
-    page.shows(&dutch("production-extra-freezer"));
+    page.shows(&english("production-extra-freezer"));
     page.shows("<td class=\"table-number\">2</td><td class=\"table-number\">3</td>");
     page.shows("<td class=\"table-number\">5</td></tr>");
     page.shows(&format!("href=\"{path}/pdf\""));
@@ -2804,7 +2821,7 @@ async fn the_production_list_adds_extras_to_orders_on_screen_and_as_pdf(pool: Pg
     assert_eq!(pdf.header("content-type"), "application/pdf");
     assert_eq!(
         pdf.header("content-disposition"),
-        "inline; filename=\"productielijst-2026-12-05.pdf\""
+        "inline; filename=\"production-list-2026-12-05.pdf\""
     );
     assert!(pdf.text.starts_with("%PDF-"));
 
@@ -2933,17 +2950,17 @@ async fn ingredient_needs_show_as_a_shopping_list_with_pdf_and_csv(pool: PgPool)
     // 2 ordered + 3 extra × 900 g = 4500 g at 180%.
     let page = baker.get(&path).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
-    page.shows(&dutch("needs-title"));
-    page.shows("<td>Tarwebloem</td><td class=\"table-number\">2,500 kg</td>");
-    page.shows("<td>Water</td><td class=\"table-number\">2,000 kg</td>");
-    page.shows("4,500 kg");
-    page.shows(&dutch_with(
+    page.shows(&english("needs-title"));
+    page.shows("<td>Tarwebloem</td><td class=\"table-number\">2.500 kg</td>");
+    page.shows("<td>Water</td><td class=\"table-number\">2.000 kg</td>");
+    page.shows("4.500 kg");
+    page.shows(&english_with(
         "needs-dough-name",
         &[("recipe", "Wit"), ("version", "1")],
     ));
-    page.shows(&dutch("needs-missing"));
+    page.shows(&english("needs-missing"));
     page.shows("<td>Granola</td><td class=\"table-number\">4</td>");
-    page.shows(&dutch("needs-reason-no-recipe"));
+    page.shows(&english("needs-reason-no-recipe"));
     page.shows(&format!("href=\"{path}/pdf\""));
     page.shows(&format!("href=\"{path}/csv\""));
     page.shows(&format!("href=\"{day}/production\""));
@@ -2953,7 +2970,7 @@ async fn ingredient_needs_show_as_a_shopping_list_with_pdf_and_csv(pool: PgPool)
     assert_eq!(pdf.header("content-type"), "application/pdf");
     assert_eq!(
         pdf.header("content-disposition"),
-        "inline; filename=\"boodschappenlijst-2026-12-05.pdf\""
+        "inline; filename=\"shopping-list-2026-12-05.pdf\""
     );
     assert!(pdf.text.starts_with("%PDF-"));
 
@@ -2962,14 +2979,14 @@ async fn ingredient_needs_show_as_a_shopping_list_with_pdf_and_csv(pool: PgPool)
     assert_eq!(csv.header("content-type"), "text/csv; charset=utf-8");
     assert_eq!(
         csv.header("content-disposition"),
-        "attachment; filename=\"boodschappenlijst-2026-12-05.csv\""
+        "attachment; filename=\"shopping-list-2026-12-05.csv\""
     );
     assert!(
         csv.text.contains("Tarwebloem;2500\r\nWater;2000\r\n"),
         "{}",
         csv.text
     );
-    assert!(csv.text.contains("Granola, 4 stuks"), "{}", csv.text);
+    assert!(csv.text.contains("Granola, 4 pieces"), "{}", csv.text);
 
     baker.get(&day).await.shows(&format!("href=\"{path}\""));
     baker
@@ -3009,13 +3026,13 @@ async fn the_counter_ticks_off_pickups_on_the_pickup_list_and_can_undo(pool: PgP
 
     let page = counter.get(&list).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
-    page.shows(&dutch("pickup-list-title"));
+    page.shows(&english("pickup-list-title"));
     page.shows("Test Klant");
     page.shows(&paid.order.number.to_string());
     page.shows("2× Desembrood wit");
-    page.shows(&dutch("pickup-list-status-paid"));
+    page.shows(&english("pickup-list-status-paid"));
     page.shows("Markt Vledder");
-    page.shows(&dutch("pickup-list-empty"));
+    page.shows(&english("pickup-list-empty"));
     page.shows(&format!("id=\"{card}\""));
     page.shows(&format!("action=\"{tick}\""));
     page.shows(&format!("href=\"{list}/pdf\""));
@@ -3037,7 +3054,7 @@ async fn the_counter_ticks_off_pickups_on_the_pickup_list_and_can_undo(pool: PgP
     assert_eq!(undone.status, StatusCode::OK);
     undone.shows(&format!("id=\"{card}\""));
     undone.shows(&format!("action=\"{tick}\""));
-    undone.shows(&dutch("saved"));
+    undone.shows(&english("saved"));
     assert_eq!(
         stored_order(&pool, paid.order.id).await.status,
         orders::OrderStatus::Paid
@@ -3046,17 +3063,17 @@ async fn the_counter_ticks_off_pickups_on_the_pickup_list_and_can_undo(pool: PgP
     let ticked = counter.htmx(&tick, &[]).await;
     assert_eq!(ticked.status, StatusCode::OK);
     ticked.shows(&format!("action=\"{undo}\""));
-    ticked.shows(&dutch("pickup-list-status-picked-up"));
+    ticked.shows(&english("pickup-list-status-picked-up"));
 
     let history = counter.get(&format!("/staff/orders/{n}")).await;
-    history.shows(&dutch("staff-order-action-picked_up_undone"));
+    history.shows(&english("staff-order-action-picked_up_undone"));
 
     let pdf = counter.get(&format!("{list}/pdf")).await;
     assert_eq!(pdf.status, StatusCode::OK);
     assert_eq!(pdf.header("content-type"), "application/pdf");
     assert_eq!(
         pdf.header("content-disposition"),
-        "inline; filename=\"ophaallijst-2026-12-05.pdf\""
+        "inline; filename=\"pickup-list-2026-12-05.pdf\""
     );
     assert!(pdf.text.starts_with("%PDF-"));
 }
@@ -3154,7 +3171,7 @@ async fn refused_pickup_ticks_say_why(pool: PgPool) {
     assert_eq!(off_list.status, StatusCode::OK);
     assert_eq!(off_list.header("hx-retarget"), "#status");
     assert_eq!(off_list.header("hx-reselect"), "#status");
-    off_list.shows(&dutch("staff-order-error-status"));
+    off_list.shows(&english("staff-order-error-status"));
 
     let n = paid.order.id.get();
     counter
@@ -3170,7 +3187,7 @@ async fn refused_pickup_ticks_say_why(pool: PgPool) {
         .await;
     let undo = counter.post(&format!("{list}/{n}/undo"), &[]).await;
     assert_eq!(undo.status, StatusCode::UNPROCESSABLE_ENTITY);
-    undo.shows(&dutch("staff-order-error-day"));
+    undo.shows(&english("staff-order-error-day"));
     assert_eq!(
         stored_order(&pool, paid.order.id).await.status,
         orders::OrderStatus::PickedUp
@@ -3247,15 +3264,15 @@ async fn the_sales_report_shows_btw_per_month_and_exports_csv(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
     page.shows("value=\"2026-01-01\"");
     page.shows("value=\"2026-12-31\"");
-    page.shows(&i18n::money(1300));
-    page.shows(&i18n::money(107));
-    page.shows(&i18n::money(1193));
+    page.shows(&english_money(1300));
+    page.shows(&english_money(107));
+    page.shows(&english_money(1193));
     page.shows("href=\"/staff/reports/sales.csv?van=2026-01-01&tot=2026-12-31&per=maand\"");
 
     let days = owner
         .get("/staff/reports/sales?van=2026-11-01&tot=2026-11-30&per=dag")
         .await;
-    days.shows(&i18n::numeric_date(date(2026, 11, 24)));
+    days.shows("24 Nov 2026");
 
     let csv = owner
         .get("/staff/reports/sales.csv?van=2026-11-01&tot=2026-11-30&per=maand")
@@ -3273,11 +3290,11 @@ async fn the_sales_report_shows_btw_per_month_and_exports_csv(pool: PgPool) {
         .get("/staff/reports/sales?van=gisteren&tot=2026-01-01")
         .await;
     assert_eq!(wrong.status, StatusCode::OK);
-    wrong.shows(&dutch("reports-error-date"));
+    wrong.shows(&english("reports-error-date"));
     let backwards = owner
         .get("/staff/reports/sales?van=2026-12-01&tot=2026-01-01")
         .await;
-    backwards.shows(&dutch("reports-error-order"));
+    backwards.shows(&english("reports-error-order"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3289,11 +3306,11 @@ async fn donation_reports_show_drops_charities_and_charts(pool: PgPool) {
     let page = owner.get("/staff/reports/donations").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
     page.shows("Voedselbank");
-    page.shows(&i18n::money(1300));
+    page.shows(&english_money(1300));
     page.shows("<svg class=\"chart-svg\"");
-    page.shows(&dutch("reports-donations-drops-chart"));
+    page.shows(&english("reports-donations-drops-chart"));
     page.shows("class=\"chart-bar\" x=\"0\" y=\"26\" width=\"480\"");
-    page.shows(&format!("<li>05-12-2026: {}</li>", i18n::money(1300)));
+    page.shows(&format!("<li>5 Dec 2026: {}</li>", english_money(1300)));
 
     let drops = owner.get("/staff/reports/donations/drops.csv").await;
     assert_eq!(drops.header("content-type"), "text/csv; charset=utf-8");
@@ -3315,7 +3332,7 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         .await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.text);
     list.shows("Voedselbank");
-    list.shows(&i18n::money(1300));
+    list.shows(&english_money(1300));
     let detail_path = format!("/staff/reports/payouts/{}", charity.get());
     list.shows(&format!(
         "href=\"{detail_path}?van=2026-01-01&tot=2026-12-31\""
@@ -3325,7 +3342,7 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         .get(&format!("{detail_path}?van=2026-01-01&tot=2026-12-31"))
         .await;
     assert_eq!(detail.status, StatusCode::OK);
-    detail.shows("value=\"13,00\"");
+    detail.shows("value=\"13.00\"");
     let transfers = format!("{detail_path}/transfers");
     let fields = |amount: &'static str, reference: &'static str| {
         vec![
@@ -3350,23 +3367,23 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
 
     let wrong = owner.post(&transfers, &fields("12,00", "BVW-1")).await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch_with(
+    wrong.shows(&english_with(
         "reports-error-amount",
-        &[("due", &i18n::money(1300))],
+        &[("due", &english_money(1300))],
     ));
     let mut early = fields("13,00", "BVW-1");
     early[1] = ("tot", "2026-12-01");
     let before_the_drop = owner.post(&transfers, &early).await;
     assert_eq!(before_the_drop.status, StatusCode::UNPROCESSABLE_ENTITY);
-    before_the_drop.shows(&dutch("reports-nothing-due"));
+    before_the_drop.shows(&english("reports-nothing-due"));
     let mut garbled = fields("13,00", "BVW-1");
     garbled[1] = ("tot", "kerst");
     let bad_period = owner.post(&transfers, &garbled).await;
     assert_eq!(bad_period.status, StatusCode::UNPROCESSABLE_ENTITY);
-    bad_period.shows(&dutch("reports-error-period"));
+    bad_period.shows(&english("reports-error-period"));
     let no_reference = owner.post(&transfers, &fields("13,00", " ")).await;
     assert_eq!(no_reference.status, StatusCode::UNPROCESSABLE_ENTITY);
-    no_reference.shows(&dutch("reports-error-reference"));
+    no_reference.shows(&english("reports-error-reference"));
 
     owner
         .post(&transfers, &fields("13,00", "BVW-1"))
@@ -3378,12 +3395,12 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         .get(&format!("{detail_path}?van=2026-01-01&tot=2026-12-31"))
         .await;
     after.shows("BVW-1");
-    after.shows(&i18n::numeric_date(date(2026, 12, 7)));
-    after.shows(&dutch("reports-nothing-due"));
+    after.shows("7 Dec 2026");
+    after.shows(&english("reports-nothing-due"));
 
     let again = owner.post(&transfers, &fields("13,00", "BVW-2")).await;
     assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
-    again.shows(&dutch("reports-nothing-due"));
+    again.shows(&english("reports-nothing-due"));
     assert_eq!(
         owner.get("/staff/reports/payouts/999999").await.status,
         StatusCode::NOT_FOUND
@@ -3400,8 +3417,8 @@ async fn the_contribution_shows_what_the_bakery_covers(pool: PgPool) {
 
     let page = owner.get("/staff/reports/contribution").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
-    page.shows(&i18n::money(107));
-    page.shows(&dutch_count("reports-unknown-fees", 1));
+    page.shows(&english_money(107));
+    page.shows(&english_count("reports-unknown-fees", 1));
     page.shows("Desembrood wit");
 
     let wrong = owner
@@ -3415,7 +3432,7 @@ async fn the_contribution_shows_what_the_bakery_covers(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("reports-error-cost"));
+    wrong.shows(&english("reports-error-cost"));
 
     owner
         .post(
@@ -3430,11 +3447,11 @@ async fn the_contribution_shows_what_the_bakery_covers(pool: PgPool) {
         .await
         .redirects_to("/staff/reports/contribution?van=2026-01-01&tot=2026-12-31&opgeslagen=1");
     let after = owner.get("/staff/reports/contribution").await;
-    after.shows(&i18n::money(250));
-    after.shows(&i18n::money(357));
-    after.shows(&dutch_with(
+    after.shows(&english_money(250));
+    after.shows(&english_money(357));
+    after.shows(&english_with(
         "reports-per-euro",
-        &[("amount", &i18n::money(27))],
+        &[("amount", &english_money(27))],
     ));
 }
 
@@ -3608,16 +3625,16 @@ async fn wrong_business_account_input_gets_dutch_messages(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    reply.shows(&dutch("b2b-error-kvk"));
-    reply.shows(&dutch("b2b-error-email"));
-    reply.shows(&dutch("b2b-error-required"));
+    reply.shows(&english("b2b-error-kvk"));
+    reply.shows(&english("b2b-error-email"));
+    reply.shows(&english("b2b-error-required"));
 
     business_account(&owner).await;
     let again = owner
         .post("/staff/business-accounts/new", &business_form(&[]))
         .await;
     assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
-    again.shows(&dutch("b2b-error-exists"));
+    again.shows(&english("b2b-error-exists"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3643,7 +3660,7 @@ async fn an_order_on_account_says_when_the_kitchen_list_is_unapproved(pool: PgPo
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("b2b-error-kitchen"));
+    refused.shows(&english("b2b-error-kitchen"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3683,7 +3700,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         )
         .await;
     assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
-    empty.shows(&dutch("b2b-error-empty"));
+    empty.shows(&english("b2b-error-empty"));
     let gone = baker
         .post(
             &order_page,
@@ -3696,7 +3713,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         )
         .await;
     assert_eq!(gone.status, StatusCode::UNPROCESSABLE_ENTITY);
-    gone.shows(&dutch("b2b-error-product"));
+    gone.shows(&english("b2b-error-product"));
     let too_many = baker
         .post(
             &order_page,
@@ -3709,7 +3726,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         )
         .await;
     assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_many.shows(&dutch_with(
+    too_many.shows(&english_with(
         "b2b-error-capacity",
         &[("product", "Desembrood wit"), ("n", "10")],
     ));
@@ -3753,9 +3770,9 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         .await;
     assert_eq!(overview.status, StatusCode::OK, "{}", overview.text);
     overview.shows(&order.number.to_string());
-    overview.shows(&i18n::money(1193));
-    overview.shows(&i18n::money(107));
-    overview.shows(&i18n::money(1300));
+    overview.shows(&english_money(1193));
+    overview.shows(&english_money(107));
+    overview.shows(&english_money(1300));
     overview.shows(&format!(
         "href=\"{account}/invoice.csv?van=2026-12-01&tot=2026-12-31\""
     ));
@@ -3763,7 +3780,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         .get(&format!("{account}/invoice?van=2026-11-01&tot=2026-11-30"))
         .await;
     november.lacks(&order.number.to_string());
-    november.shows(&dutch("b2b-invoice-none"));
+    november.shows(&english("b2b-invoice-none"));
 
     let csv = owner
         .get(&format!(
@@ -3801,7 +3818,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
     without_number.push(("order", &id));
     let refused = owner.post(&mark, &without_number).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("b2b-error-number"));
+    refused.shows(&english("b2b-error-number"));
 
     let mut good = fields("2026-F001");
     good.push(("order", &id));
@@ -3811,11 +3828,11 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
     let after = owner
         .get(&format!("{account}/invoice?van=2026-12-01&tot=2026-12-31"))
         .await;
-    after.shows(&dutch("b2b-invoice-none"));
+    after.shows(&english("b2b-invoice-none"));
     after.shows("2026-F001");
     let twice = owner.post(&mark, &good).await;
     assert_eq!(twice.status, StatusCode::UNPROCESSABLE_ENTITY);
-    twice.shows(&dutch("b2b-error-changed"));
+    twice.shows(&english("b2b-error-changed"));
 
     let closed = owner
         .post(
@@ -3839,7 +3856,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows(&dutch("b2b-error-not-on-account"));
+    refused.shows(&english("b2b-error-not-on-account"));
 }
 
 const KITCHEN: &str = "/staff/products/may-contain";
@@ -3855,7 +3872,7 @@ async fn kitchen_list(pool: &PgPool) -> catalog::KitchenMayContain {
 async fn baker_edits_and_approves_the_kitchen_may_contain_list(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
-    let unapproved = dutch("kitchen-may-contain-unapproved");
+    let unapproved = english("kitchen-may-contain-unapproved");
     baker.get("/staff").await.shows(&unapproved);
     baker.get("/staff/products").await.shows(&unapproved);
 
@@ -3863,14 +3880,14 @@ async fn baker_edits_and_approves_the_kitchen_may_contain_list(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
     page.shows(&unapproved);
     page.shows("name=\"may_molluscs\"");
-    page.shows(&dutch("approve-no-may-contain"));
+    page.shows(&english("approve-no-may-contain"));
 
     let reply = baker
         .post(KITCHEN, &[("may_nuts", "ja"), ("may_sesame_seeds", "ja")])
         .await;
     reply.redirects_to(&format!("{KITCHEN}?opgeslagen=1"));
     let saved = baker.get(reply.header("location")).await;
-    saved.shows(&dutch("saved"));
+    saved.shows(&english("saved"));
     saved.shows("name=\"may_contain\" value=\"nuts\"");
     saved.shows("name=\"may_contain\" value=\"sesame_seeds\"");
     assert_eq!(
@@ -3886,7 +3903,7 @@ async fn baker_edits_and_approves_the_kitchen_may_contain_list(pool: PgPool) {
         .await;
     approve.redirects_to(&format!("{KITCHEN}?opgeslagen=1"));
     let approved = baker.get(KITCHEN).await;
-    approved.shows("Goedgekeurd door Bakker Bas op dinsdag 24 november 2026 om 11:00.");
+    approved.shows("Approved by Bakker Bas on Tuesday 24 November 2026 at 11:00.");
     approved.lacks(&unapproved);
     baker.get("/staff").await.lacks(&unapproved);
     baker.get("/staff/products").await.lacks(&unapproved);
@@ -3907,7 +3924,7 @@ async fn approving_a_kitchen_list_that_changed_meanwhile_is_refused(pool: PgPool
     owner.post(KITCHEN, &[("may_milk", "ja")]).await;
     let reply = owner.post(&format!("{KITCHEN}/approve"), &[]).await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
-    reply.shows(&dutch("kitchen-may-contain-changed"));
+    reply.shows(&english("kitchen-may-contain-changed"));
     reply.shows("name=\"may_contain\" value=\"milk\"");
     assert_eq!(kitchen_list(&pool).await.approval, None);
 }
@@ -3917,8 +3934,8 @@ async fn counter_cannot_see_or_change_the_kitchen_list(pool: PgPool) {
     let app = app(pool.clone());
     let counter = client(&app, "Balie Bo", Role::Counter).await;
     let home = counter.get("/staff").await;
-    home.shows(&dutch("kitchen-may-contain-unapproved"));
-    home.lacks(&dutch("kitchen-may-contain-link"));
+    home.shows(&english("kitchen-may-contain-unapproved"));
+    home.lacks(&english("kitchen-may-contain-link"));
     assert_eq!(counter.get(KITCHEN).await.status, StatusCode::FORBIDDEN);
     assert_eq!(
         counter.post(KITCHEN, &[("may_nuts", "ja")]).await.status,
@@ -4010,7 +4027,7 @@ async fn the_product_form_sets_the_dough_per_piece(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("product-error-dough-weight"));
+    wrong.shows(&english("product-error-dough-weight"));
     let reply = baker
         .post(
             "/staff/products/new",
@@ -4126,7 +4143,7 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
 
     let settings = owner.get("/staff/settings").await;
     assert_eq!(settings.status, StatusCode::OK, "{}", settings.text);
-    settings.shows(&dutch("settings-public-donations"));
+    settings.shows(&english("settings-public-donations"));
     owner
         .post("/staff/settings", &[("public_donations", "ja")])
         .await
@@ -4207,8 +4224,8 @@ async fn the_pickup_list_shows_approved_ingredients_with_allergens_in_bold(pool:
     let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
     let list = format!("/staff/bake-days/{}/pickup-list", paid.day.get());
     let page = counter.get(&list).await;
-    page.shows(&dutch("pickup-list-allergens"));
-    page.shows(&dutch("allergen-cereals_containing_gluten"));
+    page.shows(&english("pickup-list-allergens"));
+    page.shows(&english("allergen-cereals_containing_gluten"));
 
     for change in [
         "UPDATE product SET ingredient_names = '{tarwebloem,water}',
@@ -4228,7 +4245,7 @@ async fn the_pickup_list_shows_approved_ingredients_with_allergens_in_bold(pool:
         .await
         .expect("unapprove");
     let pending = counter.get(&list).await;
-    pending.shows(&dutch("product-allergens-pending"));
+    pending.shows(&english("product-allergens-pending"));
     pending.lacks("<strong>tarwebloem</strong>");
 }
 
@@ -4321,8 +4338,11 @@ async fn the_pickup_list_warns_about_a_batch_with_other_allergens(pool: PgPool) 
     drop(conn);
 
     let page = counter.get(&list).await;
-    page.shows(&dutch_with("pickup-list-batch-differs", &[("code", &code)]));
-    page.shows(&dutch("allergen-sesame_seeds"));
+    page.shows(&english_with(
+        "pickup-list-batch-differs",
+        &[("code", &code)],
+    ));
+    page.shows(&english("allergen-sesame_seeds"));
     page.shows("<strong>sesamzaad</strong>");
 }
 
@@ -4373,7 +4393,7 @@ async fn the_range_is_a_table_whose_limits_save_in_place(pool: PgPool) {
     changed.shows(&format!("<tr id=\"{row}\">"));
     changed.shows(&format!("id=\"{max}\" name=\"{max}\" value=\"20\""));
     changed.shows("<td class=\"table-number\">0</td><td class=\"table-number\">20</td>");
-    changed.shows(&dutch("saved"));
+    changed.shows(&english("saved"));
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
         range::list_products(&mut conn, day).await.expect("range")[0].max_qty,
@@ -4386,7 +4406,7 @@ async fn the_range_is_a_table_whose_limits_save_in_place(pool: PgPool) {
         .await;
     assert_eq!(wrong.status, StatusCode::OK, "{}", wrong.text);
     wrong.shows(&format!("id=\"{max}-error\""));
-    wrong.shows(&dutch("form-error-count"));
+    wrong.shows(&english("form-error-count"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4423,7 +4443,7 @@ async fn a_refused_limit_on_a_final_day_reloads_the_page(pool: PgPool) {
         .await;
     assert_eq!(refused.status, StatusCode::OK, "{}", refused.text);
     assert_eq!(refused.header("hx-redirect"), path);
-    baker.get(&path).await.shows(&dutch("day-final"));
+    baker.get(&path).await.shows(&english("day-final"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4432,16 +4452,16 @@ async fn bake_day_page_is_titled_bread_drop_and_its_date(pool: PgPool) {
     let day = saturday(&pool).await;
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let page = owner.get(&format!("/staff/bake-days/{}", day.get())).await;
-    page.shows("<title>Bread Drop zaterdag 5 december 2026 ·");
-    page.shows("<h1>Bread Drop zaterdag 5 december 2026</h1>");
+    page.shows("<title>Bread Drop Saturday 5 December 2026 ·");
+    page.shows("<h1>Bread Drop Saturday 5 December 2026</h1>");
 }
 
 fn added(name: &str) -> String {
-    dutch_with("added-row", &[("name", name)])
+    english_with("added-row", &[("name", name)])
 }
 
 fn saved_row(name: &str) -> String {
-    dutch_with("saved-row", &[("name", name)])
+    english_with("saved-row", &[("name", name)])
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4547,7 +4567,7 @@ async fn location_and_window_forms_go_back_one_level(pool: PgPool) {
     baker
         .get(&format!("{path}?toegevoegd={window_id}"))
         .await
-        .names_saved_row(&added("vrijdag"), &window_path);
+        .names_saved_row(&added("Friday"), &window_path);
     let moved = baker.post(&window_path, &window("15:00")).await;
     assert_eq!(moved.back_to_list(&path, "opgeslagen"), window_id);
 }
@@ -4567,7 +4587,7 @@ async fn a_new_bread_drop_goes_back_to_the_list(pool: PgPool) {
     baker
         .get(&format!("{list}?toegevoegd={id}"))
         .await
-        .names_saved_row(&added("zaterdag 5 december 2026"), &format!("{list}/{id}"));
+        .names_saved_row(&added("Saturday 5 December 2026"), &format!("{list}/{id}"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4602,7 +4622,7 @@ async fn a_list_ignores_a_saved_id_it_does_not_show(pool: PgPool) {
     let app = app(pool);
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let missing = owner.get("/staff/charities?opgeslagen=999999").await;
-    missing.shows(&dutch("saved"));
+    missing.shows(&english("saved"));
     missing.lacks("table-row-saved");
     for query in ["toegevoegd=x", "opgeslagen=%3Cb%3E"] {
         let page = owner.get(&format!("/staff/charities?{query}")).await;
@@ -4632,7 +4652,7 @@ async fn a_new_bread_drop_the_list_does_not_show_opens_on_its_own_page(pool: PgP
 }
 
 fn found_none(q: &str) -> String {
-    dutch_with("search-none", &[("q", q)])
+    english_with("search-none", &[("q", q)])
 }
 
 async fn charity_named(pool: &PgPool, name: &str) -> CharityId {
@@ -4670,7 +4690,7 @@ async fn charities_are_found_ignoring_case_and_accents(pool: PgPool) {
     page.shows("name=\"q\" value=\"CREME\"");
     page.shows(&format!(
         "<p class=\"visually-hidden\" id=\"zoekresultaat\" aria-live=\"polite\">{}</p>",
-        dutch_count("search-count", 1)
+        english_count("search-count", 1)
     ));
 
     let both = owner.get("/staff/charities?q=").await;
@@ -4789,17 +4809,17 @@ async fn bread_drops_are_found_by_date(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     saturday(&pool).await;
     saturday_after(&pool).await;
-    for q in ["5+december", "05-12", "zaterdag+5"] {
+    for q in ["5+december", "5+dec+2026", "saturday+5"] {
         let page = baker.get(&format!("/staff/bake-days?q={q}")).await;
-        page.shows("zaterdag 5 december 2026");
+        page.shows("Saturday 5 December 2026");
         page.lacks("12 december 2026");
     }
     baker
         .get("/staff/bake-days?q=juli")
         .await
         .shows(&found_none("juli"));
-    let orders = baker.get("/staff/orders?q=05-12").await;
-    orders.shows("zaterdag 5 december 2026");
+    let orders = baker.get("/staff/orders?q=5+dec").await;
+    orders.shows("Saturday 5 December 2026");
     orders.lacks("12 december 2026");
 }
 
@@ -4951,17 +4971,17 @@ async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
     ];
     let mut at = 0;
     for (heading, href) in &groups {
-        let heading = dutch(heading);
+        let heading = english(heading);
         let next = found.text[at..]
             .find(&format!(">{heading}</h3>"))
             .unwrap_or_else(|| panic!("{heading} after the groups before it"));
         at += next;
         found.shows(&format!("href=\"{href}\""));
     }
-    found.lacks(&format!(">{}</h3>", dutch("quick-search-drops")));
+    found.lacks(&format!(">{}</h3>", english("quick-search-drops")));
 
     let day = owner.get("/staff/zoeken?q=5+december").await;
-    day.shows(&format!(">{}</h3>", dutch("quick-search-drops")));
+    day.shows(&format!(">{}</h3>", english("quick-search-drops")));
     day.shows(&format!("href=\"/staff/bake-days/{}\"", paid.day.get()));
 
     owner
@@ -4977,7 +4997,7 @@ async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
     let customer = owner.get("/staff/zoeken?q=klant").await;
     customer.lacks("Test Klant");
     customer.lacks("klant@example.org");
-    customer.shows(&dutch_with("search-none", &[("q", "klant")]));
+    customer.shows(&english_with("search-none", &[("q", "klant")]));
 
     let ordering = baker.get("/staff/zoeken?q=hoek").await;
     ordering.shows(&format!("href=\"{account}/order\""));

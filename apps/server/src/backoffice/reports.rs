@@ -210,7 +210,7 @@ pub fn choose_from(
 }
 
 pub fn money(amount: Money) -> String {
-    i18n::money(amount.cents())
+    crate::backoffice::money(amount.cents())
 }
 
 fn rate_text(rate: VatRate) -> String {
@@ -318,8 +318,8 @@ pub async fn sales_page(
         for row in &report.rows {
             sales_rows(
                 &mut rows,
-                i18n::numeric_date(row.period.from()),
-                i18n::numeric_date(row.period.to()),
+                state.staff_i18n.compact_date(row.period.from()),
+                state.staff_i18n.compact_date(row.period.to()),
                 &row.totals,
             );
         }
@@ -472,7 +472,7 @@ pub async fn donations_page(
         for d in &drops {
             let donated = net(d)?;
             drop_rows.push(vec![
-                Cell::text(i18n::numeric_date(d.date)),
+                Cell::text(state.staff_i18n.compact_date(d.date)),
                 Cell::text(name_of(&names, d.charity)),
                 Cell::number(d.orders.to_string()),
                 Cell::number(money(d.received)),
@@ -482,7 +482,11 @@ pub async fn donations_page(
                 Cell::number(money(d.to_other_charities)),
                 Cell::number(money(d.saved)),
             ]);
-            bars.push((i18n::numeric_date(d.date), donated.cents(), money(donated)));
+            bars.push((
+                state.staff_i18n.compact_date(d.date),
+                donated.cents(),
+                money(donated),
+            ));
         }
         let drops_chart = (!bars.is_empty()).then(|| {
             BarChart::new(
@@ -506,7 +510,7 @@ pub async fn donations_page(
                         .iter()
                         .map(|p| {
                             (
-                                i18n::numeric_date(p.period.from()),
+                                state.staff_i18n.compact_date(p.period.from()),
                                 p.amount.cents(),
                                 money(p.amount),
                             )
@@ -666,7 +670,11 @@ fn covered(state: &AppState, c: &Contribution) -> Step<Money> {
 fn per_euro(state: &AppState, c: &Contribution) -> Step<String> {
     let cents = c.per_euro_cents().map_err(|e| report_error(state, &e))?;
     Ok(cents.map_or_else(String::new, |cents| {
-        t_with(state, "reports-per-euro", &[("amount", i18n::money(cents))])
+        t_with(
+            state,
+            "reports-per-euro",
+            &[("amount", crate::backoffice::money(cents))],
+        )
     }))
 }
 
@@ -741,7 +749,7 @@ async fn render_contribution(
     let mut drop_rows = Vec::with_capacity(report.drops.len());
     for d in &report.drops {
         let mut row = vec![
-            Cell::text(i18n::numeric_date(d.date)),
+            Cell::text(state.staff_i18n.compact_date(d.date)),
             Cell::text(name_of(&names, d.charity)),
         ];
         row.extend(amounts(&d.contribution)?);
@@ -775,7 +783,7 @@ async fn render_contribution(
                 value: d.id.get().to_string(),
                 label: format!(
                     "{}, {}",
-                    state.i18n.long_date(d.date),
+                    state.staff_i18n.long_date(d.date),
                     d.charity_id.map(|c| name_of(&names, c)).unwrap_or_default()
                 ),
                 selected: d.id.get().to_string() == posted.day,

@@ -3,7 +3,7 @@
 
 #set document(title: data.title + " " + data.date, date: none)
 #set page(paper: "a4", margin: 15mm)
-#set text(font: "Inter", size: 11pt, lang: "nl", fallback: false)
+#set text(font: "Inter", size: 11pt, lang: data.lang, fallback: false)
 #show heading: set text(font: "Oswald", weight: "regular")
 
 = #data.title

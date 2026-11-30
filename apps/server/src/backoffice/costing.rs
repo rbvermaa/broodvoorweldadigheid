@@ -60,7 +60,7 @@ fn batch_path(id: BatchId) -> String {
     format!("/staff/costing/batches/{}", id.get())
 }
 
-/// `€ 21,37 per 25 kg`, `€ 3,99 per 750 g`, `€ 0,95 per kg`.
+/// `€21.37 per 25 kg`, `€3.99 per 750 g`, `€0.95 per kg`.
 fn as_entered(state: &AppState, price: UnitPrice) -> String {
     let grams = price.weight_g();
     let weight = match grams {
@@ -68,12 +68,12 @@ fn as_entered(state: &AppState, price: UnitPrice) -> String {
         _ if grams.is_multiple_of(1000) => t_with(
             state,
             "costing-weight-kg",
-            &[("kg", i18n::decimal(i64::from(grams / 1000), 0))],
+            &[("kg", crate::backoffice::decimal(i64::from(grams / 1000), 0))],
         ),
         _ => t_with(
             state,
             "costing-weight-g",
-            &[("grams", i18n::decimal(i64::from(grams), 0))],
+            &[("grams", crate::backoffice::decimal(i64::from(grams), 0))],
         ),
     };
     t_with(
@@ -83,10 +83,10 @@ fn as_entered(state: &AppState, price: UnitPrice) -> String {
     )
 }
 
-/// One gram to a thousandth of a cent, `€ 0,00085`, so cheap ingredients still show.
+/// One gram to a thousandth of a cent, `€0.00085`, so cheap ingredients still show.
 pub(super) fn per_gram(price: UnitPrice) -> String {
     let millicents = i64::try_from(price.per_gram().get()).unwrap_or(i64::MAX);
-    format!("€\u{a0}{}", i18n::decimal(millicents, 5))
+    format!("€{}", crate::backoffice::decimal(millicents, 5))
 }
 
 /// The price as entered, per kilo and per gram; "no price" and two empty cells without.
@@ -118,20 +118,20 @@ fn price_heads(state: &AppState) -> [Cell; 3] {
 }
 
 fn grams(value: u64) -> String {
-    i18n::decimal(i64::try_from(value).unwrap_or(i64::MAX), 0)
+    crate::backoffice::decimal(i64::try_from(value).unwrap_or(i64::MAX), 0)
 }
 
-/// Thousandths of a gram as grams with one decimal: `457,6`.
+/// Thousandths of a gram as grams with one decimal: `457.6`.
 fn milligrams(value: u64) -> String {
-    i18n::decimal(round_div(i128::from(value), 100), 1)
+    crate::backoffice::decimal(round_div(i128::from(value), 100), 1)
 }
 
-/// Millicents ÷ `pieces` as euros to a hundredth of a cent, `€ 0,4347`, so small lines
+/// Millicents ÷ `pieces` as euros to a hundredth of a cent, `€0.4347`, so small lines
 /// still show.
 fn fine_money(millicents: i128, pieces: i128) -> String {
     format!(
-        "€\u{a0}{}",
-        i18n::decimal(round_div(millicents, 10 * pieces), 4)
+        "€{}",
+        crate::backoffice::decimal(round_div(millicents, 10 * pieces), 4)
     )
 }
 
@@ -225,9 +225,9 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
                     [Cell::link(i.name.clone(), ingredient_path(i.id))]
                         .into_iter()
                         .chain(price_cells(&state, price.map(|p| p.price)))
-                        .chain([Cell::text(
-                            price.map_or_else(String::new, |p| i18n::numeric_date(p.valid_from)),
-                        )])
+                        .chain([Cell::text(price.map_or_else(String::new, |p| {
+                            state.staff_i18n.compact_date(p.valid_from)
+                        }))])
                         .collect()
                 })
                 .collect(),
@@ -273,7 +273,7 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
                 .map(|b| {
                     vec![
                         Cell::link(b.code.to_string(), batch_path(b.id)),
-                        Cell::text(i18n::numeric_date(b.bake_date)),
+                        Cell::text(state.staff_i18n.compact_date(b.bake_date)),
                         Cell::text(t_with(
                             &state,
                             "costing-recipe-version",
@@ -294,7 +294,7 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
                 standard_date: t_with(
                     &state,
                     "costing-standard-date",
-                    &[("date", i18n::numeric_date(today))],
+                    &[("date", state.staff_i18n.compact_date(today))],
                 ),
                 prices,
                 products,
@@ -412,12 +412,14 @@ async fn render_ingredient(
         rows: history
             .iter()
             .map(|p| {
-                [Cell::text(i18n::numeric_date(p.valid_from))]
+                [Cell::text(state.staff_i18n.compact_date(p.valid_from))]
                     .into_iter()
                     .chain(price_cells(state, Some(p.price)))
-                    .chain([Cell::text(i18n::numeric_date(
-                        domain::in_bakery_time(p.created_at).date(),
-                    ))])
+                    .chain([Cell::text(
+                        state
+                            .staff_i18n
+                            .compact_date(domain::in_bakery_time(p.created_at).date()),
+                    )])
                     .collect()
             })
             .collect(),
@@ -648,7 +650,7 @@ async fn product_page(
                 standard_date: t_with(
                     &state,
                     "costing-standard-date",
-                    &[("date", i18n::numeric_date(today))],
+                    &[("date", state.staff_i18n.compact_date(today))],
                 ),
                 recipe: recipe_text(&state, &cost),
                 why,
@@ -824,13 +826,13 @@ async fn batch_page(
                     &[
                         ("recipe", b.recipe_name.clone()),
                         ("n", b.version.to_string()),
-                        ("date", i18n::numeric_date(cost.bake_date)),
+                        ("date", state.staff_i18n.compact_date(cost.bake_date)),
                     ],
                 ),
                 standard_date: t_with(
                     &state,
                     "costing-standard-date",
-                    &[("date", i18n::numeric_date(cost.standard_date))],
+                    &[("date", state.staff_i18n.compact_date(cost.standard_date))],
                 ),
                 unweighable: cost.dough.is_err(),
                 missing: cost
@@ -858,9 +860,9 @@ mod tests {
 
     #[test]
     fn small_amounts_keep_their_detail() {
-        assert_eq!(milligrams(457_627), "457,6");
-        assert_eq!(fine_money(43_474, 1), "€\u{a0}0,4347");
-        assert_eq!(fine_money(1_072_900, 1), "€\u{a0}10,7290");
-        assert_eq!(grams(10_453), "10.453");
+        assert_eq!(milligrams(457_627), "457.6");
+        assert_eq!(fine_money(43_474, 1), "€0.4347");
+        assert_eq!(fine_money(1_072_900, 1), "€10.7290");
+        assert_eq!(grams(10_453), "10,453");
     }
 }
