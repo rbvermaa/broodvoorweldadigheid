@@ -63,11 +63,12 @@ pub enum Flow {
     PickupList,
     GalleryAxe,
     RecipeEditor,
+    RecipeFlour,
     IngredientAutosave,
 }
 
 impl Flow {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -76,6 +77,7 @@ impl Flow {
         Self::PickupList,
         Self::GalleryAxe,
         Self::RecipeEditor,
+        Self::RecipeFlour,
         Self::IngredientAutosave,
     ];
 
@@ -91,6 +93,9 @@ impl Flow {
             Self::GalleryAxe => "the gallery passes axe-core (WCAG 2.2 AA)",
             Self::RecipeEditor => {
                 "edit a recipe line, add one by name and add a step on a phone (F14)"
+            }
+            Self::RecipeFlour => {
+                "a flour percentage moves the other flour lines; the flour stays at 100% (F14)"
             }
             Self::IngredientAutosave => {
                 "an ingredient saves field by field, shows a refused save, is deleted in place (ADR 0056)"
@@ -121,6 +126,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::PickupList => pickup_list(ctx, &driver).await,
         Flow::GalleryAxe => gallery_is_accessible(ctx, &driver).await,
         Flow::RecipeEditor => recipe_editor(ctx, &driver).await,
+        Flow::RecipeFlour => recipe_flour(ctx, &driver).await,
         Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
     };
     let quit = driver.quit().await;
@@ -640,6 +646,53 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
     wait_for_text(driver, "#werkwijze .method-end", "21:45").await?;
     axe(ctx, driver, "recipe").await
+}
+
+/// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
+/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself.
+async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let recipe = seed::flour_recipe(&ctx.pool).await?;
+    staff_sign_in(ctx, driver, recipe.owner).await?;
+    driver
+        .goto(ctx.url(&format!("{}/edit?gewicht=1700", recipe.path)))
+        .await?;
+    wait_for_text(driver, "#receptuur tfoot", "1.700").await?;
+    if !driver
+        .find_all(By::Css(".recipe-scale-submit"))
+        .await?
+        .is_empty()
+    {
+        return Err("Uitrekenen shows with JavaScript on".into());
+    }
+    axe(ctx, driver, "recipe with two flours").await?;
+
+    set_value(driver, "#pct-1", "30").await?;
+    driver
+        .find(By::Css("#pct-1"))
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
+    wait_for("the wheat at 70%", || async {
+        let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
+        Ok((value.as_deref() == Some("70")).then_some(()))
+    })
+    .await?;
+    let stored: Vec<i32> = sqlx::query_scalar(
+        "SELECT bakers_pct_x1000 FROM recipe_line WHERE recipe_version_id = $1 ORDER BY position",
+    )
+    .bind(recipe.version)
+    .fetch_all(&ctx.pool)
+    .await?;
+    if stored != [70_000, 30_000, 70_000] {
+        return Err(format!("stored {stored:?} after the rye edit").into());
+    }
+    axe(ctx, driver, "recipe after a flour edit").await?;
+
+    let weight = driver.find(By::Css("#gewicht")).await?;
+    weight.clear().await?;
+    weight.send_keys("2000").await?;
+    weight.send_keys(Key::Enter).await?;
+    wait_for_text(driver, "#receptuur tfoot", "2.000").await
 }
 
 async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
