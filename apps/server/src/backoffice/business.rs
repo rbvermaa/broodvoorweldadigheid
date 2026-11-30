@@ -684,7 +684,7 @@ async fn render_invoice(
                     Cell::number(t(state, "report-col-vat")),
                     Cell::number(t(state, "report-col-gross")),
                 ],
-                rows: line_rows(&state, &overview),
+                rows: line_rows(state, &overview),
             },
             totals: Table {
                 id: "totalen".to_owned(),

@@ -70,5 +70,5 @@ b2b-error-slot = Choose a pickup slot for this Bread Drop.
 b2b-error-slot-full = This pickup slot is full.
 b2b-error-day = This Bread Drop isn’t taking orders.
 b2b-error-product = One of the products can’t be ordered right now.
-b2b-error-kitchen = The kitchen’s allergen traces haven’t been approved yet. Approve them first, then you can order.
+b2b-error-kitchen = The kitchen’s traces of allergens haven’t been approved yet. Approve them first, then you can order.
 b2b-error-details = This customer’s details aren’t right. Update the account first.

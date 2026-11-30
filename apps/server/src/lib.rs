@@ -114,7 +114,6 @@ pub fn router(state: AppState) -> Router {
 fn sessioned(routes: Router<AppState>, state: &AppState) -> Router<AppState> {
     routes
         .layer(middleware::from_fn(pages::header_login))
-        .layer(middleware::from_fn(pages::request_path))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             pages::footer_donations,
@@ -153,6 +152,7 @@ fn shell(
         .merge(open)
         .merge(sessioned)
         .layer(middleware::map_response(security::headers))
+        .layer(middleware::from_fn(pages::request_path))
         .with_state(state)
 }
 

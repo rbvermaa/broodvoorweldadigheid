@@ -25,13 +25,13 @@ batch-status-mixed = Mixed
 batch-status-baked = Baked
 # $name: Sourdough bread, $n: 3
 batch-recipe-version = { $name } version { $n }
-# $kg is preformatted: 12,5
+# $kg is preformatted: 12.5
 batch-kg = { $kg } kg
 # $code: 261205-2
 batch-heading = Batch { $code }
 batch-back = All batches for this Bread Drop
 batch-facts = About this batch
-# $grams is preformatted: 9.000
+# $grams is preformatted: 9,000
 batch-lines-caption = Lines for { $grams } g of dough
 batch-line = Ingredient
 batch-line-base = Recipe

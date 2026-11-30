@@ -38,16 +38,7 @@ impl Locale {
             Self::English => (',', '.'),
         }
     }
-}
 
-/// Formats `scaled / 10^fraction_digits` with `.` for thousands and `,` for decimals:
-/// `decimal(123_456, 2)` is `1.234,56`.
-#[must_use]
-pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
-    decimal_in(Locale::Dutch, scaled, fraction_digits)
-}
-
-impl Locale {
     /// Dutch `1.234,56`, English `1,234.56`.
     #[must_use]
     pub fn decimal(self, scaled: i64, fraction_digits: usize) -> String {
@@ -59,6 +50,13 @@ impl Locale {
     pub fn money(self, cents: i64) -> String {
         money_in(self, cents)
     }
+}
+
+/// Formats `scaled / 10^fraction_digits` with `.` for thousands and `,` for decimals:
+/// `decimal(123_456, 2)` is `1.234,56`.
+#[must_use]
+pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
+    decimal_in(Locale::Dutch, scaled, fraction_digits)
 }
 
 fn decimal_in(locale: Locale, scaled: i64, fraction_digits: usize) -> String {

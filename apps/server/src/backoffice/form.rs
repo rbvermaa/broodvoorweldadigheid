@@ -80,7 +80,8 @@ impl Errors {
 }
 
 /// Cents from an amount such as `6.50`, `1,234.50`, `6,50` or `1.234,50`, with or without
-/// `€`. Refuses negative amounts and more than two decimals.
+/// `€`. A lone `.` is a decimal point, so `1.234` is refused rather than read as 1234. Refuses
+/// negative amounts and more than two decimals.
 pub fn parse_money(input: &str) -> Option<i64> {
     let cleaned: String = input
         .trim()
@@ -96,7 +97,7 @@ pub fn parse_money(input: &str) -> Option<i64> {
         }
         Some((whole, fraction)) => (thousands(whole, '.')?, fraction.to_owned()),
         None => match cleaned.rsplit_once('.') {
-            Some((whole, fraction)) if fraction.len() <= 2 && !whole.contains('.') => {
+            Some((whole, fraction)) if !whole.contains('.') => {
                 (whole.to_owned(), fraction.to_owned())
             }
             _ => (thousands(&cleaned, '.')?, String::new()),
@@ -226,7 +227,6 @@ mod tests {
             ("€ 6,50", 650),
             ("1.234,50", 123_450),
             ("6.50", 650),
-            ("1.234", 123_400),
             ("0,05", 5),
             ("1,234.50", 123_450),
             ("1234.50", 123_450),
@@ -243,6 +243,9 @@ mod tests {
             "1,2,3",
             "1.2.3",
             "1.234.5",
+            "1.234",
+            "0.125",
+            "21.375",
             "6.5000",
             "6.5.0",
             "12.34,50",

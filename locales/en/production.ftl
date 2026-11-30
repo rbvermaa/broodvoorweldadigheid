@@ -52,7 +52,7 @@ needs-reason-no-recipe = no recipe
 needs-reason-no-version = no version in use
 needs-reason-empty = recipe without lines or percentages
 needs-reason-no-dough-weight = no dough weight per piece
-# $amount is preformatted: 850 or 12,345
+# $amount is preformatted: 850 or 12.345
 needs-grams = { $amount } g
 needs-kilograms = { $amount } kg
 needs-csv-grams = Grams

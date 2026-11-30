@@ -191,6 +191,8 @@ pub async fn days_list(
                 search.matches(&[
                     &state.staff_i18n.long_date(day.date),
                     &state.staff_i18n.compact_date(day.date),
+                    &i18n::numeric_date(day.date),
+                    &day.date.to_string(),
                 ])
             })
             .map(|day| {

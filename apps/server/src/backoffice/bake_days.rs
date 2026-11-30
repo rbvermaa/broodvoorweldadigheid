@@ -274,8 +274,10 @@ pub async fn list(
                 .charity_id
                 .and_then(|id| charity_names.get(&id).cloned())
                 .unwrap_or_else(|| t(&state, "day-no-charity"));
-            let numeric = state.staff_i18n.compact_date(day.date);
-            if !search.matches(&[&date, &numeric, &places, &charity]) {
+            let compact = state.staff_i18n.compact_date(day.date);
+            let numeric = i18n::numeric_date(day.date);
+            let iso = day.date.to_string();
+            if !search.matches(&[&date, &compact, &numeric, &iso, &places, &charity]) {
                 continue;
             }
             rows.push(vec![

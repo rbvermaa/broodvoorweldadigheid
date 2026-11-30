@@ -16,7 +16,7 @@ margin-filter-unknown = Unknown ({ $n })
 margin-filter-empty = No products with this margin.
 margin-products-empty = No products yet.
 
-margin-card-title = Calculated
+margin-card-title = Computed
 margin-price-excl = Sale price excl. VAT
 margin-cost = Cost price per piece
 margin-amount = Margin per piece

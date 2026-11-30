@@ -503,7 +503,7 @@ async fn a_new_product_is_saved_but_not_approved(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
+async fn wrong_product_input_gets_english_messages(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
@@ -542,7 +542,7 @@ async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
         "product-error-price-high",
         &[("max", &english_money(100_000))],
     );
-    for price in ["4.500", "1.000,01"] {
+    for price in ["4,500.00", "1.000,01"] {
         let reply = baker
             .post("/staff/products/new", &product_form(&[("price", price)]))
             .await;
@@ -555,7 +555,7 @@ async fn wrong_product_input_gets_dutch_messages(pool: PgPool) {
             &product_form(&[
                 ("pwyw", "ja"),
                 ("min_price", "2,50"),
-                ("max_price", "2.500"),
+                ("max_price", "2,500.00"),
             ]),
         )
         .await;
@@ -4809,7 +4809,7 @@ async fn bread_drops_are_found_by_date(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     saturday(&pool).await;
     saturday_after(&pool).await;
-    for q in ["5+december", "5+dec+2026", "saturday+5"] {
+    for q in ["5+december", "05-12", "2026-12-05", "saturday+5"] {
         let page = baker.get(&format!("/staff/bake-days?q={q}")).await;
         page.shows("Saturday 5 December 2026");
         page.lacks("12 december 2026");
@@ -4818,7 +4818,7 @@ async fn bread_drops_are_found_by_date(pool: PgPool) {
         .get("/staff/bake-days?q=juli")
         .await
         .shows(&found_none("juli"));
-    let orders = baker.get("/staff/orders?q=5+dec").await;
+    let orders = baker.get("/staff/orders?q=05-12").await;
     orders.shows("Saturday 5 December 2026");
     orders.lacks("12 december 2026");
 }

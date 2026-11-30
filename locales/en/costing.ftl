@@ -11,7 +11,7 @@ costing-prices-empty-title = No ingredients yet
 costing-prices-empty-text = Add ingredients first; then you enter their prices here.
 costing-col-ingredient = Ingredient
 costing-col-price = Price
-costing-col-per-kg = Per kilo
+costing-col-per-kg = Per kg
 costing-col-per-gram = Per gram
 costing-col-valid-from = Valid from
 costing-col-entered = Entered on
@@ -56,7 +56,7 @@ costing-valid-from-hint = A new price on the same day replaces the previous one 
 costing-save-price = Save price
 costing-error-price = Enter an amount from 0 to 100,000 euros, for example 21.37.
 costing-error-weight = Enter the weight in whole grams, from 1 to 1,000,000, for example 25000.
-costing-error-per-kg-high = That’s more than € 100,000 per kilo. Is the weight right?
+costing-error-per-kg-high = That’s more than €100,000 per kg. Is the weight right?
 costing-error-valid-from = Choose a date.
 
 costing-product-heading = Cost price of { $name }

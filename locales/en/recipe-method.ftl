@@ -20,7 +20,7 @@ method-step-temperature-label = Temperature
 # $name: Bulk
 method-step-up = Move { $name } up
 method-step-down = Move { $name } down
-method-step-remove = Delete { $name }
+method-step-remove = Remove { $name }
 method-error-step-name = Give the step a name of 80 characters at most.
 method-error-duration = Enter a duration from 1 to 10080 minutes, or leave it empty.
 method-error-temperature = Enter a temperature from -30 to 300 °C, or leave it empty.

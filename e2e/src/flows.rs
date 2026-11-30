@@ -674,11 +674,11 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
     driver
         .goto(ctx.url(&format!("/staff/costing/products/{}", recipe.product)))
         .await?;
-    wait_for_text(driver, "#opbouw", &ctx.t("margin-group-flour")?).await?;
+    wait_for_text(driver, "#opbouw", &ctx.staff_t("margin-group-flour")?).await?;
     wait_for_text(
         driver,
         "#kostprijsgeschiedenis-caption",
-        &ctx.t("margin-history-caption")?,
+        &ctx.staff_t("margin-history-caption")?,
     )
     .await?;
     axe(ctx, driver, "product cost").await

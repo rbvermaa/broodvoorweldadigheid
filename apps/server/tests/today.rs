@@ -499,7 +499,7 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
         "{deadline}"
     );
     assert!(deadline.contains(&format!("href=\"/staff/bake-days/{day}\"")));
-    assert!(deadline.contains("Thu 3 Dec 20:00"), "{deadline}");
+    assert!(deadline.contains("Thu 3 Dec at 20:00"), "{deadline}");
     assert!(deadline.contains("Sat 5 Dec"), "{deadline}");
 
     let invoices = home.tile("invoices");

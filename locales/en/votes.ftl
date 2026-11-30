@@ -24,8 +24,8 @@ poll-total = { $n ->
     [one] { $n } confirmed vote
    *[other] { $n } confirmed votes
 }
-poll-wishes = Wishes
-poll-wishes-empty = No wishes yet.
+poll-wishes = Other wishes
+poll-wishes-empty = No other wishes yet.
 poll-settings = Settings
 poll-settings-hint = Candidates no longer change, so every vote stays valid. Set the closing time in the past to close the poll now. A closed poll can’t be reopened.
 poll-site-link = View on the site

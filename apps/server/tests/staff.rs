@@ -728,10 +728,30 @@ async fn staff_pages_are_english_and_the_shop_stays_dutch(pool: PgPool) {
     assert!(missing.body.contains("<html lang=\"en\">"));
     assert!(missing.body.contains(&english("error-not-found-title")));
 
+    let refused = post_form(&app, "/staff/logout", Some(&cookie), "").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(
+        refused.body.contains("<html lang=\"en\">"),
+        "{}",
+        refused.body
+    );
+    assert!(refused.body.contains(&english("error-forbidden-title")));
+
     for path in ["/", "/faq", "/does-not-exist"] {
         let page = get_with(&app, path, None).await;
         assert!(page.body.contains("<html lang=\"nl\">"), "{path}");
         assert!(page.body.contains(&dutch("skip-to-content")), "{path}");
         assert!(!page.body.contains(&english("skip-to-content")), "{path}");
     }
+}
+
+/// The customer reads the refund description at their bank, so it stays Dutch.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_refund_description_stays_dutch(pool: PgPool) {
+    let state = state(pool, &[]);
+    let number = orders::order::OrderNumber { year: 2026, seq: 7 };
+    assert_eq!(
+        server::backoffice::orders::refund_description(&state, number),
+        "Terugbetaling bestelling 2026-0007 bij Brood voor Weldadigheid"
+    );
 }

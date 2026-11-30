@@ -98,16 +98,20 @@ async fn find(state: &AppState, staff: &Staff, search: &Search) -> Step<Vec<Grou
             "quick-search-drops",
             list.iter().filter_map(|day| {
                 let date = state.staff_i18n.long_date(day.date);
-                let numeric = state.staff_i18n.compact_date(day.date);
+                let compact = state.staff_i18n.compact_date(day.date);
+                let numeric = i18n::numeric_date(day.date);
+                let iso = day.date.to_string();
                 let charity = day
                     .charity_id
                     .and_then(|id| charity_names.get(&id).cloned())
                     .unwrap_or_default();
-                search.matches(&[&date, &numeric, &charity]).then(|| Hit {
-                    title: date,
-                    detail: charity,
-                    href: bake_days::day_path(day.id),
-                })
+                search
+                    .matches(&[&date, &compact, &numeric, &iso, &charity])
+                    .then(|| Hit {
+                        title: date,
+                        detail: charity,
+                        href: bake_days::day_path(day.id),
+                    })
             }),
         ));
     }

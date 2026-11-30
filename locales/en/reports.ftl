@@ -1,7 +1,7 @@
 # Report column names (F11, F11a, F11c), shown on the staff report pages.
 report-total = Total
 report-col-from = From
-report-col-to = To (inclusive)
+report-col-to = Up to and including
 report-col-vat-rate = VAT rate
 report-col-gross = Revenue incl. VAT
 report-col-vat = VAT

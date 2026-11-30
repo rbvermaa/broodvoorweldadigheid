@@ -70,7 +70,7 @@ product-approve-link = Review and approve allergens
 product-recheck = You changed the allergens or ingredients. Approve them again before they appear in the webshop.
 product-error-name = Give the product a name.
 product-error-vat = Choose 9% or 21% VAT.
-product-error-pwyw = The lowest price must be above € 0, and the price between the lowest and highest price.
+product-error-pwyw = The lowest price must be above €0, and the price between the lowest and highest price.
 product-error-price-high = That’s more than { $max }. Did you mean an amount with a decimal point, like 4.50?
 product-error-weight = Enter the weight in grams, more than 0.
 approve-title = Approve allergens
@@ -338,7 +338,7 @@ staff-order-refund-retry = Resend refund
 staff-order-refund-retry-text = We ask Mollie again to refund { $amount } for order { $number }.
 staff-order-error-status = That’s no longer possible: this order’s status has changed in the meantime.
 staff-order-error-day = This Bread Drop is done or cancelled, so this order can no longer change.
-staff-order-error-slot = Choose a pickup slot from this Bread Drop.
+staff-order-error-slot = Choose a pickup slot for this Bread Drop.
 staff-order-error-slot-full = This pickup slot is full. Choose another.
 staff-order-error-invoiced = This order has already been invoiced, so the pickup slot can no longer change.
 staff-order-history-caption = History
@@ -359,16 +359,16 @@ staff-order-action-pickup_moved = Pickup slot changed
 staff-order-action-invoiced = Invoiced
 staff-order-action-refund_done = Refund sent
 staff-order-action-refund_failed = Refund failed
-staff-orders-cancel-day = Call off Bread Drop
+staff-orders-cancel-day = Cancel Bread Drop
 staff-day-cancel-sick = Cancel Bread Drop (sick)
-staff-sick-day-heading = Call off the Bread Drop of { $date }
+staff-sick-day-heading = Cancel the Bread Drop of { $date }
 staff-sick-day-orders = Orders we cancel
 staff-sick-day-refunds = Orders that get a refund
 staff-sick-day-amount = Total to refund
 staff-sick-day-warning = The Bread Drop closes and every open order is cancelled. Paid orders are refunded via Mollie, and every customer gets an email with your message. You can’t undo this.
 staff-sick-day-message = Your message to customers
 staff-sick-day-message-hint = This goes in the email to every customer.
-staff-sick-day-confirm = Call off Bread Drop
+staff-sick-day-confirm = Cancel Bread Drop
 staff-sick-day-error-message = Write a message for your customers.
 staff-sick-day-error-done = This Bread Drop is already done, so you can’t call it off any more.
 staff-sick-day-cancelled = This Bread Drop is called off. All orders are cancelled and the customers get an email.
@@ -422,8 +422,8 @@ reports-ingredients = Ingredients
 reports-drop-costs = Other costs
 reports-covered = Your contribution
 reports-saved-charity = Held, no charity yet
-# $amount: € 0.38
-reports-per-euro = For every € 1 the charity got, you paid { $amount }.
+# $amount: €0.38
+reports-per-euro = For every €1 the charity got, you paid { $amount }.
 reports-unknown-fees = { $n ->
     [one] The Mollie fees for 1 order aren’t known yet, so your contribution is too low.
    *[other] The Mollie fees for { $n } orders aren’t known yet, so your contribution is too low.
@@ -455,7 +455,7 @@ reports-transfer-date = Transfer date
 reports-transfer-reference = Description or reference
 reports-transfers = Transfers
 reports-no-transfers = No transfers yet.
-# $due: € 13.00
+# $due: €13.00
 reports-error-amount = The amount to transfer now is { $due }.
 reports-error-amount-format = Enter an amount, for example 12.50.
 reports-error-reference = Enter the transfer’s description or reference.
