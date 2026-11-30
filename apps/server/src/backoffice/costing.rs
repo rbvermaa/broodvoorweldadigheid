@@ -12,11 +12,15 @@ use catalog::products;
 use domain::{BatchId, IngredientId, Money, ProductId};
 use jiff::ToSpan;
 use production::costing::{self, BatchCost};
+use recipes::IngredientRole;
 use recipes::cost::{
-    CostError, CostLine, DoughCost, STANDARD_PIECES, UnitPrice, Variance, round_div,
+    CostError, CostLine, DoughCost, PieceCost, STANDARD_PIECES, UnitPrice, Variance, round_div,
 };
+use recipes::history::{self, CostChange, CostEvent};
+use recipes::margin::{self, Health, Margin, ProductMargin};
 use recipes::prices::{self, NewPrice, NoCost, StandardCost};
 use recipes::{Ingredient, ingredients};
+use serde::Deserialize;
 use tower_sessions::Session;
 
 use super::form::{Errors, Fields, parse_date, parse_grams, parse_money};
@@ -25,7 +29,7 @@ use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, layout, not_found, path_id, require,
     saved, t, t_with,
 };
-use crate::components::{Cell, Table};
+use crate::components::{Cell, Pill, StackedBar, Table, Tone};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -177,17 +181,149 @@ fn per_piece_cell(state: &AppState, cost: &StandardCost) -> Cell {
     }
 }
 
+/// The health filters of the overview, with their value in `?marge=`.
+const HEALTHS: [(Health, &str); 4] = [
+    (Health::Healthy, "gezond"),
+    (Health::Thin, "dun"),
+    (Health::Negative, "negatief"),
+    (Health::Unknown, "onbekend"),
+];
+
+/// The overview filtered on one health.
+pub(super) fn filtered_path(health: Health) -> String {
+    let slug = HEALTHS
+        .iter()
+        .find(|(h, _)| *h == health)
+        .map_or("", |(_, slug)| slug);
+    format!("/staff/costing?marge={slug}#marges")
+}
+
+pub(super) const fn health_tone(health: Health) -> Option<Tone> {
+    match health {
+        Health::Healthy => Some(Tone::Ok),
+        Health::Thin => Some(Tone::Warn),
+        Health::Negative => Some(Tone::Alert),
+        Health::Unknown => None,
+    }
+}
+
+const fn health_message(health: Health) -> &'static str {
+    match health {
+        Health::Healthy => "margin-health-healthy",
+        Health::Thin => "margin-health-thin",
+        Health::Negative => "margin-health-negative",
+        Health::Unknown => "margin-health-unknown",
+    }
+}
+
+const fn filter_message(health: Health) -> &'static str {
+    match health {
+        Health::Healthy => "margin-filter-healthy",
+        Health::Thin => "margin-filter-thin",
+        Health::Negative => "margin-filter-negative",
+        Health::Unknown => "margin-filter-unknown",
+    }
+}
+
+/// `91.6%`; `None` without a cost or for a price of 0.
+fn margin_pct(margin: &Margin) -> Option<String> {
+    margin
+        .tenths_pct()
+        .map(|tenths| format!("{}%", crate::backoffice::decimal(tenths, 1)))
+}
+
+fn health_pill(state: &AppState, health: Health) -> Pill {
+    Pill {
+        text: t(state, health_message(health)),
+        tone: health_tone(health).map_or("", Tone::name),
+    }
+}
+
+pub(super) fn margin_heads(state: &AppState) -> [Cell; 2] {
+    [
+        Cell::number(t(state, "margin-col-margin")),
+        Cell::text(t(state, "margin-col-health")),
+    ]
+}
+
+/// The margin as a percentage, and its health as a pill.
+pub(super) fn margin_cells(state: &AppState, margin: &Margin) -> [Cell; 2] {
+    let health = margin.health();
+    [
+        margin_pct(margin).map_or_else(|| Cell::number(String::new()), Cell::number),
+        Cell::pill(t(state, health_message(health)), health_tone(health)),
+    ]
+}
+
+/// A product's name linking to `href`, with the row edge of its health.
+pub(super) fn name_cell(name: String, href: String, margin: Option<&Margin>) -> Cell {
+    let cell = Cell::link(name, href);
+    match margin.and_then(|m| health_tone(m.health())) {
+        Some(tone) => cell.with_edge(tone),
+        None => cell,
+    }
+}
+
+/// One chip per health and "Alle", each with its count.
+pub struct Chip {
+    pub text: String,
+    pub href: String,
+    pub on: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct MarginFilter {
+    marge: Option<String>,
+}
+
+impl MarginFilter {
+    /// The health asked for; `None` for all, also for a value it does not know.
+    fn health(&self) -> Option<Health> {
+        let asked = self.marge.as_deref()?;
+        HEALTHS
+            .iter()
+            .find(|(_, slug)| *slug == asked)
+            .map(|(health, _)| *health)
+    }
+}
+
+/// `rows`: whether each product is active, and its health. A health filter lists only active
+/// products, like the Vandaag tile (ADR 0057).
+fn chips(state: &AppState, rows: &[(bool, Health)], on: Option<Health>) -> Vec<Chip> {
+    let count = |health: Option<Health>| {
+        rows.iter()
+            .filter(|(active, h)| health.is_none_or(|wanted| *active && *h == wanted))
+            .count()
+            .to_string()
+    };
+    [(None, "margin-filter-all")]
+        .into_iter()
+        .chain(HEALTHS.iter().map(|(h, _)| (Some(*h), filter_message(*h))))
+        .map(|(health, message)| Chip {
+            text: t_with(state, message, &[("n", count(health))]),
+            href: health.map_or_else(|| "/staff/costing#marges".to_owned(), filtered_path),
+            on: health == on,
+        })
+        .collect()
+}
+
 #[derive(Template)]
 #[template(path = "staff/costing.html")]
 struct OverviewPage<'a> {
     layout: Layout<'a>,
     standard_date: String,
     prices: Table,
+    chips: Vec<Chip>,
     products: Table,
+    filtered: bool,
     batches: Table,
 }
 
-async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
+async fn overview(
+    State(state): State<AppState>,
+    staff: Staff,
+    Query(filter): Query<MarginFilter>,
+) -> Response {
     let run = async {
         require(&state, &staff, Permission::Costing)?;
         let today = prices::today(state.clock.as_ref());
@@ -201,10 +337,22 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
         let products = products::list_all(&mut conn)
             .await
             .map_err(|e| fail(&state, &e))?;
-        let ids: Vec<ProductId> = products.iter().map(|p| p.id).collect();
-        let costs = prices::standard_costs(&mut conn, &ids, today)
+        let threshold = catalog::company::margin_threshold(&mut conn)
             .await
             .map_err(|e| fail(&state, &e))?;
+        let margins = margin::margins(&mut conn, &products, today, threshold)
+            .await
+            .map_err(|e| fail(&state, &e))?;
+        let health = filter.health();
+        let health_rows: Vec<(bool, Health)> = margins
+            .iter()
+            .map(|m| {
+                let active = products
+                    .iter()
+                    .any(|p| p.id == m.standard.product.product_id && p.active);
+                (active, m.margin.health())
+            })
+            .collect();
         let since = today.saturating_sub(BATCH_DAYS.days());
         let baked = costing::baked_since(&mut conn, since)
             .await
@@ -241,18 +389,32 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
                 Cell::number(t(&state, "costing-col-dough")),
                 Cell::number(t(&state, "costing-col-per-piece")),
                 Cell::number(t(&state, "costing-col-sale-price")),
-            ],
+            ]
+            .into_iter()
+            .chain(margin_heads(&state))
+            .collect(),
             rows: products
                 .iter()
                 .filter_map(|p| {
-                    let cost = costs.iter().find(|c| c.product.product_id == p.id)?;
-                    Some(vec![
-                        Cell::link(p.name_nl.clone(), product_path(p.id)),
-                        Cell::text(recipe_text(&state, cost)),
-                        Cell::number(grams(u64::from(cost.product.dough_g_per_piece))),
-                        per_piece_cell(&state, cost),
-                        Cell::number(money(p.pricing.price_incl())),
-                    ])
+                    let m = margins
+                        .iter()
+                        .find(|m| m.standard.product.product_id == p.id)?;
+                    if health.is_some_and(|h| !p.active || m.margin.health() != h) {
+                        return None;
+                    }
+                    let cost = &m.standard;
+                    Some(
+                        [
+                            name_cell(p.name_nl.clone(), product_path(p.id), Some(&m.margin)),
+                            Cell::text(recipe_text(&state, cost)),
+                            Cell::number(grams(u64::from(cost.product.dough_g_per_piece))),
+                            per_piece_cell(&state, cost),
+                            Cell::number(money(p.pricing.price_incl())),
+                        ]
+                        .into_iter()
+                        .chain(margin_cells(&state, &m.margin))
+                        .collect(),
+                    )
                 })
                 .collect(),
         };
@@ -297,6 +459,8 @@ async fn overview(State(state): State<AppState>, staff: Staff) -> Response {
                     &[("date", state.staff_i18n.compact_date(today))],
                 ),
                 prices,
+                chips: chips(&state, &health_rows, health),
+                filtered: health.is_some(),
                 products,
                 batches,
             },
@@ -560,10 +724,22 @@ struct ProductPage<'a> {
     layout: Layout<'a>,
     heading: String,
     standard_date: String,
+    chips: Vec<Pill>,
     recipe: String,
     why: String,
     missing: Option<String>,
     lines: Option<Table>,
+    price_excl: String,
+    cost: String,
+    amount: String,
+    pct: String,
+    threshold: String,
+    breakdown: Option<StackedBar>,
+    /// The cost is known but for missing prices, so the breakdown waits for them.
+    priced: bool,
+    history: Option<Table>,
+    /// A version event is in the history, whose date is approximate (ADR 0059).
+    approximate: bool,
 }
 
 fn product_lines(state: &AppState, cost: &DoughCost) -> Table {
@@ -623,20 +799,43 @@ async fn product_page(
             catalog::Error::NotFound => Rejection::from(not_found(&state)),
             other => fail(&state, &other).into(),
         })?;
-        let cost = prices::standard_costs(&mut conn, &[id], today)
+        let threshold = catalog::company::margin_threshold(&mut conn)
+            .await
+            .map_err(|e| fail(&state, &e))?;
+        let ProductMargin {
+            standard: cost,
+            margin,
+        } = margin::margins(&mut conn, std::slice::from_ref(&product), today, threshold)
             .await
             .map_err(|e| fail(&state, &e))?
             .pop()
             .ok_or_else(|| Rejection::from(not_found(&state)))?;
+        let events = history::cost_history(
+            &mut conn,
+            id,
+            today
+                .saturating_sub(HISTORY_YEARS.years())
+                .tomorrow()
+                .unwrap_or(today),
+            today,
+        )
+        .await
+        .map_err(|e| fail(&state, &e))?;
         drop(conn);
-        let (why, missing, lines) = match &cost.cost {
-            Err(why) => (t(&state, no_cost_message(*why)), None, None),
+        let (why, missing, lines, parts) = match &cost.cost {
+            Err(why) => (t(&state, no_cost_message(*why)), None, None, None),
             Ok(piece) => (
                 String::new(),
                 missing_text(&state, &piece.dough),
                 Some(product_lines(&state, &piece.dough)),
+                breakdown(&state, piece),
             ),
         };
+        let approximate = events
+            .iter()
+            .flat_map(|e| &e.changes)
+            .any(|c| matches!(c, CostChange::Version { .. }));
+        let unknown = || t(&state, "margin-unknown");
         Ok::<_, Rejection>(pages::render(
             &state,
             StatusCode::OK,
@@ -652,14 +851,156 @@ async fn product_page(
                     "costing-standard-date",
                     &[("date", state.staff_i18n.compact_date(today))],
                 ),
+                chips: vec![health_pill(&state, margin.health())],
                 recipe: recipe_text(&state, &cost),
                 why,
                 missing,
                 lines,
+                price_excl: money(margin.price_excl),
+                cost: margin.cost.map_or_else(unknown, money),
+                amount: margin.amount().map_or_else(unknown, money),
+                pct: margin_pct(&margin).unwrap_or_else(|| {
+                    if margin.cost.is_some() {
+                        t(&state, "margin-percent-none")
+                    } else {
+                        unknown()
+                    }
+                }),
+                threshold: t_with(
+                    &state,
+                    "margin-threshold-note",
+                    &[("pct", threshold.percent().to_string())],
+                ),
+                breakdown: parts,
+                priced: cost.cost.is_ok(),
+                history: (!events.is_empty()).then(|| history_table(&state, &events)),
+                approximate,
             },
         ))
     };
     run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// How far back the cost history goes.
+const HISTORY_YEARS: i64 = 1;
+
+const fn group_message(role: IngredientRole) -> (&'static str, &'static str) {
+    match role {
+        IngredientRole::Flour => ("flour", "margin-group-flour"),
+        IngredientRole::Water => ("water", "margin-group-water"),
+        IngredientRole::Starter => ("starter", "margin-group-starter"),
+        IngredientRole::Other => ("other", "margin-group-other"),
+    }
+}
+
+/// The cost of a piece by ingredient group; `None` while an ingredient has no price.
+fn breakdown(state: &AppState, piece: &PieceCost) -> Option<StackedBar> {
+    let groups = margin::breakdown(piece)?;
+    Some(StackedBar::new(
+        groups
+            .iter()
+            .map(|group| {
+                let (key, message) = group_message(group.role);
+                let text = t_with(
+                    state,
+                    "margin-breakdown-part",
+                    &[
+                        ("group", t(state, message)),
+                        ("amount", money(group.per_piece)),
+                    ],
+                );
+                (key, group.per_piece.cents(), text)
+            })
+            .collect(),
+    ))
+}
+
+fn change_text(state: &AppState, change: &CostChange) -> String {
+    match change {
+        CostChange::Version { version, .. } => t_with(
+            state,
+            "margin-history-version",
+            &[("n", version.to_string())],
+        ),
+        CostChange::Price {
+            ingredient,
+            old,
+            new,
+        } => t_with(
+            state,
+            "margin-history-price",
+            &[
+                ("ingredient", ingredient.name.clone()),
+                (
+                    "old",
+                    old.map_or_else(
+                        || t(state, "margin-history-no-price"),
+                        |p| money(p.per_kg_cents()),
+                    ),
+                ),
+                ("new", money(new.per_kg_cents())),
+            ],
+        ),
+    }
+}
+
+fn amount_cell(state: &AppState, amount: Option<Money>) -> Cell {
+    amount.map_or_else(
+        || Cell {
+            numeric: true,
+            ..Cell::muted(t(state, "margin-history-unknown"))
+        },
+        |a| Cell::number(money(a)),
+    )
+}
+
+fn difference_cell(state: &AppState, event: &CostEvent) -> Cell {
+    Cell::number(event.difference().map_or_else(String::new, |d| {
+        let (message, size) = if d.cents() < 0 {
+            (
+                "margin-history-down",
+                Money::from_cents(d.cents().saturating_neg()),
+            )
+        } else {
+            ("margin-history-up", d)
+        };
+        t_with(state, message, &[("amount", money(size))])
+    }))
+}
+
+/// The events newest first.
+fn history_table(state: &AppState, events: &[CostEvent]) -> Table {
+    Table {
+        id: "kostprijsgeschiedenis".to_owned(),
+        caption: t(state, "margin-history-caption"),
+        head: vec![
+            Cell::text(t(state, "margin-history-col-date")),
+            Cell::text(t(state, "margin-history-col-change")),
+            Cell::number(t(state, "margin-history-col-before")),
+            Cell::number(t(state, "margin-history-col-after")),
+            Cell::number(t(state, "margin-history-col-difference")),
+        ],
+        rows: events
+            .iter()
+            .rev()
+            .map(|event| {
+                vec![
+                    Cell::text(state.staff_i18n.compact_date(event.date)),
+                    Cell::text(
+                        event
+                            .changes
+                            .iter()
+                            .map(|c| change_text(state, c))
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    ),
+                    amount_cell(state, event.before),
+                    amount_cell(state, event.after),
+                    difference_cell(state, event),
+                ]
+            })
+            .collect(),
+    }
 }
 
 #[derive(Template)]

@@ -4,8 +4,8 @@ Status: proposed, 2026-11-30
 
 F16a: per product, the days its standard cost changed and why, its margin with a health
 pill, and its cost split by ingredient group. This ADR covers the library
-(`recipes::history`, `recipes::margin`, `catalog::company::MarginThreshold`); the screens
-follow in a later change. Standard cost is as in ADR 0045.
+(`recipes::history`, `recipes::margin`, `catalog::company::MarginThreshold`) and the screens
+(below). Standard cost is as in ADR 0045.
 
 | Choice | Why |
 |---|---|
@@ -34,3 +34,14 @@ Limits:
   on one day count as one change to the last version of that day.
 - F11e still uses the version in use now for its standard fallback (ADR 0045); it could
   use `CostTimeline::version_on` later.
+
+## Screens
+
+| Choice | Why |
+|---|---|
+| Health shows as a pill and a row edge in one tone: gezond ok, dun warn, negatief alert, onbekend neutral without an edge (ADR 0055). The pill always carries the word | Colour is never the only cue |
+| Products list (only with `Costing`) and Kostprijzen get two columns, Marge (percentage) and Gezondheid (pill). Kostprijzen filters with chips per health on `?marge=gezond\|dun\|negatief\|onbekend` (and `#marges` to land on the list), each with its count; a health filter lists active products only, like the Vandaag tile, and an unknown value shows all | The owner sees the problem products in one click; Vandaag links to the same filter (ADR 0057) |
+| The product cost page uses the detail layout (ADR 0056): the health as a chip, the cost lines and the history in the main column; a Berekend card (price excl. BTW, cost, margin per piece and %) and the breakdown in the aside | Same pattern as the other detail pages; nothing on it is edited |
+| The breakdown is a stacked SVG bar (`components::StackedBar`, `chart.html`) with widths in attributes and a legend listing each group with its cents per piece. The bar is `aria-hidden`; the legend is the text | No inline styles; the legend adds up to the cost per piece shown next to it |
+| Kostprijsgeschiedenis covers the last 12 months: from the day after today a year ago, up to today, newest first: date, what changed (versie n, or ingredient old → new price per kg), before, after and the difference. Unknown shows as "onbekend"; a margin % without a price shows "–". A note says version dates are approximate, only when a version event is listed | The API does not flag single events as approximate; every version date is, until D-events records the switches |
+| The threshold is a separate form on Instellingen (`POST /staff/settings/margin`, `Settings` permission, CSRF), whole numbers 0 to 100, 422 with the value as typed otherwise | Settings has not moved to autosave (ADR 0056) yet |

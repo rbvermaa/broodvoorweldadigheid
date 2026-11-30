@@ -173,6 +173,8 @@
         // {
           fmt = craneLib.cargoFmt { inherit (commonArgs) src pname version; };
 
+          image-load = import ./nix/image-load-check.nix { inherit pkgs; };
+
           clippy = craneLib.cargoClippy (
             commonArgs
             // {

@@ -55,7 +55,9 @@ let
     let
       stream = pkgs.dockerTools.streamLayeredImage {
         name = "bvw-${name}";
-        tag = "dev";
+        # null: tagged with the config's store hash, which only this content uses, so a
+        # `docker load` moves no tag anyone relies on. The Makefile `image-%` recipe retags it.
+        tag = null;
         contents = [
           pkgs.cacert
           pkgs.tzdata
@@ -137,7 +139,10 @@ let
         "KANIDM_TLS_KEY=/data/key.pem"
         "KANIDM_ADMIN_BIND_PATH=/data/kanidmd.sock"
       ];
-      dirs."/data" = "0750";
+      dirs = {
+        "/data" = "0750";
+        "/ca" = "0755";
+      };
       ports = [ 8443 ];
       volumes = [ "/data" ];
     };
@@ -244,6 +249,10 @@ in
             tar -xf "$dir/tar/$layer" -C "$dir/root"
           done
           root="$dir/root"
+
+          tag=$(jq -r '.[0].RepoTags | join(" ")' "$dir/tar/manifest.json")
+          [[ $tag =~ ^bvw-$name:[0-9a-z]{32}$ ]] \
+            || fail "$name image: tag '$tag' is not bvw-$name:<content hash>"
 
           user=$(jq -r '.config.User // ""' "$config")
           case "$user" in

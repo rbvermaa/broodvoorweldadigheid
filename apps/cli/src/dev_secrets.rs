@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 pub const POSTGRES_PASSWORD_FILE: &str = "postgres-password";
 pub const DATABASE_ENV_FILE: &str = "database.env";
 pub const RUSTIC_PASSWORD_FILE: &str = "rustic-password";
-/// Filled by `make kanidm-setup` with `client-secret` and `kanidm-ca.pem`; the server mounts it.
+/// Filled by `make kanidm-setup` with `client-secret`; the server mounts it.
 pub const OIDC_DIR: &str = "oidc";
 
 const PASSWORD_BYTES: usize = 32;
