@@ -48,7 +48,7 @@ IMAGES := server postgres kanidm caddy backup mailpit
 LINUX_NIX = $(if $(LINUX_STORE),--eval-store auto --store $(LINUX_STORE),$(if $(LINUX_BUILDER),\
 	--option builders '$(LINUX_BUILDER)' --option external-builders '[]' --option builders-use-substitutes true))
 IMAGE_BUILD = nix build --no-link --print-out-paths --print-build-logs $(LINUX_NIX) .\#packages.$(ARCH).$(1)-image
-LINUX_CHECKS = fmt clippy nextest deny audit layers unsafe-forbid adr-numbers coverage-report coverage restore image-contents \
+LINUX_CHECKS = fmt clippy nextest deny audit layers unsafe-forbid adr-numbers image-load coverage-report coverage restore image-contents \
 	$(if $(filter x86_64-linux,$(ARCH)),e2e)
 IMAGE_CAT = $(if $(LINUX_STORE),nix store cat --store $(LINUX_STORE),cat)
 
@@ -91,7 +91,7 @@ BACKUP_REPO_ARGS := --repo=/backup/repo --password-file=/run/secrets/rustic_pass
 STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx postgres
 
 .DEFAULT_GOAL := help
-.PHONY: help check test fmt fmt-check lint nextest layers unsafe-forbid adr-numbers deny audit coverage-report coverage server db-up \
+.PHONY: help check test fmt fmt-check lint nextest layers unsafe-forbid adr-numbers image-load deny audit coverage-report coverage server db-up \
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
 	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
 	kanidm-setup kanidm-person backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
@@ -136,6 +136,9 @@ unsafe-forbid: ## Every crate root forbids unsafe code
 
 adr-numbers: ## Every ADR in docs/decisions has its own number and a title
 	$(call CHECK,adr-numbers)
+
+image-load: ## make image-NAME tags only BVW_IMAGE_TAG (fake nix and docker)
+	$(call CHECK,image-load)
 
 deny: ## Licence, ban and source checks (cargo-deny)
 	$(call CHECK,deny)
@@ -283,9 +286,15 @@ e2e-local: ## Browser tests against a local server, DATABASE_URL and geckodriver
 linux-check: ## Run every ARCH check (images, restore test, ...) on the Linux builder
 	nix build --no-link --print-build-logs $(LINUX_NIX) $(foreach c,$(LINUX_CHECKS),.\#checks.$(ARCH).$(c))
 
+# The tar tags its image with a content hash, so loading it moves no tag in use. The recipe
+# adds BVW_IMAGE_TAG and keeps the hash tag, since removing it would race with a concurrent
+# load of the same image.
 $(addprefix image-,$(IMAGES)): image-%:
-	@out=$$($(call IMAGE_BUILD,$*)) && echo "loading $$out" && $(IMAGE_CAT) $$out | docker load \
-		$(if $(filter-out dev,$(BVW_IMAGE_TAG)),&& docker tag bvw-$*:dev bvw-$*:$(BVW_IMAGE_TAG))
+	@out=$$($(call IMAGE_BUILD,$*)) && echo "loading $$out" \
+		&& loaded=$$($(IMAGE_CAT) $$out | docker load | sed -n 's/^Loaded image: //p') \
+		&& case "$$loaded" in bvw-$*:?*) ;; *) echo "docker load gave '$$loaded', want bvw-$*:<hash>" >&2; exit 1 ;; esac \
+		&& docker tag "$$loaded" bvw-$*:$(BVW_IMAGE_TAG) \
+		&& echo "tagged bvw-$*:$(BVW_IMAGE_TAG)"
 
 db-up: ## Start a local PostgreSQL in .pg/ on PG_PORT (default 54331)
 	@mkdir -p $(PG_DIR)/sock
