@@ -196,7 +196,7 @@ pub struct MonthPage {
 
 fn validate(input: &EntryInput, clock: &dyn Clock) -> Result<String, Error> {
     let note = input.note.trim();
-    if note.chars().count() > MAX_NOTE_CHARS {
+    if note.chars().count() > MAX_NOTE_CHARS || note.contains('\0') {
         return Err(Error::Invalid("note"));
     }
     if note.is_empty() && input.kitchen_temp_tenths_c.is_none() && input.humidity_pct.is_none() {
@@ -261,18 +261,18 @@ pub async fn edit(
     id: JournalEntryId,
     input: &EntryInput,
 ) -> Result<Entry, Error> {
-    let note = validate(input, clock)?;
     let mut tx = conn.begin().await?;
-    let author = sqlx::query_scalar!(
+    sqlx::query_scalar!(
         "SELECT staff_user_id FROM journal_entry WHERE id = $1 FOR UPDATE",
         id.get()
     )
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::NotFound)?;
-    if author != Some(by.get()) {
+    if !get(&mut tx, id).await?.written_by(by) {
         return Err(Error::NotYours);
     }
+    let note = validate(input, clock)?;
     sqlx::query!(
         "UPDATE journal_entry SET day = date 'epoch' + $2::integer, note = $3,
             kitchen_temp_tenths_c = $4, humidity_pct = $5,
@@ -430,6 +430,12 @@ pub async fn months(
     before: Option<Date>,
     limit: usize,
 ) -> Result<MonthPage, Error> {
+    if limit == 0 {
+        return Ok(MonthPage {
+            months: Vec::new(),
+            older: None,
+        });
+    }
     let now = clock.now();
     let mut tx = crate::snapshot(conn).await?;
     let mut bound = before;

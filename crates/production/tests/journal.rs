@@ -183,6 +183,7 @@ async fn an_entry_is_validated(pool: PgPool) {
 
     assert_eq!(refused(note(today, &"a".repeat(2001))).await, "note");
     assert_eq!(refused(note(today, "   ")).await, "note");
+    assert_eq!(refused(note(today, "nul\0byte")).await, "note");
     assert_eq!(refused(note(date(2026, 12, 2), "morgen")).await, "day");
     for temp in [-1, 501] {
         let input = EntryInput {
@@ -286,6 +287,15 @@ async fn only_the_author_changes_an_entry(pool: PgPool) {
     )
     .await;
     assert!(matches!(missing, Err(Error::NotFound)), "{missing:?}");
+    let future = journal::edit(
+        &mut conn,
+        &clock,
+        anna,
+        entry.id,
+        &note(date(2026, 12, 2), "x"),
+    )
+    .await;
+    assert!(matches!(future, Err(Error::Invalid("day"))), "{future:?}");
     let invalid = journal::edit(&mut conn, &clock, anna, entry.id, &note(today, "")).await;
     assert!(
         matches!(invalid, Err(Error::Invalid("note"))),
@@ -360,6 +370,11 @@ async fn a_removed_author_keeps_the_entry(pool: PgPool) {
     );
     let refused = journal::edit(&mut conn, &clock, bram, second.id, &note(today, "x")).await;
     assert!(matches!(refused, Err(Error::NotYours)), "{refused:?}");
+    let refused = journal::edit(&mut conn, &clock, anna, first.id, &note(today, "x")).await;
+    assert!(
+        matches!(refused, Err(Error::NotYours)),
+        "deactivated: {refused:?}"
+    );
     assert_eq!(
         journal::get(&mut conn, first.id).await.unwrap().note,
         "nieuwe meel"
@@ -788,4 +803,8 @@ async fn months_list_active_days_newest_first_by_page(pool: PgPool) {
         .unwrap();
     assert!(empty.months.is_empty());
     assert_eq!(empty.older, None);
+
+    let none = journal::months(&mut conn, &now, None, 0).await.unwrap();
+    assert!(none.months.is_empty());
+    assert_eq!(none.older, None, "an empty page never points further");
 }

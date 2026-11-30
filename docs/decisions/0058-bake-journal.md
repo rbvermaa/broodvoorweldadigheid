@@ -48,3 +48,8 @@ Gaps (nothing records them; we did not add logging for this slice):
 Privacy: journal entries hold staff notes, never customer data, and the activity lines do
 not read orders or customers. The F12 export and erase (ADR 0031) do not touch the journal.
 Follow-up for the screens: a hint under the note field not to write customer names.
+
+Follow-ups:
+
+- The month list scans the activity tables without time indexes, once per month on a
+  page. Fine at this size; add indexes if the page gets slow.
