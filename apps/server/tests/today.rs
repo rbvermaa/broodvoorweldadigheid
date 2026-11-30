@@ -430,7 +430,7 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
     let home = owner.get("/staff").await;
     assert_eq!(home.status, StatusCode::OK);
     home.shows(&format!(
-        "{}</time> · {}",
+        "{} · {}",
         Translator::dutch()
             .expect("nl")
             .short_date(date(2026, 12, 1)),
@@ -498,8 +498,9 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
     assert!(invoices.contains(">2<"), "{invoices}");
     assert!(invoices.contains("13,50"), "{invoices}");
 
-    // Kitchen list 1, products 2, labels 1, costing 2, invoices 2.
-    home.shows(&dutch_count("vandaag-attention", 8));
+    // Kitchen list 1, products 2, costing 2, invoices 2; the label is blocked by the
+    // kitchen list alone, so it is not counted twice.
+    home.shows(&dutch_count("vandaag-attention", 7));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

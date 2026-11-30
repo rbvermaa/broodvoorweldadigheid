@@ -281,7 +281,9 @@ async fn render(
             None => 0,
         };
         let blocked = u32::try_from(blocked).unwrap_or(u32::MAX);
-        attention += blocked;
+        if kitchen.approval.is_some() {
+            attention += blocked;
+        }
         tiles.push(tile(
             "labels",
             t(state, "vandaag-labels-label"),
@@ -509,8 +511,10 @@ fn read_note(
         },
     };
     let note = form.note.trim();
-    if note.chars().count() > journal::MAX_NOTE_CHARS || note.contains('\0') {
+    if note.chars().count() > journal::MAX_NOTE_CHARS {
         form.errors.add("note", t(state, "vandaag-note-too-long"));
+    } else if note.contains('\0') {
+        form.errors.add("note", t(state, "vandaag-note-invalid"));
     } else if note.is_empty() && temp.is_none() && humidity.is_none() && form.errors.is_empty() {
         form.errors.add("note", t(state, "vandaag-note-empty"));
     }

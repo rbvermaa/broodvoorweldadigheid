@@ -9,7 +9,7 @@
 {% block page %}
 <header class="today-header">
 <h1>{{ layout.t("vandaag-title")? }}</h1>
-<p class="today-subtitle"><time>{{ date }}</time> · {{ attention }}</p>
+<p class="today-subtitle">{{ date }} · {{ attention }}</p>
 </header>
 {% if kitchen_unapproved %}{% call fb::alert("warning", layout.t("kitchen-may-contain-unapproved")?) %}{% endcall %}
 {% if can_edit_allergens %}<p><a href="/staff/products/may-contain">{{ layout.t("kitchen-may-contain-link")? }}</a></p>{% endif %}{% endif %}

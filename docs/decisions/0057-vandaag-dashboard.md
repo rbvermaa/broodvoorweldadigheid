@@ -18,7 +18,7 @@ taken, no code.
 | Choice | Why |
 |---|---|
 | A tile with nothing to do is dimmed but stays a link | The page behind it still has context; the dimming says nothing is pressing |
-| "N dingen vragen aandacht" adds the counts of the visible tiles and 1 for an unapproved kitchen may-contain list. The deadline is not counted | It is information, not a task |
+| "N dingen vragen aandacht" adds the counts of the visible tiles and 1 for an unapproved kitchen may-contain list. While that list is unapproved it blocks every label, so blocked labels are not counted on top The deadline is not counted | It is information, not a task |
 | Current Bread Drop: today's, else the next one that is not cancelled (`bakedays::days::current_or_next`). Everyone with `ViewOrders` sees it; the links follow the role (production list and batches need `Production`, the pickup list `PickupList`) | Counter staff hand out bread and need the pickup list, not the batches |
 | Per product one query (`production::progress::for_day`): ordered as on the production list (paid, confirmed, picked up), extras, planned pieces in batches not baked, actual pieces of baked batches (waste included). The bar is "gebakken" then "in een batch", scaled to what is to bake, or to what is made when that is more. The text says "N / M" with N baked and M to bake | One read for the whole card; the same orders the production list counts |
 | The bar is an inline SVG with widths in attributes, styled by classes | No inline styles (design rules), like the chart component |
@@ -35,5 +35,7 @@ Deviations and follow-ups:
   still loads that sub-recipe's formula. The cost tile reuses `standard_costs`, which loads
   one formula per product with a recipe. Both are small at this bakery's size; batch them
   if the page gets slow.
+- A product only in a batch (nothing ordered) shows "N / 0"; baked counts wasted pieces too.
+  Revisit if the bakers find it misleading.
 - Margin health (ADR 0059, PR #73) is not on the page yet: that PR was still open. Add a
   "negatieve marge" tile for `Costing` once it is merged.
