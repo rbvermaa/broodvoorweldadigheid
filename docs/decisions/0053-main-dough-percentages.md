@@ -51,3 +51,30 @@ goes and the one that stays, the triggers being back on, and a second `migrate`.
 
 Not rewritten: `audit_log` entries of earlier batch adjustments keep their percentages in
 the old units. Nothing reads them back today.
+
+**Flour always 100% (F14, amended 2026-11-30).** Owner: "The ingredients marked as flour
+should always add up to 100%." The migration above multiplied a frozen version that was
+typed the new way (80/15/5) by 1.1333, and the editor let any flour line take any value,
+so "Bloem hoofddeeg 113,3%" could show. Only versions with own flour lines change; the
+fallbacks without own flour stay as above. `recipes::flour` has the rules, pure and
+property-tested; `recipes::edit_line` applies them under the graph lock and the `seen`
+stamp, so a line change clears the allergen approval as before.
+
+| Edit | What happens |
+|---|---|
+| A flour line set to p% | The other flour lines share 100% − p% in proportion to what they had, in thousandths with the largest-remainder rule, so the sum is exactly 100.000%. Each keeps at least 0.001% (a share that would round to 0 takes 0.001% from the largest). Other lines keep their percentages; the dough weight keeps its grams per percent |
+| p% that leaves no room (100%, or more than 100% − 0.001% per other flour line) | Refused, with the highest p% allowed. A line at 0% is not a valid line, so "the others become 0" is not an option; removing a flour line is |
+| The only flour line | Always 100%: another percentage is refused (change its grams to scale the dough). 100% is accepted, which repairs a single flour line that is off |
+| Grams typed on a flour line | The flour shares follow the grams: the other flour lines keep their grams, so all flour weighs their grams plus the typed grams. Other lines keep their percentages, so their grams follow the new flour; the dough weight becomes the new line sum at that flour (`flour::dough_after`). Scaled back, the line is within (n + 1) times the grams of 0.001% plus 2 g of what was typed, for n flour lines (property test) |
+| A flour line added at p% or g grams | Like setting it: the others shrink in proportion. The first flour line of a version is 100% |
+| A flour line removed | The remaining flour lines grow in proportion back to 100% |
+| "Vastzetten" | Refused while the own flour lines are not exactly 100.000%, or those of a draft sub-recipe that would freeze with it, (`recipes::freeze_checked`). Production still freezes through `freeze` when a batch uses a version, so an old version never blocks a bake day |
+| An existing version off 100% | The footer warns whenever the sum is not exactly 100.000% (a thousandth off shows with three decimals) and offers "Bloem herverdelen naar 100%" (`recipes::rebalance_flour`): a draft's flour lines scale in proportion in place; a frozen version stays as it is and the next version is made with the rebalanced lines, its lead time, notes and method, as saving a frozen version does. Refused when the recipe already has a draft |
+
+Not changed: `save_draft` and promoting a batch (F14b) store the lines they get; a draft
+saved that way, or one whose ingredient became flour, shows the warning and the action.
+
+Follow-ups from review: the refusal on "Vastzetten" gives the sum but not which draft
+sub-recipe is off; "Bloem herverdelen naar 100%" also shows on a frozen version whose
+recipe already has a draft, where it can only say so; and the percentage inputs are too
+narrow for three decimals (75,294), which proportional shares often have.

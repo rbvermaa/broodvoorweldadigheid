@@ -43,6 +43,7 @@
 {% macro flour_row(e, row, label) %}
 <tr><td class="recipe-grams">{{ row.grams }}</td><th scope="row" class="recipe-name"><span class="recipe-name-line">{{ layout.icon("wheat")? }}<span>{{ layout.t(label)? }}</span></span>
 {%- if !row.warning.is_empty() %}<span class="recipe-warning">{{ layout.icon_labelled("triangle-alert", layout.t("alert-warning")?.as_str())? }}<span>{{ row.warning }}</span></span>{% endif -%}
+{%- if !row.rebalance.is_empty() %}<form class="recipe-rebalance" method="post" action="{{ row.rebalance }}">{% call csrf() %}{% endcall %}<input type="hidden" name="seen" value="{{ e.stamp }}"><input type="hidden" name="gewicht" value="{{ e.grams }}"><button type="submit" class="button button-secondary button-small"><span class="button-label">{{ layout.t("recipe-flour-rebalance")? }}</span></button></form>{% endif -%}
 </th><td class="recipe-pct">{{ row.pct }}</td>{% if e.editable %}<td class="recipe-actions"></td>{% endif %}</tr>
 {%- endmacro %}
 
@@ -60,7 +61,7 @@
 {%- endif %}
 </div>
 {%- endif %}
-<button type="submit" class="button button-secondary recipe-scale-submit"><span class="button-label">{{ layout.t("recipe-calculate")? }}</span></button>
+<noscript><button type="submit" class="button button-secondary recipe-scale-submit"><span class="button-label">{{ layout.t("recipe-calculate")? }}</span></button></noscript>
 </form>
 <div id="receptuur-regels">
 {%- if !e.switch_href.is_empty() %}

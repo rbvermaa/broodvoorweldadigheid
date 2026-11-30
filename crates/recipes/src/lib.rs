@@ -5,6 +5,7 @@
 
 pub mod cost;
 mod error;
+pub mod flour;
 pub mod formula;
 pub mod history;
 pub mod ingredients;
@@ -17,6 +18,7 @@ pub mod rollup;
 pub mod schedule;
 
 pub use error::Error;
+pub use flour::{Amount, Share};
 pub use formula::{
     Analysis, Base, FlourWater, Formula, IngredientRef, IngredientRole, LeafGrams, Line,
     MAX_STARTER_HYDRATION, Part, Pct, RecipeKind, ScaleError, Scaled, SubRecipe, dough_for_sum,

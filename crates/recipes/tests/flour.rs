@@ -1,0 +1,466 @@
+#![forbid(unsafe_code)]
+
+use domain::IngredientId;
+use proptest::prelude::*;
+use recipes::flour::{self, Edit, dough_after, is_hundred, to_hundred};
+use recipes::{Amount, Error, Formula, IngredientRef, IngredientRole, Line, Part, Pct, Share};
+
+fn pct(thousandths: u32) -> Pct {
+    Pct::from_thousandths(thousandths)
+}
+
+fn flour(thousandths: u32) -> Share {
+    Share {
+        pct: pct(thousandths),
+        flour: true,
+    }
+}
+
+fn other(thousandths: u32) -> Share {
+    Share {
+        pct: pct(thousandths),
+        flour: false,
+    }
+}
+
+fn thousandths(pcts: &[Pct]) -> Vec<u32> {
+    pcts.iter().map(|p| p.thousandths()).collect()
+}
+
+fn set(index: usize, thousandths: u32) -> Edit {
+    Edit::Set {
+        index,
+        amount: Amount::Pct(pct(thousandths)),
+    }
+}
+
+fn grams(grams: u64, dough_grams: u64) -> Amount {
+    Amount::Grams { grams, dough_grams }
+}
+
+/// Wheat 80%, rye 20%, water 70%.
+fn wheat_rye() -> Vec<Share> {
+    vec![flour(80_000), flour(20_000), other(70_000)]
+}
+
+#[test]
+fn a_flour_percentage_moves_the_other_flour_lines() {
+    let after = flour::apply(&wheat_rye(), &set(1, 30_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![70_000, 30_000, 70_000]);
+
+    let three = vec![flour(50_000), other(2_000), flour(30_000), flour(20_000)];
+    let after = flour::apply(&three, &set(0, 60_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![60_000, 2_000, 24_000, 16_000]);
+
+    let thirds = vec![flour(33_334), flour(33_333), flour(33_333)];
+    let after = flour::apply(&thirds, &set(2, 50_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![25_000, 25_000, 50_000]);
+
+    let odd = vec![flour(50_000), flour(50_000), flour(1)];
+    let after = flour::apply(&odd, &set(0, 99_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![99_000, 999, 1]);
+}
+
+#[test]
+fn a_flour_line_leaves_the_others_at_least_a_thousandth() {
+    let refused = flour::apply(&wheat_rye(), &set(0, 100_000));
+    assert!(
+        matches!(refused, Err(Error::FlourTooHigh(max)) if max == pct(99_999)),
+        "{refused:?}"
+    );
+    let three = vec![flour(50_000), flour(30_000), flour(20_000)];
+    assert!(matches!(
+        flour::apply(&three, &set(1, 99_999)),
+        Err(Error::FlourTooHigh(max)) if max == pct(99_998)
+    ));
+    let after = flour::apply(&three, &set(1, 99_998)).unwrap();
+    assert_eq!(thousandths(&after), vec![1, 99_998, 1]);
+    let after = flour::apply(&wheat_rye(), &set(0, 99_999)).unwrap();
+    assert_eq!(thousandths(&after), vec![99_999, 1, 70_000]);
+}
+
+#[test]
+fn the_only_flour_line_is_always_a_hundred_percent() {
+    let lines = vec![flour(100_000), other(65_000)];
+    assert!(matches!(
+        flour::apply(&lines, &set(0, 90_000)),
+        Err(Error::FlourOnly)
+    ));
+    let off = vec![flour(113_333), other(65_000)];
+    let after = flour::apply(&off, &set(0, 100_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 65_000]);
+    let edit = Edit::Set {
+        index: 0,
+        amount: grams(1200, 1650),
+    };
+    let after = flour::apply(&lines, &edit).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 65_000]);
+    assert_eq!(dough_after(&lines, 1650, &edit, &after), 1980);
+}
+
+#[test]
+fn other_lines_keep_their_percentage() {
+    let after = flour::apply(&wheat_rye(), &set(2, 75_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 75_000]);
+    let off = vec![flour(90_000), other(70_000)];
+    let after = flour::apply(&off, &set(1, 75_000)).unwrap();
+    assert_eq!(thousandths(&after), vec![90_000, 75_000]);
+    let by_grams = Edit::Set {
+        index: 2,
+        amount: grams(750, 1700),
+    };
+    let after = flour::apply(&wheat_rye(), &by_grams).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 75_000]);
+    assert_eq!(dough_after(&wheat_rye(), 1700, &by_grams, &after), 1750);
+}
+
+#[test]
+fn an_added_flour_line_takes_its_share_from_the_others() {
+    let lines = vec![flour(100_000), other(70_000)];
+    let add = Edit::Add {
+        flour: true,
+        amount: Amount::Pct(pct(20_000)),
+    };
+    let after = flour::apply(&lines, &add).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 70_000, 20_000]);
+    assert_eq!(dough_after(&lines, 1700, &add, &after), 1700);
+
+    let too_much = Edit::Add {
+        flour: true,
+        amount: Amount::Pct(pct(100_000)),
+    };
+    assert!(matches!(
+        flour::apply(&lines, &too_much),
+        Err(Error::FlourTooHigh(max)) if max == pct(99_999)
+    ));
+
+    let by_grams = Edit::Add {
+        flour: true,
+        amount: grams(250, 1700),
+    };
+    let after = flour::apply(&lines, &by_grams).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 70_000, 20_000]);
+    assert_eq!(dough_after(&lines, 1700, &by_grams, &after), 2125);
+
+    let salt = Edit::Add {
+        flour: false,
+        amount: Amount::Pct(pct(2_000)),
+    };
+    let after = flour::apply(&lines, &salt).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 70_000, 2_000]);
+    assert_eq!(dough_after(&lines, 1700, &salt, &after), 1720);
+}
+
+#[test]
+fn the_first_flour_line_is_a_hundred_percent() {
+    let levain_only = vec![other(40_000), other(60_000)];
+    for amount in [Amount::Pct(pct(20_000)), grams(300, 1000)] {
+        let add = Edit::Add {
+            flour: true,
+            amount,
+        };
+        let after = flour::apply(&levain_only, &add).unwrap();
+        assert_eq!(thousandths(&after), vec![40_000, 60_000, 100_000]);
+    }
+    let add = Edit::Add {
+        flour: true,
+        amount: grams(300, 1000),
+    };
+    let after = flour::apply(&levain_only, &add).unwrap();
+    assert_eq!(dough_after(&levain_only, 1000, &add, &after), 600);
+    let after = flour::apply(&[], &add).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000]);
+    assert_eq!(dough_after(&[], 1000, &add, &after), 300);
+}
+
+#[test]
+fn a_removed_flour_line_gives_its_share_back() {
+    let after = flour::apply(&wheat_rye(), &Edit::Remove { index: 0 }).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 70_000]);
+    let three = vec![flour(50_000), flour(30_000), flour(20_000), other(2_000)];
+    let after = flour::apply(&three, &Edit::Remove { index: 0 }).unwrap();
+    assert_eq!(thousandths(&after), vec![60_000, 40_000, 2_000]);
+    let after = flour::apply(&three, &Edit::Remove { index: 3 }).unwrap();
+    assert_eq!(thousandths(&after), vec![50_000, 30_000, 20_000]);
+    let alone = vec![flour(100_000), other(65_000)];
+    let after = flour::apply(&alone, &Edit::Remove { index: 0 }).unwrap();
+    assert_eq!(thousandths(&after), vec![65_000]);
+}
+
+#[test]
+fn grams_on_a_flour_line_set_the_flour_shares() {
+    // 1700 g: wheat 800 g, rye 200 g, water 700 g. Wheat to 900 g: 1100 g flour.
+    let edit = Edit::Set {
+        index: 0,
+        amount: grams(900, 1700),
+    };
+    let after = flour::apply(&wheat_rye(), &edit).unwrap();
+    assert_eq!(thousandths(&after), vec![81_818, 18_182, 70_000]);
+    let dough = dough_after(&wheat_rye(), 1700, &edit, &after);
+    assert_eq!(dough, 1870);
+    let scaled = formula(&shares_of(&wheat_rye(), &after))
+        .scale(dough)
+        .unwrap()
+        .iter()
+        .map(|s| s.grams)
+        .collect::<Vec<_>>();
+    assert_eq!(scaled, vec![900, 200, 770]);
+}
+
+#[test]
+fn bad_amounts_are_refused() {
+    let cases = [
+        (set(0, 0), "pct"),
+        (set(2, 0), "pct"),
+        (set(2, 1_000_001), "pct"),
+        (set(0, 1_000_001), "pct"),
+        (
+            Edit::Set {
+                index: 0,
+                amount: grams(0, 1700),
+            },
+            "grams",
+        ),
+        (
+            Edit::Set {
+                index: 0,
+                amount: grams(10, 0),
+            },
+            "grams",
+        ),
+        (
+            Edit::Set {
+                index: 2,
+                amount: grams(10, 0),
+            },
+            "grams",
+        ),
+        (
+            Edit::Set {
+                index: 2,
+                amount: grams(0, 1700),
+            },
+            "grams",
+        ),
+        (set(3, 1000), "line"),
+        (Edit::Remove { index: 3 }, "line"),
+    ];
+    for (edit, field) in cases {
+        let refused = flour::apply(&wheat_rye(), &edit);
+        assert!(
+            matches!(refused, Err(Error::Invalid(f)) if f == field),
+            "{edit:?}: {refused:?}"
+        );
+    }
+    let empty = Edit::Add {
+        flour: false,
+        amount: grams(10, 1000),
+    };
+    assert!(matches!(
+        flour::apply(&[], &empty),
+        Err(Error::Invalid("grams"))
+    ));
+}
+
+#[test]
+fn rebalancing_scales_the_flour_back_to_a_hundred() {
+    // The owner's Landbrood v1, typed 80/15/5 and multiplied by 1.13333 by the migration.
+    let migrated = vec![
+        flour(90_667),
+        flour(17_000),
+        flour(5_667),
+        other(22_667),
+        other(79_333),
+    ];
+    assert!(!is_hundred(&migrated));
+    let after = to_hundred(&migrated);
+    assert_eq!(
+        thousandths(&after),
+        vec![80_000, 15_000, 5_000, 22_667, 79_333]
+    );
+    assert!(is_hundred(&shares_of(&migrated, &after)));
+    assert!(is_hundred(&[other(50_000)]));
+    assert!(is_hundred(&[]));
+    assert_eq!(thousandths(&to_hundred(&[other(5)])), vec![5]);
+}
+
+fn shares_of(before: &[Share], pcts: &[Pct]) -> Vec<Share> {
+    before
+        .iter()
+        .zip(pcts)
+        .map(|(share, pct)| Share {
+            pct: *pct,
+            ..*share
+        })
+        .collect()
+}
+
+fn formula(shares: &[Share]) -> Formula {
+    Formula {
+        lines: shares
+            .iter()
+            .enumerate()
+            .map(|(i, share)| Line {
+                pct: share.pct,
+                part: Part::Ingredient(IngredientRef {
+                    id: IngredientId::new(i64::try_from(i).unwrap() + 1),
+                    name: format!("Regel {i}"),
+                    role: if share.flour {
+                        IngredientRole::Flour
+                    } else {
+                        IngredientRole::Other
+                    },
+                    hydration: None,
+                }),
+            })
+            .collect(),
+    }
+}
+
+fn flour_sum(shares: &[Share]) -> u32 {
+    shares
+        .iter()
+        .filter(|s| s.flour)
+        .map(|s| s.pct.thousandths())
+        .sum()
+}
+
+/// Lines with their flour at exactly 100%: one to six flour lines and up to five others.
+fn balanced() -> impl Strategy<Value = Vec<Share>> {
+    (
+        prop::collection::vec(1u32..=100_000, 1..=6),
+        prop::collection::vec(1u32..=300_000, 0..=5),
+    )
+        .prop_map(|(flours, others)| {
+            let raw: Vec<Share> = flours
+                .into_iter()
+                .map(flour)
+                .chain(others.into_iter().map(other))
+                .collect();
+            shares_of(&raw, &to_hundred(&raw))
+        })
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    SetPct(usize, u32),
+    SetGrams(usize, u64, u64),
+    AddFlour(u32),
+    AddFlourGrams(u64, u64),
+    AddOther(u32),
+    Remove(usize),
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (0usize..20, 1u32..=100_000).prop_map(|(i, p)| Op::SetPct(i, p)),
+        (0usize..20, 1u64..=50_000, 100u64..=100_000).prop_map(|(i, g, d)| Op::SetGrams(i, g, d)),
+        (1u32..=100_000).prop_map(Op::AddFlour),
+        (1u64..=50_000, 100u64..=100_000).prop_map(|(g, d)| Op::AddFlourGrams(g, d)),
+        (1u32..=300_000).prop_map(Op::AddOther),
+        (0usize..20).prop_map(Op::Remove),
+    ]
+}
+
+proptest! {
+    /// After any sequence of edits the flour lines add up to exactly 100.000%, each at
+    /// least 0.001%, and an edit to a flour line leaves every other line's percentage.
+    #[test]
+    fn flour_stays_at_exactly_a_hundred(start in balanced(), ops in prop::collection::vec(op(), 1..12)) {
+        let mut lines = start;
+        for op in ops {
+            let len = lines.len().max(1);
+            let (edit, added) = match op {
+                Op::SetPct(i, p) => (set(i % len, p), None),
+                Op::SetGrams(i, g, d) => (Edit::Set { index: i % len, amount: grams(g, d) }, None),
+                Op::AddFlour(p) => (Edit::Add { flour: true, amount: Amount::Pct(pct(p)) }, Some(true)),
+                Op::AddFlourGrams(g, d) => (Edit::Add { flour: true, amount: grams(g, d) }, Some(true)),
+                Op::AddOther(p) => (Edit::Add { flour: false, amount: Amount::Pct(pct(p)) }, Some(false)),
+                Op::Remove(i) => (Edit::Remove { index: i % len }, None),
+            };
+            let Ok(after) = flour::apply(&lines, &edit) else { continue };
+            let mut before = lines.clone();
+            if let Some(flour) = added {
+                before.push(Share { pct: Pct::default(), flour });
+            }
+            let edited = match edit {
+                Edit::Set { index, .. } => Some(index),
+                Edit::Add { .. } => Some(before.len() - 1),
+                Edit::Remove { index } => {
+                    before.remove(index);
+                    None
+                }
+            };
+            let next = shares_of(&before, &after);
+            prop_assert_eq!(next.len(), after.len());
+            if next.iter().any(|s| s.flour) {
+                prop_assert_eq!(flour_sum(&next), 100_000);
+            }
+            for (i, (old, new)) in before.iter().zip(&next).enumerate() {
+                prop_assert!(new.pct.thousandths() >= 1 || Some(i) == edited);
+                if !old.flour && Some(i) != edited {
+                    prop_assert_eq!(old.pct, new.pct);
+                }
+            }
+            lines = next;
+        }
+    }
+
+    /// A flour percentage moves the other flour lines in proportion: each is within one
+    /// thousandth per flour line of its exact share of what is left.
+    #[test]
+    fn other_flour_lines_move_in_proportion(lines in balanced(), index in 0usize..6, p in 1u32..=100_000) {
+        let flours: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].flour).collect();
+        prop_assume!(flours.len() >= 2);
+        let index = flours[index % flours.len()];
+        let Ok(after) = flour::apply(&lines, &set(index, p)) else {
+            prop_assert!(p > 100_000 - u32::try_from(flours.len() - 1).unwrap());
+            return Ok(());
+        };
+        let rest: u64 = flours.iter().filter(|&&i| i != index).map(|&i| u64::from(lines[i].pct.thousandths())).sum();
+        let n = u64::try_from(flours.len()).unwrap();
+        for &i in flours.iter().filter(|&&i| i != index) {
+            let exact = u64::from(lines[i].pct.thousandths()) * u64::from(100_000 - p);
+            let got = u64::from(after[i].thousandths()) * rest;
+            prop_assert!(got.abs_diff(exact) <= n * rest, "{} vs {}", got, exact);
+        }
+    }
+
+    /// Grams typed on a flour line, scaled back at the dough weight that follows, are what
+    /// was typed within the grams of 0.001% per flour line and one more, plus 2 g (whole
+    /// grams and the dough weight's rounding); the other flour lines keep their grams the same way.
+    #[test]
+    fn flour_grams_round_trip_within_the_rounding_bound(
+        lines in balanced(),
+        index in 0usize..6,
+        dough in 100u64..=100_000,
+        typed in 1u64..=50_000,
+    ) {
+        let flours: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].flour).collect();
+        let index = flours[index % flours.len()];
+        let edit = Edit::Set { index, amount: grams(typed, dough) };
+        let after = flour::apply(&lines, &edit).unwrap();
+        let next = shares_of(&lines, &after);
+        prop_assert_eq!(flour_sum(&next), 100_000);
+        let new_dough = dough_after(&lines, dough, &edit, &after);
+        prop_assume!(new_dough > 0);
+        let new_sum: u64 = after.iter().map(|p| u64::from(p.thousandths())).sum();
+        let old_sum: u64 = lines.iter().map(|s| u64::from(s.pct.thousandths())).sum();
+        let n = u64::try_from(flours.len()).unwrap();
+        let formula_after = formula(&next);
+        let scaled = formula_after.scale(new_dough).unwrap();
+        // |grams − typed| ≤ new_dough · (n + 1) / new_sum + 2, in integers.
+        let bound = |got: u64, want_num: u128, want_den: u128| {
+            let got = u128::from(got) * want_den * u128::from(new_sum);
+            let want = want_num * u128::from(new_sum);
+            let slack = (u128::from(new_dough) * u128::from(n + 1) + 2 * u128::from(new_sum)) * want_den;
+            got.abs_diff(want) <= slack
+        };
+        prop_assert!(bound(scaled[index].grams, u128::from(typed), 1), "{} vs {}", scaled[index].grams, typed);
+        for &i in flours.iter().filter(|&&i| i != index) {
+            // Its grams before: dough · pct / old_sum.
+            let num = u128::from(dough) * u128::from(lines[i].pct.thousandths());
+            prop_assert!(bound(scaled[i].grams, num, u128::from(old_sum)), "line {}: {}", i, scaled[i].grams);
+        }
+    }
+}

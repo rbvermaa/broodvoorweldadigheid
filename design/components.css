@@ -978,6 +978,10 @@ textarea.field-input {
   font-weight: var(--font-weight-medium);
 }
 
+.recipe-rebalance {
+  margin-top: var(--space-1);
+}
+
 .recipe-input {
   width: calc(var(--size-target) + var(--space-4));
   min-height: var(--size-target);
