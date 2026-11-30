@@ -4,8 +4,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use domain::{IngredientId, Money, ProductId, RecipeId, RecipeVersionId};
+use jiff::Timestamp;
 use jiff::civil::{Date, date};
-use jiff::{Timestamp, tz::TimeZone};
 use proptest::prelude::*;
 use recipes::cost::{PieceCost, Prices, UnitPrice};
 use recipes::history::{self, CostChange, CostTimeline, VersionUse};
@@ -31,7 +31,7 @@ fn day(offset: i64) -> Date {
 /// Noon in Amsterdam on `d`.
 fn noon(d: Date) -> Timestamp {
     d.at(12, 0, 0, 0)
-        .to_zoned(TimeZone::get("Europe/Amsterdam").unwrap())
+        .to_zoned(domain::bakery_time_zone())
         .unwrap()
         .timestamp()
 }
