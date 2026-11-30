@@ -49,7 +49,7 @@ fn app(pool: PgPool) -> App {
     let clock = Arc::new(FakeClock::new(NOW.parse().expect("now")));
     let state = AppState::new(
         pool.clone(),
-        Translator::dutch().expect("Dutch texts"),
+        Translator::english().expect("Dutch texts"),
         config,
     )
     .with_clock(clock.clone());
@@ -767,7 +767,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     assert!(tile.contains("tile-empty"), "{tile}");
     assert!(tile.contains(">0<"), "{tile}");
     // The kitchen list and the product's allergens.
-    let before = dutch_count("vandaag-attention", 2);
+    let before = english_count("vandaag-attention", 2);
     home.shows(&before);
 
     let mut conn = pool.acquire().await.expect("conn");
@@ -783,7 +783,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     assert!(!tile.contains("tile-empty"), "{tile}");
     assert!(tile.contains(">1<"), "{tile}");
     assert!(
-        tile.contains(&dutch_with(
+        tile.contains(&english_with(
             "vandaag-margin-text",
             &[("negative", "0"), ("thin", "1")]
         )),
@@ -801,7 +801,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     let tile = home.tile("margin");
     assert!(tile.contains(">1<"), "{tile}");
     assert!(
-        tile.contains(&dutch_with(
+        tile.contains(&english_with(
             "vandaag-margin-text",
             &[("negative", "1"), ("thin", "0")]
         )),
@@ -811,7 +811,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
         tile.contains("href=\"/staff/costing?marge=negatief#marges\""),
         "{tile}"
     );
-    home.shows(&dutch_count("vandaag-attention", 3));
+    home.shows(&english_count("vandaag-attention", 3));
 
     sqlx::query("UPDATE product SET active = false")
         .execute(&pool)
