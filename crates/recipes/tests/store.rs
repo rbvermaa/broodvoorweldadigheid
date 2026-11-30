@@ -1614,3 +1614,41 @@ async fn rebalancing_fixes_a_draft_and_makes_the_next_version_of_a_frozen_one(
     let elsewhere = store::rebalance_flour(&mut conn, other, v1.id, &seen).await;
     assert!(matches!(elsewhere, Err(Error::NotFound)), "{elsewhere:?}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_also_checks_the_draft_sub_recipes_it_freezes(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let flour = LinePart::Ingredient(k.flour);
+    let water = LinePart::Ingredient(k.water);
+    let (levain, l1) = recipe(&mut conn, "Desem", RecipeKind::Preferment).await;
+    store::save_draft(
+        &mut conn,
+        l1.id,
+        &draft(vec![line(flour, 90), line(water, 100)]),
+    )
+    .await
+    .unwrap();
+    let (dough, d1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    let lines = vec![
+        line(flour, 100),
+        line(water, 65),
+        line(LinePart::Sub(l1.id), 20),
+    ];
+    store::save_draft(&mut conn, d1.id, &draft(lines))
+        .await
+        .unwrap();
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    let refused = store::freeze_checked(&mut conn, dough, d1.id, &clock).await;
+    assert!(
+        matches!(refused, Err(Error::FlourNotHundred(sum)) if sum == pct(90)),
+        "{refused:?}"
+    );
+    store::freeze(&mut conn, levain, l1.id, &clock)
+        .await
+        .unwrap();
+    store::freeze_checked(&mut conn, dough, d1.id, &clock)
+        .await
+        .unwrap();
+}

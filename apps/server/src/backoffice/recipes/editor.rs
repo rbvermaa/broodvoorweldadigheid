@@ -1013,6 +1013,10 @@ pub async fn freeze(
         match store::freeze_checked(&mut conn, recipe.id, version.id, state.clock.as_ref()).await {
             Ok(_) => Ok(saved(&headers, &version_path(recipe.id, version.id))),
             Err(error @ recipes::Error::FlourNotHundred(_)) => {
+                if is_htmx(&headers) {
+                    let text = error_text(&state, &error).unwrap_or_default();
+                    return Ok(super::super::bake_days::alert_fragment(&state, text));
+                }
                 let asked = Asked {
                     state: &state,
                     session: &session,

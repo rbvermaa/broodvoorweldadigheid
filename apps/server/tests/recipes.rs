@@ -2423,3 +2423,43 @@ async fn uitrekenen_shows_only_without_javascript(pool: PgPool) {
         ));
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_from_the_dialog_answers_with_the_alert_only(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let (bread, v1) = draft_with(
+        &pool,
+        "Landbrood",
+        vec![line(LinePart::Ingredient(k.flour), 90_000)],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let refused = baker
+        .htmx_post(&format!("{}/freeze", version_path(bread, v1)), &[])
+        .await;
+    assert_eq!(refused.status, StatusCode::OK);
+    refused.shows(&dutch_with("recipe-freeze-flour-off", &[("pct", "90%")]));
+    refused.lacks("id=\"receptuur\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wrong_scale_says_so_in_the_part_that_updates_live(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, k.dough_v1);
+    for (query, error) in [
+        ("gewicht=0", "recipe-weight-error"),
+        ("stuks=0", "recipe-pieces-error"),
+    ] {
+        let page = baker.htmx_get(&format!("{version}?{query}")).await;
+        let live = page
+            .text
+            .split("<div id=\"receptuur-regels\">")
+            .nth(1)
+            .expect("live part");
+        assert!(live.contains(&dutch(error)), "{query}");
+    }
+}

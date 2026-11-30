@@ -1249,8 +1249,8 @@ pub async fn freeze(
     freeze_if(conn, recipe_id, id, clock, false).await
 }
 
-/// [`freeze`] for "Vastzetten": a draft whose own flour lines do not add up to exactly
-/// 100% stays a draft (ADR 0053). Production keeps [`freeze`], so a batch is never held
+/// [`freeze`] for "Vastzetten": a draft whose own flour lines, or those of a draft
+/// sub-recipe it would freeze, do not add up to exactly 100% stays a draft (ADR 0053). Production keeps [`freeze`], so a batch is never held
 /// up by an old version.
 ///
 /// # Errors
@@ -1274,18 +1274,27 @@ async fn freeze_if(
     let mut tx = conn.begin().await?;
     let found = version(&mut tx, recipe_id, id).await?;
     lock_graph(&mut tx).await?;
+    let reach = reach_of(&mut tx, id).await?;
     if flour_checked && !found.is_frozen() {
-        let shares = shares(&formula(&mut tx, id).await?);
-        if !flour::is_hundred(&shares) {
-            let sum = shares
-                .iter()
-                .filter(|share| share.flour)
-                .map(|share| share.pct.thousandths())
-                .fold(0, u32::saturating_add);
-            return Err(Error::FlourNotHundred(Pct::from_thousandths(sum)));
+        let subs = reach.iter().filter(|v| **v != id.get()).copied();
+        for draft in std::iter::once(id.get()).chain(subs) {
+            let draft = RecipeVersionId::new(draft);
+            match lock_draft(&mut tx, draft).await {
+                Ok(_) => {}
+                Err(Error::Frozen) => continue,
+                Err(other) => return Err(other),
+            }
+            let shares = shares(&formula(&mut tx, draft).await?);
+            if !flour::is_hundred(&shares) {
+                let sum = shares
+                    .iter()
+                    .filter(|share| share.flour)
+                    .map(|share| share.pct.thousandths())
+                    .fold(0, u32::saturating_add);
+                return Err(Error::FlourNotHundred(Pct::from_thousandths(sum)));
+            }
         }
     }
-    let reach = reach_of(&mut tx, id).await?;
     sqlx::query!(
         "UPDATE recipe_version
         SET frozen_at = timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
