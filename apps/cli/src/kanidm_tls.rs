@@ -50,6 +50,11 @@ impl KanidmTls {
     pub fn cert(&self) -> PathBuf {
         self.dir().join("cert.pem")
     }
+
+    /// Exists while kanidmd may still serve a certificate that was replaced on disk.
+    pub fn reload_marker(&self) -> PathBuf {
+        self.dir().join(".bvw-reload-due")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,39 +205,40 @@ pub fn export_ca(tls: &KanidmTls, target: &Path) -> Result<(), String> {
 /// Started by `entrypoint kanidm` next to kanidmd: checks every hour and renews before
 /// expiry. `kanidmd scripting reload` makes the running server read the new files.
 pub fn renew_forever(tls: &KanidmTls, export: Option<&Path>) -> ! {
-    let mut reload_due = false;
     loop {
         std::thread::sleep(CHECK_EVERY);
-        if let Err(error) = renew_once(tls, export, &mut reload_due, Timestamp::now(), KANIDMD) {
+        if let Err(error) = renew_once(tls, export, Timestamp::now(), KANIDMD) {
             eprintln!("kanidm-renew: {error}; trying again in an hour");
         }
     }
 }
 
 /// One check: renew if due, copy the CA (every time, so a failed copy is retried), and
-/// reload kanidmd until a reload after the last renewal succeeded.
+/// reload kanidmd while the reload marker exists. The marker is written before renewing
+/// and removed after a reload, so a failure is retried by any later check.
 ///
 /// # Errors
 /// When renewing, copying or reloading fails.
 pub fn renew_once(
     tls: &KanidmTls,
     export: Option<&Path>,
-    reload_due: &mut bool,
     now: Timestamp,
     kanidmd: &str,
 ) -> Result<(), String> {
     let renewal = renewal(tls, now);
+    let marker = tls.reload_marker();
     if renewal != Renewal::Keep {
         eprintln!("kanidm-renew: {}", renewal.describe());
-        *reload_due = true;
+        std::fs::write(&marker, "")
+            .map_err(|error| format!("cannot write {}: {error}", marker.display()))?;
         renew(tls, renewal, kanidmd)?;
     }
     if let Some(target) = export {
         export_ca(tls, target)?;
     }
-    if *reload_due {
+    if marker.exists() {
         reload(kanidmd)?;
-        *reload_due = false;
+        remove_files(std::slice::from_ref(&marker))?;
         eprintln!("kanidm-renew: kanidmd uses the new certificate");
     }
     Ok(())
@@ -579,9 +585,8 @@ udpcPAPQEx5DIy3YTpQ=
         let dir = Dir::new("once-keep");
         let tls = dir.generated(at(CA_UNTIL), at("2026-12-05T10:00:00Z"));
         let target = dir.0.join("export.pem");
-        let mut reload_due = false;
-        renew_once(&tls, Some(&target), &mut reload_due, at(NOW), NO_KANIDMD).expect("check");
-        assert!(!reload_due);
+        renew_once(&tls, Some(&target), at(NOW), NO_KANIDMD).expect("check");
+        assert!(!tls.reload_marker().exists());
         assert_eq!(fs::read(&target).ok(), fs::read(tls.ca()).ok());
     }
 
@@ -589,16 +594,13 @@ udpcPAPQEx5DIy3YTpQ=
     fn a_failed_renewal_or_reload_leaves_the_reload_due() {
         let dir = Dir::new("once-fail");
         let tls = dir.generated(at(CA_UNTIL), at("2026-11-29T10:00:00Z"));
-        let mut reload_due = false;
-        let error =
-            renew_once(&tls, None, &mut reload_due, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
+        let error = renew_once(&tls, None, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
         assert!(error.contains(NO_KANIDMD), "{error}");
-        assert!(reload_due);
+        assert!(tls.reload_marker().exists());
         let tls = dir.generated(at(CA_UNTIL), at("2026-12-05T10:00:00Z"));
-        let error =
-            renew_once(&tls, None, &mut reload_due, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
+        let error = renew_once(&tls, None, at(NOW), NO_KANIDMD).expect_err("no kanidmd");
         assert!(error.contains(NO_KANIDMD), "{error}");
-        assert!(reload_due);
+        assert!(tls.reload_marker().exists());
     }
 
     #[test]

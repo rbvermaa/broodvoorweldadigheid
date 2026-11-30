@@ -153,7 +153,11 @@ pub fn kanidm_plan(lookup: impl Fn(&str) -> Option<String>, now: Timestamp) -> P
         eprintln!("entrypoint: {}", renewal.describe());
     }
     Plan {
-        remove: renewal.stale_files(&tls),
+        remove: renewal
+            .stale_files(&tls)
+            .into_iter()
+            .chain([tls.reload_marker()])
+            .collect(),
         init: (renewal != Renewal::Keep).then(|| Step {
             program: "kanidmd",
             args: vec!["cert-generate".into()],
@@ -183,13 +187,7 @@ pub fn run(service: Service, now: Timestamp) -> ExitCode {
             if !once {
                 kanidm_tls::renew_forever(&tls, export.as_deref())
             }
-            return match kanidm_tls::renew_once(
-                &tls,
-                export.as_deref(),
-                &mut false,
-                now,
-                kanidm_tls::KANIDMD,
-            ) {
+            return match kanidm_tls::renew_once(&tls, export.as_deref(), now, kanidm_tls::KANIDMD) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("kanidm-renew: {error}");
@@ -570,10 +568,17 @@ mod tests {
         assert_eq!(
             plan,
             Plan {
-                remove: ["chain.pem", "key.pem", "cert.pem", "ca.pem", "cakey.pem"]
-                    .into_iter()
-                    .map(|name| PathBuf::from(dir.path(name)))
-                    .collect(),
+                remove: [
+                    "chain.pem",
+                    "key.pem",
+                    "cert.pem",
+                    "ca.pem",
+                    "cakey.pem",
+                    ".bvw-reload-due",
+                ]
+                .into_iter()
+                .map(|name| PathBuf::from(dir.path(name)))
+                .collect(),
                 init: Some(Step {
                     program: "kanidmd",
                     args: args(&["cert-generate"]),
@@ -594,7 +599,10 @@ mod tests {
     fn kanidm_keeps_a_valid_cert_and_still_starts_the_renewer() {
         let dir = TempDir::new("kanidm-ready");
         let plan = kanidm_plan(lookup(kanidm_files(&dir, "2026-12-05T10:00:00Z")), now());
-        assert_eq!(plan.remove, Vec::<PathBuf>::new());
+        assert_eq!(
+            plan.remove,
+            vec![PathBuf::from(dir.path(".bvw-reload-due"))]
+        );
         assert_eq!(plan.init, None);
         assert_eq!(plan.companion, renewer());
         assert_eq!(plan.exec.args, args(&["server"]));
@@ -606,7 +614,7 @@ mod tests {
         let plan = kanidm_plan(lookup(kanidm_files(&dir, "2026-11-29T10:00:00Z")), now());
         assert_eq!(
             plan.remove,
-            ["chain.pem", "key.pem", "cert.pem"]
+            ["chain.pem", "key.pem", "cert.pem", ".bvw-reload-due"]
                 .into_iter()
                 .map(|name| PathBuf::from(dir.path(name)))
                 .collect::<Vec<_>>()

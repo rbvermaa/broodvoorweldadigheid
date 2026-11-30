@@ -608,6 +608,8 @@ fn expect_staff_login(stack: &Stack) -> Result<(), String> {
     let secret = stack.secrets_dir().join("oidc").join("client-secret");
     std::fs::write(&secret, &output.stdout)
         .map_err(|error| format!("cannot write {}: {error}", secret.display()))?;
+    std::fs::set_permissions(&secret, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+        .map_err(|error| format!("cannot set the mode of {}: {error}", secret.display()))?;
     let port = stack.options.https_port;
     retry("https://localhost/staff/login", || {
         let output = execute(stack, &stack.curl_location("localhost", "/staff/login"))?;
