@@ -4,6 +4,7 @@ pub mod backup;
 pub mod dev_secrets;
 pub mod entrypoint;
 pub mod kanidm;
+pub mod kanidm_tls;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -204,7 +205,7 @@ pub enum Error {
 
 pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode, Error> {
     match command {
-        Command::Entrypoint(service) => return Ok(entrypoint::run(service)),
+        Command::Entrypoint(service) => return Ok(entrypoint::run(service, now)),
         Command::Migrate { database_url } => {
             let pool = db::connect(&database_url).await?;
             db::migrate(&pool).await?;

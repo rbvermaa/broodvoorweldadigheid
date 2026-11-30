@@ -1,0 +1,12 @@
+{#- One field after a save (ADR 0056): the field; after a save the header and Berekend out
+   of band, after a refusal a toast. -#}
+{% import "components/staff.html" as st %}
+{% import "staff/ingredient_fields.html" as ing %}
+{% call ing::field(field) %}{% endcall %}
+{%- if let Some((head, aside)) = saved.as_ref() %}
+{% call st::detail_header("/staff/ingredients", layout.t("staff-nav-ingredients")?, head.title, head.subtitle, head.chips, true) %}{% endcall %}
+{% call ing::derived(aside, true) %}{% endcall %}
+{%- endif %}
+{%- if !toast.is_empty() %}
+{% call st::toast(toast_id, toast, "error", toast_href, layout.t("toast-to-field")?) %}{% endcall %}
+{%- endif %}

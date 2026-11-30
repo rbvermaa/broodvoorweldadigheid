@@ -115,7 +115,9 @@
 }
 
 .staff-shell .field-label .field-required {
-  text-transform: uppercase;
+  font-weight: var(--font-weight-regular);
+  letter-spacing: var(--letter-spacing-tight);
+  text-transform: none;
 }
 
 .staff-shell .field-check .field-label {
@@ -643,71 +645,457 @@
   }
 }
 
+/* The rail's colour runs down the whole page, also below a fixed rail that ends with the
+   window. */
+.staff-app {
+  background: linear-gradient(to right, var(--color-staff-nav) var(--size-rail), var(--color-staff-frame) var(--size-rail));
+}
+
+.staff-rail .staff-rail-search {
+  border: var(--border-thin) solid var(--color-staff-line);
+  background: var(--color-staff-frame);
+}
+
+/* Page patterns (ADR 0056): list header and toolbar, the detail page, inline delete,
+   toasts and the search over every list. */
+.staff-shell .page-header {
+  margin: 0 0 var(--space-4);
+}
+
+.staff-shell .page-header h1 {
+  margin: 0;
+}
+
+.staff-shell .page-header-text {
+  margin: var(--space-1) 0 0;
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .list-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+
+.staff-shell .list-toolbar .search {
+  flex: 1;
+  margin: 0;
+}
+
+.staff-shell .list-toolbar-new {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-target);
+  height: var(--size-target);
+  border: var(--border-thin) solid currentColor;
+  border-radius: var(--radius-full);
+  text-decoration: none;
+}
+
+.staff-shell .detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--size-target);
+  color: var(--color-staff-text-muted);
+  text-decoration: none;
+}
+
+.staff-shell .detail-back:hover {
+  color: var(--color-staff-text);
+}
+
+.staff-shell .detail-header {
+  margin: 0 0 var(--space-5);
+}
+
+.staff-shell .detail-header h1 {
+  margin: 0 0 var(--space-2);
+}
+
+.staff-shell .detail-chips,
+.staff-shell .detail-subtitle {
+  margin: 0 0 var(--space-1);
+}
+
+.staff-shell .detail-subtitle {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .detail-grid {
+  display: grid;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.staff-shell .detail-main {
+  min-width: 0;
+}
+
+.staff-shell .detail-aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.staff-shell .autosave {
+  margin: 0;
+}
+
+.staff-shell .aside-card {
+  padding: var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+}
+
+.staff-shell .aside-card-title {
+  margin: 0 0 var(--space-3);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.staff-shell .derived-card {
+  border-color: var(--color-staff-muted);
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .derived-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.staff-shell .derived-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.staff-shell .derived-row dt {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .derived-row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .aside-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .inline-delete {
+  margin: 0;
+}
+
+.staff-shell .detail-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  margin: var(--space-6) 0 0;
+  padding: var(--space-4) 0 0;
+  border-top: var(--border-thin) solid var(--color-staff-line);
+}
+
+.staff-shell .detail-quiet-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .inline-delete-link,
+.staff-shell .inline-delete-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--size-target);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .inline-delete-link .icon {
+  width: var(--size-icon);
+}
+
+.staff-shell .inline-delete-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.staff-shell .inline-delete-yes {
+  min-height: var(--size-target);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--color-staff-destructive);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.staff-shell .inline-delete-refused {
+  margin: 0 0 var(--space-1);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .toast-region {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  left: calc(var(--size-rail) + var(--space-2));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.staff-shell .toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-frame);
+  box-shadow: var(--shadow-md);
+  pointer-events: auto;
+}
+
+.staff-shell .toast-error {
+  border-color: var(--color-status-alert-edge);
+  background: var(--color-status-alert-bg);
+  color: var(--color-status-alert);
+}
+
+.staff-shell .toast-text {
+  flex: 1;
+  margin: 0;
+}
+
+.staff-shell .toast-action {
+  min-height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: var(--border-thin) solid currentColor;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.staff-shell a.toast-action {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.staff-shell .toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.staff-shell .quick-search {
+  width: var(--size-content);
+  max-width: calc(100% - var(--space-5));
+  margin: var(--space-7) auto auto;
+  max-height: calc(100% - var(--space-8));
+  padding: var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-staff-frame);
+  color: var(--color-staff-text);
+  box-shadow: var(--shadow-lg);
+}
+
+.staff-shell .quick-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.staff-shell .quick-search-title {
+  margin: 0;
+}
+
+.staff-shell .quick-search-form {
+  margin: var(--space-3) 0 0;
+}
+
+.staff-shell .quick-search-form .field-hint {
+  margin: var(--space-2) 0 0;
+}
+
+.staff-shell .quick-search-group {
+  margin: var(--space-4) 0 0;
+}
+
+.staff-shell .quick-search-group-title {
+  margin: 0 0 var(--space-1);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.staff-shell .quick-search-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .quick-search-hit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-height: var(--size-target);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+}
+
+.staff-shell .quick-search-hit:is(:hover, :focus-visible) {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .quick-search-detail,
+.staff-shell .quick-search-none {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .quick-search-results {
+  margin: var(--space-2) 0 0;
+}
+
+.staff-shell .quick-search-none {
+  margin: var(--space-4) 0 0;
+}
+
+.staff-shell .new-form {
+  max-width: var(--size-content);
+}
+
+@media (min-width: 64rem) {
+  .staff-app {
+    background: linear-gradient(to right, var(--color-staff-nav) var(--size-sidebar), var(--color-staff-frame) var(--size-sidebar));
+  }
+
+  .staff-app:has(.staff-rail-compact) {
+    background: linear-gradient(to right, var(--color-staff-nav) var(--size-rail), var(--color-staff-frame) var(--size-rail));
+  }
+
+  .staff-shell .detail-grid {
+    grid-template-columns: minmax(0, auto) var(--size-aside);
+  }
+
+  .staff-shell .detail-aside {
+    position: sticky;
+    top: var(--space-4);
+  }
+
+  .staff-shell .toast-region {
+    left: auto;
+    width: var(--size-tile-max);
+  }
+}
+
 /* The section accent (nav::Accent): primary buttons, the current menu entry, the current
    tab and the chosen chip. Black where a section has no colour. */
-.staff-shell :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-staff-text);
   background: var(--color-staff-text);
   color: var(--color-staff-frame);
 }
 
-.staff-shell[data-accent="blue"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="blue"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-blue-bg);
   background: var(--color-section-blue-bg);
   color: var(--color-section-blue-text);
 }
 
-.staff-shell[data-accent="butter"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="butter"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-butter-bg);
   background: var(--color-section-butter-bg);
   color: var(--color-section-butter-text);
 }
 
-.staff-shell[data-accent="cocoa"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="cocoa"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-cocoa-bg);
   background: var(--color-section-cocoa-bg);
   color: var(--color-section-cocoa-text);
 }
 
-.staff-shell[data-accent="lilac"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="lilac"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-lilac-bg);
   background: var(--color-section-lilac-bg);
   color: var(--color-section-lilac-text);
 }
 
-.staff-shell[data-accent="mint"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="mint"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-mint-bg);
   background: var(--color-section-mint-bg);
   color: var(--color-section-mint-text);
 }
 
-.staff-shell[data-accent="peach"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="peach"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-peach-bg);
   background: var(--color-section-peach-bg);
   color: var(--color-section-peach-text);
 }
 
-.staff-shell[data-accent="sage"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="sage"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-sage-bg);
   background: var(--color-section-sage-bg);
   color: var(--color-section-sage-text);
 }
 
-.staff-shell[data-accent="taupe"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="taupe"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-taupe-bg);
   background: var(--color-section-taupe-bg);
   color: var(--color-section-taupe-text);
 }
 
-.staff-shell[data-accent="terracotta"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current]) {
+.staff-shell[data-accent="terracotta"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
   border-color: var(--color-section-terracotta-bg);
   background: var(--color-section-terracotta-bg);
   color: var(--color-section-terracotta-text);
 }
 
-/* A pale accent alone does not show the selected item (WCAG 1.4.11): an edge in its text colour does. */
+/* A pale accent alone does not show the selected item or the "+" (WCAG 1.4.11): an edge in its text colour does. */
 .staff-shell :is(.segmented-item, .chip)[aria-current],
-.staff-shell[data-accent] :is(.segmented-item, .chip)[aria-current] {
+.staff-shell[data-accent] :is(.segmented-item, .chip)[aria-current],
+.staff-shell .list-toolbar-new,
+.staff-shell[data-accent] .list-toolbar-new {
   border-color: currentColor;
 }
 
@@ -875,6 +1263,65 @@
 
 .staff-shell .progress-detail {
   margin: var(--space-1) 0 0;
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* Cost by ingredient group (F16a, ADR 0059): one bar and a legend with the values. */
+.staff-shell .chart-stack-bar {
+  display: block;
+  width: 100%;
+  height: var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--color-staff-muted);
+  overflow: hidden;
+}
+
+.staff-shell .chart-stack-legend {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .chart-stack-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.staff-shell .chart-stack-key {
+  display: inline-block;
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.staff-shell .chart-stack-flour {
+  fill: var(--color-section-terracotta-text);
+  background: var(--color-section-terracotta-text);
+}
+
+.staff-shell .chart-stack-water {
+  fill: var(--color-section-blue-text);
+  background: var(--color-section-blue-text);
+}
+
+.staff-shell .chart-stack-starter {
+  fill: var(--color-section-sage-text);
+  background: var(--color-section-sage-text);
+}
+
+.staff-shell .chart-stack-other {
+  fill: var(--color-staff-control);
+  background: var(--color-staff-control);
+}
+
+.staff-shell .margin-note {
+  margin: var(--space-2) 0 0;
   color: var(--color-staff-text-muted);
   font-size: var(--font-size-xs);
 }

@@ -1,0 +1,63 @@
+{#- The fields of an ingredient's page, each saving on its own (ADR 0056). They read
+   `v`: backoffice::ingredients::FieldsView. #}
+{% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
+{% import "components/staff.html" as st %}
+
+{% macro field(which) %}
+{%- if which == "name" %}
+{% call st::autosave("name", v.action("name"), layout.t("ingredient-name")?) %}
+{% call f::field("text", "name", layout.t("ingredient-name")?, value = v.form.name, error = v.errors.get("name"), required = true) %}{% endcall %}
+{% endcall %}
+{%- else if which == "role" %}
+{% call st::autosave("role", v.action("role"), layout.t("ingredient-role")?) %}
+{% call f::select("role", layout.t("ingredient-role")?, v.roles, hint = layout.t("ingredient-role-hint")?, error = v.errors.get("role"), required = true) %}{% endcall %}
+{%- if v.starter() %}
+{% call f::field("text", "hydration", layout.t("ingredient-hydration")?, value = v.form.hydration, hint = layout.t("ingredient-hydration-hint")?, error = v.errors.get("hydration"), required = true, autofocus = v.focus == "hydration") %}{% endcall %}
+{%- endif %}
+{% endcall %}
+{%- else if which == "allergens" %}
+{% call st::autosave("allergens", v.action("allergens"), layout.t("ingredient-allergens")?) %}
+<fieldset class="field-group">
+<legend class="field-label">{{ layout.t("ingredient-allergens")? }}</legend>
+<p class="field-hint">{{ layout.t("ingredient-allergens-hint")? }}</p>
+{% call l::choice_grid() %}
+{%- for allergen in v.form.allergens %}
+{% call f::checkbox(allergen.field, layout.allergen(allergen.code)?, checked = allergen.checked, autofocus = v.focus == allergen.field) %}{% endcall %}
+{%- endfor %}
+{% endcall %}
+</fieldset>
+{% endcall %}
+{%- else if which == "supplier" %}
+{% call st::autosave("supplier", v.action("supplier"), layout.t("ingredient-supplier")?) %}
+{% call f::field("text", "supplier", layout.t("ingredient-supplier")?, value = v.form.supplier, autofocus = v.focus == "supplier") %}{% endcall %}
+{% endcall %}
+{%- else if which == "label_name" %}
+{% call st::autosave("label_name", v.action("label_name"), layout.t("ingredient-label-name")?) %}
+{% call f::field("text", "label_name", layout.t("ingredient-label-name")?, value = v.form.label_name, hint = layout.t("ingredient-label-name-hint")?, autofocus = v.focus == "label_name") %}{% endcall %}
+{% endcall %}
+{%- endif %}
+{% endmacro %}
+
+{# Berekend and Gebruikt in; `oob` swaps Berekend after a save. #}
+{% macro derived(aside, oob) %}
+{% call st::derived_card(layout.t("derived-title")?, "berekend", oob) %}
+{%- for (label, value) in aside.derived.iter() %}
+{% call st::derived_row(label, value) %}{% endcall %}
+{%- endfor %}
+{% endcall %}
+{% endmacro %}
+
+{% macro used_in(aside) %}
+{% call st::aside_card(layout.t("used-in-title")?) %}
+{%- if aside.used_in.is_empty() %}
+<p class="field-hint">{{ layout.t("ingredient-used-in-none")? }}</p>
+{%- else %}
+<ul class="aside-links">
+{%- for (name, href) in aside.used_in.iter() %}
+<li><a href="{{ href }}">{{ name }}</a></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{% endcall %}
+{% endmacro %}

@@ -340,6 +340,8 @@ pub struct LineRow {
     pub text: String,
     pub href: String,
     pub scheduled: bool,
+    /// A job made the change, not a person.
+    pub automatic: bool,
     pub note: Option<NoteRow>,
 }
 
@@ -365,14 +367,18 @@ const fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::DropOpened => "lock-open",
         Kind::DropClosed => "lock",
+        Kind::DropCancelled => "calendar-x",
+        Kind::DropDone => "calendar-check",
         Kind::BatchStarted => "clipboard-list",
         Kind::BatchMixed => "cooking-pot",
         Kind::BatchBaked => "flame",
         Kind::BatchLabelApproved => "shield-check",
         Kind::RecipeVersionFrozen => "file-lock",
         Kind::RecipeVersionFromBatch => "git-branch-plus",
+        Kind::RecipeVersionInUse => "file-check",
         Kind::IngredientPriceAdded => "euro",
         Kind::ProductApproved => "badge-check",
+        Kind::KitchenMayContainApproved => "list-checks",
     }
 }
 
@@ -403,14 +409,18 @@ const fn message(kind: Kind) -> &'static str {
     match kind {
         Kind::DropOpened => "logboek-event-drop-opened",
         Kind::DropClosed => "logboek-event-drop-closed",
+        Kind::DropCancelled => "logboek-event-drop-cancelled",
+        Kind::DropDone => "logboek-event-drop-done",
         Kind::BatchStarted => "logboek-event-batch-started",
         Kind::BatchMixed => "logboek-event-batch-mixed",
         Kind::BatchBaked => "logboek-event-batch-baked",
         Kind::BatchLabelApproved => "logboek-event-batch-label-approved",
         Kind::RecipeVersionFrozen => "logboek-event-recipe-version-frozen",
         Kind::RecipeVersionFromBatch => "logboek-event-recipe-version-from-batch",
+        Kind::RecipeVersionInUse => "logboek-event-recipe-version-in-use",
         Kind::IngredientPriceAdded => "logboek-event-ingredient-price-added",
         Kind::ProductApproved => "logboek-event-product-approved",
+        Kind::KitchenMayContainApproved => "logboek-event-kitchen-may-contain-approved",
     }
 }
 
@@ -472,6 +482,7 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
             ("date", state.i18n.short_date(*valid_from)),
         ],
         Subject::Product { product, .. } => vec![("product", product.clone())],
+        Subject::KitchenMayContain => Vec::new(),
     };
     t_with(state, message(event.kind), &args)
 }
@@ -492,6 +503,13 @@ fn line_row(
             text: event_text(state, event, staff.0.role.can(Permission::Costing)),
             href: event.link.clone(),
             scheduled: event.scheduled,
+            automatic: matches!(
+                event.subject,
+                Subject::Drop {
+                    automatic: true,
+                    ..
+                }
+            ),
             note: None,
         },
         Line::Entry(entry) => {
@@ -509,6 +527,7 @@ fn line_row(
                 text: t(state, "logboek-note-kind"),
                 href: String::new(),
                 scheduled: false,
+                automatic: false,
                 note: Some(NoteRow {
                     text: entry.note.clone(),
                     measured: measured(state, entry.kitchen_temp_tenths_c, entry.humidity_pct),
@@ -784,14 +803,18 @@ mod tests {
         for kind in [
             Kind::DropOpened,
             Kind::DropClosed,
+            Kind::DropCancelled,
+            Kind::DropDone,
             Kind::BatchStarted,
             Kind::BatchMixed,
             Kind::BatchBaked,
             Kind::BatchLabelApproved,
             Kind::RecipeVersionFrozen,
             Kind::RecipeVersionFromBatch,
+            Kind::RecipeVersionInUse,
             Kind::IngredientPriceAdded,
             Kind::ProductApproved,
+            Kind::KitchenMayContainApproved,
         ] {
             assert_eq!(message(kind), format!("logboek-event-{}", kind.code()));
             assert!(

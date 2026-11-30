@@ -1,4 +1,5 @@
 use bakedays::{BakeDay, days};
+use db::audit::Actor;
 use db::time::to_micros;
 use domain::{BakeDayId, Clock};
 use jiff::Timestamp;
@@ -59,11 +60,11 @@ pub async fn tick(conn: &mut PgConnection, clock: &dyn Clock) -> Result<TickRepo
     .await?;
     let mut report = TickReport::default();
     for id in to_open.into_iter().map(BakeDayId::new) {
-        let result = days::open(&mut tx, &clock, id).await;
+        let result = days::open(&mut tx, &clock, id, Actor::System("bake-days")).await;
         record(&mut report.opened, &mut report.refused, id, result)?;
     }
     for id in to_close.into_iter().map(BakeDayId::new) {
-        let result = days::close(&mut tx, &clock, id).await;
+        let result = days::close(&mut tx, &clock, id, Actor::System("bake-days")).await;
         record(&mut report.closed, &mut report.refused, id, result)?;
     }
     tx.commit().await?;

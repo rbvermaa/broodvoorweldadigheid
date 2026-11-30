@@ -2,14 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Allergen, IngredientId, ProductId, RecipeId, RecipeVersionId};
+use domain::{Allergen, IngredientId, Money, ProductId, RecipeId, RecipeVersionId, StaffUserId};
 use jiff::{SignedDuration, Timestamp};
+use recipes::cost::UnitPrice;
+use recipes::prices::{self, NewPrice};
+use recipes::recipes::TakenIntoUse;
 use recipes::{
-    DraftInput, Error, IngredientInput, IngredientRole, LineInput, LinePart, Part, Pct,
+    DraftInput, Error, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Part, Pct,
     RecipeInput, RecipeKind, Version, ingredients, recipes as store,
 };
 use sqlx::pool::PoolConnection;
-use sqlx::{PgConnection, Postgres};
+use sqlx::{Acquire, PgConnection, Postgres};
 use testkit::FakeClock;
 
 fn ts(s: &str) -> Timestamp {
@@ -744,9 +747,12 @@ async fn current_version_products_and_sub_choices(mut conn: PoolConnection<Postg
         .unwrap();
     let v2 = store::new_version(&mut conn, dough).await.unwrap();
 
-    let current = store::set_current(&mut conn, dough, v2.id).await.unwrap();
+    let current = store::set_current(&mut conn, &clock, dough, v2.id, StaffUserId::new(1))
+        .await
+        .unwrap();
     assert_eq!(current.current_version_id, Some(v2.id));
-    let wrong = store::set_current(&mut conn, dough, levain_v1.id).await;
+    let wrong =
+        store::set_current(&mut conn, &clock, dough, levain_v1.id, StaffUserId::new(1)).await;
     assert!(matches!(wrong, Err(Error::NotFound)), "{wrong:?}");
 
     let product: i64 = sqlx::query_scalar(
@@ -1292,4 +1298,162 @@ async fn a_draft_keeps_its_main_dough_percentages_when_an_ingredient_becomes_a_s
         .map(|s| s.grams)
         .collect();
     assert_eq!(scaled_grams, vec![1500, 375, 15], "the grams stay");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_change_edits_the_row_as_stored_now(mut conn: PoolConnection<Postgres>) {
+    let id = ingredient(&mut conn, "Speltbloem", IngredientRole::Flour).await;
+    let stale = ingredients::get(&mut conn, id).await.unwrap();
+    ingredients::change(&mut conn, id, |current| IngredientInput {
+        supplier_name: "Molen De Hoop".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    let renamed = ingredients::change(&mut conn, id, |current| IngredientInput {
+        name: "Speltbloem grof".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Speltbloem grof");
+    assert_eq!(renamed.supplier_name, "Molen De Hoop");
+    assert_eq!(stale.input().supplier_name, "");
+
+    let blank = ingredients::change(&mut conn, id, |current| IngredientInput {
+        name: " ".to_owned(),
+        ..current.input()
+    })
+    .await;
+    assert!(matches!(blank, Err(Error::Invalid("name"))), "{blank:?}");
+    let missing = ingredients::change(&mut conn, IngredientId::new(999), Ingredient::input).await;
+    assert!(matches!(missing, Err(Error::NotFound)), "{missing:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_unused_ingredient_can_be_deleted(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (levain_id, _) = levain(&mut conn, &k).await;
+    let (bread_id, bread) = recipe(&mut conn, "Brood", RecipeKind::Dough).await;
+    store::save_draft(
+        &mut conn,
+        bread.id,
+        &draft(vec![line(LinePart::Ingredient(k.flour), 100)]),
+    )
+    .await
+    .unwrap();
+
+    let used = ingredients::usage(&mut conn, k.flour).await.unwrap();
+    let names: Vec<(RecipeId, &str)> = used
+        .recipes
+        .iter()
+        .map(|r| (r.recipe_id, r.name.as_str()))
+        .collect();
+    assert_eq!(names, vec![(bread_id, "Brood"), (levain_id, "Desem")]);
+    assert!(!used.is_empty());
+    let refused = ingredients::delete(&mut conn, k.flour).await;
+    assert!(matches!(refused, Err(Error::InUse)), "{refused:?}");
+
+    prices::add(
+        &mut conn,
+        &FakeClock::new(ts("2026-12-01T10:00:00Z")),
+        &NewPrice {
+            ingredient_id: k.salt,
+            price: UnitPrice::per_kg(Money::from_cents(120)),
+            valid_from: "2026-12-01".parse().unwrap(),
+            by: None,
+        },
+    )
+    .await
+    .unwrap();
+    let priced = ingredients::usage(&mut conn, k.salt).await.unwrap();
+    assert!(priced.recipes.is_empty());
+    assert_eq!(priced.prices, 1);
+    let refused = ingredients::delete(&mut conn, k.salt).await;
+    assert!(matches!(refused, Err(Error::InUse)), "{refused:?}");
+
+    let spare = ingredient(&mut conn, "Maanzaad", IngredientRole::Other).await;
+    assert!(
+        ingredients::usage(&mut conn, spare)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    ingredients::delete(&mut conn, spare).await.unwrap();
+    let gone = ingredients::get(&mut conn, spare).await;
+    assert!(matches!(gone, Err(Error::NotFound)), "{gone:?}");
+    let again = ingredients::delete(&mut conn, spare).await;
+    assert!(matches!(again, Err(Error::NotFound)), "{again:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn taking_a_version_into_use_is_logged(mut conn: PoolConnection<Postgres>) {
+    let baker = StaffUserId::new(4);
+    let clock = FakeClock::new(ts("2026-12-01T09:00:00Z"));
+    let k = kitchen(&mut conn).await;
+    let (_, levain_v1) = levain(&mut conn, &k).await;
+    let (dough, v1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::freeze(&mut conn, dough, v1.id, &clock)
+        .await
+        .unwrap();
+    let v2 = store::new_version(&mut conn, dough).await.unwrap();
+    assert_eq!(store::taken_into_use(&mut conn, dough).await.unwrap(), []);
+
+    store::set_current(&mut conn, &clock, dough, v1.id, baker)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::taken_into_use(&mut conn, dough).await.unwrap(),
+        [],
+        "already current"
+    );
+    clock.set(ts("2026-12-02T10:00:00Z"));
+    store::set_current(&mut conn, &clock, dough, v2.id, baker)
+        .await
+        .unwrap();
+    clock.set(ts("2026-12-03T11:00:00Z"));
+    store::set_current(&mut conn, &clock, dough, v1.id, baker)
+        .await
+        .unwrap();
+    assert!(
+        store::set_current(&mut conn, &clock, dough, levain_v1.id, baker)
+            .await
+            .is_err()
+    );
+    let mut tx = conn.begin().await.unwrap();
+    store::set_current(&mut tx, &clock, dough, v2.id, baker)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::taken_into_use(&mut tx, dough).await.unwrap().len(),
+        3
+    );
+    tx.rollback().await.unwrap();
+
+    let history = store::taken_into_use(&mut conn, dough).await.unwrap();
+    assert_eq!(
+        history,
+        [
+            TakenIntoUse {
+                version_id: v2.id,
+                version: 2,
+                at: ts("2026-12-02T10:00:00Z"),
+                replaced: Some(v1.id),
+            },
+            TakenIntoUse {
+                version_id: v1.id,
+                version: 1,
+                at: ts("2026-12-03T11:00:00Z"),
+                replaced: Some(v2.id),
+            },
+        ]
+    );
+    let actors: Vec<String> = sqlx::query_scalar(
+        "SELECT actor FROM audit_log WHERE entity = 'recipe' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(dough.get())
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(actors, ["staff:4", "staff:4"]);
 }

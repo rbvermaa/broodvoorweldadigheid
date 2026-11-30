@@ -24,6 +24,7 @@ pub mod payouts;
 pub mod polls;
 pub mod product_labels;
 pub mod products;
+pub mod quick_search;
 pub mod recipes;
 pub mod reports;
 pub mod settings;
@@ -68,6 +69,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     polls::routes,
     product_labels::routes,
     products::routes,
+    quick_search::routes,
     recipes::routes,
     reports::routes,
     settings::routes,

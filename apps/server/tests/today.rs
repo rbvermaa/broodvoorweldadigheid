@@ -421,7 +421,14 @@ async fn bake(pool: &PgPool, b: &Bakery, id: BatchId, pieces: u32, waste: u32, c
     .expect("actuals");
 }
 
-const TILES: [&str; 5] = ["allergens", "labels", "costing", "deadline", "invoices"];
+const TILES: [&str; 6] = [
+    "allergens",
+    "labels",
+    "costing",
+    "margin",
+    "deadline",
+    "invoices",
+];
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
@@ -443,6 +450,7 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
         ("costing", "/staff/costing"),
         ("deadline", "/staff/bake-days"),
         ("invoices", "/staff/business-accounts"),
+        ("margin", "/staff/costing?marge=dun#marges"),
     ] {
         let tile = home.tile(id);
         assert!(tile.contains("tile-empty"), "{id} not dimmed: {tile}");
@@ -581,6 +589,7 @@ async fn each_role_sees_only_its_tiles(pool: PgPool) {
         ("allergens", true),
         ("labels", true),
         ("costing", false),
+        ("margin", false),
         ("deadline", true),
         ("invoices", false),
     ] {
@@ -714,4 +723,97 @@ async fn a_quick_note_needs_the_csrf_token(pool: PgPool) {
         .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert!(entries(&pool, date(2026, 12, 1)).await.is_empty());
+}
+
+async fn price(pool: &PgPool, name: &str, cents: i64, from: jiff::civil::Date) {
+    let id: i64 = sqlx::query_scalar("SELECT id FROM ingredient WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .expect("ingredient");
+    let mut conn = pool.acquire().await.expect("conn");
+    recipes::prices::add(
+        &mut conn,
+        &FakeClock::new(NOW.parse().expect("now")),
+        &recipes::prices::NewPrice {
+            ingredient_id: IngredientId::new(id),
+            price: recipes::cost::UnitPrice::per_kg(domain::Money::from_cents(cents)),
+            valid_from: from,
+            by: None,
+        },
+    )
+    .await
+    .expect("price");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
+    let app = app(pool.clone());
+    bakery(&pool, &app.clock).await;
+    // 900 g of a 100/75/2 dough is 508 g flour: € 0,51 at € 1,00/kg against € 4,13
+    // excluding BTW, 87,7%.
+    for (name, cents) in [("Tarwebloem", 100), ("Water", 0), ("Zeezout", 0)] {
+        price(&pool, name, cents, date(2026, 12, 1)).await;
+    }
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let home = owner.get("/staff").await;
+    let tile = home.tile("margin");
+    assert!(tile.contains("tile-empty"), "{tile}");
+    assert!(tile.contains(">0<"), "{tile}");
+    // The kitchen list and the product's allergens.
+    let before = dutch_count("vandaag-attention", 2);
+    home.shows(&before);
+
+    let mut conn = pool.acquire().await.expect("conn");
+    catalog::company::set_margin_threshold(
+        &mut conn,
+        catalog::company::MarginThreshold::new(90).expect("90"),
+    )
+    .await
+    .expect("threshold");
+    drop(conn);
+    let home = owner.get("/staff").await;
+    let tile = home.tile("margin");
+    assert!(!tile.contains("tile-empty"), "{tile}");
+    assert!(tile.contains(">1<"), "{tile}");
+    assert!(
+        tile.contains(&dutch_with(
+            "vandaag-margin-text",
+            &[("negative", "0"), ("thin", "1")]
+        )),
+        "{tile}"
+    );
+    assert!(
+        tile.contains("href=\"/staff/costing?marge=dun#marges\""),
+        "{tile}"
+    );
+    home.shows(&before);
+
+    // € 10,00/kg: € 5,08 a piece, more than the price.
+    price(&pool, "Tarwebloem", 1000, date(2026, 12, 1)).await;
+    let home = owner.get("/staff").await;
+    let tile = home.tile("margin");
+    assert!(tile.contains(">1<"), "{tile}");
+    assert!(
+        tile.contains(&dutch_with(
+            "vandaag-margin-text",
+            &[("negative", "1"), ("thin", "0")]
+        )),
+        "{tile}"
+    );
+    assert!(
+        tile.contains("href=\"/staff/costing?marge=negatief#marges\""),
+        "{tile}"
+    );
+    home.shows(&dutch_count("vandaag-attention", 3));
+
+    sqlx::query("UPDATE product SET active = false")
+        .execute(&pool)
+        .await
+        .expect("inactive");
+    let home = owner.get("/staff").await;
+    assert!(
+        home.tile("margin").contains("tile-empty"),
+        "inactive counted"
+    );
 }

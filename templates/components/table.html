@@ -1,6 +1,6 @@
 {# table: components::Table. Wide tables scroll sideways on a phone. `saved`: the link of
    the row to highlight after a save (ADR 0052). A first cell with an edge gives the row a
-   status line in the back office (ADR 0055). #}
+   status line in the back office (ADR 0055). A pill cell shows its text as a status pill. #}
 {% macro table(table, saved = "") %}
 <div class="table-wrap" role="region" aria-labelledby="{{ table.id }}-caption" tabindex="0">
 <table class="table">
@@ -10,7 +10,7 @@
 </tr></thead>
 <tbody>
 {%- for row in table.rows %}
-<tr{% if table.links_to(row, saved) %} class="table-row-saved"{% endif %}>{% for cell in row %}<td{% let edge = cell.edge_name() %}{% if cell.numeric %} class="table-number"{% else if edge == "ok" %} class="table-edge-ok"{% else if edge == "warn" %} class="table-edge-warn"{% else if edge == "alert" %} class="table-edge-alert"{% endif %}>{% if let Some(href) = cell.href %}<a href="{{ href }}">{{ cell.text }}</a>{% else if cell.muted %}<span class="field-hint">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>
+<tr{% if table.links_to(row, saved) %} class="table-row-saved"{% endif %}>{% for cell in row %}<td{% let edge = cell.edge_name() %}{% if cell.numeric %} class="table-number"{% else if edge == "ok" %} class="table-edge-ok"{% else if edge == "warn" %} class="table-edge-warn"{% else if edge == "alert" %} class="table-edge-alert"{% endif %}>{% if let Some(href) = cell.href %}<a href="{{ href }}">{{ cell.text }}</a>{% else if cell.pill %}<span class="pill{% if cell.tone_name() == "ok" %} pill-ok{% else if cell.tone_name() == "warn" %} pill-warn{% else if cell.tone_name() == "alert" %} pill-alert{% endif %}">{{ cell.text }}</span>{% else if cell.muted %}<span class="field-hint">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>

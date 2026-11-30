@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "components/brand.html" as brand %}
+{% import "components/staff.html" as st %}
 {#- The back office has its own frame (ADR 0055): a side rail instead of the shop's header
    and footer, and design/staff.css on top of the shared components. #}
 {% block head %}<link rel="stylesheet" href="{{ layout.asset("staff.css") }}">
@@ -9,6 +10,8 @@
 <div class="staff-shell staff-app" data-accent="{{ layout.staff_accent() }}">
 <nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" id="staff-rail" aria-labelledby="staff-nav-title">
 <a class="staff-rail-brand" href="/staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
+{%- let search_title = layout.t("quick-search-open-title")? %}
+<a class="staff-nav-link staff-rail-search" href="/staff/zoeken" title="{{ search_title }}" aria-keyshortcuts="Meta+K Control+K" data-search-open>{{ layout.icon("search")? }}<span class="staff-rail-label">{{ layout.t("quick-search-open")? }}</span></a>
 <h2 class="visually-hidden" id="staff-nav-title">{{ layout.t("staff-nav-label")? }}</h2>
 <ul class="staff-nav">
 {% for entry in layout.staff_nav() -%}
@@ -21,5 +24,7 @@
 <main id="inhoud" class="staff-main">
 {% block page %}{% endblock %}
 </main>
+{% call st::toasts() %}{% endcall %}
+{% include "staff/quick_search_dialog.html" %}
 </div>
 {% endblock %}

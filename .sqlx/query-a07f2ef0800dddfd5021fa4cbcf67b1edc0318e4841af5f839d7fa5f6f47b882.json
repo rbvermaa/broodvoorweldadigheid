@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t (at) AS (\n            SELECT at FROM audit_log\n            WHERE entity = 'company' AND action = 'may_contain_approved'\n            UNION\n            SELECT may_contain_approved_at FROM company\n            WHERE may_contain_approved_at IS NOT NULL\n        )\n        SELECT (extract(epoch FROM at) * 1000000)::bigint AS \"approved_us!\" FROM t\n        WHERE at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "approved_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a07f2ef0800dddfd5021fa4cbcf67b1edc0318e4841af5f839d7fa5f6f47b882"
+}

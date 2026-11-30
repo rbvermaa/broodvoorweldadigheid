@@ -6,6 +6,7 @@ expression: staff_menu(&home.body)
 <a class="staff-rail-brand" href="/staff">
 <img class="logo logo-header" src="/static/logo.png?v=803084dcbbdc02f0" alt="">
 <span class="staff-rail-label">Brood voor Weldadigheid</span></a>
+<a class="staff-nav-link staff-rail-search" href="/staff/zoeken" title="Zoeken (⌘K of Ctrl-K)" aria-keyshortcuts="Meta+K Control+K" data-search-open><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg><span class="staff-rail-label">Zoeken</span></a>
 <h2 class="visually-hidden" id="staff-nav-title">Beheer</h2>
 <ul class="staff-nav">
 

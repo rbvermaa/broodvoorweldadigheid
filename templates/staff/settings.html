@@ -25,4 +25,13 @@
 {% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
 {% endcall %}
 </form>
+<h2>{{ layout.t("settings-margin-title")? }}</h2>
+<p>{{ layout.t("settings-margin-intro")? }}</p>
+<form method="post" action="{{ margin_action }}">
+{% call s::csrf() %}{% endcall %}
+{% call l::form_grid() %}
+{% call f::field("whole", "margin_threshold", layout.t("settings-margin")?, value = margin, hint = layout.t("settings-margin-hint")?, error = margin_error) %}{% endcall %}
+{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
+{% endcall %}
+</form>
 {% endblock %}

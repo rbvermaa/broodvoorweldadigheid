@@ -1,0 +1,23 @@
+# Detail pages that save as you go, and the search over every list (ADR 0056).
+derived-title = Berekend
+used-in-title = Gebruikt in
+inline-delete-ask = Verwijderen?
+inline-delete-yes = Ja
+inline-delete-cancel = Annuleren
+toast-close = Sluiten
+toast-retry = Opnieuw
+toast-undo = Ongedaan maken
+toast-to-field = Naar het veld
+toast-not-saved = { $field } is niet opgeslagen: { $error }
+toast-failed = is niet opgeslagen. Controleer je verbinding en probeer het opnieuw.
+quick-search-open = Zoeken
+quick-search-open-title = Zoeken (⌘K of Ctrl-K)
+quick-search-title = Zoek overal
+quick-search-close = Sluiten
+quick-search-hint = Bread Drops, producten, ingrediënten, recepten, goede doelen en zakelijke klanten. Een klant zoek je op e-mailadres bij Klanten.
+quick-search-drops = Bread Drops
+quick-search-products = Producten
+quick-search-ingredients = Ingrediënten
+quick-search-recipes = Recepten
+quick-search-charities = Goede doelen
+quick-search-business = Zakelijk

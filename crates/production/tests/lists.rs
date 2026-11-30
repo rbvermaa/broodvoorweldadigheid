@@ -65,7 +65,9 @@ async fn shop(conn: &mut PgConnection, clock: &FakeClock, date: &str) -> Shop {
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id).await.unwrap();
+    days::open(conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let first = days::list_slots(conn, day.id).await.unwrap()[0];
     let second = days::add_slot(
         conn,
@@ -738,7 +740,7 @@ async fn ingredient_needs_follow_the_version_in_use(mut conn: PoolConnection<Pos
     assert_eq!(needs.doughs[0].version, 1);
     assert_eq!(needs.ingredients[1].grams, 800);
 
-    store::set_current(&mut conn, recipe_id, second.id)
+    store::set_current(&mut conn, &clock, recipe_id, second.id, StaffUserId::new(1))
         .await
         .unwrap();
     let needs = ingredient_needs(&mut conn, shop.day, &clock).await.unwrap();

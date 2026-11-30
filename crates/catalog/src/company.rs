@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
+use db::audit::{self, Actor};
 use db::time::from_seconds_of_day;
 use domain::{Allergen, Clock, StaffUserId};
 use jiff::civil::Time;
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
 use crate::products::{Approval, allergens_from_db, allergens_to_db};
@@ -147,6 +148,12 @@ pub async fn set_kitchen_may_contain(
     .try_into()
 }
 
+/// The `audit_log` entity, id and action of a kitchen may-contain approval; one entry per
+/// approval.
+pub const AUDIT_ENTITY: &str = "company";
+pub const COMPANY_ID: i64 = 1;
+pub const AUDIT_MAY_CONTAIN_APPROVED: &str = "may_contain_approved";
+
 /// Approves the list `reviewed`, which must be exactly the stored list, so a change made
 /// while someone was reviewing is never approved unseen.
 ///
@@ -158,7 +165,9 @@ pub async fn approve_kitchen_may_contain(
     by: StaffUserId,
     clock: &dyn Clock,
 ) -> Result<KitchenMayContain, Error> {
-    sqlx::query_as!(
+    let now = clock.now();
+    let mut tx = conn.begin().await?;
+    let approved = sqlx::query_as!(
         KitchenRow,
         r#"UPDATE company SET
             may_contain_approved_by = $2,
@@ -168,12 +177,27 @@ pub async fn approve_kitchen_may_contain(
             (extract(epoch FROM may_contain_approved_at) * 1000000)::bigint AS approved_at_us"#,
         &allergens_to_db(reviewed),
         by.get(),
-        db::time::to_micros(clock.now()),
+        db::time::to_micros(now),
     )
-    .fetch_optional(conn)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::AllergensChanged)?
-    .try_into()
+    .try_into()?;
+    audit::record(
+        &mut tx,
+        &audit::Entry {
+            entity: AUDIT_ENTITY,
+            entity_id: COMPANY_ID,
+            action: AUDIT_MAY_CONTAIN_APPROVED,
+            before: None,
+            after: Some(serde_json::json!({ "may_contain": allergens_to_db(reviewed) })),
+            actor: Actor::Staff(by),
+            at: now,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(approved)
 }
 
 /// Whether the public donation page is on (F11d). Off until the owner switches it on.
@@ -215,6 +239,64 @@ pub async fn set_address(conn: &mut PgConnection, address: &str) -> Result<(), E
     let updated = sqlx::query!(
         "UPDATE company SET address = $1",
         Some(address).filter(|a| !a.is_empty())
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
+/// The margin, in percent of the price excluding BTW, from which a product counts as
+/// healthy (F16a, ADR 0059); 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MarginThreshold(u8);
+
+impl MarginThreshold {
+    pub const MAX: i64 = 100;
+
+    /// `None` outside 0 to 100.
+    #[must_use]
+    pub fn new(percent: i64) -> Option<Self> {
+        u8::try_from(percent)
+            .ok()
+            .filter(|&p| i64::from(p) <= Self::MAX)
+            .map(Self)
+    }
+
+    #[must_use]
+    pub fn percent(self) -> i64 {
+        i64::from(self.0)
+    }
+}
+
+impl Default for MarginThreshold {
+    fn default() -> Self {
+        Self(40)
+    }
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn margin_threshold(conn: &mut PgConnection) -> Result<MarginThreshold, Error> {
+    let pct = sqlx::query_scalar!("SELECT margin_threshold_pct FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    MarginThreshold::new(i64::from(pct))
+        .ok_or_else(|| Error::Corrupt("company.margin_threshold_pct".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_margin_threshold(
+    conn: &mut PgConnection,
+    threshold: MarginThreshold,
+) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET margin_threshold_pct = $1",
+        i16::from(threshold.0)
     )
     .execute(conn)
     .await?;

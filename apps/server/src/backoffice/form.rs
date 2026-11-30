@@ -70,6 +70,13 @@ impl Errors {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Adds `other`, keeping a message already there for the same field.
+    pub fn extend(&mut self, other: Self) {
+        for (field, message) in other.0 {
+            self.0.entry(field).or_insert(message);
+        }
+    }
 }
 
 /// Cents from a Dutch amount such as `6,50`, `6`, `1.234,50` or `6.50`, with or without

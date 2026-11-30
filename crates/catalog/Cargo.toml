@@ -11,6 +11,7 @@ workspace = true
 db = { path = "../db" }
 domain = { path = "../domain" }
 jiff.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 

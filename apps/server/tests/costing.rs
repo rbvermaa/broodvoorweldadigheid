@@ -15,7 +15,9 @@ use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION};
 use axum::http::{Request, StatusCode};
 use bakedays::{NewBakeDay, days};
 use db::PgPool;
-use domain::{BatchId, Clock, IngredientId, Money, PickupLocationId, ProductId, StaffUserId};
+use domain::{
+    BatchId, Clock, IngredientId, Money, PickupLocationId, ProductId, RecipeId, StaffUserId,
+};
 use i18n::Translator;
 use jiff::civil::date;
 use orders::audit::Actor;
@@ -193,6 +195,8 @@ async fn client<'a>(app: &'a App, name: &str, role: Role) -> Client<'a> {
 
 struct Kitchen {
     flour: IngredientId,
+    water: IngredientId,
+    recipe: RecipeId,
     bread: ProductId,
     batch: BatchId,
 }
@@ -303,6 +307,8 @@ async fn kitchen(pool: &PgPool) -> Kitchen {
     .expect("actuals");
     Kitchen {
         flour,
+        water,
+        recipe: recipe.id,
         bread,
         batch,
     }
@@ -708,4 +714,431 @@ async fn a_refused_weight_says_why_once(pool: PgPool) {
     let mut conn = pool.acquire().await.expect("conn");
     let saved = prices::history(&mut conn, k.flour).await.expect("history");
     assert_eq!(saved[0].price, UnitPrice::per_kg(Money::from_cents(100)));
+}
+
+fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+    let mut fluent = i18n::FluentArgs::new();
+    for (name, value) in args {
+        fluent.set(*name, *value);
+    }
+    Translator::dutch()
+        .expect("Dutch texts")
+        .t(id, Some(&fluent))
+        .expect("message")
+}
+
+impl Reply {
+    #[track_caller]
+    fn lacks(&self, text: &str) {
+        assert!(!self.text.contains(text), "unexpected {text:?}");
+    }
+
+    /// The markup of the table row that mentions `needle`.
+    #[track_caller]
+    fn row(&self, needle: &str) -> &str {
+        let at = self
+            .text
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in:\n{}", self.text));
+        let start = self.text[..at].rfind("<tr").expect("row start");
+        let end = at + self.text[at..].find("</tr>").expect("row end");
+        &self.text[start..end]
+    }
+}
+
+/// A product on the kitchen's recipe at `price` cents including 9% BTW; `None`: no recipe.
+async fn priced(pool: &PgPool, k: &Kitchen, name: &str, price: i64, recipe: bool) -> ProductId {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
+            dough_g_per_piece, sold_online, recipe_id)
+         VALUES ($1, $2, 9, 800, 900, true, $3) RETURNING id",
+    )
+    .bind(name)
+    .bind(price)
+    .bind(recipe.then(|| k.recipe.get()))
+    .fetch_one(pool)
+    .await
+    .expect("product");
+    ProductId::new(id)
+}
+
+/// Desem wit (€ 6,50, cost € 0,50: 91,6%) is gezond; Dun brood (€ 0,70: 21,9%) dun;
+/// Goedkoop (€ 0,50: -8,7%) negatief; Koekjes, without a recipe, onbekend.
+async fn four_margins(pool: &PgPool, k: &Kitchen) {
+    priced(pool, k, "Dun brood", 70, true).await;
+    priced(pool, k, "Goedkoop", 50, true).await;
+    priced(pool, k, "Koekjes", 300, false).await;
+}
+
+const HEALTHS: [(&str, &str, &str, &str); 4] = [
+    (
+        "Desem wit",
+        "margin-health-healthy",
+        "pill pill-ok",
+        "table-edge-ok",
+    ),
+    (
+        "Dun brood",
+        "margin-health-thin",
+        "pill pill-warn",
+        "table-edge-warn",
+    ),
+    (
+        "Goedkoop",
+        "margin-health-negative",
+        "pill pill-alert",
+        "table-edge-alert",
+    ),
+    ("Koekjes", "margin-health-unknown", "class=\"pill", ""),
+];
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn margins_show_as_a_pill_and_a_row_edge_per_health(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    four_margins(&pool, &k).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    for path in ["/staff/products", "/staff/costing"] {
+        let page = owner.get(path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        page.shows(&dutch("margin-col-margin"));
+        for (name, health, pill, edge) in HEALTHS {
+            let row = page.row(&format!(">{name}</a>"));
+            assert!(
+                row.contains(&format!("{pill}\">{}</span>", dutch(health))),
+                "{path} {name}: {row}"
+            );
+            for tone in ["table-edge-ok", "table-edge-warn", "table-edge-alert"] {
+                assert_eq!(
+                    row.contains(tone),
+                    tone == edge,
+                    "{path} {name} {tone}: {row}"
+                );
+            }
+        }
+        assert!(page.row(">Desem wit</a>").contains("91,6%"), "{path}");
+        assert!(page.row(">Dun brood</a>").contains("21,9%"), "{path}");
+        assert!(page.row(">Goedkoop</a>").contains("-8,7%"), "{path}");
+    }
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let list = baker.get("/staff/products").await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert!(!list.text.contains("pill-ok"), "the baker sees margins");
+    assert!(!list.text.contains("91,6%"), "the baker sees margins");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_costing_overview_filters_on_margin_health(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    four_margins(&pool, &k).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let all = owner.get("/staff/costing").await;
+    for (chip, n, href) in [
+        ("margin-filter-all", "4", "/staff/costing#marges"),
+        (
+            "margin-filter-healthy",
+            "1",
+            "/staff/costing?marge=gezond#marges",
+        ),
+        ("margin-filter-thin", "1", "/staff/costing?marge=dun#marges"),
+        (
+            "margin-filter-negative",
+            "1",
+            "/staff/costing?marge=negatief#marges",
+        ),
+        (
+            "margin-filter-unknown",
+            "1",
+            "/staff/costing?marge=onbekend#marges",
+        ),
+    ] {
+        all.shows(&format!(
+            "href=\"{href}\"{}>{}</a>",
+            if chip == "margin-filter-all" {
+                " aria-current=\"true\""
+            } else {
+                ""
+            },
+            dutch_with(chip, &[("n", n)])
+        ));
+    }
+    let thin = owner.get("/staff/costing?marge=dun").await;
+    assert_eq!(thin.status, StatusCode::OK);
+    thin.shows(&format!(
+        "href=\"/staff/costing?marge=dun#marges\" aria-current=\"true\">{}</a>",
+        dutch_with("margin-filter-thin", &[("n", "1")])
+    ));
+    thin.shows(">Dun brood</a>");
+    for other in ["Desem wit", "Goedkoop", "Koekjes"] {
+        assert!(
+            !thin.text.contains(&format!(">{other}</a>")),
+            "{other} in the thin list"
+        );
+    }
+    let unknown = owner.get("/staff/costing?marge=raar").await;
+    assert_eq!(unknown.status, StatusCode::OK);
+    for name in ["Desem wit", "Dun brood", "Goedkoop", "Koekjes"] {
+        unknown.shows(&format!(">{name}</a>"));
+    }
+    unknown.shows(&format!(
+        "href=\"/staff/costing#marges\" aria-current=\"true\">{}</a>",
+        dutch_with("margin-filter-all", &[("n", "4")])
+    ));
+
+    // A filter lists only active products, as the Vandaag tile counts them.
+    sqlx::query("UPDATE product SET active = false WHERE name_nl = 'Goedkoop'")
+        .execute(&pool)
+        .await
+        .expect("inactive");
+    let all = owner.get("/staff/costing").await;
+    all.shows(">Goedkoop</a>");
+    all.shows(&dutch_with("margin-filter-negative", &[("n", "0")]));
+    let negative = owner.get("/staff/costing?marge=negatief").await;
+    negative.lacks(">Goedkoop</a>");
+    negative.shows(&dutch("margin-filter-empty"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_product_cost_page_shows_margin_and_breakdown_that_adds_up(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    // Water at € 0,37/kg: 400 g is 14,8 ct, so 64,8 ct a piece, shown as € 0,65; split by
+    // largest remainder as € 0,50 + € 0,15.
+    prices::add(
+        &mut conn,
+        app.clock.as_ref(),
+        &NewPrice {
+            ingredient_id: k.water,
+            price: UnitPrice::per_kg(Money::from_cents(37)),
+            valid_from: date(2026, 12, 6),
+            by: None,
+        },
+    )
+    .await
+    .expect("price");
+    drop(conn);
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner
+        .get(&format!("/staff/costing/products/{}", k.bread.get()))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&format!(
+        "pill pill-ok\">{}</span>",
+        dutch("margin-health-healthy")
+    ));
+    // € 6,50 incl. 9% BTW is € 5,96 excl.; minus € 0,65 is € 5,31, 89,1%.
+    page.shows("€ 5,96");
+    page.shows("€ 5,31");
+    page.shows("89,1%");
+    page.shows(&dutch_with("margin-threshold-note", &[("pct", "40")]));
+    for (group, amount) in [
+        ("margin-group-flour", "€ 0,50"),
+        ("margin-group-water", "€ 0,15"),
+    ] {
+        page.shows(&dutch_with(
+            "margin-breakdown-part",
+            &[("group", &dutch(group)), ("amount", amount)],
+        ));
+    }
+    page.shows(&dutch("costing-total"));
+    page.shows("€ 0,65");
+    page.lacks("chart-stack-starter");
+    page.shows("class=\"chart-stack-flour\"");
+    page.shows("class=\"chart-stack-water\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_product_cost_page_lists_price_and_version_changes_newest_first(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let path = format!("/staff/costing/products/{}", k.bread.get());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+
+    let first = owner.get(&path).await;
+    // The day the cost first became known: no difference.
+    let row = first.row("01-12-2026");
+    assert!(row.contains("Tarwebloem"), "{row}");
+    assert!(row.contains(&dutch("margin-history-unknown")), "{row}");
+    assert!(row.contains("€ 0,50"), "{row}");
+    first.lacks(&dutch("margin-history-approximate"));
+
+    let mut conn = pool.acquire().await.expect("conn");
+    prices::add(
+        &mut conn,
+        app.clock.as_ref(),
+        &NewPrice {
+            ingredient_id: k.flour,
+            price: UnitPrice::per_kg(Money::from_cents(120)),
+            valid_from: date(2026, 12, 2),
+            by: None,
+        },
+    )
+    .await
+    .expect("price");
+    // Version 2 with more water, 450 g flour a piece, frozen and in use from 4 December.
+    let v2 = store::new_version(&mut conn, k.recipe).await.expect("v2");
+    let line = |percent: u32, id| LineInput {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: LinePart::Ingredient(id),
+    };
+    store::save_draft(
+        &mut conn,
+        v2.id,
+        &DraftInput {
+            lines: vec![line(100, k.flour), line(100, k.water)],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("draft");
+    let on_the_4th = FakeClock::new("2026-12-04T09:00:00Z".parse().expect("ts"));
+    store::freeze(&mut conn, k.recipe, v2.id, &on_the_4th)
+        .await
+        .expect("freeze");
+    store::set_current(&mut conn, k.recipe, v2.id)
+        .await
+        .expect("current");
+    drop(conn);
+
+    let page = owner.get(&path).await;
+    page.shows(&dutch("margin-history-heading"));
+    let price = page.row("02-12-2026");
+    assert!(
+        price.contains(&dutch_with(
+            "margin-history-price",
+            &[
+                ("ingredient", "Tarwebloem"),
+                ("old", "€ 1,00"),
+                ("new", "€ 1,20")
+            ],
+        )),
+        "{price}"
+    );
+    assert!(
+        price.contains("€ 0,50") && price.contains("€ 0,60"),
+        "{price}"
+    );
+    assert!(
+        price.contains(&dutch_with("margin-history-up", &[("amount", "€ 0,10")])),
+        "{price}"
+    );
+    let version = page.row("04-12-2026");
+    assert!(
+        version.contains(&dutch_with("margin-history-version", &[("n", "2")])),
+        "{version}"
+    );
+    // 450 g flour at € 1,20 is € 0,54.
+    assert!(version.contains("€ 0,54"), "{version}");
+    assert!(
+        version.contains(&dutch_with("margin-history-down", &[("amount", "€ 0,06")])),
+        "{version}"
+    );
+    let newest = page.text.find("04-12-2026").expect("version");
+    let older = page.text.find("02-12-2026").expect("price");
+    let oldest = page.text.find("01-12-2026").expect("first");
+    assert!(newest < older && older < oldest, "newest first");
+    page.shows(&dutch("margin-history-approximate"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_product_without_history_shows_the_empty_state(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let koekjes = priced(&pool, &k, "Koekjes", 300, false).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner
+        .get(&format!("/staff/costing/products/{}", koekjes.get()))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&dutch("margin-history-empty"));
+    page.shows(&format!(
+        "class=\"pill\">{}</span>",
+        dutch("margin-health-unknown")
+    ));
+    page.lacks("chart-stack-flour");
+    page.lacks(&dutch("margin-breakdown-none"));
+    page.lacks(&dutch("margin-breakdown-title"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_threshold_moves_a_product_between_healthy_and_thin(pool: PgPool) {
+    let app = app(pool.clone());
+    kitchen(&pool).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let settings = owner.get("/staff/settings").await;
+    settings.shows("name=\"margin_threshold\"");
+    settings.shows("value=\"40\"");
+    let pill = |health: &str, tone: &str| format!("pill pill-{tone}\">{}</span>", dutch(health));
+
+    let saved = owner
+        .post("/staff/settings/margin", &[("margin_threshold", "95")])
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.text);
+    let costing = owner.get("/staff/costing").await;
+    assert!(
+        costing
+            .row(">Desem wit</a>")
+            .contains(&pill("margin-health-thin", "warn")),
+        "95%"
+    );
+    owner.get("/staff/settings").await.shows("value=\"95\"");
+
+    owner
+        .post("/staff/settings/margin", &[("margin_threshold", "91")])
+        .await;
+    let costing = owner.get("/staff/costing").await;
+    assert!(
+        costing
+            .row(">Desem wit</a>")
+            .contains(&pill("margin-health-healthy", "ok")),
+        "91%"
+    );
+
+    for wrong in ["101", "-1", "veel", ""] {
+        let refused = owner
+            .post("/staff/settings/margin", &[("margin_threshold", wrong)])
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{wrong:?}"
+        );
+        refused.shows(&dutch("settings-margin-error"));
+    }
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        catalog::company::margin_threshold(&mut conn)
+            .await
+            .expect("threshold")
+            .percent(),
+        91
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_owner_sets_the_threshold_and_needs_the_csrf_token(pool: PgPool) {
+    let app = app(pool.clone());
+    kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let refused = baker
+        .post("/staff/settings/margin", &[("margin_threshold", "10")])
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let forged = owner
+        .post_raw("/staff/settings/margin", &[("margin_threshold", "10")])
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        catalog::company::margin_threshold(&mut conn)
+            .await
+            .expect("threshold")
+            .percent(),
+        40
+    );
 }

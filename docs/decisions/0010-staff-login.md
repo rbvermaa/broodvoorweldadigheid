@@ -71,9 +71,27 @@ also gives 503, with a "try again in a few minutes" text.
 In compose, Kanidm has the network alias `idm.localhost`, so the server reaches the
 issuer `https://idm.localhost:8443/...` directly on Kanidm's own port and certificate.
 `make kanidm-setup` creates the `bvw_staff` group, registers the OAuth2 client and copies
-the client secret and Kanidm's CA into `deploy/secrets/oidc/`, which the server mounts
-read-only. `make kanidm-person` creates a person in that group. See deploy/README.md.
+the client secret into `deploy/secrets/oidc/`, which the server mounts read-only. The
+server gets Kanidm's CA from the `kanidm_ca` volume (below). `make kanidm-person` creates a person in that group. See deploy/README.md.
 
 The e2e VM keeps the dev login: a Kanidm login needs a passkey ceremony in the browser,
 which the WebDriver flows cannot do cheaply. The OIDC flow is covered by the server tests
 against `FakeOidc`.
+
+## TLS certificate renewal
+
+Amended 2026-11-30. Kanidm 1.12's `kanidmd cert-generate` makes a CA valid for 30 days and
+a server certificate valid for 5 days. Both are hard-coded and nothing renews them. On
+2026-11-29 the certificate expired and staff login failed ("certificate expired").
+
+| Choice | Why |
+|---|---|
+| `cli entrypoint kanidm` reads the notAfter of `ca.pem` and of the first certificate in `chain.pem` before it starts kanidmd. It renews the certificate when it is missing, unreadable, has less than 2 days left, or the chain does not end in `ca.pem`. It renews the CA too when that has less than 7 days left or is missing | Renewing means removing the stale files and running `kanidmd cert-generate`, which skips files that exist and otherwise reuses `ca.pem`. A certificate (5 days) never outlives the CA that signed it (at least 7 days left) |
+| The dates come from a small DER reader in `cli::kanidm_tls` | No X.509 crate in the workspace exposes notAfter; no new dependency, no openssl in the image |
+| The entrypoint starts `cli entrypoint kanidm-renew` and then execs kanidmd, which stays PID 1 and gets the stop signal as before. The renewer checks every hour, renews the same way, copies the CA, then runs `kanidmd scripting reload`; a failed copy or reload is tried again the next hour. A marker file `.bvw-reload-due` next to the key exists from before a renewal until a reload succeeded, so `--once` and the hourly renewer share it; the entrypoint removes it at start. The entrypoint stops if it cannot start the renewer. `kanidm-renew --once` does one check now (the smoke test uses it) | Kanidm can run for weeks. The reload makes kanidmd read the new chain and key without a restart. It exits 0 even on failure, so the renewer reads its JSON status. A status "ok" means kanidmd accepted the request; if loading the new files then fails, kanidmd logs it and keeps the old certificate, which the next container start fixes |
+| The CA is renewed automatically, not by hand | With a 30-day CA a manual step would be due every month; it logs a line in capitals when it happens |
+| The entrypoint copies `ca.pem` to `BVW_KANIDM_CA_EXPORT` (`/ca/ca.pem` in the `kanidm_ca` volume) at start and after every renewal. The server mounts that volume read-only and points `OIDC_CA_FILE` at it; `make kanidm-setup` no longer copies the CA | The server gets a renewed CA without anyone running a command. It does not see Kanidm's keys or database. The server rebuilds its HTTP client, and so re-reads the file, after a connection failure; after a CA renewal the first login attempt may fail with "try again" |
+
+Production runs the same images and compose file. Caddy proxies `idm.` to Kanidm without
+checking Kanidm's certificate, so only the server's direct connection depends on it, and the
+same renewal covers it.

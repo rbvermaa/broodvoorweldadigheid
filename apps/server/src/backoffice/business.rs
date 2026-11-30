@@ -65,7 +65,7 @@ const NEW: &str = "/staff/business-accounts/new";
 /// How far ahead the order form offers bake days.
 const DAYS_AHEAD: i64 = 90;
 
-fn account_path(id: BusinessAccountId) -> String {
+pub(super) fn account_path(id: BusinessAccountId) -> String {
     format!("{LIST}/{}", id.get())
 }
 

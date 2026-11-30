@@ -1,28 +1,27 @@
 {% extends "staff/layout.html" %}
-{% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
-{% import "components/field.html" as f %}
-{% import "staff/macros.html" as s %}
-{% block title %}{{ heading }}{% endblock %}
+{% import "components/staff.html" as st %}
+{% import "staff/ingredient_fields.html" as ing %}
+{% block title %}{{ head.title }}{% endblock %}
 {% block page %}
-<h1>{{ heading }}</h1>
-<p><a href="/staff/ingredients">{{ layout.t("staff-nav-ingredients")? }}</a></p>
-{% call s::status(saved) %}{% endcall %}
-{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-<form method="post" action="{{ action }}">
-{% call s::csrf() %}{% endcall %}
-{% call f::field("text", "name", layout.t("ingredient-name")?, value = form.name, error = errors.get("name"), required = true) %}{% endcall %}
-{% call f::field("text", "label_name", layout.t("ingredient-label-name")?, value = form.label_name, hint = layout.t("ingredient-label-name-hint")?) %}{% endcall %}
-{% call f::select("role", layout.t("ingredient-role")?, roles, hint = layout.t("ingredient-role-hint")?, error = errors.get("role"), required = true) %}{% endcall %}
-{% call f::field("text", "hydration", layout.t("ingredient-hydration")?, value = form.hydration, hint = layout.t("ingredient-hydration-hint")?, error = errors.get("hydration")) %}{% endcall %}
-{% call f::field("text", "supplier", layout.t("ingredient-supplier")?, value = form.supplier) %}{% endcall %}
-<fieldset class="field-group">
-<legend class="field-label">{{ layout.t("ingredient-allergens")? }}</legend>
-<p class="field-hint">{{ layout.t("ingredient-allergens-hint")? }}</p>
-{%- for allergen in form.allergens %}
-{% call f::checkbox(allergen.field, layout.allergen(allergen.code)?, checked = allergen.checked) %}{% endcall %}
-{%- endfor %}
-</fieldset>
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-</form>
+{% call st::detail("/staff/ingredients", layout.t("staff-nav-ingredients")?, head.title, head.subtitle, head.chips) %}
+{% call st::detail_main() %}
+{% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+{% call ing::field("name") %}{% endcall %}
+{% call ing::field("role") %}{% endcall %}
+{% call ing::field("allergens") %}{% endcall %}
+{% call ing::field("supplier") %}{% endcall %}
+{% call ing::field("label_name") %}{% endcall %}
+<div class="detail-quiet">
+{%- if !aside.prices.is_empty() %}
+<a class="detail-quiet-link" href="{{ aside.prices }}">{{ layout.t("ingredient-prices-link")? }}</a>
+{%- endif %}
+{% call st::inline_delete(delete) %}{% endcall %}
+</div>
+{% endcall %}
+{% call st::detail_aside() %}
+{% call ing::derived(aside, false) %}{% endcall %}
+{% call ing::used_in(aside) %}{% endcall %}
+{% endcall %}
+{% endcall %}
 {% endblock %}

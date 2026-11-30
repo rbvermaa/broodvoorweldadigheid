@@ -969,3 +969,47 @@ async fn an_older_page_without_months_is_not_called_empty(pool: PgPool) {
     assert_eq!(blank.status, StatusCode::OK);
     blank.shows("Iets");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn drop_lines_made_by_a_job_are_marked_automatic(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let b = bakery(&pool).await;
+    sqlx::query(
+        "UPDATE bake_day SET status = 'closed', opens_at = '2026-11-23T08:00:00Z',
+            cutoff_at = '2026-11-26T19:00:00Z' WHERE id = $1",
+    )
+    .bind(b.day.get())
+    .execute(&pool)
+    .await
+    .expect("closed");
+    sqlx::query(
+        "INSERT INTO audit_log (entity, entity_id, action, after, actor, at) VALUES
+            ('bake_day', $1, 'opened', '{}', 'staff:1', '2026-11-23T08:00:00Z'),
+            ('bake_day', $1, 'closed', '{}', 'system:deadline', '2026-11-26T19:00:00Z')",
+    )
+    .bind(b.day.get())
+    .execute(&pool)
+    .await
+    .expect("audit");
+    let drop_date = Translator::dutch()
+        .expect("nl")
+        .short_date(date(2026, 11, 28));
+
+    let line_of = |reply: &Reply, id: &str| {
+        let text = dutch_with(id, &[("date", &drop_date)]);
+        let line = &reply.text[at(reply, &text)..];
+        line[..line.find("</li>").expect("line end")].to_owned()
+    };
+    let closed = line_of(
+        &baker.client.get("/staff/logboek/2026-11-26").await,
+        "logboek-event-drop-closed",
+    );
+    assert!(closed.contains(&dutch("logboek-automatic")), "{closed}");
+    assert!(!closed.contains(&dutch("logboek-scheduled")), "{closed}");
+    let opened = line_of(
+        &baker.client.get("/staff/logboek/2026-11-23").await,
+        "logboek-event-drop-opened",
+    );
+    assert!(!opened.contains(&dutch("logboek-automatic")), "{opened}");
+}

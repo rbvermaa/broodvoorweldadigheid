@@ -135,6 +135,25 @@ impl PickupWindow {
     }
 }
 
+/// A chip in a detail page's header (ADR 0056); `tone` as in the `pill` macro.
+pub struct Pill {
+    pub text: String,
+    pub tone: &'static str,
+}
+
+/// The `inline_delete` macro (ADR 0056): a link that asks first, in place.
+pub struct InlineDelete {
+    pub label: String,
+    /// Where "Ja" posts.
+    pub action: String,
+    /// The page with the question open, and without it.
+    pub ask_href: String,
+    pub cancel_href: String,
+    pub confirming: bool,
+    /// Why it cannot be deleted; shown instead of the link.
+    pub refused: Vec<String>,
+}
+
 pub struct Table {
     /// Unique on the page; the caption gets the id `{id}-caption`.
     pub id: String,
@@ -170,6 +189,9 @@ pub struct Cell {
     /// A 2px status line on the left of the row (back office, ADR 0055). Set it on the
     /// first cell, which must not be numeric.
     pub edge: Option<Tone>,
+    /// Shown as a pill in this tone; `None`: neutral. Only with `pill`.
+    pub tone: Option<Tone>,
+    pub pill: bool,
 }
 
 /// The status colours of the back office: pills, table row edges and alerts (ADR 0055).
@@ -198,6 +220,8 @@ impl Cell {
             href: None,
             muted: false,
             edge: None,
+            tone: None,
+            pill: false,
         }
     }
 
@@ -208,6 +232,8 @@ impl Cell {
             href: None,
             muted: false,
             edge: None,
+            tone: None,
+            pill: false,
         }
     }
 
@@ -218,6 +244,8 @@ impl Cell {
             href: Some(href.into()),
             muted: false,
             edge: None,
+            tone: None,
+            pill: false,
         }
     }
 
@@ -239,6 +267,20 @@ impl Cell {
     /// The tone of the edge, or empty.
     pub fn edge_name(&self) -> &'static str {
         self.edge.map_or("", Tone::name)
+    }
+
+    /// A small status label (ADR 0055); `None` for a neutral one.
+    pub fn pill(text: impl Into<String>, tone: Option<Tone>) -> Self {
+        Self {
+            tone,
+            pill: true,
+            ..Self::text(text)
+        }
+    }
+
+    /// The tone of the pill, or empty.
+    pub fn tone_name(&self) -> &'static str {
+        self.tone.map_or("", Tone::name)
     }
 }
 
@@ -399,9 +441,87 @@ impl BarChart {
     }
 }
 
+/// One bar split into parts of a whole, such as a cost by ingredient group, drawn as SVG on
+/// the server. The legend gives each part as text, so colour is not the only cue.
+pub struct StackedBar {
+    pub parts: Vec<StackPart>,
+}
+
+pub struct StackPart {
+    /// Picks the colour: flour, water, starter or other.
+    pub key: &'static str,
+    /// The legend line, with the value.
+    pub text: String,
+    /// Left edge and width in percent of the bar, with one decimal (`37.5`).
+    pub x: String,
+    pub width: String,
+}
+
+impl StackedBar {
+    /// One part per `(key, amount, legend text)`, as wide as its share of the total; a
+    /// negative amount counts as 0. The parts end exactly at 100.
+    pub fn new(items: Vec<(&'static str, i64, String)>) -> Self {
+        let total: i128 = items.iter().map(|(_, n, _)| i128::from((*n).max(0))).sum();
+        let mut sum = 0_i128;
+        let mut end = 0_i128;
+        let parts = items
+            .into_iter()
+            .map(|(key, amount, text)| {
+                let start = end;
+                sum += i128::from(amount.max(0));
+                end = if total == 0 {
+                    0
+                } else {
+                    (sum * 2000 + total) / (2 * total)
+                };
+                StackPart {
+                    key,
+                    text,
+                    x: tenths(start),
+                    width: tenths(end - start),
+                }
+            })
+            .collect();
+        Self { parts }
+    }
+}
+
+fn tenths(value: i128) -> String {
+    format!("{}.{}", value / 10, value % 10)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::BarChart;
+    use super::{BarChart, StackedBar};
+
+    #[test]
+    fn stacked_parts_end_at_a_hundred() {
+        let bar = StackedBar::new(vec![
+            ("flour", 50, "Bloem".into()),
+            ("water", 15, "Water".into()),
+            ("other", 0, "Overig".into()),
+            ("starter", -3, "Desem".into()),
+        ]);
+        let spans: Vec<(&str, &str)> = bar
+            .parts
+            .iter()
+            .map(|p| (p.x.as_str(), p.width.as_str()))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                ("0.0", "76.9"),
+                ("76.9", "23.1"),
+                ("100.0", "0.0"),
+                ("100.0", "0.0")
+            ]
+        );
+        let none = StackedBar::new(vec![("flour", 0, "Bloem".into())]);
+        assert_eq!(
+            (none.parts[0].x.as_str(), none.parts[0].width.as_str()),
+            ("0.0", "0.0")
+        );
+    }
 
     #[test]
     fn bars_scale_to_the_largest_amount() {

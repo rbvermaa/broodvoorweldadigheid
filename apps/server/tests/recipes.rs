@@ -14,7 +14,7 @@ use axum::extract::ConnectInfo;
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION};
 use axum::http::{HeaderMap, Request, StatusCode};
 use db::PgPool;
-use domain::{Clock, IngredientId, RecipeId, RecipeVersionId};
+use domain::{Allergen, Clock, IngredientId, RecipeId, RecipeVersionId};
 use i18n::{FluentArgs, Translator};
 use recipes::{
     DraftInput, IngredientInput, IngredientRole, LineInput, LinePart, Pct, RecipeInput, RecipeKind,
@@ -333,7 +333,8 @@ async fn counter_staff_cannot_see_or_change_recipes(pool: PgPool) {
     }
     for path in [
         "/staff/ingredients/new".to_owned(),
-        format!("/staff/ingredients/{}", k.flour.get()),
+        format!("/staff/ingredients/{}/veld/name", k.flour.get()),
+        format!("/staff/ingredients/{}/verwijderen", k.flour.get()),
         "/staff/recipes/new".to_owned(),
         format!("/staff/recipes/{}", k.dough.get()),
         format!("/staff/recipes/{}/versions", k.dough.get()),
@@ -369,7 +370,8 @@ async fn changes_need_the_csrf_token(pool: PgPool) {
     for path in [
         "/staff/ingredients/new".to_owned(),
         "/staff/recipes/new".to_owned(),
-        format!("/staff/ingredients/{}", k.flour.get()),
+        format!("/staff/ingredients/{}/veld/name", k.flour.get()),
+        format!("/staff/ingredients/{}/verwijderen", k.flour.get()),
         format!("/staff/recipes/{}", k.dough.get()),
         format!("/staff/recipes/{}/versions", k.dough.get()),
         format!("/staff/recipes/{}/products", k.dough.get()),
@@ -421,7 +423,7 @@ async fn baker_adds_and_edits_an_ingredient(pool: PgPool) {
             ],
         )
         .await;
-    let path = added_path(&created, "/staff/ingredients");
+    let path = opened_path(&created);
     let page = baker.get(&path).await;
     page.shows("SPELTbloem");
     page.shows("Molen De Hoop");
@@ -440,10 +442,14 @@ async fn baker_adds_and_edits_an_ingredient(pool: PgPool) {
     assert_eq!(duplicate.status, StatusCode::UNPROCESSABLE_ENTITY);
     duplicate.shows(&dutch("ingredient-error-duplicate"));
 
-    let edited = baker
-        .post(&path, &[("name", "Speltbloem grof"), ("role", "flour")])
-        .await;
-    assert_eq!(edited.status, StatusCode::SEE_OTHER);
+    baker
+        .post(&format!("{path}/veld/name"), &[("name", "Speltbloem grof")])
+        .await
+        .redirects_to(&path);
+    baker
+        .post(&format!("{path}/veld/allergens"), &[])
+        .await
+        .redirects_to(&path);
     let list = baker.get("/staff/ingredients").await;
     list.shows("Speltbloem grof");
     list.shows(&dutch("ingredient-allergens-none"));
@@ -453,10 +459,7 @@ async fn baker_adds_and_edits_an_ingredient(pool: PgPool) {
     );
     assert_eq!(
         baker
-            .post(
-                "/staff/ingredients/999",
-                &[("name", "X"), ("role", "water")]
-            )
+            .post("/staff/ingredients/999/veld/name", &[("name", "X")])
             .await
             .status,
         StatusCode::NOT_FOUND
@@ -760,7 +763,7 @@ async fn a_frozen_version_keeps_its_ingredient_roles_and_sub_recipe_kinds(pool: 
 
     let water = format!("/staff/ingredients/{}", k.water.get());
     let role = baker
-        .post(&water, &[("name", "Water"), ("role", "other")])
+        .post(&format!("{water}/veld/role"), &[("role", "other")])
         .await;
     assert_eq!(
         role.status,
@@ -778,9 +781,9 @@ async fn a_frozen_version_keeps_its_ingredient_roles_and_sub_recipe_kinds(pool: 
         IngredientRole::Water
     );
     baker
-        .post(&water, &[("name", "Kraanwater"), ("role", "water")])
+        .post(&format!("{water}/veld/name"), &[("name", "Kraanwater")])
         .await
-        .redirects_to(&saved_in_list(&water));
+        .redirects_to(&water);
 
     let levain = format!("/staff/recipes/{}", k.levain.get());
     let kind = baker
@@ -1552,7 +1555,7 @@ async fn a_starter_hydration_is_edited_on_its_ingredient_page(pool: PgPool) {
         StatusCode::FORBIDDEN
     );
     let created = baker.post("/staff/ingredients/new", &fields).await;
-    let path = added_path(&created, "/staff/ingredients");
+    let path = opened_path(&created);
     baker
         .get(&path)
         .await
@@ -1581,12 +1584,8 @@ async fn a_starter_hydration_is_edited_on_its_ingredient_page(pool: PgPool) {
     .expect("rye");
     let wetter = baker
         .post(
-            &path,
-            &[
-                ("name", "Roggedesem"),
-                ("role", "starter"),
-                ("hydration", "100"),
-            ],
+            &format!("{path}/veld/role"),
+            &[("role", "starter"), ("hydration", "100")],
         )
         .await;
     assert_eq!(wetter.status, StatusCode::SEE_OTHER, "{}", wetter.text);
@@ -1603,12 +1602,8 @@ async fn a_starter_hydration_is_edited_on_its_ingredient_page(pool: PgPool) {
         .expect("freeze");
     let frozen = baker
         .post(
-            &path,
-            &[
-                ("name", "Roggedesem"),
-                ("role", "starter"),
-                ("hydration", "120"),
-            ],
+            &format!("{path}/veld/role"),
+            &[("role", "starter"), ("hydration", "120")],
         )
         .await;
     assert_eq!(frozen.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1626,6 +1621,17 @@ async fn a_starter_hydration_is_edited_on_its_ingredient_page(pool: PgPool) {
 fn saved_in_list(path: &str) -> String {
     let (list, id) = path.rsplit_once('/').expect("an object path");
     format!("{list}?opgeslagen={id}")
+}
+
+/// The ingredient Nieuw created, from the detail page it opened (ADR 0056).
+#[track_caller]
+fn opened_path(reply: &Reply) -> String {
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
+    reply
+        .location()
+        .strip_suffix("?nieuw=1")
+        .unwrap_or_else(|| panic!("{}", reply.location()))
+        .to_owned()
 }
 
 /// The object a create form added, from the list it went back to.
@@ -1695,37 +1701,6 @@ async fn recipe_forms_and_klaar_met_aanpassen_go_back_to_the_recipe_list(pool: P
         "<a class=\"button button-primary\" href=\"/staff/recipes?opgeslagen={id}\">{}</a>",
         dutch("recipe-done")
     ));
-}
-
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn an_ingredient_form_goes_back_to_the_ingredient_list(pool: PgPool) {
-    let app = app(pool);
-    let baker = client(&app, "Bakker Bas", Role::Baker).await;
-    let fields = |name| [("name", name), ("role", "flour")];
-    let created = baker
-        .post("/staff/ingredients/new", &fields("Speltbloem"))
-        .await;
-    assert_eq!(created.status, StatusCode::SEE_OTHER, "{}", created.text);
-    let id: i64 = created
-        .location()
-        .strip_prefix("/staff/ingredients?toegevoegd=")
-        .and_then(|id| id.parse().ok())
-        .unwrap_or_else(|| panic!("{}", created.location()));
-    let path = format!("/staff/ingredients/{id}");
-    names_saved_row(
-        &baker.get(created.location()).await,
-        &dutch_with("added-row", &[("name", "Speltbloem")]),
-        &path,
-    );
-    let edited = baker.post(&path, &fields("Speltbloem volkoren")).await;
-    edited.redirects_to(&format!("/staff/ingredients?opgeslagen={id}"));
-    names_saved_row(
-        &baker.get(edited.location()).await,
-        &dutch_with("saved-row", &[("name", "Speltbloem volkoren")]),
-        &path,
-    );
-    let refused = baker.post(&path, &fields("")).await;
-    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1845,4 +1820,297 @@ async fn the_footer_shows_main_dough_flour_and_all_flour(pool: PgPool) {
     let page = baker.get(&version_path(filling, filling_v1)).await;
     page.lacks(&dutch("recipe-main-flour"));
     page.lacks(&dutch("recipe-total-flour"));
+}
+
+fn field_path(id: IngredientId, field: &str) -> String {
+    format!("/staff/ingredients/{}/veld/{field}", id.get())
+}
+
+fn ingredient_page(id: IngredientId) -> String {
+    format!("/staff/ingredients/{}", id.get())
+}
+
+async fn stored_ingredient(pool: &PgPool, id: IngredientId) -> recipes::Ingredient {
+    let mut conn = pool.acquire().await.expect("conn");
+    ingredients::get(&mut conn, id).await.expect("ingredient")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_ingredient_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let page = baker.get(&ingredient_page(k.salt)).await;
+    for field in ["name", "role", "allergens", "supplier", "label_name"] {
+        page.shows(&format!("action=\"{}\"", field_path(k.salt, field)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+
+    let saved = baker
+        .htmx_post(
+            &field_path(k.salt, "supplier"),
+            &[("supplier", "Groothandel Noord")],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<form class=\"autosave\" id=\"veld-supplier\"");
+    saved.shows("value=\"Groothandel Noord\"");
+    saved.lacks("<html");
+    saved.lacks("role=\"alert\"");
+
+    let renamed = baker
+        .htmx_post(&field_path(k.salt, "name"), &[("name", " Zeezout grof ")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("value=\"Zeezout grof\"");
+    renamed.shows("<h1 id=\"detail-titel\">Zeezout grof</h1>");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+
+    for (field, fields) in [
+        ("label_name", vec![("label_name", "zeezout")]),
+        ("allergens", vec![("allergen_sesame_seeds", "ja")]),
+    ] {
+        let reply = baker.htmx_post(&field_path(k.salt, field), &fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+    }
+    let salt = stored_ingredient(&pool, k.salt).await;
+    assert_eq!(salt.name, "Zeezout grof");
+    assert_eq!(salt.supplier_name, "Groothandel Noord");
+    assert_eq!(salt.label_name, "zeezout");
+    assert_eq!(salt.allergens, BTreeSet::from([Allergen::SesameSeeds]));
+    assert_eq!(salt.role, IngredientRole::Other);
+
+    let starter = baker
+        .htmx_post(
+            &field_path(k.salt, "role"),
+            &[("role", "starter"), ("hydration", "80")],
+        )
+        .await;
+    assert_eq!(starter.status, StatusCode::OK, "{}", starter.text);
+    starter.shows("hx-swap-oob");
+    starter.shows(&dutch_with(
+        "ingredient-derived-split",
+        &[("flour", "56"), ("water", "44")],
+    ));
+    let salt = stored_ingredient(&pool, k.salt).await;
+    assert_eq!(salt.role, IngredientRole::Starter);
+    assert_eq!(salt.hydration, Some(Pct::from_thousandths(80_000)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_field_keeps_what_was_typed_and_says_why(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let blank = baker
+        .htmx_post(&field_path(k.salt, "name"), &[("name", "")])
+        .await;
+    assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+    blank.shows(&dutch("ingredient-error-name"));
+    blank.shows("aria-invalid=\"true\"");
+    blank.shows("hx-swap-oob=\"beforeend:#toasts\"");
+    blank.shows("<div class=\"toast toast-error\" id=\"toast-veld-name\" role=\"alert\">");
+
+    let taken = baker
+        .htmx_post(&field_path(k.salt, "name"), &[("name", "water")])
+        .await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    taken.shows(&dutch("ingredient-error-duplicate"));
+    taken.shows("value=\"water\"");
+
+    let starter = baker
+        .htmx_post(
+            &field_path(k.salt, "role"),
+            &[("role", "starter"), ("hydration", "zeer nat")],
+        )
+        .await;
+    assert_eq!(starter.status, StatusCode::UNPROCESSABLE_ENTITY);
+    starter.shows(&dutch("ingredient-error-hydration"));
+    starter.shows("<option value=\"starter\" selected>");
+    starter.shows("value=\"zeer nat\"");
+
+    let asked = baker
+        .htmx_post(&field_path(k.salt, "role"), &[("role", "starter")])
+        .await;
+    assert_eq!(asked.status, StatusCode::UNPROCESSABLE_ENTITY);
+    asked.shows("id=\"hydration\" name=\"hydration\" value=\"\" autofocus");
+    asked.lacks("role=\"alert\"");
+
+    let salt = stored_ingredient(&pool, k.salt).await;
+    assert_eq!(salt.name, "Zeezout");
+    assert_eq!(salt.role, IngredientRole::Other);
+
+    let plain = baker
+        .post(&field_path(k.salt, "name"), &[("name", "")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&dutch("ingredient-error-name"));
+    plain.shows("id=\"veld-supplier\"");
+    baker
+        .post(&field_path(k.salt, "supplier"), &[("supplier", "Noord")])
+        .await
+        .redirects_to(&ingredient_page(k.salt));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn field_saves_need_the_token_and_the_role(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let path = field_path(k.salt, "name");
+    assert_eq!(
+        baker.post_raw(&path, &[("name", "Gestolen")]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        counter
+            .htmx_post(&path, &[("name", "Gestolen")])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/staff/ingredients/999/veld/name".to_owned(),
+        "/staff/ingredients/x/veld/name".to_owned(),
+        field_path(k.salt, "price"),
+    ] {
+        assert_eq!(
+            baker.htmx_post(&path, &[("name", "Gestolen")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(stored_ingredient(&pool, k.salt).await.name, "Zeezout");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_allergen_saved_on_its_own_still_clears_product_approvals(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let product: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            recipe_id, allergens_approved_by, allergens_approved_at)
+        VALUES ('Desembrood', 450, 9, 800, 900, $1, (SELECT id FROM staff_user LIMIT 1), now())
+        RETURNING id",
+    )
+    .bind(k.dough.get())
+    .fetch_one(&pool)
+    .await
+    .expect("product");
+    let approved = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT allergens_approved_by IS NOT NULL FROM product WHERE id = $1",
+        )
+        .bind(product)
+        .fetch_one(&pool)
+        .await
+        .expect("approval")
+    };
+
+    let supplier = baker
+        .htmx_post(&field_path(k.salt, "supplier"), &[("supplier", "Noord")])
+        .await;
+    assert_eq!(supplier.status, StatusCode::OK, "{}", supplier.text);
+    assert!(approved().await, "a supplier does not count for the label");
+
+    let allergens = baker
+        .htmx_post(
+            &field_path(k.salt, "allergens"),
+            &[("allergen_mustard", "ja")],
+        )
+        .await;
+    assert_eq!(allergens.status, StatusCode::OK, "{}", allergens.text);
+    assert!(!approved().await, "an allergen clears the approval");
+    baker
+        .get(&format!("/staff/products/{product}"))
+        .await
+        .shows(&dutch("product-approval-cleared-ingredient"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn nieuw_asks_little_and_opens_the_new_ingredient(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let form = baker.get("/staff/ingredients/new").await;
+    form.shows("name=\"name\"");
+    form.shows("name=\"role\"");
+    form.lacks("name=\"supplier\"");
+    form.lacks("name=\"allergen_milk\"");
+
+    let created = baker
+        .post(
+            "/staff/ingredients/new",
+            &[("name", "Speltbloem"), ("role", "flour")],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::SEE_OTHER, "{}", created.text);
+    let id: i64 = created
+        .location()
+        .strip_prefix("/staff/ingredients/")
+        .and_then(|rest| rest.strip_suffix("?nieuw=1"))
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(|| panic!("{}", created.location()));
+    let page = baker.get(created.location()).await;
+    assert_eq!(page.text.matches(" autofocus").count(), 1, "{}", page.text);
+    page.shows("id=\"allergen_cereals_containing_gluten\" name=\"allergen_cereals_containing_gluten\" value=\"ja\" autofocus");
+    let plain = baker.get(&format!("/staff/ingredients/{id}")).await;
+    plain.lacks(" autofocus");
+
+    let missing = baker.post("/staff/ingredients/new", &[("name", "")]).await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    missing.shows(&dutch("ingredient-error-name"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unused_ingredient_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let poppy = ingredient(&pool, "Maanzaad", IngredientRole::Other).await;
+    let page = ingredient_page(poppy);
+    let delete = format!("{page}/verwijderen");
+
+    let quiet = baker.get(&page).await;
+    quiet.shows(&format!("href=\"{page}?verwijderen=1\""));
+    quiet.lacks(&format!("action=\"{delete}\""));
+    let asked = baker.htmx_get(&format!("{page}?verwijderen=1")).await;
+    asked.shows(&dutch("inline-delete-ask"));
+    asked.shows(&format!("action=\"{delete}\""));
+    asked.shows(&format!("href=\"{page}\""));
+
+    assert_eq!(
+        baker.post_raw(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        counter.post(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    baker
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/ingredients?verwijderd=1");
+    baker
+        .get("/staff/ingredients?verwijderd=1")
+        .await
+        .shows(&dutch("ingredient-deleted"));
+    assert_eq!(baker.get(&page).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(baker.post(&delete, &[]).await.status, StatusCode::NOT_FOUND);
+
+    let flour = ingredient_page(k.flour);
+    let used = baker.get(&flour).await;
+    used.shows(&dutch_with("ingredient-delete-in-use", &[("n", "2")]));
+    used.lacks(&format!("href=\"{flour}?verwijderen=1\""));
+    used.shows(&format!("href=\"/staff/recipes/{}\"", k.dough.get()));
+    let refused = baker.post(&format!("{flour}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&dutch_with("ingredient-delete-in-use", &[("n", "2")]));
+    stored_ingredient(&pool, k.flour).await;
 }

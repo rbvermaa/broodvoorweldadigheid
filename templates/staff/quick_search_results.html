@@ -1,0 +1,16 @@
+{#- backoffice::quick_search::Results: the groups, or "Niets gevonden"; the live region
+   says how many were found. #}
+<p class="visually-hidden" role="status">{{ results.found }}</p>
+{%- if !results.q.is_empty() && results.groups.is_empty() %}
+<p class="quick-search-none">{{ results.none }}</p>
+{%- endif %}
+{%- for group in results.groups %}
+<section class="quick-search-group" aria-labelledby="zoek-groep-{{ loop.index }}">
+<h3 class="quick-search-group-title" id="zoek-groep-{{ loop.index }}">{{ group.title }}</h3>
+<ul class="quick-search-list">
+{%- for hit in group.hits %}
+<li><a class="quick-search-hit" href="{{ hit.href }}">{{ hit.title }}{% if !hit.detail.is_empty() %} <span class="quick-search-detail">{{ hit.detail }}</span>{% endif %}</a></li>
+{%- endfor %}
+</ul>
+</section>
+{%- endfor %}

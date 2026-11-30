@@ -274,3 +274,72 @@ async fn the_public_donation_page_is_off_until_switched_on(mut conn: PoolConnect
         .unwrap();
     assert!(!company::public_donations(&mut conn).await.unwrap());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_margin_threshold_is_40_percent_until_set_within_0_to_100(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let threshold = |pct| company::MarginThreshold::new(pct).unwrap();
+    assert_eq!(
+        company::margin_threshold(&mut conn).await.unwrap(),
+        threshold(40)
+    );
+    assert_eq!(company::MarginThreshold::default(), threshold(40));
+    for pct in [0, 55, 100] {
+        company::set_margin_threshold(&mut conn, threshold(pct))
+            .await
+            .unwrap();
+        assert_eq!(
+            company::margin_threshold(&mut conn)
+                .await
+                .unwrap()
+                .percent(),
+            pct
+        );
+    }
+    assert_eq!(company::MarginThreshold::new(-1), None);
+    assert_eq!(company::MarginThreshold::new(101), None);
+    let refused = sqlx::query("UPDATE company SET margin_threshold_pct = 101")
+        .execute(&mut *conn)
+        .await;
+    assert!(refused.is_err(), "the database keeps it within 0-100 too");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_kitchen_approval_is_logged_and_a_refused_one_is_not(
+    mut conn: PoolConnection<Postgres>,
+) {
+    add_baker(&mut conn).await;
+    let clock = FakeClock::new("2026-11-02T09:00:00Z".parse().unwrap());
+    company::set_kitchen_may_contain(&mut conn, &traces())
+        .await
+        .unwrap();
+    company::approve_kitchen_may_contain(&mut conn, &traces(), BAKER, &clock)
+        .await
+        .unwrap();
+    assert!(
+        company::approve_kitchen_may_contain(&mut conn, &BTreeSet::new(), BAKER, &clock)
+            .await
+            .is_err()
+    );
+    clock.set("2026-11-03T09:00:00Z".parse().unwrap());
+    company::set_kitchen_may_contain(&mut conn, &BTreeSet::new())
+        .await
+        .unwrap();
+    company::approve_kitchen_may_contain(&mut conn, &BTreeSet::new(), BAKER, &clock)
+        .await
+        .unwrap();
+
+    let logged: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT actor, after::text, (at = '2026-11-03T09:00:00Z')::text FROM audit_log
+        WHERE entity = 'company' AND entity_id = 1 AND action = 'may_contain_approved' ORDER BY id",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(logged.len(), 2, "{logged:?}");
+    assert_eq!(logged[0].0, "staff:7");
+    assert_eq!(logged[0].1, r#"{"may_contain": ["nuts", "sesame_seeds"]}"#);
+    assert_eq!(logged[1].1, r#"{"may_contain": []}"#);
+    assert_eq!(logged[1].2, "true");
+}

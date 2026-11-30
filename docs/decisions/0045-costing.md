@@ -65,6 +65,6 @@ Open:
   Allowed for now, so a late invoice can be entered.
 - F11e uses the version in use now for the standard fallback, not the version in use on
   the drop date; there is no history of `current_version_id`.
-- No margin view yet (selling price excl. BTW minus cost).
+- Margin (selling price excl. BTW minus cost): ADR 0059.
 - The contribution report prices every drop in the period (batches, prices, standard
   costs per drop); fine for a month, slow for years of drops.

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! Every back-office POST route and where it goes after a save (ADR 0052). A new form
-//! fails this test until it is added here, with the list it returns to or why it stays.
+//! Every back-office POST route and where it goes after a save (ADR 0052, and ADR 0056
+//! for detail pages that save as you go). A new form fails this test until it is added
+//! here, with the list it returns to or why it stays.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,9 +18,14 @@ enum After {
     Settings,
     /// A search or a one-off action with its own result page.
     Action,
+    /// One field of a detail page that saves on its own: stays in place, answers with the
+    /// field (ADR 0056).
+    Autosave,
+    /// A Nieuw form: creates the object and opens its detail page (ADR 0056).
+    Detail,
 }
 
-use After::{Action, Hub, Inline, List, Settings};
+use After::{Action, Autosave, Detail, Hub, Inline, List, Settings};
 
 /// (file, route, handler, after). Sorted by file, then as the router lists them.
 const ROUTES: &[(&str, &str, &str, After)] = &[
@@ -209,16 +215,17 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "remove",
         Inline,
     ),
+    ("ingredients.rs", "/staff/ingredients/new", "create", Detail),
     (
         "ingredients.rs",
-        "/staff/ingredients/new",
-        "create",
-        List("/staff/ingredients"),
+        "/staff/ingredients/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     (
         "ingredients.rs",
-        "/staff/ingredients/{id}",
-        "update",
+        "/staff/ingredients/{id}/verwijderen",
+        "delete",
         List("/staff/ingredients"),
     ),
     ("journal.rs", "DAY_ROUTE", "add_note", Hub),
@@ -453,6 +460,7 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     ("settings.rs", "PATH", "save", Settings),
     ("settings.rs", "ADDRESS_PATH", "save_address", Settings),
+    ("settings.rs", "MARGIN_PATH", "save_margin", Settings),
     (
         "sick_day.rs",
         "/staff/bake-days/{id}/cancel",
@@ -549,6 +557,23 @@ fn every_object_form_goes_back_to_a_list_it_belongs_under() {
                 route.starts_with(list),
                 "{file} {handler}: {route} should go back to a list above it, not {list}"
             );
+        }
+    }
+}
+
+#[test]
+fn autosave_and_nieuw_routes_follow_the_detail_page_pattern() {
+    for (file, route, handler, after) in ROUTES {
+        match after {
+            Autosave => assert!(
+                route.ends_with("/{id}/veld/{field}"),
+                "{file} {handler}: an autosave route is /staff/<area>/{{id}}/veld/{{field}}"
+            ),
+            Detail => assert!(
+                route.ends_with("/new"),
+                "{file} {handler}: a Nieuw route ends in /new"
+            ),
+            _ => {}
         }
     }
 }

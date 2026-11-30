@@ -64,14 +64,18 @@ impl Entry {
 pub enum Kind {
     DropOpened,
     DropClosed,
+    DropCancelled,
+    DropDone,
     BatchStarted,
     BatchMixed,
     BatchBaked,
     BatchLabelApproved,
     RecipeVersionFrozen,
     RecipeVersionFromBatch,
+    RecipeVersionInUse,
     IngredientPriceAdded,
     ProductApproved,
+    KitchenMayContainApproved,
 }
 
 impl Kind {
@@ -81,14 +85,18 @@ impl Kind {
         match self {
             Self::DropOpened => "drop-opened",
             Self::DropClosed => "drop-closed",
+            Self::DropCancelled => "drop-cancelled",
+            Self::DropDone => "drop-done",
             Self::BatchStarted => "batch-started",
             Self::BatchMixed => "batch-mixed",
             Self::BatchBaked => "batch-baked",
             Self::BatchLabelApproved => "batch-label-approved",
             Self::RecipeVersionFrozen => "recipe-version-frozen",
             Self::RecipeVersionFromBatch => "recipe-version-from-batch",
+            Self::RecipeVersionInUse => "recipe-version-in-use",
             Self::IngredientPriceAdded => "ingredient-price-added",
             Self::ProductApproved => "product-approved",
+            Self::KitchenMayContainApproved => "kitchen-may-contain-approved",
         }
     }
 }
@@ -108,6 +116,8 @@ pub enum Subject {
     Drop {
         bake_day_id: BakeDayId,
         date: Date,
+        /// A job made the change (a `system:` actor), not a person.
+        automatic: bool,
     },
     Batch {
         batch_id: BatchId,
@@ -134,6 +144,7 @@ pub enum Subject {
         product_id: ProductId,
         product: String,
     },
+    KitchenMayContain,
 }
 
 /// A line built from recorded activity.
@@ -144,7 +155,8 @@ pub struct Event {
     pub subject: Subject,
     /// The staff page to link to.
     pub link: String,
-    /// `at` is the planned time (opening time or bestel-deadline), not a recorded moment.
+    /// `at` is the planned time (opening time or bestel-deadline), not a recorded moment:
+    /// the drop changed before its changes were recorded (ADR 0058).
     pub scheduled: bool,
 }
 
@@ -501,19 +513,27 @@ async fn latest_day_before(
     .transpose()?;
     let event_at = sqlx::query_scalar!(
         r#"WITH t (at) AS (
-            SELECT opens_at FROM bake_day
+            SELECT opens_at FROM bake_day d
             WHERE online_ordering AND status IN ('open', 'closed', 'done')
+                AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'
+                    AND a.entity_id = d.id AND a.action = 'opened')
             UNION ALL
-            SELECT cutoff_at FROM bake_day
+            SELECT cutoff_at FROM bake_day d
             WHERE online_ordering AND status IN ('closed', 'done')
+                AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'
+                    AND a.entity_id = d.id AND a.action = 'closed')
             UNION ALL SELECT created_at FROM batch
             UNION ALL SELECT mixed_at FROM batch
             UNION ALL SELECT baked_at FROM batch
             UNION ALL SELECT allergens_approved_at FROM batch
             UNION ALL SELECT frozen_at FROM recipe_version
-            UNION ALL SELECT at FROM audit_log WHERE entity = 'batch' AND action = 'promote'
+            UNION ALL SELECT at FROM audit_log
+            WHERE (entity, action) IN (('batch', 'promote'), ('recipe', 'taken_into_use'),
+                    ('product', 'allergens_approved'), ('company', 'may_contain_approved'))
+                OR entity = 'bake_day'
             UNION ALL SELECT created_at FROM ingredient_price
             UNION ALL SELECT allergens_approved_at FROM product
+            UNION ALL SELECT may_contain_approved_at FROM company
         )
         SELECT (extract(epoch FROM max(at)) * 1000000)::bigint AS at_us FROM t
         WHERE at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
@@ -577,18 +597,56 @@ async fn events_between(
     Ok(events)
 }
 
-/// The stored status says a drop opened or closed, but not when; the scheduled time is
-/// used instead (ADR 0058).
+/// Status changes recorded in `audit_log`. A drop that opened or closed before they were
+/// recorded gets a line at its scheduled time instead (ADR 0058).
 async fn drop_events(
     conn: &mut PgConnection,
     range: Range,
     events: &mut Vec<Event>,
 ) -> Result<(), Error> {
+    for row in sqlx::query!(
+        r#"SELECT d.id, (d.date - date 'epoch') AS "days!", a.action,
+            a.actor LIKE 'system:%' AS "automatic!",
+            (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
+        FROM audit_log a JOIN bake_day d ON d.id = a.entity_id
+        WHERE a.entity = 'bake_day'
+            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY a.id"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        let kind = match row.action.as_str() {
+            "opened" => Kind::DropOpened,
+            "closed" => Kind::DropClosed,
+            "cancelled" => Kind::DropCancelled,
+            "done" => Kind::DropDone,
+            other => return Err(Error::Corrupt(format!("bake_day audit action {other}"))),
+        };
+        events.push(Event {
+            at: from_micros(row.at_us)?,
+            kind,
+            subject: Subject::Drop {
+                bake_day_id: BakeDayId::new(row.id),
+                date: from_epoch_days(row.days)?,
+                automatic: row.automatic,
+            },
+            link: format!("/staff/bake-days/{}", row.id),
+            scheduled: false,
+        });
+    }
     let rows = sqlx::query!(
         r#"SELECT id, (date - date 'epoch') AS "days!", status,
             (extract(epoch FROM opens_at) * 1000000)::bigint AS opens_us,
-            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_us
-        FROM bake_day
+            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_us,
+            EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'
+                AND a.entity_id = d.id AND a.action = 'opened') AS "open_recorded!",
+            EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'
+                AND a.entity_id = d.id AND a.action = 'closed') AS "close_recorded!"
+        FROM bake_day d
         WHERE online_ordering AND (
             (status IN ('open', 'closed', 'done')
                 AND opens_at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
@@ -606,12 +664,17 @@ async fn drop_events(
         let subject = Subject::Drop {
             bake_day_id: BakeDayId::new(row.id),
             date: from_epoch_days(row.days)?,
+            automatic: false,
         };
         let opened = matches!(row.status.as_str(), "open" | "closed" | "done");
         let closed = matches!(row.status.as_str(), "closed" | "done");
         for (kind, at, happened) in [
-            (Kind::DropOpened, row.opens_us, opened),
-            (Kind::DropClosed, row.cutoff_us, closed),
+            (Kind::DropOpened, row.opens_us, opened && !row.open_recorded),
+            (
+                Kind::DropClosed,
+                row.cutoff_us,
+                closed && !row.close_recorded,
+            ),
         ] {
             if let Some(at) = range.contains(at).filter(|_| happened) {
                 events.push(Event {
@@ -757,7 +820,7 @@ async fn recipe_events(
         range.from_us,
         range.to_us,
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?
     {
         events.push(Event {
@@ -770,6 +833,36 @@ async fn recipe_events(
                 recipe: row.name,
                 version: row.version,
                 from_batch: Some(batch_code(row.code_days, row.mix_no)?),
+            },
+            scheduled: false,
+        });
+    }
+    for row in sqlx::query!(
+        r#"SELECT v.id, v.recipe_id, r.name, v.version,
+            (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
+        FROM audit_log a
+        JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint
+        JOIN recipe r ON r.id = v.recipe_id
+        WHERE a.entity = 'recipe' AND a.action = 'taken_into_use'
+            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY a.id"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(conn)
+    .await?
+    {
+        events.push(Event {
+            at: from_micros(row.at_us)?,
+            kind: Kind::RecipeVersionInUse,
+            link: format!("/staff/recipes/{}/versions/{}", row.recipe_id, row.id),
+            subject: Subject::RecipeVersion {
+                recipe_id: RecipeId::new(row.recipe_id),
+                version_id: RecipeVersionId::new(row.id),
+                recipe: row.name,
+                version: row.version,
+                from_batch: None,
             },
             scheduled: false,
         });
@@ -819,22 +912,30 @@ async fn price_events(
     Ok(())
 }
 
+/// Every approval recorded in `audit_log`, plus the current one when it is older than the
+/// recording (ADR 0058); the union drops the copy of an approval that is in both.
 async fn product_events(
     conn: &mut PgConnection,
     range: Range,
     events: &mut Vec<Event>,
 ) -> Result<(), Error> {
     for row in sqlx::query!(
-        r#"SELECT id, name_nl,
-            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS "approved_us!"
-        FROM product
-        WHERE allergens_approved_at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
-            AND allergens_approved_at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
-        ORDER BY id"#,
+        r#"WITH t (id, at) AS (
+            SELECT entity_id, at FROM audit_log
+            WHERE entity = 'product' AND action = 'allergens_approved'
+            UNION
+            SELECT id, allergens_approved_at FROM product
+            WHERE allergens_approved_at IS NOT NULL
+        )
+        SELECT p.id, p.name_nl, (extract(epoch FROM t.at) * 1000000)::bigint AS "approved_us!"
+        FROM t JOIN product p ON p.id = t.id
+        WHERE t.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND t.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY t.at, p.id"#,
         range.from_us,
         range.to_us,
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?
     {
         events.push(Event {
@@ -845,6 +946,32 @@ async fn product_events(
                 product_id: ProductId::new(row.id),
                 product: row.name_nl,
             },
+            scheduled: false,
+        });
+    }
+    for approved_us in sqlx::query_scalar!(
+        r#"WITH t (at) AS (
+            SELECT at FROM audit_log
+            WHERE entity = 'company' AND action = 'may_contain_approved'
+            UNION
+            SELECT may_contain_approved_at FROM company
+            WHERE may_contain_approved_at IS NOT NULL
+        )
+        SELECT (extract(epoch FROM at) * 1000000)::bigint AS "approved_us!" FROM t
+        WHERE at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY at"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(conn)
+    .await?
+    {
+        events.push(Event {
+            at: from_micros(approved_us)?,
+            kind: Kind::KitchenMayContainApproved,
+            link: "/staff/products/may-contain".to_owned(),
+            subject: Subject::KitchenMayContain,
             scheduled: false,
         });
     }

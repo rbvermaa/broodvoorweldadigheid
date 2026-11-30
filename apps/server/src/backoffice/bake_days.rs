@@ -1,6 +1,7 @@
 //! Bake days: create, schedule, charity, range, copy and repeat, and
 //! opening and closing ordering (F1, F1a, F3, F4c).
 
+use db::audit::Actor;
 use std::collections::{BTreeMap, BTreeSet};
 
 use askama::Template;
@@ -69,7 +70,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/bake-days/{id}/close", post(close))
 }
 
-const DAYS_AHEAD: i32 = 366;
+pub(super) const DAYS_AHEAD: i32 = 366;
 
 /// `DayForms::edit_slot` and the field suffix of the form that adds a pickup slot.
 const NEW_SLOT: &str = "new";
@@ -1523,9 +1524,10 @@ async fn transition(
         let day = load(&state, &id).await?;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let clock = state.clock.as_ref();
+        let by = Actor::Staff(staff.0.id);
         let result = match change {
-            Change::Open => days::open(&mut conn, clock, day.id).await,
-            Change::Close => days::close(&mut conn, clock, day.id).await,
+            Change::Open => days::open(&mut conn, clock, day.id, by).await,
+            Change::Close => days::close(&mut conn, clock, day.id, by).await,
         };
         drop(conn);
         match result {

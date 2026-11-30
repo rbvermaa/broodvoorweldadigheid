@@ -77,3 +77,6 @@ vandaag-note-temp-value = { $temp } °C
 vandaag-note-humidity-value = { $humidity }%
 vandaag-note-byline = { $name }, { $time }
 vandaag-note-removed-author = Verwijderde medewerker
+vandaag-margin-label = Marge
+vandaag-margin-text = { $negative } negatief, { $thin } dun.
+vandaag-margin-action = Naar marges

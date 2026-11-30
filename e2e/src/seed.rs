@@ -195,7 +195,13 @@ pub async fn open_drop(pool: &PgPool) -> Result<OpenDrop, Error> {
         },
     )
     .await?;
-    days::open(&mut conn, &Now, day.id).await?;
+    days::open(
+        &mut conn,
+        &Now,
+        day.id,
+        orders::audit::Actor::System("e2e-seed"),
+    )
+    .await?;
     bakedays::range::set_product(
         &mut conn,
         day.id,
@@ -218,6 +224,9 @@ pub async fn open_drop(pool: &PgPool) -> Result<OpenDrop, Error> {
 /// add by name.
 pub struct Recipe {
     pub owner: i64,
+    pub recipe: i64,
+    /// The basics' product, not linked to the recipe.
+    pub product: i64,
     pub version: i64,
     pub path: String,
     pub seeds: i64,
@@ -257,6 +266,8 @@ pub async fn recipe(pool: &PgPool) -> Result<Recipe, Error> {
     .await?;
     Ok(Recipe {
         owner: basics.owner,
+        recipe,
+        product: basics.product,
         version,
         path: format!("/staff/recipes/{recipe}/versions/{version}"),
         seeds,

@@ -5,6 +5,7 @@
 
 mod support;
 
+use db::audit::Actor;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -571,7 +572,9 @@ async fn order_for(pool: &PgPool, clock: &FakeClock, email: &str) -> orders::Ord
     )
     .await
     .unwrap();
-    days::open(&mut conn, clock, day.id).await.unwrap();
+    days::open(&mut conn, clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let slot = days::list_slots(&mut conn, day.id).await.unwrap()[0].id;
     let bread: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
