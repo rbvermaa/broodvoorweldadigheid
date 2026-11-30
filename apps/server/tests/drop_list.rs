@@ -2,6 +2,7 @@
 //! F4c).
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
 use std::sync::Arc;
 
 use axum::Router;
@@ -101,7 +102,9 @@ async fn opens_at(conn: &mut PgConnection, day: BakeDayId, at: &str) {
 
 async fn open(conn: &mut PgConnection, clock: &FakeClock, day: BakeDayId) {
     opens_at(conn, day, "2026-10-01T00:00:00Z").await;
-    days::open(conn, clock, day).await.unwrap();
+    days::open(conn, clock, day, Actor::System("test"))
+        .await
+        .unwrap();
 }
 
 async fn charity(conn: &mut PgConnection, name: &str) -> CharityId {
@@ -155,9 +158,15 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
     let planned = drop_on(&mut conn, "2026-11-07", None).await;
     opens_at(&mut conn, planned, "2026-11-02T08:00:00Z").await;
     let cancelled = drop_on(&mut conn, "2026-11-14", None).await;
-    days::cancel(&mut conn, shop.clock.as_ref(), cancelled, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        shop.clock.as_ref(),
+        cancelled,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     let two_places = drop_on(&mut conn, "2026-11-21", None).await;
     let dorpshuis = pickup::create_location(
         &mut conn,
@@ -185,9 +194,14 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
     let next_year = drop_on(&mut conn, "2027-01-09", None).await;
     let closed = drop_on(&mut conn, "2026-11-28", None).await;
     open(&mut conn, &shop.clock, closed).await;
-    days::close(&mut conn, shop.clock.as_ref(), closed)
-        .await
-        .unwrap();
+    days::close(
+        &mut conn,
+        shop.clock.as_ref(),
+        closed,
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
 
     let html = get(&shop, "/drops").await;
     let list = rows(&html);

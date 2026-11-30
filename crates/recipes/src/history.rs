@@ -36,10 +36,12 @@ impl VersionUse {
 
 /// The versions a recipe had in use, the first first, ending with its current version.
 ///
-/// Nothing records yet when a version was put in use, so this is an approximation
-/// (ADR 0059): the frozen versions up to the current one, each from when it was frozen,
-/// the first from the start. A current version that is still a draft counts from the
-/// start on its own.
+/// Each switch made with [`crate::recipes::set_current`] counts from when it was made
+/// ([`crate::recipes::taken_into_use`]). What was in use before the first recorded switch,
+/// or all along for a recipe never switched since recording started, is approximated
+/// (ADR 0059): the frozen versions up to the one then current, each from when it was
+/// frozen, the first from the start; a draft then current counts from the start on its
+/// own. Approximated uses from the first recorded switch on are dropped.
 ///
 /// # Errors
 /// [`Error::NotFound`] for an unknown recipe; [`Error::Db`] or [`Error::Corrupt`].
@@ -51,12 +53,30 @@ pub async fn version_uses(
         return Ok(Vec::new());
     };
     let versions = crate::recipes::versions(conn, recipe).await?;
-    let Some(current) = versions.iter().find(|v| v.id == current) else {
-        return Err(Error::Corrupt(
-            "current version of another recipe".to_owned(),
-        ));
+    let find = |id: RecipeVersionId| {
+        versions
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| Error::Corrupt("current version of another recipe".to_owned()))
     };
-    Ok(approximate_uses(&versions, current))
+    let current = find(current)?;
+    let recorded = crate::recipes::taken_into_use(conn, recipe).await?;
+    let Some(first) = recorded.first() else {
+        return Ok(approximate_uses(&versions, current));
+    };
+    let mut uses: Vec<VersionUse> = match first.replaced {
+        Some(earlier) => approximate_uses(&versions, find(earlier)?)
+            .into_iter()
+            .filter(|used| used.from.is_none_or(|from| from < first.at))
+            .collect(),
+        None => Vec::new(),
+    };
+    uses.extend(recorded.iter().map(|taken| VersionUse {
+        version_id: taken.version_id,
+        version: taken.version,
+        from: Some(taken.at),
+    }));
+    Ok(uses)
 }
 
 fn approximate_uses(versions: &[Version], current: &Version) -> Vec<VersionUse> {

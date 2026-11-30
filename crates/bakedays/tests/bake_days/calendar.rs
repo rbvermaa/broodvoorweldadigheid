@@ -2,6 +2,7 @@ use bakedays::calendar::{PublicCharity, PublicDrop, PublicPickup, public_drops};
 use bakedays::{
     BakeDay, BakeDayProduct, NewBakeDay, NoOrders, PublicStatus, Schedule, days, range,
 };
+use db::audit::Actor;
 use domain::ProductId;
 use sqlx::PgConnection;
 use sqlx::Postgres;
@@ -136,7 +137,9 @@ async fn open_drop_with_nothing_left_is_sold_out(mut conn: PoolConnection<Postgr
     let bread = product(&mut conn, "Desem").await;
     on_range(&mut conn, &day, bread, Some(2)).await;
     let clock = FakeClock::new(ts("2026-10-27T12:00:00Z"));
-    days::open(&mut conn, &clock, day.id).await.unwrap();
+    days::open(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
 
     let some_left = drops_at(
         &mut conn,
@@ -170,10 +173,18 @@ async fn cancelled_drop_shows_no_menu(mut conn: PoolConnection<Postgres>) {
     let bread = product(&mut conn, "Desem").await;
     on_range(&mut conn, &day, bread, None).await;
     let clock = FakeClock::new(ts("2026-10-27T12:00:00Z"));
-    days::open(&mut conn, &clock, day.id).await.unwrap();
-    days::cancel(&mut conn, &clock, day.id, "De oven is stuk.")
+    days::open(&mut conn, &clock, day.id, Actor::System("test"))
         .await
         .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        day.id,
+        "De oven is stuk.",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
 
     let drops = drops_at(&mut conn, "2026-10-27T12:00:00Z", &FixedOrders::default()).await;
 
@@ -246,7 +257,9 @@ async fn products_not_sold_online_stay_off_the_menu_and_out_of_sold_out(
         .await
         .unwrap();
     let clock = FakeClock::new(ts("2026-10-27T12:00:00Z"));
-    days::open(&mut conn, &clock, day.id).await.unwrap();
+    days::open(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
 
     let drops = drops_at(
         &mut conn,

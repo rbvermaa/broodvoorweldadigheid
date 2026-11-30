@@ -1,6 +1,7 @@
 //! F9a: drop alerts go out once per drop and kind, only to confirmed subscribers.
 #![forbid(unsafe_code)]
 
+use db::audit::Actor;
 use std::sync::Arc;
 
 use bakedays::{BakeDay, BakeDayStatus, NewBakeDay, Schedule, days};
@@ -249,7 +250,9 @@ async fn opening_sends_the_ordering_alert_and_unsubscribed_people_hear_nothing(p
     );
 
     clock.set(ts("2026-10-26T08:00:00Z"));
-    days::open(&mut conn, &clock, day.id).await.unwrap();
+    days::open(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let report = alert_tick(&mut conn, &clock, "2026-10-26T08:00:00Z").await;
     assert_eq!(
         report.queued,
@@ -357,9 +360,15 @@ async fn production_only_cancelled_and_past_deadline_drops_never_alert(pool: PgP
     let clock = FakeClock::new(ts("2026-10-20T08:00:00Z"));
     setup(&mut conn, &clock).await;
     let cancelled = saturday(&mut conn, Some("2026-10-24T08:00:00Z"), None).await;
-    days::cancel(&mut conn, &clock, cancelled.id, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        cancelled.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     let production = days::create(
         &mut conn,
         &NewBakeDay {

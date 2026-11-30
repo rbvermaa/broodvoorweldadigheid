@@ -88,6 +88,7 @@ async fn price_at(conn: &mut PgConnection, ingredient: &recipes::Ingredient, at:
 
 struct Kitchen {
     day: BakeDayId,
+    recipe: domain::RecipeId,
     bread: ProductId,
     flour: recipes::Ingredient,
 }
@@ -147,7 +148,12 @@ async fn kitchen(conn: &mut PgConnection) -> Kitchen {
     .unwrap();
     let bread = ProductId::new(bread);
     store::link_product(conn, recipe.id, bread).await.unwrap();
-    Kitchen { day, bread, flour }
+    Kitchen {
+        day,
+        recipe: recipe.id,
+        bread,
+        flour,
+    }
 }
 
 type DayCounts = (Date, u32, u32);
@@ -596,9 +602,14 @@ async fn entries_and_activity_merge_in_time_order(pool: PgPool) {
     let batch_link = format!("/staff/bake-days/{}/batches/{}", k.day.get(), batch.get());
     for event in &events {
         let expected = match event.kind {
-            Kind::DropOpened | Kind::DropClosed => drop_link.clone(),
+            Kind::DropOpened | Kind::DropClosed | Kind::DropCancelled | Kind::DropDone => {
+                drop_link.clone()
+            }
             Kind::BatchStarted | Kind::BatchMixed | Kind::BatchBaked | Kind::BatchLabelApproved => {
                 batch_link.clone()
+            }
+            Kind::RecipeVersionInUse | Kind::KitchenMayContainApproved => {
+                panic!("not in this day: {event:?}")
             }
             Kind::RecipeVersionFromBatch => format!(
                 "/staff/recipes/{}/versions/{}",
@@ -807,4 +818,213 @@ async fn months_list_active_days_newest_first_by_page(pool: PgPool) {
     let none = journal::months(&mut conn, &now, None, 0).await.unwrap();
     assert!(none.months.is_empty());
     assert_eq!(none.older, None, "an empty page never points further");
+}
+
+fn drop_lines(lines: &[Line]) -> Vec<(&'static str, Timestamp, bool, bool)> {
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Event(journal::Event {
+                at,
+                kind,
+                subject: Subject::Drop { automatic, .. },
+                scheduled,
+                ..
+            }) => Some((kind.code(), *at, *automatic, *scheduled)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn drop_lines_use_the_recorded_times_by_hand_or_by_the_job(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let anna = Actor::Staff(staff(&mut conn, "Anna").await);
+    let job = Actor::System("bake-days");
+    let planned = days::get(&mut conn, k.day).await.unwrap();
+    days::update_schedule(
+        &mut conn,
+        k.day,
+        &bakedays::Schedule {
+            online_ordering: true,
+            menu_publish_at: None,
+            opens_at: Some(ts("2026-12-01T05:00:00Z")),
+            cutoff_at: planned.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    let clock = clock("2026-12-01T10:15:00Z");
+    days::open(&mut conn, &clock, k.day, anna).await.unwrap();
+    clock.set(ts("2026-12-03T19:00:05Z"));
+    days::close(&mut conn, &clock, k.day, job).await.unwrap();
+    clock.set(ts("2026-12-04T08:00:00Z"));
+    days::cancel(&mut conn, &clock, k.day, "ziek", anna)
+        .await
+        .unwrap();
+
+    let next = days::create(
+        &mut conn,
+        &NewBakeDay {
+            date: date(2026, 12, 12),
+            location_id: DE_PROEF,
+            online_ordering: true,
+            charity_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    clock.set(ts("2026-12-08T07:00:00Z"));
+    days::open(&mut conn, &clock, next, job).await.unwrap();
+    clock.set(ts("2026-12-12T14:00:00Z"));
+    days::close(&mut conn, &clock, next, anna).await.unwrap();
+    days::finish(&mut conn, &clock, next, anna).await.unwrap();
+
+    clock.set(ts("2026-12-20T12:00:00Z"));
+    let on = |day| {
+        let clock = &clock;
+        let pool = pool.clone();
+        async move {
+            let mut conn = pool.acquire().await.unwrap();
+            let lines = journal::day(&mut conn, clock, day).await.unwrap().lines;
+            drop_lines(&lines)
+                .into_iter()
+                .map(|(kind, at, automatic, scheduled)| (kind.to_owned(), at, automatic, scheduled))
+                .collect::<Vec<_>>()
+        }
+    };
+    let line = |kind: &str, at: &str, automatic| (kind.to_owned(), ts(at), automatic, false);
+    assert_eq!(
+        on(date(2026, 12, 1)).await,
+        [line("drop-opened", "2026-12-01T10:15:00Z", false)],
+        "the real opening, not the planned 05:00"
+    );
+    assert_eq!(
+        on(date(2026, 12, 3)).await,
+        [line("drop-closed", "2026-12-03T19:00:05Z", true)]
+    );
+    assert_eq!(
+        on(date(2026, 12, 4)).await,
+        [line("drop-cancelled", "2026-12-04T08:00:00Z", false)]
+    );
+    assert_eq!(
+        on(date(2026, 12, 8)).await,
+        [line("drop-opened", "2026-12-08T07:00:00Z", true)]
+    );
+    assert_eq!(
+        on(date(2026, 12, 12)).await,
+        [
+            line("drop-closed", "2026-12-12T14:00:00Z", false),
+            line("drop-done", "2026-12-12T14:00:00Z", false),
+        ]
+    );
+
+    let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
+    let counted: Vec<(Date, u32)> = page.months[0]
+        .days
+        .iter()
+        .map(|d| (d.day, d.events))
+        .filter(|(day, _)| [1, 3, 4, 8, 12].contains(&day.day()))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            (date(2026, 12, 12), 2),
+            (date(2026, 12, 8), 1),
+            (date(2026, 12, 4), 1),
+            (date(2026, 12, 3), 1),
+            (date(2026, 12, 1), 1),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn versions_in_use_and_every_approval_get_a_line(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let anna = staff(&mut conn, "Anna").await;
+    let clock = clock("2026-12-02T09:00:00Z");
+    let dough = k.recipe;
+    let v1 = store::versions(&mut conn, dough).await.unwrap()[0].id;
+    store::freeze(
+        &mut conn,
+        dough,
+        v1,
+        &FakeClock::new(ts("2026-12-01T09:00:00Z")),
+    )
+    .await
+    .unwrap();
+    let v2 = store::new_version(&mut conn, dough).await.unwrap();
+    store::set_current(&mut conn, &clock, dough, v2.id, anna)
+        .await
+        .unwrap();
+
+    let roll: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
+            dough_g_per_piece)
+        VALUES ('Krentenbol', 120, 9, 80, 90) RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let roll = ProductId::new(roll);
+    for at in ["2026-12-02T10:00:00Z", "2026-12-02T11:00:00Z"] {
+        clock.set(ts(at));
+        let product = catalog::products::get(&mut conn, roll).await.unwrap();
+        catalog::products::approve_allergens(
+            &mut conn,
+            roll,
+            &product.allergen_info,
+            product.allergen_revision,
+            anna,
+            &clock,
+        )
+        .await
+        .unwrap();
+    }
+    clock.set(ts("2026-12-02T12:00:00Z"));
+    catalog::company::approve_kitchen_may_contain(&mut conn, &BTreeSet::new(), anna, &clock)
+        .await
+        .unwrap();
+
+    clock.set(ts("2026-12-03T12:00:00Z"));
+    let lines = journal::day(&mut conn, &clock, date(2026, 12, 2))
+        .await
+        .unwrap()
+        .lines;
+    let shown: Vec<(&str, Timestamp, String)> = lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Event(event) => Some((event.kind.code(), event.at, event.link.clone())),
+            Line::Entry(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "recipe-version-in-use",
+                ts("2026-12-02T09:00:00Z"),
+                format!("/staff/recipes/{}/versions/{}", dough.get(), v2.id.get())
+            ),
+            (
+                "product-approved",
+                ts("2026-12-02T10:00:00Z"),
+                format!("/staff/products/{}", roll.get())
+            ),
+            (
+                "product-approved",
+                ts("2026-12-02T11:00:00Z"),
+                format!("/staff/products/{}", roll.get())
+            ),
+            (
+                "kitchen-may-contain-approved",
+                ts("2026-12-02T12:00:00Z"),
+                "/staff/products/may-contain".to_owned()
+            ),
+        ],
+        "both approvals, the current one only once"
+    );
 }

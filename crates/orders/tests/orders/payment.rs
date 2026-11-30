@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use bakedays::{NewBakeDay, PickupSlotInput, days};
+use db::audit::Actor;
 use domain::{Money, OrderId};
 use jiff::SignedDuration;
 use orders::audit;
@@ -329,9 +330,15 @@ async fn payments_for_cancelled_days_and_orders_go_back(mut conn: PoolConnection
         OrderStatus::Confirmed
     );
 
-    days::cancel(&mut conn, &clock, shop.day.id, "Ziek")
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        shop.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     let outcome = mark_paid(&mut conn, &clock, pending.id, &paid("tr_3", &pending))
         .await
         .unwrap();

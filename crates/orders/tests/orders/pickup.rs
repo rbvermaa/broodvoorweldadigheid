@@ -1,3 +1,4 @@
+use db::audit::Actor;
 use domain::{BakeDayId, Money, StaffUserId};
 use jiff::SignedDuration;
 use orders::order::{self, get};
@@ -235,9 +236,15 @@ async fn a_pickup_on_a_cancelled_day_cannot_be_undone(mut conn: PoolConnection<P
     mark_picked_up(&mut conn, &clock, order.id, BAKER)
         .await
         .unwrap();
-    bakedays::days::cancel(&mut conn, &clock, shop.day.id, "Ziek")
-        .await
-        .unwrap();
+    bakedays::days::cancel(
+        &mut conn,
+        &clock,
+        shop.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
 
     assert!(matches!(
         undo_picked_up(&mut conn, &clock, order.id, BAKER).await,
@@ -283,9 +290,15 @@ async fn only_paid_orders_on_a_live_day_await_pickup(mut conn: PoolConnection<Po
             .unwrap(),
         None
     );
-    bakedays::days::cancel(&mut conn, &clock, shop.day.id, "Ziek")
-        .await
-        .unwrap();
+    bakedays::days::cancel(
+        &mut conn,
+        &clock,
+        shop.day.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         orders::lock_awaiting_pickup(&mut conn, order.id)
             .await

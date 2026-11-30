@@ -5,6 +5,7 @@ use bakedays::{
     Availability, BakeDayProduct, Error, ExtraInput, NoOrders, OrderSource, ProductionExtraId,
     Purpose, days, extras, range,
 };
+use db::audit::Actor;
 use domain::{BakeDayId, ProductId};
 use sqlx::pool::PoolConnection;
 use sqlx::{Acquire, PgPool, Postgres};
@@ -304,7 +305,7 @@ async fn nothing_changes_once_the_day_is_done_or_cancelled(mut conn: PoolConnect
     )
     .await
     .unwrap();
-    days::cancel(&mut conn, &clock, day.id, "Ziek")
+    days::cancel(&mut conn, &clock, day.id, "Ziek", Actor::System("test"))
         .await
         .unwrap();
 

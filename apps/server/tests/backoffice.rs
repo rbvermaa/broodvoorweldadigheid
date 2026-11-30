@@ -5,6 +5,7 @@
 
 mod support;
 
+use db::audit::Actor;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -1674,9 +1675,15 @@ async fn an_extra_of_another_day_is_not_found_and_a_refused_removal_shows_an_ale
     assert_eq!(foreign.status, StatusCode::NOT_FOUND);
 
     let mut conn = pool.acquire().await.expect("conn");
-    days::cancel(&mut conn, app.clock.as_ref(), day, "Ziek")
-        .await
-        .expect("cancel");
+    days::cancel(
+        &mut conn,
+        app.clock.as_ref(),
+        day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .expect("cancel");
     drop(conn);
     let refused = baker
         .htmx(
@@ -1737,7 +1744,7 @@ async fn orders_take_capacity_and_lock_the_charity(pool: PgPool) {
     )
     .await
     .expect("schedule");
-    days::open(&mut conn, app.clock.as_ref(), day)
+    days::open(&mut conn, app.clock.as_ref(), day, Actor::System("test"))
         .await
         .expect("open");
     let slot = days::list_slots(&mut conn, day).await.expect("slots")[0].id;
@@ -1861,7 +1868,7 @@ async fn paid_order_for(app: &App, charity: Option<CharityId>) -> PaidOrder {
     )
     .await
     .expect("schedule");
-    days::open(&mut conn, app.clock.as_ref(), day)
+    days::open(&mut conn, app.clock.as_ref(), day, Actor::System("test"))
         .await
         .expect("open");
     let slot = days::list_slots(&mut conn, day).await.expect("slots")[0].id;
@@ -2650,9 +2657,15 @@ async fn bake_day_page_links_the_sick_day_cancel_for_the_owner_only(pool: PgPool
     hidden.lacks(&link);
 
     let mut conn = pool.acquire().await.expect("conn");
-    days::cancel(&mut conn, app.clock.as_ref(), day, "Ziek")
-        .await
-        .expect("cancel");
+    days::cancel(
+        &mut conn,
+        app.clock.as_ref(),
+        day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .expect("cancel");
     owner.get(&page).await.lacks(&link);
 
     sqlx::query("UPDATE bake_day SET status = 'done', cancel_message = NULL WHERE id = $1")
@@ -3473,7 +3486,7 @@ async fn open_drop(app: &App) -> (BakeDayId, ProductId) {
     )
     .await
     .expect("schedule");
-    days::open(&mut conn, app.clock.as_ref(), day)
+    days::open(&mut conn, app.clock.as_ref(), day, Actor::System("test"))
         .await
         .expect("open");
     (day, bread)
@@ -4062,7 +4075,7 @@ async fn more_orders_on(app: &App, paid: &PaidOrder, n: usize) -> Vec<orders::Or
 
 async fn close_day(app: &App, day: BakeDayId) {
     let mut conn = app.pool.acquire().await.expect("conn");
-    days::close(&mut conn, app.clock.as_ref(), day)
+    days::close(&mut conn, app.clock.as_ref(), day, Actor::System("test"))
         .await
         .expect("close");
 }

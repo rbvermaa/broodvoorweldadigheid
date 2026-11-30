@@ -195,7 +195,13 @@ pub async fn open_drop(pool: &PgPool) -> Result<OpenDrop, Error> {
         },
     )
     .await?;
-    days::open(&mut conn, &Now, day.id).await?;
+    days::open(
+        &mut conn,
+        &Now,
+        day.id,
+        orders::audit::Actor::System("e2e-seed"),
+    )
+    .await?;
     bakedays::range::set_product(
         &mut conn,
         day.id,

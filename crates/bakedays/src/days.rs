@@ -1,3 +1,4 @@
+use db::audit::{self, Actor};
 use db::time::{from_epoch_days, from_micros, to_epoch_days, to_micros};
 use domain::{BakeDayId, CharityId, Clock, PickupLocationId, PickupSlotId};
 use jiff::Timestamp;
@@ -583,16 +584,32 @@ pub async fn set_charity(
     Ok(day)
 }
 
+/// The `audit_log` entity of bake day status changes; the actions are those of [`audit_action`].
+pub const AUDIT_ENTITY: &str = "bake_day";
+
+/// The `audit_log` action a transition records: `opened`, `closed`, `done` or `cancelled`.
+#[must_use]
+pub const fn audit_action(transition: Transition) -> &'static str {
+    match transition {
+        Transition::Open => "opened",
+        Transition::Close => "closed",
+        Transition::Finish => "done",
+        Transition::Cancel => "cancelled",
+    }
+}
+
 async fn transition(
     conn: &mut PgConnection,
     clock: &dyn Clock,
     id: BakeDayId,
     transition: Transition,
     cancel_message: Option<&str>,
+    by: Actor,
 ) -> Result<BakeDay, Error> {
     let mut tx = conn.begin().await?;
     let day = get_for_update(&mut tx, id).await?;
-    let next = status::next_status(day.status_facts(), transition, clock.now())?;
+    let now = clock.now();
+    let next = status::next_status(day.status_facts(), transition, now)?;
     if transition == Transition::Open && !has_slots(&mut tx, id).await? {
         return Err(Error::NoPickupSlot);
     }
@@ -603,6 +620,19 @@ async fn transition(
         cancel_message,
     )
     .execute(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        &audit::Entry {
+            entity: AUDIT_ENTITY,
+            entity_id: id.get(),
+            action: audit_action(transition),
+            before: Some(serde_json::json!({ "status": day.status.as_str() })),
+            after: Some(serde_json::json!({ "status": next.as_str() })),
+            actor: by,
+            at: now,
+        },
+    )
     .await?;
     let day = get(&mut tx, id).await?;
     tx.commit().await?;
@@ -618,8 +648,9 @@ pub async fn open(
     conn: &mut PgConnection,
     clock: &dyn Clock,
     id: BakeDayId,
+    by: Actor,
 ) -> Result<BakeDay, Error> {
-    transition(conn, clock, id, Transition::Open, None).await
+    transition(conn, clock, id, Transition::Open, None, by).await
 }
 
 /// Closes ordering: open to closed, or draft to closed for a production-only day.
@@ -630,8 +661,9 @@ pub async fn close(
     conn: &mut PgConnection,
     clock: &dyn Clock,
     id: BakeDayId,
+    by: Actor,
 ) -> Result<BakeDay, Error> {
-    transition(conn, clock, id, Transition::Close, None).await
+    transition(conn, clock, id, Transition::Close, None, by).await
 }
 
 /// Marks a closed day done, once baking has started.
@@ -642,8 +674,9 @@ pub async fn finish(
     conn: &mut PgConnection,
     clock: &dyn Clock,
     id: BakeDayId,
+    by: Actor,
 ) -> Result<BakeDay, Error> {
-    transition(conn, clock, id, Transition::Finish, None).await
+    transition(conn, clock, id, Transition::Finish, None, by).await
 }
 
 /// Cancels a day that is not done, keeping the baker's message for customers (F2).
@@ -655,11 +688,20 @@ pub async fn cancel(
     clock: &dyn Clock,
     id: BakeDayId,
     message: &str,
+    by: Actor,
 ) -> Result<BakeDay, Error> {
     if message.trim().is_empty() {
         return Err(Error::Invalid("cancel message"));
     }
-    transition(conn, clock, id, Transition::Cancel, Some(message.trim())).await
+    transition(
+        conn,
+        clock,
+        id,
+        Transition::Cancel,
+        Some(message.trim()),
+        by,
+    )
+    .await
 }
 
 /// A bake day's pickup slots, by start time.

@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.id, v.version, (extract(epoch FROM a.at) * 1000000)::bigint AS \"at_us!\",\n            (a.before ->> 'version_id')::bigint AS replaced\n        FROM audit_log a\n        JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint\n        WHERE a.entity = $1 AND a.action = $2 AND a.entity_id = $3\n        ORDER BY a.at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "recipe_version",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe_version",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "replaced",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "3e8d757fb08225e0ec771de5e1b7661ff45835d0525b7614a05c2b32324b79b1"
+}

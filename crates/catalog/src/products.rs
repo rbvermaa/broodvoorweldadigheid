@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use db::audit::{self, Actor};
 use domain::{Allergen, Clock, Money, PayWhatYouWant, ProductId, StaffUserId, VatRate};
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
@@ -404,8 +405,16 @@ pub async fn approve_allergens(
     by: StaffUserId,
     clock: &dyn Clock,
 ) -> Result<Product, Error> {
-    approve_stored(conn, id, reviewed, revision, by, clock, true).await
+    let mut tx = conn.begin().await?;
+    let product = approve_stored(&mut tx, id, reviewed, revision, by, clock, true).await?;
+    tx.commit().await?;
+    Ok(product)
 }
+
+/// The `audit_log` entity and action of an allergen approval; one entry per approval, so
+/// earlier approvals stay readable after `allergens_approved_at` is replaced or cleared.
+pub const AUDIT_ENTITY: &str = "product";
+pub const AUDIT_ALLERGENS_APPROVED: &str = "allergens_approved";
 
 async fn approve_stored(
     conn: &mut PgConnection,
@@ -416,6 +425,7 @@ async fn approve_stored(
     clock: &dyn Clock,
     hand: bool,
 ) -> Result<Product, Error> {
+    let now = clock.now();
     let row = sqlx::query_as!(
         Row,
         r#"UPDATE product SET
@@ -435,7 +445,7 @@ async fn approve_stored(
             packaged, sold_online, estimated_cost_cents, active"#,
         id.get(),
         by.get(),
-        db::time::to_micros(clock.now()),
+        db::time::to_micros(now),
         &allergens_to_db(&reviewed.allergens),
         reviewed.ingredient_text,
         revision,
@@ -444,7 +454,25 @@ async fn approve_stored(
     .fetch_optional(&mut *conn)
     .await?;
     match row {
-        Some(row) => row.try_into(),
+        Some(row) => {
+            audit::record(
+                conn,
+                &audit::Entry {
+                    entity: AUDIT_ENTITY,
+                    entity_id: id.get(),
+                    action: AUDIT_ALLERGENS_APPROVED,
+                    before: None,
+                    after: Some(serde_json::json!({
+                        "allergens": allergens_to_db(&reviewed.allergens),
+                        "revision": revision,
+                    })),
+                    actor: Actor::Staff(by),
+                    at: now,
+                },
+            )
+            .await?;
+            row.try_into()
+        }
         None if hand && get(conn, id).await?.has_recipe => Err(Error::ComputedOnly),
         None => {
             get(conn, id).await?;
