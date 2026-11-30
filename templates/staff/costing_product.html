@@ -27,6 +27,7 @@
 {% call st::derived_row(layout.t("margin-percent")?, pct) %}{% endcall %}
 {% endcall %}
 <p class="margin-note">{{ threshold }}</p>
+{% if breakdown.is_some() || priced %}
 {% call st::aside_card(layout.t("margin-breakdown-title")?, "opbouw") %}
 {% if let Some(bar) = breakdown %}
 {% call ch::stacked_bar(bar) %}{% endcall %}
@@ -34,6 +35,7 @@
 <p class="margin-note">{{ layout.t("margin-breakdown-none")? }}</p>
 {% endif %}
 {% endcall %}
+{% endif %}
 {% endcall %}
 {% endcall %}
 {% endblock %}

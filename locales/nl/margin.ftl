@@ -22,6 +22,7 @@ margin-cost = Kostprijs per stuk
 margin-amount = Marge per stuk
 margin-percent = Marge
 margin-unknown = onbekend
+margin-percent-none = –
 margin-threshold-note = Gezond vanaf { $pct }% marge. Dat stel je in bij Instellingen.
 
 margin-breakdown-title = Opbouw kostprijs

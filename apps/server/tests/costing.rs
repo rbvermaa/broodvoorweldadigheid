@@ -1061,6 +1061,7 @@ async fn a_product_without_history_shows_the_empty_state(pool: PgPool) {
     ));
     page.lacks("chart-stack-flour");
     page.lacks(&dutch("margin-breakdown-none"));
+    page.lacks(&dutch("margin-breakdown-title"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

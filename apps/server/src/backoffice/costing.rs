@@ -859,7 +859,7 @@ async fn product_page(
                 amount: margin.amount().map_or_else(unknown, money),
                 pct: margin_pct(&margin).unwrap_or_else(|| {
                     if margin.cost.is_some() {
-                        "–".to_owned()
+                        t(&state, "margin-percent-none")
                     } else {
                         unknown()
                     }
