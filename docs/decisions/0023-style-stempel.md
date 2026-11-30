@@ -1,6 +1,7 @@
 # 0023 Style "Stempel": ink on paper, taken from the logo
 
 Status: accepted, 2026-11-24
+Amended 2026-11-30: applies to the shop only; the back office follows ADR 0055.
 
 The owner chose direction **C · Stempel** from three mockups on 2026-11-24
 (https://claude.ai/artifact/NCp4nayMZRoTPFavyurW6i, phone artboard). Spec: "Design

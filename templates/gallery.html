@@ -12,7 +12,10 @@
 {% import "components/cart.html" as c %}
 {% import "components/brand.html" as brand %}
 {% import "components/layout.html" as l %}
+{% import "components/staff.html" as s %}
 {% block title %}{{ layout.t("gallery-title")? }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ layout.asset("staff.css") }}">
+{% endblock %}
 {% block content %}
 <h1>{{ layout.t("gallery-title")? }}</h1>
 <p>{{ layout.t("gallery-intro")? }}</p>
@@ -181,6 +184,101 @@
 <ul class="icon-list">
 {%- for name in icons %}
 <li class="icon-item">{{ layout.icon(name)? }}<code>{{ name }}</code></li>
+{%- endfor %}
+</ul>
+</section>
+<section class="gallery-section" aria-labelledby="gallery-staff">
+<h2 id="gallery-staff">{{ layout.t("gallery-staff")? }}</h2>
+<p>{{ layout.t("gallery-staff-intro")? }}</p>
+<div class="staff-shell" data-accent="terracotta">
+<h3>{{ layout.t("gallery-staff-nav")? }}</h3>
+<div class="gallery-row">
+{%- for (compact, name) in [(false, "gallery-staff-nav"), (true, "gallery-staff-nav-narrow")] %}
+<nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" aria-label="{{ layout.t(name)? }}">
+<a class="staff-rail-brand" href="#gallery-staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
+<ul class="staff-nav">
+{%- for entry in crate::backoffice::nav::entries() %}
+{%- let label = layout.t(entry.label)? %}
+<li><a class="staff-nav-link" href="#gallery-staff" title="{{ label }}"{% if entry.path == "/staff/bake-days" %} aria-current="true"{% endif %}>{{ layout.icon(entry.icon)? }}<span class="staff-rail-label">{{ label }}</span></a></li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endfor %}
+</div>
+
+<h3>{{ layout.t("gallery-buttons")? }}</h3>
+<div class="gallery-row">
+{% call b::button(layout.t("gallery-primary")?) %}{% endcall %}
+{% call b::button(layout.t("gallery-secondary")?, variant = "secondary") %}{% endcall %}
+{% call b::button(layout.t("gallery-danger")?, variant = "danger") %}{% endcall %}
+{% call b::button(layout.t("gallery-disabled")?, disabled = true) %}{% endcall %}
+{% call b::button(layout.t("gallery-loading")?, loading = true) %}{% endcall %}
+{% call b::button(layout.t("gallery-primary")?, small = true) %}{% endcall %}
+{% call b::button(layout.t("gallery-secondary")?, variant = "secondary", small = true) %}{% endcall %}
+</div>
+
+<h3>{{ layout.t("gallery-fields")? }}</h3>
+<div class="gallery-form">
+{% call l::form_grid() %}
+{% call f::field("text", "staff-naam", layout.t("gallery-name")?, hint = layout.t("gallery-name-hint")?, required = true) %}{% endcall %}
+{% call f::field("email", "staff-email", layout.t("gallery-email")?, value = "naam@", error = layout.t("gallery-email-error")?, required = true) %}{% endcall %}
+{% call f::field("money", "staff-prijs", layout.t("gallery-price")?, value = "4,50", hint = layout.t("gallery-price-hint")?) %}{% endcall %}
+{% call f::field("text", "staff-uit", layout.t("gallery-disabled-field")?, value = layout.t("gallery-disabled")?, disabled = true) %}{% endcall %}
+{% call f::select("staff-doel", layout.t("gallery-charity")?, charities, required = true) %}{% endcall %}
+{% call f::field("textarea", "staff-opmerking", layout.t("gallery-note")?, hint = layout.t("gallery-note-hint")?) %}{% endcall %}
+{% call f::checkbox("staff-akkoord", layout.t("gallery-terms")?, checked = true) %}{% endcall %}
+{% endcall %}
+</div>
+
+<h3>{{ layout.t("gallery-staff-labels")? }}</h3>
+<div class="gallery-row">
+{% call s::mono_label(layout.t("gallery-mono")?) %}{% endcall %}
+{% call s::pill(layout.t("gallery-pill-neutral")?) %}{% endcall %}
+{% call s::pill(layout.t("gallery-pill-ok")?, "ok") %}{% endcall %}
+{% call s::pill(layout.t("gallery-pill-warn")?, "warn") %}{% endcall %}
+{% call s::pill(layout.t("gallery-pill-alert")?, "alert") %}{% endcall %}
+</div>
+
+<h3>{{ layout.t("gallery-staff-tabs")? }}</h3>
+{% call s::segmented(layout.t("gallery-staff-tabs")?) %}
+{% call s::segment(layout.t("gallery-tab-all")?, "#gallery-staff", true, "12") %}{% endcall %}
+{% call s::segment(layout.t("gallery-tab-open")?, "#gallery-staff", false, "3") %}{% endcall %}
+{% call s::segment(layout.t("gallery-tab-closed")?, "#gallery-staff") %}{% endcall %}
+{% endcall %}
+{% call s::chips("staff-filters", layout.t("gallery-chips")?) %}
+{% call s::chip(layout.t("gallery-chip-flour")?, "#gallery-staff", true) %}{% endcall %}
+{% call s::chip(layout.t("gallery-chip-seeds")?, "#gallery-staff") %}{% endcall %}
+{% call s::chip(layout.t("gallery-chip-archive")?, "#gallery-staff") %}{% endcall %}
+{% endcall %}
+{% call l::link_row(layout.t("gallery-layout")?) %}
+<a href="#gallery-staff">{{ layout.t("gallery-fields")? }}</a>
+<a href="#gallery-staff">{{ layout.t("gallery-tables")? }}</a>
+{% endcall %}
+
+<h3>{{ layout.t("gallery-tables")? }}</h3>
+{% call t::table(staff_table, "#batches-caption") %}{% endcall %}
+<div class="card"><h3>{{ layout.t("gallery-card-title")? }}</h3><p>{{ layout.t("gallery-card-text")? }}</p></div>
+
+<h3>{{ layout.t("gallery-alerts")? }}</h3>
+{% call fb::alert("info", layout.t("gallery-alert-info")?) %}{% endcall %}
+{% call fb::alert("success", layout.t("gallery-alert-success")?) %}{% endcall %}
+{% call fb::alert("warning", layout.t("gallery-alert-warning")?) %}{% endcall %}
+{% call fb::alert("error", layout.t("gallery-alert-error")?) %}{% endcall %}
+{% call fb::empty_state(layout.t("gallery-empty-title")?, layout.t("gallery-empty-text")?) %}{% endcall %}
+{% call fb::saved() %}{% endcall %}
+</div>
+
+<h3>{{ layout.t("gallery-staff-accents")? }}</h3>
+<ul class="icon-list">
+{%- for accent in accents %}
+<li class="staff-shell" data-accent="{{ accent }}"><div class="gallery-row"><code>{{ accent }}</code>
+{% call b::button(layout.t("gallery-primary")?) %}{% endcall %}
+{% call s::segmented(layout.t("gallery-staff-tabs")?) %}
+{% call s::segment(layout.t("gallery-tab-all")?, "#gallery-staff", true) %}{% endcall %}
+{% call s::segment(layout.t("gallery-tab-open")?, "#gallery-staff") %}{% endcall %}
+{% endcall %}
+{% call s::chip(layout.t("gallery-chip-flour")?, "#gallery-staff", true) %}{% endcall %}
+</div></li>
 {%- endfor %}
 </ul>
 </section>

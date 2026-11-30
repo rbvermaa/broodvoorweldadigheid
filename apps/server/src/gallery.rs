@@ -11,7 +11,7 @@ use crate::backoffice::SearchBox;
 use crate::components::{
     ApprovedAllergens, BarChart, Cart, CartRemove, Cell, Drop, DropCharity, DropOrdering,
     DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product, ProductOrder,
-    SelectOption, Table,
+    SelectOption, Table, Tone,
 };
 use crate::icons::{ALLERGEN_ICONS, ICONS};
 use crate::pages::{self, Layout};
@@ -29,6 +29,8 @@ pub struct Gallery<'a> {
     windows: Vec<PickupWindow>,
     table: Table,
     search: SearchBox,
+    staff_table: Table,
+    accents: Vec<&'static str>,
     chart: BarChart,
     drops: Vec<Drop>,
     carts: Vec<Cart>,
@@ -216,6 +218,41 @@ impl<'a> Gallery<'a> {
                     ],
                 ],
             },
+            staff_table: Table {
+                id: "batches".to_string(),
+                caption: t("gallery-table-caption")?,
+                head: vec![
+                    Cell::text(t("gallery-table-product")?),
+                    Cell::text(t("gallery-staff-labels")?),
+                    Cell::number(t("gallery-table-count")?),
+                ],
+                rows: vec![
+                    vec![
+                        Cell::link(long.clone(), "#batches-caption").with_edge(Tone::Ok),
+                        Cell::text(t("gallery-pill-ok")?),
+                        Cell::number("24"),
+                    ],
+                    vec![
+                        Cell::text(t("gallery-product-short")?).with_edge(Tone::Warn),
+                        Cell::text(t("gallery-pill-warn")?),
+                        Cell::number("3"),
+                    ],
+                    vec![
+                        Cell::text(t("gallery-product-short")?).with_edge(Tone::Alert),
+                        Cell::text(t("gallery-pill-alert")?),
+                        Cell::number("0"),
+                    ],
+                    vec![
+                        Cell::text(t("gallery-product-short")?),
+                        Cell::muted(t("gallery-pill-neutral")?),
+                        Cell::number("12"),
+                    ],
+                ],
+            },
+            accents: crate::backoffice::nav::Accent::ALL
+                .iter()
+                .map(|accent| accent.name())
+                .collect(),
             drops: vec![
                 Drop {
                     date: t("gallery-drop-date")?,

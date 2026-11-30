@@ -1,18 +1,25 @@
 {% extends "base.html" %}
-{#- The shop's login link is for customers. #}
-{% block site_nav %}{% endblock %}
-{% block content %}
-<div class="staff-shell">
-<nav class="staff-sidebar" aria-labelledby="staff-nav-title">
+{% import "components/brand.html" as brand %}
+{#- The back office has its own frame (ADR 0055): a side rail instead of the shop's header
+   and footer, and design/staff.css on top of the shared components. #}
+{% block head %}<link rel="stylesheet" href="{{ layout.asset("staff.css") }}">
+{% endblock %}
+{% block body %}
+{%- let compact = layout.staff_nav_compact() %}
+<div class="staff-shell staff-app" data-accent="{{ layout.staff_accent() }}">
+<nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" id="staff-rail" aria-labelledby="staff-nav-title">
+<a class="staff-rail-brand" href="/staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
 <h2 class="visually-hidden" id="staff-nav-title">{{ layout.t("staff-nav-label")? }}</h2>
 <ul class="staff-nav">
 {% for entry in crate::backoffice::nav::entries() -%}
-<li><a href="{{ entry.path }}"{% let current = layout.nav_current(entry.path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.t(entry.label)? }}</a></li>
+{%- let label = layout.t(entry.label)? %}
+<li><a class="staff-nav-link" href="{{ entry.path }}" title="{{ label }}"{% let current = layout.nav_current(entry.path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.icon(entry.icon)? }}<span class="staff-rail-label">{{ label }}</span></a></li>
 {% endfor -%}
 </ul>
+<button class="staff-rail-toggle" type="button" data-nav-toggle aria-controls="staff-rail" aria-pressed="{% if compact %}true{% else %}false{% endif %}" title="{{ layout.t("staff-nav-compact")? }}"><span class="staff-rail-when-wide">{{ layout.icon("panel-left-close")? }}</span><span class="staff-rail-when-compact">{{ layout.icon("panel-left-open")? }}</span><span class="visually-hidden">{{ layout.t("staff-nav-compact")? }}</span></button>
 </nav>
-<div class="staff-page">
+<main id="inhoud" class="staff-main">
 {% block page %}{% endblock %}
-</div>
+</main>
 </div>
 {% endblock %}

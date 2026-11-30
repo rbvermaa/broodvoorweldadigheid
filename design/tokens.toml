@@ -26,11 +26,58 @@ warning = "#854d0e"
 error = "#b91c1c"
 info = "#1e40af"
 
+# Back office (ADR 0055, after choc-collab): a white frame, a warm grey side rail, black
+# text. Light lines between rows and cards; form fields and controls get a darker edge
+# that keeps 3:1 against the frame (WCAG 1.4.11).
+staff-frame = "#ffffff"
+staff-nav = "#f4f4f2"
+staff-text = "#000000"
+staff-muted = "#f5f5f5"
+staff-text-muted = "#666666"
+staff-line = "#e0e0e0"
+staff-control = "#8a8a8a"
+staff-destructive = "#8c3030"
+
+# Status pills, row edges and alerts in the back office: text, background and edge.
+status-ok = "#3a6648"
+status-ok-bg = "#e8f4eb"
+status-ok-edge = "#8cbf9a"
+status-warn = "#7a5c08"
+status-warn-bg = "#fdf5da"
+status-warn-edge = "#c9a83a"
+status-alert = "#8c3030"
+status-alert-bg = "#f5eaea"
+status-alert-edge = "#c98888"
+
+# One muted accent per back-office section (ADR 0055): background and text.
+section-cocoa-bg = "#e0cdba"
+section-cocoa-text = "#4a3324"
+section-peach-bg = "#f6d7b4"
+section-peach-text = "#8a4a1e"
+section-sage-bg = "#d4e0c7"
+# choc-collab uses #4f6b3e, 4.36:1 on sage; darkened to pass AA.
+section-sage-text = "#4a663a"
+section-blue-bg = "#cddfe8"
+section-blue-text = "#3a5a70"
+section-lilac-bg = "#ddd0e5"
+section-lilac-text = "#5a3d73"
+section-butter-bg = "#f2e3a8"
+section-butter-text = "#7a5e0c"
+section-mint-bg = "#c9e3d2"
+section-mint-text = "#3a6648"
+section-terracotta-bg = "#e8cdb5"
+section-terracotta-text = "#7a3e1e"
+section-taupe-bg = "#dcd4c7"
+section-taupe-text = "#5a4a35"
+
 [font]
 heading = ["Oswald", "Arial Narrow", "Roboto Condensed", "sans-serif"]
 body = ["Inter", "system-ui", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
+mono = ["SF Mono", "Menlo", "Consolas", "monospace"]
 
 [font-size]
+# 2xs: table heads in the back office.
+2xs = "0.6875rem"
 xs = "0.75rem"
 sm = "0.875rem"
 md = "1rem"
@@ -42,7 +89,9 @@ xl = "1.25rem"
 
 [font-weight]
 regular = 400
+book = 450
 medium = 500
+semibold = 600
 bold = 700
 
 [line-height]
@@ -53,6 +102,10 @@ normal = "1.5"
 [letter-spacing]
 heading = "0.03em"
 label = "0.05em"
+# Inter in the back office is set a little tighter: body text, headings, the page title.
+tight = "-0.011em"
+tighter = "-0.02em"
+tightest = "-0.03em"
 
 [space]
 0 = "0"
@@ -68,6 +121,7 @@ label = "0.05em"
 [radius]
 none = "0"
 sm = "0.25rem"
+input = "0.375rem"
 md = "0.5rem"
 lg = "1rem"
 xl = "1.25rem"
@@ -81,7 +135,8 @@ stamp = "2.5px"
 rule = "3px"
 
 # Fixed sizes: icons, touch targets (WCAG 2.2 target size), the reading width, the page
-# width from the lg breakpoint, the staff sidebar, the side column (cart) and the logo.
+# width from the lg breakpoint, the staff sidebar and its narrow rail, the height of a
+# back-office control, the side column (cart) and the logo.
 [size]
 icon = "1.25rem"
 icon-lg = "2.5rem"
@@ -91,6 +146,8 @@ tile-max = "24rem"
 content = "48rem"
 page = "80rem"
 sidebar = "14rem"
+rail = "3.5rem"
+control = "2.25rem"
 aside = "22rem"
 logo-hero = "13.125rem"
 logo-header = "2.75rem"
@@ -171,3 +228,118 @@ background = "surface-muted"
 [[pair]]
 foreground = "paper"
 background = "error"
+
+# Back office (ADR 0055). staff-control on staff-frame is the edge of a field: 3:1 (WCAG 1.4.11).
+
+[[pair]]
+foreground = "staff-text"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-text-muted"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-text"
+background = "staff-nav"
+
+[[pair]]
+foreground = "staff-text-muted"
+background = "staff-nav"
+
+[[pair]]
+foreground = "staff-text"
+background = "staff-muted"
+
+[[pair]]
+foreground = "staff-text-muted"
+background = "staff-muted"
+
+[[pair]]
+foreground = "staff-frame"
+background = "staff-text"
+
+[[pair]]
+foreground = "staff-frame"
+background = "staff-destructive"
+
+[[pair]]
+foreground = "staff-destructive"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-control"
+background = "staff-frame"
+large-text = true
+
+[[pair]]
+foreground = "status-ok"
+background = "status-ok-bg"
+
+[[pair]]
+foreground = "status-ok"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-text"
+background = "status-ok-bg"
+
+[[pair]]
+foreground = "status-warn"
+background = "status-warn-bg"
+
+[[pair]]
+foreground = "status-warn"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-text"
+background = "status-warn-bg"
+
+[[pair]]
+foreground = "status-alert"
+background = "status-alert-bg"
+
+[[pair]]
+foreground = "status-alert"
+background = "staff-frame"
+
+[[pair]]
+foreground = "staff-text"
+background = "status-alert-bg"
+
+[[pair]]
+foreground = "section-cocoa-text"
+background = "section-cocoa-bg"
+
+[[pair]]
+foreground = "section-peach-text"
+background = "section-peach-bg"
+
+[[pair]]
+foreground = "section-sage-text"
+background = "section-sage-bg"
+
+[[pair]]
+foreground = "section-blue-text"
+background = "section-blue-bg"
+
+[[pair]]
+foreground = "section-lilac-text"
+background = "section-lilac-bg"
+
+[[pair]]
+foreground = "section-butter-text"
+background = "section-butter-bg"
+
+[[pair]]
+foreground = "section-mint-text"
+background = "section-mint-bg"
+
+[[pair]]
+foreground = "section-terracotta-text"
+background = "section-terracotta-bg"
+
+[[pair]]
+foreground = "section-taupe-text"
+background = "section-taupe-bg"

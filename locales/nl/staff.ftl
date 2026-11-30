@@ -22,6 +22,7 @@ staff-login-down-text = Het inloggen voor medewerkers werkt even niet. Probeer h
 
 # Back office: shared
 staff-nav-label = Beheer
+staff-nav-compact = Smal menu
 staff-nav-bake-days = Bread Drops
 staff-nav-orders = Bestellingen
 staff-nav-products = Producten

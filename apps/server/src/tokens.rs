@@ -95,7 +95,12 @@ pub fn generate(source: &str) -> Result<String, String> {
             Err(format!("{value:?} is not a unitless number such as 1.5"))
         }
     });
-    sheet.add_all("letter-spacing", &tokens.letter_spacing, length);
+    sheet.add_all("letter-spacing", &tokens.letter_spacing, |value| {
+        value.strip_prefix('-').map_or_else(
+            || length(value),
+            |magnitude| length(magnitude).map(|_| value.to_string()),
+        )
+    });
     sheet.add_all("space", &tokens.space, length);
     sheet.add_all("radius", &tokens.radius, length);
     sheet.add_all("border", &tokens.border, length);
@@ -713,6 +718,22 @@ background = "white"
         assert!(!error.contains("#000000"), "{error}");
         assert!(!error.contains("#ffffff,"), "{error}");
         assert!(error.contains("#000 not"), "{error}");
+    }
+
+    #[test]
+    fn letter_spacing_may_be_negative_but_other_lengths_may_not() {
+        let css = generate(&with(
+            "[letter-spacing]\ntight = \"-0.02em\"\n\n[size]\nicon = \"1rem\"\n",
+        ))
+        .expect("valid");
+        assert!(
+            css.contains("  --letter-spacing-tight: -0.02em;\n"),
+            "{css}"
+        );
+        let error = error_of(&with("[size]\nicon = \"-1rem\"\n"));
+        assert!(error.contains("[size] icon"), "{error}");
+        let error = error_of(&with("[letter-spacing]\ntight = \"--0.02em\"\n"));
+        assert!(error.contains("[letter-spacing] tight"), "{error}");
     }
 
     #[test]

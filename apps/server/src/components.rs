@@ -167,6 +167,27 @@ pub struct Cell {
     pub href: Option<String>,
     /// Shown in the muted style: a placeholder, not data.
     pub muted: bool,
+    /// A 2px status line on the left of the row (back office, ADR 0055). Set it on the
+    /// first cell, which must not be numeric.
+    pub edge: Option<Tone>,
+}
+
+/// The status colours of the back office: pills, table row edges and alerts (ADR 0055).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Ok,
+    Warn,
+    Alert,
+}
+
+impl Tone {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warn => "warn",
+            Self::Alert => "alert",
+        }
+    }
 }
 
 impl Cell {
@@ -176,6 +197,7 @@ impl Cell {
             numeric: false,
             href: None,
             muted: false,
+            edge: None,
         }
     }
 
@@ -185,6 +207,7 @@ impl Cell {
             numeric: true,
             href: None,
             muted: false,
+            edge: None,
         }
     }
 
@@ -194,6 +217,7 @@ impl Cell {
             numeric: false,
             href: Some(href.into()),
             muted: false,
+            edge: None,
         }
     }
 
@@ -202,6 +226,19 @@ impl Cell {
             muted: true,
             ..Self::text(text)
         }
+    }
+
+    #[must_use]
+    pub fn with_edge(self, tone: Tone) -> Self {
+        Self {
+            edge: Some(tone),
+            ..self
+        }
+    }
+
+    /// The tone of the edge, or empty.
+    pub fn edge_name(&self) -> &'static str {
+        self.edge.map_or("", Tone::name)
     }
 }
 
