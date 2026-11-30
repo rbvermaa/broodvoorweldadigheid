@@ -73,3 +73,8 @@ stamp, so a line change clears the allergen approval as before.
 
 Not changed: `save_draft` and promoting a batch (F14b) store the lines they get; a draft
 saved that way, or one whose ingredient became flour, shows the warning and the action.
+
+Follow-ups from review: the refusal on "Vastzetten" gives the sum but not which draft
+sub-recipe is off; "Bloem herverdelen naar 100%" also shows on a frozen version whose
+recipe already has a draft, where it can only say so; and the percentage inputs are too
+narrow for three decimals (75,294), which proportional shares often have.
