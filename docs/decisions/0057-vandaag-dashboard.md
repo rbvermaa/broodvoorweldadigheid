@@ -13,12 +13,13 @@ taken, no code.
 | Etiketten | `production::label_check::blocked_on_day` | Batch products of the current Bread Drop whose label is blocked | Its batches | `Production` (owner, baker) |
 | Kostprijs | `recipes::prices::cost_gaps` | Active products without a recipe, and with a recipe but no standard cost today | `/staff/costing` | `Costing` (owner) |
 | Bestel-deadline | `bakedays::days::next_deadline` | Time left until the first future deadline of an online drop that is draft or open | That Bread Drop | `ManageBakeDays` (owner, baker) |
+| Marge | `recipes::margin::margins` against `catalog::company::margin_threshold` | Active products with a negative or a thin margin today (ADR 0059) | `/staff/costing?marge=negatief`, or `?marge=dun` while none is negative | `Costing` (owner) |
 | Te factureren | `reports::invoices::to_invoice` | Confirmed or picked-up on-account orders without an invoice, and their total | `/staff/business-accounts` | `Invoicing` (owner) |
 
 | Choice | Why |
 |---|---|
 | A tile with nothing to do is dimmed but stays a link | The page behind it still has context; the dimming says nothing is pressing |
-| "N dingen vragen aandacht" adds the counts of the visible tiles and 1 for an unapproved kitchen may-contain list. While that list is unapproved it blocks every label, so blocked labels are not counted on top The deadline is not counted | It is information, not a task |
+| "N dingen vragen aandacht" adds the counts of the visible tiles and 1 for an unapproved kitchen may-contain list. While that list is unapproved it blocks every label, so blocked labels are not counted on top. The deadline is not counted, and of the margin tile only the negative margins count | It is information, not a task |
 | Current Bread Drop: today's, else the next one that is not cancelled (`bakedays::days::current_or_next`). Everyone with `ViewOrders` sees it; the links follow the role (production list and batches need `Production`, the pickup list `PickupList`) | Counter staff hand out bread and need the pickup list, not the batches |
 | Per product one query (`production::progress::for_day`): ordered as on the production list (paid, confirmed, picked up), extras, planned pieces in batches not baked, actual pieces of baked batches (waste included). The bar is "gebakken" then "in een batch", scaled to what is to bake, or to what is made when that is more. The text says "N / M" with N baked and M to bake | One read for the whole card; the same orders the production list counts |
 | The bar is an inline SVG with widths in attributes, styled by classes | No inline styles (design rules), like the chart component |
@@ -37,5 +38,5 @@ Deviations and follow-ups:
   if the page gets slow.
 - A product only in a batch (nothing ordered) shows "N / 0"; baked counts wasted pieces too.
   Revisit if the bakers find it misleading.
-- Margin health (ADR 0059, PR #73) is not on the page yet: that PR was still open. Add a
-  "negatieve marge" tile for `Costing` once it is merged.
+- The margin tile reads every product's standard cost a second time (after the cost tile).
+  Small at this size; share one `standard_costs` read if the page gets slow.

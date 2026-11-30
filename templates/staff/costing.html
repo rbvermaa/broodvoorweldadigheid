@@ -1,6 +1,7 @@
 {% extends "staff/layout.html" %}
 {% import "components/table.html" as tb %}
 {% import "components/feedback.html" as fb %}
+{% import "components/staff.html" as st %}
 {% block title %}{{ layout.t("costing-title")? }}{% endblock %}
 {% block page %}
 <h1>{{ layout.t("costing-title")? }}</h1>
@@ -11,8 +12,15 @@
 {% else %}
 {% call tb::table(prices) %}{% endcall %}
 {% endif %}
-<h2>{{ layout.t("costing-products-heading")? }}</h2>
+<h2 id="marges">{{ layout.t("costing-products-heading")? }}</h2>
+{% call st::chips("marge-filter", layout.t("margin-filter-label")?) %}
+{% for chip in chips %}{% call st::chip(chip.text, chip.href, chip.on) %}{% endcall %}{% endfor %}
+{% endcall %}
+{% if products.rows.is_empty() %}
+<p>{{ layout.t("margin-filter-empty")? }}</p>
+{% else %}
 {% call tb::table(products) %}{% endcall %}
+{% endif %}
 <h2>{{ layout.t("costing-batches-heading")? }}</h2>
 {% if batches.rows.is_empty() %}
 <p>{{ layout.t("costing-batches-empty")? }}</p>

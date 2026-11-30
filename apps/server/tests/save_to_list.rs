@@ -458,6 +458,7 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     ("settings.rs", "PATH", "save", Settings),
     ("settings.rs", "ADDRESS_PATH", "save_address", Settings),
+    ("settings.rs", "MARGIN_PATH", "save_margin", Settings),
     (
         "sick_day.rs",
         "/staff/bake-days/{id}/cancel",

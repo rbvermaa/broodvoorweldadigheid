@@ -12,8 +12,10 @@ use bakedays::BakeDay;
 use jiff::Timestamp;
 use production::journal::{self, Author, Entry, EntryInput};
 use production::progress::{self, ProductProgress};
+use recipes::margin::Health;
 use tower_sessions::Session;
 
+use super::costing;
 use super::form::{Errors, Fields};
 use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, layout, saved, t, t_count, t_with,
@@ -316,6 +318,48 @@ async fn render(
             ),
             t(state, "vandaag-costing-action"),
             "/staff/costing".to_owned(),
+        ));
+        let threshold = catalog::company::margin_threshold(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let active: Vec<_> = catalog::products::list_all(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?
+            .into_iter()
+            .filter(|p| p.active)
+            .collect();
+        let margins = recipes::margin::margins(&mut conn, &active, today, threshold)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let count = |health: Health| {
+            u32::try_from(
+                margins
+                    .iter()
+                    .filter(|m| m.margin.health() == health)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+        };
+        let (negative, thin) = (count(Health::Negative), count(Health::Thin));
+        attention += negative;
+        tiles.push(tile(
+            "margin",
+            t(state, "vandaag-margin-label"),
+            negative.saturating_add(thin),
+            t_with(
+                state,
+                "vandaag-margin-text",
+                &[
+                    ("negative", negative.to_string()),
+                    ("thin", thin.to_string()),
+                ],
+            ),
+            t(state, "vandaag-margin-action"),
+            costing::filtered_path(if negative > 0 {
+                Health::Negative
+            } else {
+                Health::Thin
+            }),
         ));
     }
     if can(staff, Permission::ManageBakeDays) {

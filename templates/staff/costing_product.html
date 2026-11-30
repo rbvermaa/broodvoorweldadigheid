@@ -1,13 +1,39 @@
 {% extends "staff/layout.html" %}
+{% import "components/chart.html" as ch %}
 {% import "components/feedback.html" as fb %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
 {% block title %}{{ heading }}{% endblock %}
 {% block page %}
-<h1>{{ heading }}</h1>
-<p><a href="/staff/costing">{{ layout.t("costing-back")? }}</a></p>
-<p>{{ standard_date }}</p>
+{% call st::detail("/staff/costing", layout.t("costing-title")?, heading, standard_date, chips) %}
+{% call st::detail_main() %}
 {% if !recipe.is_empty() %}<p>{{ recipe }}</p>{% endif %}
 {% if !why.is_empty() %}{% call fb::alert("warning", why) %}{% endcall %}{% endif %}
 {% if let Some(missing) = missing %}{% call fb::alert("warning", missing) %}{% endcall %}{% endif %}
 {% if let Some(lines) = lines %}{% call tb::table(lines) %}{% endcall %}{% endif %}
+<h2>{{ layout.t("margin-history-heading")? }}</h2>
+{% if let Some(history) = history %}
+{% call tb::table(history) %}{% endcall %}
+{% if approximate %}<p class="margin-note">{{ layout.t("margin-history-approximate")? }}</p>{% endif %}
+{% else %}
+<p>{{ layout.t("margin-history-empty")? }}</p>
+{% endif %}
+{% endcall %}
+{% call st::detail_aside() %}
+{% call st::derived_card(layout.t("margin-card-title")?, "berekend") %}
+{% call st::derived_row(layout.t("margin-price-excl")?, price_excl) %}{% endcall %}
+{% call st::derived_row(layout.t("margin-cost")?, cost) %}{% endcall %}
+{% call st::derived_row(layout.t("margin-amount")?, amount) %}{% endcall %}
+{% call st::derived_row(layout.t("margin-percent")?, pct) %}{% endcall %}
+{% endcall %}
+<p class="margin-note">{{ threshold }}</p>
+{% call st::aside_card(layout.t("margin-breakdown-title")?, "opbouw") %}
+{% if let Some(bar) = breakdown %}
+{% call ch::stacked_bar(bar) %}{% endcall %}
+{% else %}
+<p class="margin-note">{{ layout.t("margin-breakdown-none")? }}</p>
+{% endif %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
 {% endblock %}
