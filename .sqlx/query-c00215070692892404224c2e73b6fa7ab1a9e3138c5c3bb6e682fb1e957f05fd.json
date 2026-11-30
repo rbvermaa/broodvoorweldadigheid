@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO journal_entry\n            (day, note, kitchen_temp_tenths_c, humidity_pct, staff_user_id, created_at)\n        VALUES (date 'epoch' + $1::integer, $2, $3, $4, $5,\n            timestamptz 'epoch' + $6::bigint * interval '1 microsecond')\n        RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c00215070692892404224c2e73b6fa7ab1a9e3138c5c3bb6e682fb1e957f05fd"
+}

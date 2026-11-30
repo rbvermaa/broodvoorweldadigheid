@@ -28,6 +28,7 @@ id_type!(
     CustomerId,
     DonationAllocationId,
     IngredientId,
+    JournalEntryId,
     OrderId,
     OrderLineId,
     PaymentId,

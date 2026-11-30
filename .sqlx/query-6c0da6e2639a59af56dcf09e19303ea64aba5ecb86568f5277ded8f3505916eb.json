@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.bake_day_id, (b.code_date - date 'epoch') AS \"code_days!\", b.mix_no,\n            r.name AS recipe,\n            (extract(epoch FROM b.created_at) * 1000000)::bigint AS \"created_us!\",\n            (extract(epoch FROM b.mixed_at) * 1000000)::bigint AS mixed_us,\n            (extract(epoch FROM b.baked_at) * 1000000)::bigint AS baked_us,\n            (extract(epoch FROM b.allergens_approved_at) * 1000000)::bigint AS approved_us\n        FROM batch b\n        JOIN recipe_version v ON v.id = b.recipe_version_id\n        JOIN recipe r ON r.id = v.recipe_id\n        WHERE EXISTS (\n            SELECT 1 FROM unnest(ARRAY[b.created_at, b.mixed_at, b.baked_at,\n                b.allergens_approved_at]) AS t (at)\n            WHERE t.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n                AND t.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond')\n        ORDER BY b.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bake_day_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "code_days!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "mix_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "mix_no"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "recipe",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "mixed_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "baked_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "approved_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6c0da6e2639a59af56dcf09e19303ea64aba5ecb86568f5277ded8f3505916eb"
+}
