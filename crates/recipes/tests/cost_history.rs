@@ -12,7 +12,7 @@ use recipes::history::{self, CostChange, CostTimeline, VersionUse};
 use recipes::prices::{self, NewPrice, Price};
 use recipes::{
     DraftInput, Formula, IngredientInput, IngredientRef, IngredientRole, Line, LineInput, LinePart,
-    Part, Pct, RecipeInput, RecipeKind, ingredients, recipes as store,
+    Part, Pct, RecipeInput, RecipeKind, SubRecipe, ingredients, recipes as store,
 };
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
@@ -49,9 +49,40 @@ fn leaf(id: i64, thousandths: u32) -> Line {
 }
 
 fn formula_strategy() -> impl Strategy<Value = Formula> {
-    prop::collection::vec((1_i64..6, 1_u32..200_000), 1..5).prop_map(|lines| Formula {
-        lines: lines.into_iter().map(|(id, p)| leaf(id, p)).collect(),
-    })
+    (
+        prop::collection::vec((1_i64..6, 1_u32..200_000), 1..5),
+        prop::option::of((
+            prop::collection::vec((1_i64..7, 1_u32..100_000), 1..3),
+            1_u32..50_000,
+        )),
+    )
+        .prop_map(|(lines, sub)| {
+            let mut lines: Vec<Line> = lines.into_iter().map(|(id, p)| leaf(id, p)).collect();
+            if let Some((sub_lines, p)) = sub {
+                lines.push(Line {
+                    pct: Pct::from_thousandths(p),
+                    part: Part::Sub(SubRecipe {
+                        version_id: RecipeVersionId::new(10),
+                        recipe_id: RecipeId::new(10),
+                        name: "Levain".to_owned(),
+                        version: 1,
+                        kind: RecipeKind::Preferment,
+                        formula: Formula {
+                            lines: sub_lines.into_iter().map(|(id, p)| leaf(id, p)).collect(),
+                        },
+                    }),
+                });
+            }
+            Formula { lines }
+        })
+}
+
+/// The day version 2 is put in use, and the day version 1 is put back.
+type Switches = (Option<i64>, Option<i64>);
+
+fn switches_strategy() -> impl Strategy<Value = Switches> {
+    (prop::option::of(0_i64..40), prop::option::of(1_i64..20))
+        .prop_map(|(to_v2, gap)| (to_v2, to_v2.zip(gap).map(|(d, g)| d + g)))
 }
 
 /// (ingredient, cents per kg, day) in the order entered.
@@ -62,7 +93,7 @@ fn rows_strategy() -> impl Strategy<Value = Vec<(i64, i64, i64)>> {
 fn timeline(
     v1: Formula,
     v2: Formula,
-    switch: Option<i64>,
+    (switch, back): Switches,
     rows: &[(i64, i64, i64)],
     dough_g: u32,
 ) -> CostTimeline {
@@ -71,12 +102,14 @@ fn timeline(
         version: 1,
         from: None,
     }];
-    if let Some(offset) = switch {
-        uses.push(VersionUse {
-            version_id: RecipeVersionId::new(2),
-            version: 2,
-            from: Some(noon(day(offset))),
-        });
+    for (offset, id) in [(switch, 2), (back, 1)] {
+        if let Some(offset) = offset {
+            uses.push(VersionUse {
+                version_id: RecipeVersionId::new(id),
+                version: i32::try_from(id).unwrap(),
+                from: Some(noon(day(offset))),
+            });
+        }
     }
     let mut prices: HashMap<IngredientId, Vec<Price>> = HashMap::new();
     for (index, &(ingredient, c, offset)) in rows.iter().enumerate() {
@@ -102,16 +135,9 @@ fn timeline(
     }
 }
 
-/// The standard cost on `d` worked out without the timeline: the latest row on or before
-/// it per ingredient, the version by its switch day, then [`PieceCost`].
-fn reference(
-    v1: &Formula,
-    v2: &Formula,
-    switch: Option<i64>,
-    rows: &[(i64, i64, i64)],
-    dough_g: u32,
-    d: Date,
-) -> Option<Money> {
+/// The prices on `d` worked out without the timeline: per ingredient the latest row on or
+/// before it, of several on one day the one entered last.
+fn reference_prices(rows: &[(i64, i64, i64)], d: Date) -> Prices {
     let mut best: HashMap<i64, (Date, usize, i64)> = HashMap::new();
     for (index, &(ingredient, c, offset)) in rows.iter().enumerate() {
         let from = day(offset);
@@ -123,15 +149,25 @@ fn reference(
             best.insert(ingredient, (from, index, c));
         }
     }
-    let prices: Prices = best
-        .into_iter()
+    best.into_iter()
         .map(|(id, (_, _, c))| (IngredientId::new(id), UnitPrice::per_kg(cents(c))))
-        .collect();
-    let formula = match switch {
-        Some(offset) if day(offset) <= d => v2,
-        _ => v1,
-    };
-    PieceCost::new(formula, dough_g, &prices).ok()?.per_piece()
+        .collect()
+}
+
+fn reference_version((switch, back): Switches, d: Date) -> i64 {
+    let since = |offset: Option<i64>| offset.is_some_and(|o| day(o) <= d);
+    if since(switch) && !since(back) { 2 } else { 1 }
+}
+
+fn leaf_ids(formula: &Formula, out: &mut BTreeSet<IngredientId>) {
+    for line in &formula.lines {
+        match &line.part {
+            Part::Ingredient(ingredient) => {
+                out.insert(ingredient.id);
+            }
+            Part::Sub(sub) => leaf_ids(&sub.formula, out),
+        }
+    }
 }
 
 proptest! {
@@ -139,26 +175,57 @@ proptest! {
     fn events_are_exactly_the_days_the_standard_cost_changes(
         v1 in formula_strategy(),
         v2 in formula_strategy(),
-        switch in prop::option::of(0_i64..40),
+        switches in switches_strategy(),
         rows in rows_strategy(),
         dough_g in 1_u32..2_000,
         from in 0_i64..20,
         to in 20_i64..45,
     ) {
-        let t = timeline(v1.clone(), v2.clone(), switch, &rows, dough_g);
+        let t = timeline(v1.clone(), v2.clone(), switches, &rows, dough_g);
         let events = t.events(day(from), day(to));
-        let cost = |d| reference(&v1, &v2, switch, &rows, dough_g, d);
+        let formula = |d| if reference_version(switches, d) == 2 { &v2 } else { &v1 };
+        let cost = |d| {
+            PieceCost::new(formula(d), dough_g, &reference_prices(&rows, d)).ok()?.per_piece()
+        };
         for event in &events {
             let before = event.date.yesterday().unwrap();
             prop_assert_eq!(event.before, cost(before));
             prop_assert_eq!(event.after, cost(event.date));
             prop_assert_eq!(t.cost_on(event.date), cost(event.date));
             prop_assert_ne!(event.before, event.after);
-            prop_assert!(!event.changes.is_empty());
             prop_assert_eq!(
                 event.difference(),
                 event.before.zip(event.after).map(|(b, a)| cents(a.cents() - b.cents()))
             );
+
+            let (old, new) = (reference_prices(&rows, before), reference_prices(&rows, event.date));
+            let mut used = BTreeSet::new();
+            leaf_ids(formula(before), &mut used);
+            leaf_ids(formula(event.date), &mut used);
+            let expected: BTreeSet<IngredientId> = used
+                .into_iter()
+                .filter(|id| new.contains_key(id) && old.get(id) != new.get(id))
+                .collect();
+            let mut listed = BTreeSet::new();
+            let mut versions = Vec::new();
+            for change in &event.changes {
+                match change {
+                    CostChange::Price { ingredient, old: was, new: now } => {
+                        prop_assert_eq!(*was, old.get(&ingredient.id).copied());
+                        prop_assert_eq!(Some(now), new.get(&ingredient.id));
+                        prop_assert!(listed.insert(ingredient.id), "each ingredient once");
+                    }
+                    CostChange::Version { version, .. } => versions.push(i64::from(*version)),
+                }
+            }
+            prop_assert_eq!(listed, expected);
+            let switched = reference_version(switches, before) != reference_version(switches, event.date);
+            let expected_versions = if switched {
+                vec![reference_version(switches, event.date)]
+            } else {
+                Vec::new()
+            };
+            prop_assert_eq!(versions, expected_versions);
         }
         let days: Vec<Date> = events.iter().map(|e| e.date).collect();
         let mut expected = Vec::new();
@@ -187,7 +254,7 @@ fn a_change_lists_the_old_and_new_price_and_the_version() {
         (2, 120, 5),
         (3, 999, 5),
     ];
-    let t = timeline(v1, v2, Some(5), &rows, 900);
+    let t = timeline(v1, v2, (Some(5), None), &rows, 900);
     let events = t.events(day(0), day(10));
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].before, None);
@@ -215,7 +282,13 @@ fn a_change_on_the_first_day_compares_with_the_day_before() {
     let f = Formula {
         lines: vec![leaf(1, 100_000)],
     };
-    let t = timeline(f.clone(), f, None, &[(1, 100, 0), (1, 200, 3)], 1000);
+    let t = timeline(
+        f.clone(),
+        f,
+        (None, None),
+        &[(1, 100, 0), (1, 200, 3)],
+        1000,
+    );
     let events = t.events(day(3), day(3));
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].before, Some(cents(100)));

@@ -12,7 +12,7 @@ CREATE TABLE recipe_version_use (
 );
 
 CREATE INDEX recipe_version_use_recipe_idx
-    ON recipe_version_use (recipe_id, in_use_from NULLS FIRST, id);
+    ON recipe_version_use (recipe_id, id);
 
 -- Rows go only when their draft version is deleted. Until a recipe's first switch it has
 -- no rows; that switch also records the version it replaces, without a time.

@@ -33,8 +33,8 @@ impl VersionUse {
     }
 }
 
-/// Every version a recipe had in use, the first first. Until the first switch that is
-/// only the current version, since the start.
+/// Every version a recipe had in use, in the order they were recorded. Until the first
+/// switch that is only the current version, since the start.
 ///
 /// # Errors
 /// [`Error::Db`] or [`Error::Corrupt`].
@@ -54,7 +54,7 @@ pub async fn version_uses(
         SELECT used.recipe_version_id AS "recipe_version_id!", v.version,
             (extract(epoch FROM used.in_use_from) * 1000000)::bigint AS from_us
         FROM used JOIN recipe_version v ON v.id = used.recipe_version_id
-        ORDER BY used.in_use_from NULLS FIRST, used.id"#,
+        ORDER BY used.id"#,
         recipe.get(),
     )
     .fetch_all(conn)

@@ -99,7 +99,8 @@ pub struct ProductMargin {
     pub margin: Margin,
 }
 
-/// The margin of each product at the standard cost on `date`, in the order given.
+/// The margin of each product: its recipe's version in use now at the prices valid on
+/// `date` ([`standard_costs`]), in the order given.
 ///
 /// # Errors
 /// As [`standard_costs`].
@@ -110,14 +111,14 @@ pub async fn margins(
     threshold: MarginThreshold,
 ) -> Result<Vec<ProductMargin>, Error> {
     let ids: Vec<_> = products.iter().map(|p| p.id).collect();
-    let mut costs = standard_costs(conn, &ids, date).await?;
+    let costs = standard_costs(conn, &ids, date).await?;
     Ok(products
         .iter()
         .filter_map(|product| {
-            let at = costs
+            let standard = costs
                 .iter()
-                .position(|c| c.product.product_id == product.id)?;
-            let standard = costs.swap_remove(at);
+                .find(|c| c.product.product_id == product.id)?
+                .clone();
             let margin = Margin::new(
                 product.pricing.price_incl(),
                 product.vat_rate,
