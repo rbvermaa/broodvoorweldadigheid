@@ -739,7 +739,7 @@ pub async fn make_current(
         require(&state, &staff, Permission::Production)?;
         let (recipe, version) = load_version(&state, &id, &version).await?;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        store::set_current(&mut conn, recipe.id, version.id)
+        store::set_current(&mut conn, recipe.id, version.id, state.clock.as_ref())
             .await
             .map_err(|e| recipe_error(&state, &e))?;
         Ok(saved(&headers, &version_path(recipe.id, version.id)))

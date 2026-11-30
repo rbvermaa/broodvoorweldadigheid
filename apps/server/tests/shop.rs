@@ -650,7 +650,7 @@ async fn a_recipe_change_blocks_checkout_until_the_baker_approves_again(pool: Pg
     let v2 = recipes::recipes::new_version(&mut conn, recipe.id)
         .await
         .unwrap();
-    recipes::recipes::set_current(&mut conn, recipe.id, v2.id)
+    recipes::recipes::set_current(&mut conn, recipe.id, v2.id, &*shop.clock)
         .await
         .unwrap();
     let reply = browser.checkout(drop.day, &drop.slot).await;

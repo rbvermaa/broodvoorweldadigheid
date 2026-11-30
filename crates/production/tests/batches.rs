@@ -521,7 +521,7 @@ async fn a_new_version_in_use_does_not_plan_the_same_pieces_again(pool: PgPool) 
         .await
         .unwrap();
     let next = store::new_version(&mut conn, k.recipe).await.unwrap();
-    store::set_current(&mut conn, k.recipe, next.id)
+    store::set_current(&mut conn, k.recipe, next.id, &clock())
         .await
         .unwrap();
     assert!(
@@ -730,7 +730,7 @@ async fn promoting_saves_the_batch_formula_as_the_next_draft(pool: PgPool) {
     )
     .await
     .unwrap();
-    store::set_current(&mut conn, k.recipe, version.id)
+    store::set_current(&mut conn, k.recipe, version.id, &clock())
         .await
         .unwrap();
     batches::start_manual(&mut conn, k.day, k.bread, 2, BAKER, &clock())

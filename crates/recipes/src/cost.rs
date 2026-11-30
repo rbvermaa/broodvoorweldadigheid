@@ -88,6 +88,11 @@ impl MilliCents {
     pub const ZERO: Self = Self(0);
 
     #[must_use]
+    pub const fn from_millicents(millicents: i128) -> Self {
+        Self(millicents)
+    }
+
+    #[must_use]
     pub const fn get(self) -> i128 {
         self.0
     }

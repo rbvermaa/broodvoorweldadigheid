@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO recipe_version_use (recipe_id, recipe_version_id, in_use_from)\n        SELECT id, $2, timestamptz 'epoch' + $3::bigint * interval '1 microsecond'\n        FROM recipe WHERE id = $1 AND current_version_id IS DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa432968134d3d16652b4eeb4ec7368dad5b3e46309b90e4a57078b613eb1e76"
+}

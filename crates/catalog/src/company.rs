@@ -223,3 +223,61 @@ pub async fn set_address(conn: &mut PgConnection, address: &str) -> Result<(), E
     }
     Ok(())
 }
+
+/// The margin, in percent of the price excluding BTW, from which a product counts as
+/// healthy (F16a, ADR 0059); 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MarginThreshold(u8);
+
+impl MarginThreshold {
+    pub const MAX: i64 = 100;
+
+    /// `None` outside 0 to 100.
+    #[must_use]
+    pub fn new(percent: i64) -> Option<Self> {
+        u8::try_from(percent)
+            .ok()
+            .filter(|&p| i64::from(p) <= Self::MAX)
+            .map(Self)
+    }
+
+    #[must_use]
+    pub fn percent(self) -> i64 {
+        i64::from(self.0)
+    }
+}
+
+impl Default for MarginThreshold {
+    fn default() -> Self {
+        Self(40)
+    }
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn margin_threshold(conn: &mut PgConnection) -> Result<MarginThreshold, Error> {
+    let pct = sqlx::query_scalar!("SELECT margin_threshold_pct FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    MarginThreshold::new(i64::from(pct))
+        .ok_or_else(|| Error::Corrupt("company.margin_threshold_pct".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_margin_threshold(
+    conn: &mut PgConnection,
+    threshold: MarginThreshold,
+) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET margin_threshold_pct = $1",
+        i16::from(threshold.0)
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}

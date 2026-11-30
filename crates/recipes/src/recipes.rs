@@ -1172,7 +1172,7 @@ async fn reach_of(conn: &mut PgConnection, id: RecipeVersionId) -> Result<Vec<i6
     .await?)
 }
 
-/// Makes `id` the version production uses.
+/// Makes `id` the version production uses, and records from when (ADR 0059).
 ///
 /// # Errors
 /// [`Error::NotFound`] when the version does not belong to the recipe.
@@ -1180,10 +1180,32 @@ pub async fn set_current(
     conn: &mut PgConnection,
     recipe_id: RecipeId,
     id: RecipeVersionId,
+    clock: &dyn Clock,
 ) -> Result<Recipe, Error> {
     let mut tx = conn.begin().await?;
     lock_graph(&mut tx).await?;
     version(&mut tx, recipe_id, id).await?;
+    sqlx::query!(
+        "INSERT INTO recipe_version_use (recipe_id, recipe_version_id, in_use_from)
+        SELECT id, current_version_id, NULL FROM recipe
+        WHERE id = $1 AND current_version_id IS DISTINCT FROM $2
+            AND current_version_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM recipe_version_use WHERE recipe_id = $1)",
+        recipe_id.get(),
+        id.get(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO recipe_version_use (recipe_id, recipe_version_id, in_use_from)
+        SELECT id, $2, timestamptz 'epoch' + $3::bigint * interval '1 microsecond'
+        FROM recipe WHERE id = $1 AND current_version_id IS DISTINCT FROM $2",
+        recipe_id.get(),
+        id.get(),
+        db::time::to_micros(clock.now()),
+    )
+    .execute(&mut *tx)
+    .await?;
     let recipe = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET current_version_id = $2 WHERE id = $1
