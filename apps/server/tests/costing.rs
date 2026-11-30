@@ -30,6 +30,7 @@ use recipes::{
 };
 use server::AppState;
 use server::config::Config;
+use sqlx::PgConnection;
 use support::signed_in_at;
 use testkit::FakeClock;
 use tower::ServiceExt;
@@ -950,6 +951,60 @@ async fn the_product_cost_page_shows_margin_and_breakdown_that_adds_up(pool: PgP
     page.shows("class=\"chart-stack-water\"");
 }
 
+enum Switch {
+    Recorded,
+    /// As before switches were recorded: only the current version changes.
+    Unrecorded,
+}
+
+/// Version 2 with more water, 450 g flour a piece, frozen and in use from 4 December.
+async fn version_two(conn: &mut PgConnection, k: &Kitchen, switch: Switch) {
+    let v1 = store::get(conn, k.recipe)
+        .await
+        .expect("recipe")
+        .current_version_id
+        .expect("v1");
+    let v2 = store::new_version(conn, k.recipe).await.expect("v2");
+    let line = |percent: u32, id| LineInput {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: LinePart::Ingredient(id),
+    };
+    store::save_draft(
+        conn,
+        v2.id,
+        &DraftInput {
+            lines: vec![line(100, k.flour), line(100, k.water)],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("draft");
+    let on_the_1st = FakeClock::new("2026-12-01T09:00:00Z".parse().expect("ts"));
+    store::freeze(conn, k.recipe, v1, &on_the_1st)
+        .await
+        .expect("freeze v1");
+    let on_the_4th = FakeClock::new("2026-12-04T09:00:00Z".parse().expect("ts"));
+    store::freeze(conn, k.recipe, v2.id, &on_the_4th)
+        .await
+        .expect("freeze");
+    match switch {
+        Switch::Recorded => {
+            store::set_current(conn, &on_the_4th, k.recipe, v2.id, StaffUserId::new(1))
+                .await
+                .expect("current");
+        }
+        Switch::Unrecorded => {
+            sqlx::query("UPDATE recipe SET current_version_id = $2 WHERE id = $1")
+                .bind(k.recipe.get())
+                .bind(v2.id.get())
+                .execute(conn)
+                .await
+                .expect("current");
+        }
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_product_cost_page_lists_price_and_version_changes_newest_first(pool: PgPool) {
     let app = app(pool.clone());
@@ -978,30 +1033,7 @@ async fn the_product_cost_page_lists_price_and_version_changes_newest_first(pool
     )
     .await
     .expect("price");
-    // Version 2 with more water, 450 g flour a piece, frozen and in use from 4 December.
-    let v2 = store::new_version(&mut conn, k.recipe).await.expect("v2");
-    let line = |percent: u32, id| LineInput {
-        pct: Pct::from_thousandths(percent * 1000),
-        part: LinePart::Ingredient(id),
-    };
-    store::save_draft(
-        &mut conn,
-        v2.id,
-        &DraftInput {
-            lines: vec![line(100, k.flour), line(100, k.water)],
-            lead_time_hours: None,
-            notes: String::new(),
-        },
-    )
-    .await
-    .expect("draft");
-    let on_the_4th = FakeClock::new("2026-12-04T09:00:00Z".parse().expect("ts"));
-    store::freeze(&mut conn, k.recipe, v2.id, &on_the_4th)
-        .await
-        .expect("freeze");
-    store::set_current(&mut conn, k.recipe, v2.id)
-        .await
-        .expect("current");
+    version_two(&mut conn, &k, Switch::Recorded).await;
     drop(conn);
 
     let page = owner.get(&path).await;
@@ -1041,6 +1073,25 @@ async fn the_product_cost_page_lists_price_and_version_changes_newest_first(pool
     let older = page.text.find("02-12-2026").expect("price");
     let oldest = page.text.find("01-12-2026").expect("first");
     assert!(newest < older && older < oldest, "newest first");
+    page.lacks(&dutch("margin-history-approximate"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_version_switch_from_before_recording_carries_the_approximate_note(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    version_two(&mut conn, &k, Switch::Unrecorded).await;
+    drop(conn);
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner
+        .get(&format!("/staff/costing/products/{}", k.bread.get()))
+        .await;
+    let version = page.row("04-12-2026");
+    assert!(
+        version.contains(&dutch_with("margin-history-version", &[("n", "2")])),
+        "{version}"
+    );
     page.shows(&dutch("margin-history-approximate"));
 }
 

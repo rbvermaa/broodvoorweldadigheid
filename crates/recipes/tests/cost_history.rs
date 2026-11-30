@@ -102,6 +102,7 @@ fn timeline(
     let mut uses = vec![VersionUse {
         version_id: RecipeVersionId::new(1),
         version: 1,
+        approximate: false,
         from: None,
     }];
     for (offset, id) in [(switch, 2), (back, 1)] {
@@ -109,6 +110,7 @@ fn timeline(
             uses.push(VersionUse {
                 version_id: RecipeVersionId::new(id),
                 version: i32::try_from(id).unwrap(),
+                approximate: false,
                 from: Some(noon(day(offset))),
             });
         }
@@ -490,6 +492,7 @@ async fn price_changes_and_a_version_switch_give_events_in_order(
         [CostChange::Version {
             version_id: v2,
             version: 2,
+            approximate: false,
         }]
     );
     assert_eq!(
@@ -674,14 +677,16 @@ async fn recorded_switches_give_the_real_history_with_a_switch_back(
                 date(2026, 6, 5),
                 vec![CostChange::Version {
                     version_id: v2,
-                    version: 2
+                    version: 2,
+                    approximate: false,
                 }]
             ),
             (
                 date(2026, 7, 1),
                 vec![CostChange::Version {
                     version_id: k.v1,
-                    version: 1
+                    version: 1,
+                    approximate: false,
                 }]
             ),
         ]
@@ -738,7 +743,8 @@ async fn two_switches_on_one_day_are_one_event_with_the_final_version(
         events[0].changes,
         [CostChange::Version {
             version_id: v3,
-            version: 3
+            version: 3,
+            approximate: false,
         }]
     );
     assert_eq!(
@@ -794,5 +800,61 @@ async fn the_guess_before_the_first_recorded_switch_ends_with_the_version_it_rep
             (3, Some(ts("2026-07-01T08:00:00Z"))),
         ],
         "version 3 counts from its switch, not from when it froze"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_versions_from_before_the_first_recorded_switch_are_approximate(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let (v2, v3) = three_versions(
+        &mut conn,
+        &k,
+        "2026-06-02T10:00:00Z",
+        "2026-06-20T10:00:00Z",
+    )
+    .await;
+    price(&mut conn, k.flour, 95, date(2026, 1, 1)).await;
+    price(&mut conn, k.water, 0, date(2026, 1, 1)).await;
+    price(&mut conn, k.salt, 2000, date(2026, 1, 1)).await;
+    unrecorded_switch(&mut conn, k.recipe, v2).await;
+    let flags = async |conn: &mut PgConnection| -> Vec<(i32, bool)> {
+        history::version_uses(conn, k.recipe)
+            .await
+            .unwrap()
+            .iter()
+            .map(|u| (u.version, u.approximate))
+            .collect()
+    };
+    assert_eq!(flags(&mut conn).await, [(1, true), (2, true)]);
+
+    switch(&mut conn, k.recipe, v3, "2026-07-01T08:00:00Z").await;
+    assert_eq!(flags(&mut conn).await, [(1, true), (2, true), (3, false)]);
+    let events = history::cost_history(&mut conn, k.bread, date(2026, 2, 1), date(2026, 11, 30))
+        .await
+        .unwrap();
+    let shown: Vec<(Date, Vec<CostChange>)> =
+        events.into_iter().map(|e| (e.date, e.changes)).collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                date(2026, 6, 2),
+                vec![CostChange::Version {
+                    version_id: v2,
+                    version: 2,
+                    approximate: true,
+                }]
+            ),
+            (
+                date(2026, 7, 1),
+                vec![CostChange::Version {
+                    version_id: v3,
+                    version: 3,
+                    approximate: false,
+                }]
+            ),
+        ]
     );
 }
