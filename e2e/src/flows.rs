@@ -63,10 +63,11 @@ pub enum Flow {
     PickupList,
     GalleryAxe,
     RecipeEditor,
+    Logboek,
 }
 
 impl Flow {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -75,6 +76,7 @@ impl Flow {
         Self::PickupList,
         Self::GalleryAxe,
         Self::RecipeEditor,
+        Self::Logboek,
     ];
 
     #[must_use]
@@ -90,12 +92,13 @@ impl Flow {
             Self::RecipeEditor => {
                 "edit a recipe line, add one by name and add a step on a phone (F14)"
             }
+            Self::Logboek => "open the logboek from Vandaag and add a note on a phone (F26)",
         }
     }
 
     fn window(self) -> (u32, u32) {
         match self {
-            Self::PickupList | Self::RecipeEditor => PHONE,
+            Self::PickupList | Self::RecipeEditor | Self::Logboek => PHONE,
             _ => LAPTOP,
         }
     }
@@ -116,6 +119,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::PickupList => pickup_list(ctx, &driver).await,
         Flow::GalleryAxe => gallery_is_accessible(ctx, &driver).await,
         Flow::RecipeEditor => recipe_editor(ctx, &driver).await,
+        Flow::Logboek => logboek(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -634,6 +638,51 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
     wait_for_text(driver, "#werkwijze .method-end", "21:45").await?;
     axe(ctx, driver, "recipe").await
+}
+
+/// On a phone: Vandaag links to today's logboek page, where a note is added (F26).
+async fn logboek(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let basics = seed::basics(&ctx.pool).await?;
+    let text = format!("Logboek {}", seed::unique());
+    staff_sign_in(ctx, driver, basics.owner).await?;
+    click(driver, ".today-notes-title a").await?;
+    wait_for_text(driver, "#log-add-title", &ctx.t("logboek-add-title")?).await?;
+    if !path(driver).await?.starts_with("/staff/logboek/") {
+        return Err("the Vandaag link did not open a logboek day".into());
+    }
+    axe(ctx, driver, "logboek day").await?;
+
+    fill(driver, "#note", &text).await?;
+    fill(driver, "#temp", "21,5").await?;
+    click(
+        driver,
+        "section[aria-labelledby=\"log-add-title\"] button[type=submit]",
+    )
+    .await?;
+    wait_for_text(driver, ".log-lines", &text).await?;
+    wait_for_text(driver, "[role=status]", &ctx.t("saved")?).await?;
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM journal_entry WHERE note = $1 AND kitchen_temp_tenths_c = 215",
+    )
+    .bind(&text)
+    .fetch_one(&ctx.pool)
+    .await?;
+    if stored != 1 {
+        return Err(format!("{stored} entries saved for the note").into());
+    }
+    axe(ctx, driver, "logboek day with a note").await?;
+
+    driver.goto(ctx.url("/staff/logboek")).await?;
+    wait_for_text(driver, "h1", &ctx.t("logboek-title")?).await?;
+    wait_for("a day in the logboek list", || async {
+        Ok(driver
+            .find(By::Css(".log-days .log-day"))
+            .await
+            .ok()
+            .map(|_| ()))
+    })
+    .await?;
+    axe(ctx, driver, "logboek").await
 }
 
 /// Runs axe-core's WCAG 2.2 AA rules on the current page; any violation fails the flow.

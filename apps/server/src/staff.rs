@@ -82,7 +82,10 @@ impl FromRequestParts<AppState> for Staff {
             .await
             .map_err(|_| server_error())?;
         match staff_session::current(state, &session).await {
-            Ok(Some(staff)) => Ok(Self(staff)),
+            Ok(Some(staff)) => {
+                pages::note_staff_role(staff.role);
+                Ok(Self(staff))
+            }
             Ok(None) => Err(to_login(&parts.headers)),
             Err(error) => {
                 tracing::error!(%error, "cannot load the staff login");

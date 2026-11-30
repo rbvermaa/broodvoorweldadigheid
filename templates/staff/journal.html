@@ -1,0 +1,39 @@
+{% extends "staff/layout.html" %}
+{% import "components/feedback.html" as fb %}
+{#- The logboek (F26, ADR 0058): days grouped by month, newest first. The layout follows
+   choc-collab's Log page (MIT). #}
+{% block title %}{{ layout.t("logboek-title")? }}{% endblock %}
+{% block page %}
+<header class="log-header">
+<div>
+<h1>{{ layout.t("logboek-title")? }}</h1>
+<p class="log-muted">{{ layout.t("logboek-description")? }}</p>
+</div>
+<a class="button button-primary button-small" href="{{ today_href }}">{{ layout.t("logboek-today-link")? }}</a>
+</header>
+{% if months.is_empty() %}
+{% call fb::empty_state(layout.t("logboek-empty-title")?, layout.t("logboek-empty-text")?) %}{% endcall %}
+{% endif %}
+{% for month in months %}
+<section class="log-month" aria-labelledby="maand-{{ loop.index }}">
+<h2 class="log-month-title" id="maand-{{ loop.index }}">{{ month.heading }}</h2>
+<ul class="log-days">
+{% for day in month.days %}
+<li><a class="log-day" href="{{ day.href }}">
+<span class="log-day-date">{{ day.date }}</span>
+<span class="log-day-counts">{{ day.counts }}</span>
+{% if !day.first_line.is_empty() %}<span class="log-day-note">{{ day.first_line }}</span>{% endif %}
+{% if !day.measured.is_empty() %}<span class="log-day-measured">{{ day.measured }}</span>{% endif %}
+</a></li>
+{% endfor %}
+</ul>
+</section>
+{% endfor %}
+{% if older.is_some() || paged %}
+{%- let days_label = layout.t("logboek-days-label")? %}
+<nav class="log-pager" aria-label="{{ days_label }}">
+{% if paged %}<a href="/staff/logboek">{{ layout.t("logboek-newest")? }}</a>{% endif %}
+{% if let Some(older) = older %}<a href="{{ older }}">{{ layout.t("logboek-older")? }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

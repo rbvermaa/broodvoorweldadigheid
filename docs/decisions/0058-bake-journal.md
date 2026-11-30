@@ -1,11 +1,11 @@
 # 0058 Bake journal (logboek): data layer
 
-Status: accepted, 2026-11-30
+Status: accepted, 2026-11-30. Amended 2026-11-30 with the screens.
 
-F26 (the logboek; the spec gets the ID with the back-office docs). Staff write short notes
+F26 (the logboek). Staff write short notes
 per day, with the kitchen temperature and humidity, and see them next to what happened
 that day. This ADR covers the table and the store in `production::journal`; the screens
-and the quick note on Vandaag come later.
+are under "Screens" below, and the quick note on Vandaag is ADR 0057.
 
 | Choice | Why |
 |---|---|
@@ -47,7 +47,26 @@ Gaps (nothing records them; we did not add logging for this slice):
 
 Privacy: journal entries hold staff notes, never customer data, and the activity lines do
 not read orders or customers. The F12 export and erase (ADR 0031) do not touch the journal.
-Follow-up for the screens: a hint under the note field not to write customer names.
+
+## Screens
+
+The screens follow choc-collab's Log pages (MIT); only the layout is taken, no code.
+
+| Route | What |
+|---|---|
+| `GET /staff/logboek?voor=YYYY-MM-DD` | Days grouped by month, newest first, three months a page (`months`); "Oudere maanden" passes `older` as `voor`. Each day: date, number of activity lines and notes, the first line of the first note, the latest temperature and humidity |
+| `GET /staff/logboek/{date}?bewerk={id}` | The day from `journal::day`: one timeline, an icon per kind, short text from Fluent, a link to the source; planned drop lines carry the pill "gepland". Previous and next day (no next after today), a link to today. `bewerk` opens your own note as a form in place |
+| `POST /staff/logboek/{date}` | Adds a note for that day; a later day is refused with 422. Back to the day with `?opgeslagen=1` |
+| `POST /staff/logboek/notities/{id}` | Changes your own note; its day stays. Someone else's note gives 403, a missing one 404 |
+
+| Choice | Why |
+|---|---|
+| All routes need `Production` (owner, baker); its description now names the logboek | The logboek is a production record; counter staff hand out bread |
+| The menu entry "Logboek" (taupe) is the first with a permission: the menu hides an entry whose permission the role lacks. The other entries keep none, so the menu does not change for them. The Staff extractor tells the layout the role through a request-scoped value | ADR 0044 kept the menu the same for every role; showing counter staff an entry that only answers 403 helps no one. The layout has no other way to know the role without a second session read |
+| Edit in place through `?bewerk=` and a normal form post, not htmx autosave | Notes are a record. The autosave macros (ADR 0056) were not merged yet; move to them once they are |
+| The note form shares parsing and texts with the Vandaag quick note (`backoffice::journal::read_note`) | One set of rules for a note. A removed author shows as "Verwijderde medewerker" on both pages |
+| The hint "Geen namen van klanten." sits under every note field | The journal holds no customer data (see Privacy) |
+| `journal::entries_between` is public | The month list reads the notes of its months in one query for the first line and the readings |
 
 Follow-ups:
 

@@ -221,6 +221,8 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "update",
         List("/staff/ingredients"),
     ),
+    ("journal.rs", "DAY_ROUTE", "add_note", Hub),
+    ("journal.rs", "EDIT_ROUTE", "edit_note", Hub),
     ("kitchen.rs", "PATH", "save", Settings),
     ("kitchen.rs", "APPROVE_PATH", "approve", Settings),
     (

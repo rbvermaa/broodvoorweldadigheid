@@ -61,7 +61,7 @@ fn batch_path(id: BatchId) -> String {
 }
 
 /// `€ 21,37 per 25 kg`, `€ 3,99 per 750 g`, `€ 0,95 per kg`.
-fn as_entered(state: &AppState, price: UnitPrice) -> String {
+pub(super) fn as_entered(state: &AppState, price: UnitPrice) -> String {
     let grams = price.weight_g();
     let weight = match grams {
         1000 => t(state, "costing-weight-one-kg"),
