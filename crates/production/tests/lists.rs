@@ -738,7 +738,7 @@ async fn ingredient_needs_follow_the_version_in_use(mut conn: PoolConnection<Pos
     assert_eq!(needs.doughs[0].version, 1);
     assert_eq!(needs.ingredients[1].grams, 800);
 
-    store::set_current(&mut conn, recipe_id, second.id, &clock)
+    store::set_current(&mut conn, recipe_id, second.id)
         .await
         .unwrap();
     let needs = ingredient_needs(&mut conn, shop.day, &clock).await.unwrap();

@@ -1,6 +1,6 @@
 //! Cost history per product (F16a, ADR 0059): when its standard cost per piece changed and
-//! why, worked out from the price history and the record of versions put in use. Nothing
-//! is stored per event.
+//! why, worked out from the price history and the recipe's versions. Nothing is stored per
+//! event.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -15,59 +15,68 @@ use crate::cost::{PieceCost, Prices, UnitPrice};
 use crate::formula::{Formula, IngredientRef, Part};
 use crate::needs::product_recipes;
 use crate::prices::{self, Price};
+use crate::recipes::Version;
 
-/// A recipe version put in use.
+/// A recipe version in use from a time on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionUse {
     pub version_id: RecipeVersionId,
     pub version: i32,
-    /// `None`: in use since the recipe was created, or since before this was recorded.
+    /// `None`: in use from the start.
     pub from: Option<Timestamp>,
 }
 
 impl VersionUse {
-    /// The day in Europe/Amsterdam from which it counts; `None` for since the start.
+    /// The day in Europe/Amsterdam from which it counts; `None` for from the start.
     #[must_use]
     pub fn from_date(&self) -> Option<Date> {
         self.from.map(|at| in_bakery_time(at).date())
     }
 }
 
-/// Every version a recipe had in use, in the order they were recorded. Until the first
-/// switch that is only the current version, since the start.
+/// The versions a recipe had in use, the first first, ending with its current version.
+///
+/// Nothing records yet when a version was put in use, so this is an approximation
+/// (ADR 0059): the frozen versions up to the current one, each from when it was frozen,
+/// the first from the start. A current version that is still a draft counts from the
+/// start on its own.
 ///
 /// # Errors
-/// [`Error::Db`] or [`Error::Corrupt`].
+/// [`Error::NotFound`] for an unknown recipe; [`Error::Db`] or [`Error::Corrupt`].
 pub async fn version_uses(
     conn: &mut PgConnection,
     recipe: RecipeId,
 ) -> Result<Vec<VersionUse>, Error> {
-    sqlx::query!(
-        r#"WITH used AS (
-            SELECT id, recipe_version_id, in_use_from FROM recipe_version_use
-            WHERE recipe_id = $1
-            UNION ALL
-            SELECT 0, current_version_id, NULL FROM recipe
-            WHERE id = $1 AND current_version_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM recipe_version_use WHERE recipe_id = $1)
-        )
-        SELECT used.recipe_version_id AS "recipe_version_id!", v.version,
-            (extract(epoch FROM used.in_use_from) * 1000000)::bigint AS from_us
-        FROM used JOIN recipe_version v ON v.id = used.recipe_version_id
-        ORDER BY used.id"#,
-        recipe.get(),
-    )
-    .fetch_all(conn)
-    .await?
-    .into_iter()
-    .map(|row| {
-        Ok(VersionUse {
-            version_id: RecipeVersionId::new(row.recipe_version_id),
-            version: row.version,
-            from: row.from_us.map(db::time::from_micros).transpose()?,
+    let Some(current) = crate::recipes::get(conn, recipe).await?.current_version_id else {
+        return Ok(Vec::new());
+    };
+    let versions = crate::recipes::versions(conn, recipe).await?;
+    let Some(current) = versions.iter().find(|v| v.id == current) else {
+        return Err(Error::Corrupt(
+            "current version of another recipe".to_owned(),
+        ));
+    };
+    Ok(approximate_uses(&versions, current))
+}
+
+fn approximate_uses(versions: &[Version], current: &Version) -> Vec<VersionUse> {
+    let mut frozen: Vec<&Version> = versions
+        .iter()
+        .filter(|v| v.version <= current.version && v.frozen_at.is_some())
+        .collect();
+    if current.frozen_at.is_none() {
+        frozen = vec![current];
+    }
+    frozen.sort_by_key(|v| v.version);
+    frozen
+        .iter()
+        .enumerate()
+        .map(|(index, v)| VersionUse {
+            version_id: v.id,
+            version: v.version,
+            from: if index == 0 { None } else { v.frozen_at },
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// What changed on the day of a [`CostEvent`].

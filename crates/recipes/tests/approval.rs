@@ -177,14 +177,10 @@ async fn taking_another_version_into_use_clears_the_approval(mut conn: PoolConne
         APPROVED,
         "a new draft is not in use"
     );
-    store::set_current(&mut conn, dough, v1, &clock)
-        .await
-        .unwrap();
+    store::set_current(&mut conn, dough, v1).await.unwrap();
     assert_eq!(state(&mut conn, bread).await, APPROVED, "same version");
 
-    store::set_current(&mut conn, dough, v2, &clock)
-        .await
-        .unwrap();
+    store::set_current(&mut conn, dough, v2).await.unwrap();
     assert_eq!(state(&mut conn, bread).await, cleared("recipe"));
     assert_eq!(state(&mut conn, other).await, APPROVED, "not made from it");
 }
@@ -357,14 +353,9 @@ async fn editing_a_draft_sub_recipe_two_levels_down_clears_the_approval(
     assert_eq!(state(&mut conn, c.bread).await, cleared("recipe"));
 
     approve(&mut conn, c.bread).await;
-    store::set_current(
-        &mut conn,
-        c.starter,
-        c.starter_v1,
-        &FakeClock::new(ts("2026-12-01T09:00:00Z")),
-    )
-    .await
-    .unwrap();
+    store::set_current(&mut conn, c.starter, c.starter_v1)
+        .await
+        .unwrap();
     assert_eq!(
         state(&mut conn, c.bread).await,
         APPROVED,
@@ -429,9 +420,7 @@ async fn versions_not_in_use_and_other_edits_leave_the_approval(
     store::freeze(&mut conn, dough, v1, &clock).await.unwrap();
     let v2 = store::new_version(&mut conn, dough).await.unwrap().id;
     save(&mut conn, v2, &[(LinePart::Ingredient(flour), 100)]).await;
-    store::set_current(&mut conn, dough, v2, &clock)
-        .await
-        .unwrap();
+    store::set_current(&mut conn, dough, v2).await.unwrap();
     let bread = product(&mut conn, "Notenbrood").await;
     link(&mut conn, dough, bread).await;
     approve(&mut conn, bread).await;

@@ -744,22 +744,9 @@ async fn current_version_products_and_sub_choices(mut conn: PoolConnection<Postg
         .unwrap();
     let v2 = store::new_version(&mut conn, dough).await.unwrap();
 
-    let current = store::set_current(
-        &mut conn,
-        dough,
-        v2.id,
-        &FakeClock::new(ts("2026-12-01T09:00:00Z")),
-    )
-    .await
-    .unwrap();
+    let current = store::set_current(&mut conn, dough, v2.id).await.unwrap();
     assert_eq!(current.current_version_id, Some(v2.id));
-    let wrong = store::set_current(
-        &mut conn,
-        dough,
-        levain_v1.id,
-        &FakeClock::new(ts("2026-12-01T09:00:00Z")),
-    )
-    .await;
+    let wrong = store::set_current(&mut conn, dough, levain_v1.id).await;
     assert!(matches!(wrong, Err(Error::NotFound)), "{wrong:?}");
 
     let product: i64 = sqlx::query_scalar(

@@ -429,13 +429,11 @@ async fn price_changes_and_a_version_switch_give_events_in_order(
         &[(k.flour, 100), (k.water, 70), (k.salt, 2), (seeds, 10)],
     )
     .await;
-    // 23:30 UTC on 9 June is 01:30 on 10 June in Amsterdam.
-    store::set_current(&mut conn, k.recipe, v2, &clock("2026-06-09T23:30:00Z"))
+    // Frozen at 23:30 UTC on 9 June, which is 01:30 on 10 June in Amsterdam.
+    store::freeze(&mut conn, k.recipe, v2, &clock("2026-06-09T23:30:00Z"))
         .await
         .unwrap();
-    store::set_current(&mut conn, k.recipe, v2, &clock("2026-07-01T10:00:00Z"))
-        .await
-        .unwrap();
+    store::set_current(&mut conn, k.recipe, v2).await.unwrap();
 
     let events = history::cost_history(&mut conn, k.bread, date(2025, 11, 30), date(2026, 11, 30))
         .await
@@ -485,13 +483,13 @@ async fn price_changes_and_a_version_switch_give_events_in_order(
     assert!(switch.difference().unwrap() > Money::ZERO);
 
     let uses = history::version_uses(&mut conn, k.recipe).await.unwrap();
+    assert_eq!(uses.len(), 2);
+    assert_eq!(uses[0].from, None, "the first version from the start");
     assert_eq!(
-        uses.len(),
-        2,
-        "taking the version in use again records nothing"
+        uses[1].from_date(),
+        Some(date(2026, 6, 10)),
+        "from when it froze"
     );
-    assert_eq!(uses[0].from, None, "in use since the recipe was made");
-    assert_eq!(uses[1].from_date(), Some(date(2026, 6, 10)));
 
     let later = history::cost_history(&mut conn, k.bread, date(2026, 6, 11), date(2026, 11, 30))
         .await
@@ -535,60 +533,44 @@ async fn an_ingredient_without_a_price_keeps_the_cost_unknown(mut conn: PoolConn
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn version_use_is_history(mut conn: PoolConnection<Postgres>) {
+async fn versions_in_use_are_approximated_from_when_they_froze(mut conn: PoolConnection<Postgres>) {
     let k = kitchen(&mut conn).await;
     let only = history::version_uses(&mut conn, k.recipe).await.unwrap();
-    assert_eq!(
-        only.len(),
-        1,
-        "before a switch: the current version, from the start"
-    );
+    assert_eq!(only.len(), 1, "a draft in use: from the start");
     assert_eq!((only[0].version_id, only[0].from), (k.v1, None));
-    let other = store::create(
-        &mut conn,
-        &RecipeInput {
-            name: "Rogge".to_owned(),
-            kind: RecipeKind::Dough,
-        },
-    )
-    .await
-    .unwrap()
-    .1;
-    let wrong = store::set_current(
-        &mut conn,
-        k.recipe,
-        other.id,
-        &clock("2026-06-01T10:00:00Z"),
-    )
-    .await;
-    assert!(matches!(wrong, Err(recipes::Error::NotFound)), "{wrong:?}");
-    assert_eq!(
-        history::version_uses(&mut conn, k.recipe).await.unwrap(),
-        only
-    );
 
     store::freeze(&mut conn, k.recipe, k.v1, &clock("2026-06-01T10:00:00Z"))
         .await
         .unwrap();
     let v2 = store::new_version(&mut conn, k.recipe).await.unwrap().id;
-    for (version, at) in [(v2, "2026-06-02T10:00:00Z"), (k.v1, "2026-06-03T10:00:00Z")] {
-        store::set_current(&mut conn, k.recipe, version, &clock(at))
+    store::freeze(&mut conn, k.recipe, v2, &clock("2026-06-02T10:00:00Z"))
+        .await
+        .unwrap();
+    let v3 = store::new_version(&mut conn, k.recipe).await.unwrap().id;
+    let seen = async |conn: &mut PgConnection| -> Vec<(i32, Option<Date>)> {
+        history::version_uses(conn, k.recipe)
             .await
-            .unwrap();
-    }
-    let uses = history::version_uses(&mut conn, k.recipe).await.unwrap();
-    let seen: Vec<_> = uses.iter().map(|u| (u.version, u.from_date())).collect();
+            .unwrap()
+            .iter()
+            .map(|u| (u.version, u.from_date()))
+            .collect()
+    };
     assert_eq!(
-        seen,
-        [
-            (1, None),
-            (2, Some(date(2026, 6, 2))),
-            (1, Some(date(2026, 6, 3))),
-        ],
-        "a switch back is kept"
+        seen(&mut conn).await,
+        [(1, None)],
+        "versions after the one in use do not count"
     );
-    let refused = sqlx::query("UPDATE recipe_version_use SET in_use_from = now()")
-        .execute(&mut *conn)
-        .await;
-    assert!(refused.is_err());
+    store::set_current(&mut conn, k.recipe, v2).await.unwrap();
+    assert_eq!(
+        seen(&mut conn).await,
+        [(1, None), (2, Some(date(2026, 6, 2)))]
+    );
+    store::set_current(&mut conn, k.recipe, v3).await.unwrap();
+    assert_eq!(
+        seen(&mut conn).await,
+        [(3, None)],
+        "a draft in use: on its own"
+    );
+    store::set_current(&mut conn, k.recipe, k.v1).await.unwrap();
+    assert_eq!(seen(&mut conn).await, [(1, None)]);
 }
