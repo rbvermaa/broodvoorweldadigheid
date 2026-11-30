@@ -274,3 +274,33 @@ async fn the_public_donation_page_is_off_until_switched_on(mut conn: PoolConnect
         .unwrap();
     assert!(!company::public_donations(&mut conn).await.unwrap());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_margin_threshold_is_40_percent_until_set_within_0_to_100(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let threshold = |pct| company::MarginThreshold::new(pct).unwrap();
+    assert_eq!(
+        company::margin_threshold(&mut conn).await.unwrap(),
+        threshold(40)
+    );
+    assert_eq!(company::MarginThreshold::default(), threshold(40));
+    for pct in [0, 55, 100] {
+        company::set_margin_threshold(&mut conn, threshold(pct))
+            .await
+            .unwrap();
+        assert_eq!(
+            company::margin_threshold(&mut conn)
+                .await
+                .unwrap()
+                .percent(),
+            pct
+        );
+    }
+    assert_eq!(company::MarginThreshold::new(-1), None);
+    assert_eq!(company::MarginThreshold::new(101), None);
+    let refused = sqlx::query("UPDATE company SET margin_threshold_pct = 101")
+        .execute(&mut *conn)
+        .await;
+    assert!(refused.is_err(), "the database keeps it within 0-100 too");
+}

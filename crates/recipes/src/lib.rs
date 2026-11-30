@@ -1,11 +1,14 @@
 #![forbid(unsafe_code)]
 //! Ingredients and versioned recipes in baker's percentages (F14), ingredient needs per
-//! bake day (F15), ingredient prices and standard cost (F16), and the allergen roll-up (F17).
+//! bake day (F15), ingredient prices, standard cost, cost history and margins (F16, F16a), and the
+//! allergen roll-up (F17).
 
 pub mod cost;
 mod error;
 pub mod formula;
+pub mod history;
 pub mod ingredients;
+pub mod margin;
 pub mod method;
 pub mod needs;
 pub mod prices;
