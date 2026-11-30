@@ -118,7 +118,11 @@ document.addEventListener("htmx:beforeRequest", (event) => {
         leaveTo = "";
       }
       if (pending === 0 && leaveTo) {
-        location.assign(leaveTo);
+        if (dirty()) {
+          leaveTo = "";
+        } else {
+          location.assign(leaveTo);
+        }
       }
     });
   }
@@ -144,8 +148,17 @@ const unsaved = (input) => (input.type === "checkbox" ? input.checked !== input.
 const dirty = () => [...document.querySelectorAll("[data-autosave] input:not([type=hidden]), [data-autosave] textarea")].some(unsaved)
   || [...document.querySelectorAll("[data-autosave] option")].some((option) => option.selected !== option.defaultSelected)
   || Boolean(document.querySelector("[data-autosave] .field-invalid"));
+let submitting = false;
+document.addEventListener("submit", (event) => {
+  submitting = !event.target.matches("[data-autosave], [hx-get], [hx-post]");
+});
+["input", "focusin"].forEach((type) => document.addEventListener(type, (event) => {
+  if (event.target.closest?.("[data-autosave]")) {
+    leaveTo = "";
+  }
+}));
 window.addEventListener("beforeunload", (event) => {
-  if ((pending > 0 || dirty()) && !leaveTo) {
+  if ((pending > 0 || dirty()) && !leaveTo && !submitting) {
     event.preventDefault();
   }
 });

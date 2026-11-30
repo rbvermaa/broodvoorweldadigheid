@@ -836,8 +836,8 @@ pub async fn save_field(
                 Ok(pages::render(&state, StatusCode::OK, &page))
             }
             (Err(errors), true) => {
-                // A role just set to starter asks for its hydration: the field opens with
-                // its hint, no toast, since nothing went wrong yet.
+                // A role just set to starter asks for its hydration: the field opens focused
+                // with what to fill in, but no toast, since nothing went wrong yet.
                 let asking =
                     field == Field::Role && form.is_starter() && !fields.checked("hydration");
                 let error = field
