@@ -193,9 +193,10 @@ fn counts(state: &AppState, events: u32, notes: u32) -> String {
         .join(" · ")
 }
 
+/// A day as `YYYY-MM-DD`, within years the journal can compute day boundaries for.
 fn parse_day(state: &AppState, raw: &str) -> Step<Date> {
     match raw.parse::<Date>() {
-        Ok(day) if day.to_string() == raw => Ok(day),
+        Ok(day) if day.to_string() == raw && (1900..=9000).contains(&day.year()) => Ok(day),
         _ => Err(not_found(state).into()),
     }
 }
@@ -239,6 +240,7 @@ async fn list(
         let before = query
             .voor
             .as_deref()
+            .filter(|raw| !raw.is_empty())
             .map(|raw| parse_day(&state, raw))
             .transpose()?;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
@@ -412,7 +414,8 @@ const fn message(kind: Kind) -> &'static str {
     }
 }
 
-fn event_text(state: &AppState, event: &Event) -> String {
+/// Prices show only to roles with `Costing`; others see that a price changed.
+fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
     let args: Vec<(&str, String)> = match &event.subject {
         Subject::Drop { date, .. } => vec![("date", state.i18n.short_date(*date))],
         Subject::Batch {
@@ -446,6 +449,20 @@ fn event_text(state: &AppState, event: &Event) -> String {
         ],
         Subject::IngredientPrice {
             ingredient,
+            valid_from,
+            ..
+        } if !sees_costs => {
+            return t_with(
+                state,
+                "logboek-event-ingredient-price-changed",
+                &[
+                    ("ingredient", ingredient.clone()),
+                    ("date", state.i18n.short_date(*valid_from)),
+                ],
+            );
+        }
+        Subject::IngredientPrice {
+            ingredient,
             price,
             valid_from,
             ..
@@ -472,7 +489,7 @@ fn line_row(
             id: format!("regel-{index}"),
             time: local.time(event.at),
             icon: icon(event.kind),
-            text: event_text(state, event),
+            text: event_text(state, event, staff.0.role.can(Permission::Costing)),
             href: event.link.clone(),
             scheduled: event.scheduled,
             note: None,
@@ -734,7 +751,10 @@ async fn edit_note(
             }
         };
         match journal::edit(&mut conn, state.clock.as_ref(), staff.0.id, id, &input).await {
-            Ok(_) => Ok(saved(&headers, &day_path(entry.day))),
+            Ok(_) => Ok(super::redirect(
+                &headers,
+                format!("{}?opgeslagen=1#notitie-{}", day_path(entry.day), id.get()),
+            )),
             Err(production::Error::NotYours) => Err(forbidden(&state)),
             Err(production::Error::NotFound) => Err(not_found(&state).into()),
             Err(e) => Err(fail(&state, &e).into()),

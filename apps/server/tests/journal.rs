@@ -563,6 +563,7 @@ async fn the_day_merges_activity_and_notes_in_time_order_with_links(pool: PgPool
     reply.shows(&format!("{link}>{mixed_text}"));
     reply.shows("06:00");
     reply.shows("07:00");
+    reply.shows("08:00");
     reply.shows("href=\"/staff/recipes/1/versions/1\">Desembrood versie 1 vastgezet");
     reply.shows(&dutch_count("logboek-day-events", 3));
     reply.shows("href=\"/staff/logboek/2026-11-27\"");
@@ -586,7 +587,13 @@ async fn the_day_merges_activity_and_notes_in_time_order_with_links(pool: PgPool
         dutch("logboek-next-day")
     ));
 
-    for bad in ["2026-13-01", "morgen", "2026-1-5"] {
+    for bad in [
+        "2026-13-01",
+        "morgen",
+        "2026-1-5",
+        "9999-12-31",
+        "-009999-01-01",
+    ] {
         let reply = baker.client.get(&format!("/staff/logboek/{bad}")).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{bad}");
     }
@@ -767,7 +774,9 @@ async fn only_the_author_edits_a_note(pool: PgPool) {
             &[("note", "Desem traag, 2 uur extra"), ("temp", "19")],
         )
         .await;
-    saved.redirects_to("/staff/logboek/2026-11-30?opgeslagen=1");
+    saved.redirects_to(&format!(
+        "/staff/logboek/2026-11-30?opgeslagen=1#notitie-{id}"
+    ));
     let stored = &entries(&pool, date(2026, 11, 30)).await[0];
     assert_eq!(stored.note, "Desem traag, 2 uur extra");
     assert_eq!(stored.kitchen_temp_tenths_c, Some(190));
@@ -904,4 +913,59 @@ async fn vandaag_and_the_batch_page_link_to_the_logboek(pool: PgPool) {
         "href=\"/staff/logboek/2026-11-28\">{}",
         dutch("logboek-batch-link")
     ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_roles_that_see_costs_see_the_price_in_a_price_line(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let flour = ingredient(&pool, "Tarwebloem", IngredientRole::Flour).await;
+    sqlx::query(
+        "INSERT INTO ingredient_price
+            (ingredient_id, price_per_kg_cents, price_cents, weight_g, valid_from, created_at)
+         VALUES ($1, 92, 2300, 25000, '2026-11-30', '2026-11-30T12:00:00Z')",
+    )
+    .bind(flour.get())
+    .execute(&pool)
+    .await
+    .expect("price");
+    let date = Translator::dutch()
+        .expect("nl")
+        .short_date(date(2026, 11, 30));
+    let hidden = dutch_with(
+        "logboek-event-ingredient-price-changed",
+        &[("ingredient", "Tarwebloem"), ("date", &date)],
+    );
+
+    let seen = owner.client.get("/staff/logboek/2026-11-30").await;
+    seen.shows("Nieuwe prijs voor Tarwebloem: ");
+    seen.shows("23,00 per 25 kg");
+    let kept = baker.client.get("/staff/logboek/2026-11-30").await;
+    kept.shows(&format!(
+        "href=\"/staff/ingredients/{}\">{hidden}<",
+        flour.get()
+    ));
+    kept.lacks("23,00");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_older_page_without_months_is_not_called_empty(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    note(
+        &pool,
+        baker.id,
+        date(2026, 11, 30),
+        "2026-11-30T07:00:00Z",
+        "Iets",
+    )
+    .await;
+    let old = baker.client.get("/staff/logboek?voor=2000-01-01").await;
+    assert_eq!(old.status, StatusCode::OK);
+    old.lacks(&dutch("logboek-empty-title"));
+    old.shows(&dutch("logboek-newest"));
+    let blank = baker.client.get("/staff/logboek?voor=").await;
+    assert_eq!(blank.status, StatusCode::OK);
+    blank.shows("Iets");
 }

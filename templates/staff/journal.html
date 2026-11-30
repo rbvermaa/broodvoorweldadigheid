@@ -11,7 +11,7 @@
 </div>
 <a class="button button-primary button-small" href="{{ today_href }}">{{ layout.t("logboek-today-link")? }}</a>
 </header>
-{% if months.is_empty() %}
+{% if months.is_empty() && !paged %}
 {% call fb::empty_state(layout.t("logboek-empty-title")?, layout.t("logboek-empty-text")?) %}{% endcall %}
 {% endif %}
 {% for month in months %}
@@ -30,8 +30,8 @@
 </section>
 {% endfor %}
 {% if older.is_some() || paged %}
-{%- let days_label = layout.t("logboek-days-label")? %}
-<nav class="log-pager" aria-label="{{ days_label }}">
+{%- let months_label = layout.t("logboek-months-label")? %}
+<nav class="log-pager" aria-label="{{ months_label }}">
 {% if paged %}<a href="/staff/logboek">{{ layout.t("logboek-newest")? }}</a>{% endif %}
 {% if let Some(older) = older %}<a href="{{ older }}">{{ layout.t("logboek-older")? }}</a>{% endif %}
 </nav>

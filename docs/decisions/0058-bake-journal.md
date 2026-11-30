@@ -66,6 +66,7 @@ The screens follow choc-collab's Log pages (MIT); only the layout is taken, no c
 | Edit in place through `?bewerk=` and a normal form post, not htmx autosave | Notes are a record. The autosave macros (ADR 0056) were not merged yet; move to them once they are |
 | The note form shares parsing and texts with the Vandaag quick note (`backoffice::journal::read_note`) | One set of rules for a note. A removed author shows as "Verwijderde medewerker" on both pages |
 | The hint "Geen namen van klanten." sits under every note field | The journal holds no customer data (see Privacy) |
+| A price line shows the price only to roles with `Costing` (owner); a baker sees that the ingredient got a new price and from when | Ingredient prices stay owner-only, as on the costing pages |
 | `journal::entries_between` is public | The month list reads the notes of its months in one query for the first line and the readings |
 
 Follow-ups:
