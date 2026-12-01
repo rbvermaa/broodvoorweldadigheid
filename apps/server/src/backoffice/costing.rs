@@ -56,7 +56,7 @@ pub(super) fn ingredient_path(id: IngredientId) -> String {
     format!("/staff/costing/ingredients/{}", id.get())
 }
 
-fn product_path(id: ProductId) -> String {
+pub(super) fn product_path(id: ProductId) -> String {
     format!("/staff/costing/products/{}", id.get())
 }
 
@@ -207,7 +207,7 @@ pub(super) const fn health_tone(health: Health) -> Option<Tone> {
     }
 }
 
-const fn health_message(health: Health) -> &'static str {
+pub(super) const fn health_message(health: Health) -> &'static str {
     match health {
         Health::Healthy => "margin-health-healthy",
         Health::Thin => "margin-health-thin",
@@ -226,7 +226,7 @@ const fn filter_message(health: Health) -> &'static str {
 }
 
 /// `91.6%`; `None` without a cost or for a price of 0.
-fn margin_pct(margin: &Margin) -> Option<String> {
+pub(super) fn margin_pct(margin: &Margin) -> Option<String> {
     margin
         .tenths_pct()
         .map(|tenths| format!("{}%", crate::backoffice::decimal(tenths, 1)))

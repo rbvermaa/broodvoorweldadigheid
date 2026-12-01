@@ -140,6 +140,30 @@ impl Product {
         self.allergens_approved(kitchen)
             .then(|| PublishedAllergens::new(&self.allergen_info, &kitchen.allergens))
     }
+
+    /// The editable fields as stored, for an edit that changes only some of them.
+    #[must_use]
+    pub fn input(&self) -> ProductInput {
+        ProductInput {
+            name_nl: self.name_nl.clone(),
+            description_nl: self.description_nl.clone(),
+            photo_path: self.photo_path.clone(),
+            price_incl: self.pricing.price_incl(),
+            vat_rate: self.vat_rate,
+            pay_what_you_want: match self.pricing {
+                Pricing::Fixed(_) => None,
+                Pricing::PayWhatYouWant(pwyw) => Some((pwyw.min(), pwyw.max())),
+            },
+            unit_weight_g: self.unit_weight_g,
+            dough_g_per_piece: self.dough_g_per_piece,
+            freezer_days: self.freezer_days,
+            allergen_info: self.allergen_info.clone(),
+            packaged: self.packaged,
+            sold_online: self.sold_online,
+            estimated_cost: self.estimated_cost,
+            active: self.active,
+        }
+    }
 }
 
 struct Row {
@@ -387,6 +411,62 @@ pub async fn update(
     .await?
     .ok_or(Error::NotFound)?;
     row.try_into()
+}
+
+/// Changes some fields: `edit` gets the product as stored, read with the row locked, so two
+/// fields saved at once never undo each other (ADR 0056).
+///
+/// # Errors
+/// As [`update`].
+pub async fn change(
+    conn: &mut PgConnection,
+    id: ProductId,
+    edit: impl FnOnce(&Product) -> ProductInput + Send,
+) -> Result<Product, Error> {
+    let mut tx = conn.begin().await?;
+    sqlx::query_scalar!("SELECT id FROM product WHERE id = $1 FOR UPDATE", id.get())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let current = get(&mut tx, id).await?;
+    let changed = update(&mut tx, id, &edit(&current)).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Whether a Bread Drop, order, batch or poll names the product, so it cannot be deleted.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn in_use(conn: &mut PgConnection, id: ProductId) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM bake_day_product WHERE product_id = $1)
+            OR EXISTS (SELECT 1 FROM production_extra WHERE product_id = $1)
+            OR EXISTS (SELECT 1 FROM order_line WHERE product_id = $1)
+            OR EXISTS (SELECT 1 FROM batch_output WHERE product_id = $1)
+            OR EXISTS (SELECT 1 FROM poll_option WHERE product_id = $1) AS "used!""#,
+        id.get(),
+    )
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Deletes a product nothing names ([`in_use`]).
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::InUse`] when something still names it.
+pub async fn delete(conn: &mut PgConnection, id: ProductId) -> Result<(), Error> {
+    let deleted = sqlx::query!("DELETE FROM product WHERE id = $1", id.get())
+        .execute(conn)
+        .await
+        .map_err(|err| match &err {
+            sqlx::Error::Database(db) if db.is_foreign_key_violation() => Error::InUse,
+            _ => Error::Db(err),
+        })?;
+    if deleted.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
 }
 
 /// Approves hand-entered allergen data `reviewed` at recipe revision `revision`

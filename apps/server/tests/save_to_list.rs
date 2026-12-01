@@ -318,17 +318,17 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "save",
         List("/staff/products"),
     ),
+    ("products.rs", "/staff/products/new", "create", Detail),
     (
         "products.rs",
-        "/staff/products/new",
-        "create",
-        List("/staff/products"),
+        "/staff/products/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
-    ("products.rs", "/staff/products/check", "check", Inline),
     (
         "products.rs",
-        "/staff/products/{id}",
-        "update",
+        "/staff/products/{id}/verwijderen",
+        "delete",
         List("/staff/products"),
     ),
     (
@@ -582,4 +582,27 @@ fn autosave_and_nieuw_routes_follow_the_detail_page_pattern() {
             _ => {}
         }
     }
+}
+
+#[test]
+fn approve_and_lock_actions_never_autosave() {
+    let decisions = ["approve", "freeze", "current", "open", "close", "cancel"];
+    let mut seen = 0;
+    for (file, route, handler, after) in ROUTES {
+        let last = route.rsplit('/').next().unwrap_or_default();
+        if decisions.iter().any(|d| last.starts_with(d)) {
+            seen += 1;
+            assert_ne!(
+                *after, Autosave,
+                "{file} {handler}: {route} is a decision with its own button (ADR 0056)"
+            );
+        }
+        if *after == Autosave {
+            assert!(
+                !handler.contains("approve") && !handler.contains("freeze"),
+                "{file} {handler}: an autosave handler never approves or locks"
+            );
+        }
+    }
+    assert!(seen >= 3, "the approve routes are listed");
 }

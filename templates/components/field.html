@@ -23,9 +23,9 @@
 {% call label(name, label, required, kind == "money") %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
 {%- if kind == "textarea" %}
-<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="3"{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
+<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="3"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
 {%- else if kind == "money" %}
-<div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}></div>
+<div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}></div>
 {%- else if kind == "whole" %}
 <input class="field-input" type="text" inputmode="numeric" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else if kind == "number" %}

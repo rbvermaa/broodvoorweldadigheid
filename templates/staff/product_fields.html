@@ -1,0 +1,117 @@
+{#- The fields of a product's page, each saving on its own (ADR 0056). They read
+   `v`: backoffice::products::FieldsView. Approving the allergens is not a field: it is a
+   button on its own page. #}
+{% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
+{% import "components/staff.html" as st %}
+
+{% macro name() %}
+{% call st::autosave("name", v.action("name"), layout.t("product-name")?) %}
+{% call f::field("text", "name", layout.t("product-name")?, value = v.form.name, error = v.errors.get("name"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro description() %}
+{% call st::autosave("description", v.action("description"), layout.t("product-description")?, "keyup changed delay:600ms, change") %}
+{% call f::field("textarea", "description", layout.t("product-description")?, value = v.form.description) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro price() %}
+{% call st::autosave("price", v.action("price"), layout.t("product-price")?) %}
+{% call f::field("money", "price", layout.t("product-price")?, value = v.form.price, hint = layout.t("product-price-hint")?, error = v.errors.get("price"), required = true, autofocus = v.focus == "price") %}{% endcall %}
+<fieldset class="field-group">
+<legend class="field-label">{{ layout.t("product-pwyw-legend")? }}</legend>
+{% call l::choice_grid() %}
+{% call f::checkbox("pwyw", layout.t("product-pwyw")?, checked = v.form.pwyw) %}{% endcall %}
+{% call f::field("money", "min_price", layout.t("product-min-price")?, value = v.form.min_price, hint = layout.t("product-min-price-hint")?, error = v.errors.get("min_price")) %}{% endcall %}
+{% call f::field("money", "max_price", layout.t("product-max-price")?, value = v.form.max_price, error = v.errors.get("max_price")) %}{% endcall %}
+{% endcall %}
+</fieldset>
+{% endcall %}
+{% endmacro %}
+
+{% macro vat_rate() %}
+{% call st::autosave("vat_rate", v.action("vat_rate"), layout.t("product-vat")?) %}
+{% call f::select("vat_rate", layout.t("product-vat")?, v.vat_options, error = v.errors.get("vat_rate"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro unit_weight() %}
+{% call st::autosave("unit_weight", v.action("unit_weight"), layout.t("product-unit-weight")?) %}
+{% call f::field("number", "unit_weight", layout.t("product-unit-weight")?, value = v.form.unit_weight, error = v.errors.get("unit_weight"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro dough_weight() %}
+{% call st::autosave("dough_weight", v.action("dough_weight"), layout.t("product-dough-weight")?) %}
+{% call f::field("number", "dough_weight", layout.t("product-dough-weight")?, value = v.form.dough_weight, hint = layout.t("product-dough-weight-hint")?, error = v.errors.get("dough_weight")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro sold_online() %}
+{% call st::autosave("sold_online", v.action("sold_online"), layout.t("product-sold-online")?) %}
+{% call f::checkbox("sold_online", layout.t("product-sold-online")?, checked = v.form.sold_online) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro active() %}
+{% call st::autosave("active", v.action("active"), layout.t("product-active")?) %}
+{% call f::checkbox("active", layout.t("product-active")?, checked = v.form.active) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro allergens() %}
+{% call st::autosave("allergens", v.action("allergens"), layout.t("product-allergens")?) %}
+<fieldset class="field-group">
+<legend class="field-label">{{ layout.t("product-allergens")? }}</legend>
+<p class="field-hint">{{ layout.t("product-allergens-hint")? }}</p>
+{% call l::choice_grid() %}
+{%- for allergen in v.form.allergens %}
+{% call f::checkbox(allergen.field, layout.allergen(allergen.code)?, checked = allergen.checked) %}{% endcall %}
+{%- endfor %}
+{% endcall %}
+<p class="field-hint">{{ layout.t("product-may-contain-kitchen")? }} <a href="/staff/products/may-contain">{{ layout.t("kitchen-may-contain-link")? }}</a></p>
+</fieldset>
+{% endcall %}
+{% endmacro %}
+
+{% macro ingredient_text() %}
+{% call st::autosave("ingredient_text", v.action("ingredient_text"), layout.t("product-ingredient-text")?, "keyup changed delay:600ms, change") %}
+{% call f::field("textarea", "ingredient_text", layout.t("product-ingredient-text")?, value = v.form.ingredient_text, hint = layout.t("product-ingredient-text-hint")?) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{# One field by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "name" %}{% call name() %}{% endcall %}
+{%- else if which == "description" %}{% call description() %}{% endcall %}
+{%- else if which == "price" %}{% call price() %}{% endcall %}
+{%- else if which == "vat_rate" %}{% call vat_rate() %}{% endcall %}
+{%- else if which == "unit_weight" %}{% call unit_weight() %}{% endcall %}
+{%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
+{%- else if which == "sold_online" %}{% call sold_online() %}{% endcall %}
+{%- else if which == "active" %}{% call active() %}{% endcall %}
+{%- else if which == "allergens" %}{% call allergens() %}{% endcall %}
+{%- else if which == "ingredient_text" %}{% call ingredient_text() %}{% endcall %}
+{%- endif %}
+{% endmacro %}
+
+{# The allergen approval: who approved, and the button to the approve page. `oob` swaps it
+   after a save. #}
+{% macro approval(aside, oob) %}
+{% call st::aside_card(layout.t("product-approval-title")?, "goedkeuring", oob) %}
+<p>{% if aside.approval.approved %}{% call st::pill(layout.t("product-approved")?, "ok") %}{% endcall %}{% else %}{% call st::pill(layout.t("product-chip-not-approved")?, "warn") %}{% endcall %}{% endif %}</p>
+<p class="field-hint">{{ aside.approval.text }}</p>
+<p><a class="button button-secondary button-small" href="{{ aside.approve_href }}"><span class="button-label">{{ layout.t("product-approve-link")? }}</span></a></p>
+{% endcall %}
+{% endmacro %}
+
+{# Berekend; `oob` swaps it after a save. #}
+{% macro derived(aside, oob) %}
+{% call st::derived_card(layout.t("derived-title")?, "berekend", oob) %}
+{%- for (label, value) in aside.derived.iter() %}
+{% call st::derived_row(label, value) %}{% endcall %}
+{%- endfor %}
+{% endcall %}
+{% endmacro %}
