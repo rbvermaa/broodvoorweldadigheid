@@ -51,11 +51,13 @@
 {% endmacro %}
 
 {# list_toolbar: the search above a list (ADR 0051) and a round "+" to Nieuw, which the
-   key n opens (design/app.js). #}
-{% macro list_toolbar(search, new_href, new_label) %}
+   key n opens (design/app.js). An empty new_href leaves the "+" out. #}
+{% macro list_toolbar(search, new_href = "", new_label = "") %}
 <div class="list-toolbar">
 {% call se::search(search) %}{% endcall %}
+{%- if !new_href.is_empty() %}
 <a class="list-toolbar-new" href="{{ new_href }}" title="{{ new_label }}" aria-keyshortcuts="n" data-new>{{ layout.icon("plus")? }}<span class="visually-hidden">{{ new_label }}</span></a>
+{%- endif %}
 </div>
 {% endmacro %}
 

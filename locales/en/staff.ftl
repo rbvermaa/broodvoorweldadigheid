@@ -166,6 +166,7 @@ window-error-days = Enter a number of days from 0 to 28.
 
 # Back office: Bread Drops (F1, F1a, F3, F4c)
 days-caption = Upcoming Bread Drops
+days-description = Plan Bread Drops and see their pickup location, status and charity.
 days-empty-title = No Bread Drops planned yet
 days-empty-text = Plan your first Bread Drop.
 day-heading = Bread Drop { $date }
@@ -310,6 +311,7 @@ extra-error-capacity-line = { $n ->
 
 # Back office: orders (F6)
 staff-orders-days-caption = Bread Drops
+staff-orders-description = The orders per Bread Drop, from four weeks back.
 staff-orders-days-empty = There are no Bread Drops in this period.
 staff-orders-day-heading = Orders for { $date }
 staff-orders-back = Choose another Bread Drop

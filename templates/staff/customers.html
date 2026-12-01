@@ -2,22 +2,24 @@
 {% import "components/button.html" as b %}
 {% import "components/dialog.html" as d %}
 {% import "components/feedback.html" as fb %}
-{% import "components/field.html" as f %}
-{% import "components/layout.html" as l %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as t %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-nav-customers")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-customers")? }}</h1>
+{% call st::page_header(layout.t("staff-nav-customers")?, layout.t("staff-customers-intro")?) %}{% endcall %}
 {% if !notice.is_empty() %}{% call fb::alert(notice_kind, notice) %}{% endcall %}{% endif %}
-<p>{{ layout.t("staff-customers-intro")? }}</p>
-<form method="post" action="/staff/customers">
+{# An exact lookup by email, posted so the address stays out of the URL (ADR 0031). #}
+<div class="list-toolbar">
+<form class="search" method="post" action="/staff/customers" role="search">
 {% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::field("email", "email", layout.t("staff-customers-email")?, value = email, required = true) %}{% endcall %}
-{% call b::button(layout.t("staff-customers-search")?, kind = "submit") %}{% endcall %}
-{% endcall %}
+<label class="field-label" for="email">{{ layout.t("staff-customers-email")? }}</label>
+<div class="search-row">
+<input class="field-input" type="email" id="email" name="email" value="{{ email }}" required autocomplete="off" data-search>
+{% call b::button(layout.t("staff-customers-search")?, variant = "secondary", kind = "submit") %}{% endcall %}
+</div>
 </form>
+</div>
 {% if searched %}
 {% if let Some(found) = found %}
 {% call t::table(found.table) %}{% endcall %}

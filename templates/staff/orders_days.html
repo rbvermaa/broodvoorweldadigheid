@@ -2,10 +2,11 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% block title %}{{ layout.t("staff-nav-orders")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-orders")? }}</h1>
-{% call se::search(search) %}{% endcall %}
+{% call st::page_header(layout.t("staff-nav-orders")?, layout.t("staff-orders-description")?) %}{% endcall %}
+{% call st::list_toolbar(search, "", "") %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("days-empty-title")?, layout.t("staff-orders-days-empty")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}

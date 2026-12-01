@@ -154,11 +154,13 @@ fn day_orders_path(day: &BakeDay) -> String {
     format!("{}/orders", day_path(day.id))
 }
 
-fn when(at: jiff::Timestamp) -> String {
-    i18n::Amsterdam::new()
-        .local(at)
-        .strftime("%d-%m-%Y %H:%M")
-        .to_string()
+fn when(state: &AppState, at: jiff::Timestamp) -> String {
+    let local = i18n::Amsterdam::new().local(at);
+    format!(
+        "{} {}",
+        state.staff_i18n.compact_date(local.date()),
+        i18n::time(local.time())
+    )
 }
 
 #[derive(Template)]
@@ -573,7 +575,7 @@ async fn render(
             .iter()
             .map(|r| {
                 vec![
-                    Cell::text(when(r.requested_at)),
+                    Cell::text(when(state, r.requested_at)),
                     Cell::number(crate::backoffice::money(r.amount.cents())),
                     Cell::text(t(state, refund_state_text(r.state))),
                 ]
@@ -584,7 +586,7 @@ async fn render(
     let mut history_rows = Vec::with_capacity(logged.len());
     for entry in &logged {
         history_rows.push(vec![
-            Cell::text(when(entry.at)),
+            Cell::text(when(state, entry.at)),
             Cell::text(actor_name(state, &entry.actor, &mut names).await),
             Cell::text(action_text(state, &entry.action)),
         ]);
