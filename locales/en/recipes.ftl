@@ -67,6 +67,7 @@ recipe-products-none = No products with this recipe yet.
 recipe-link-product = Link product
 recipe-link = Link
 recipe-unlink = Unlink
+recipe-new-product = Make a product from this recipe
 
 recipe-draft-info = This is a draft. You can still change it.
 recipe-frozen-info = This version was locked on { $date }. Editing it creates a new version.

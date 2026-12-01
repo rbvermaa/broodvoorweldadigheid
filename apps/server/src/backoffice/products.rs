@@ -14,12 +14,14 @@ use catalog::{
     AllergenInfo, ComputedAllergens, FlatEntry, IngredientList, Pricing, Product, ProductInput,
     products,
 };
-use domain::{Allergen, Money, PayWhatYouWant, ProductId, VatRate};
+use domain::{Allergen, Money, PayWhatYouWant, ProductId, RecipeId, VatRate};
+use recipes::recipes as recipe_store;
 use serde::Deserialize;
 use tower_sessions::Session;
 
 use super::costing;
 use super::form::{Errors, Fields, money_value, parse_money};
+use super::recipes::recipe_path;
 use super::{
     Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, is_htmx,
     layout, not_found, path_id, redirect, require, saved, t, t_with,
@@ -85,10 +87,11 @@ pub enum Field {
     Active,
     Allergens,
     IngredientText,
+    Recipe,
 }
 
 impl Field {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Name,
         Self::Description,
         Self::Price,
@@ -99,6 +102,7 @@ impl Field {
         Self::Active,
         Self::Allergens,
         Self::IngredientText,
+        Self::Recipe,
     ];
 
     const fn slug(self) -> &'static str {
@@ -113,6 +117,7 @@ impl Field {
             Self::Active => "active",
             Self::Allergens => "allergens",
             Self::IngredientText => "ingredient_text",
+            Self::Recipe => "recipe",
         }
     }
 
@@ -132,6 +137,7 @@ impl Field {
             Self::Active => "product-active",
             Self::Allergens => "product-allergens",
             Self::IngredientText => "product-ingredient-text",
+            Self::Recipe => "product-recipe",
         }
     }
 
@@ -148,6 +154,7 @@ impl Field {
             Self::Active => &["active"],
             Self::Allergens => &["allergens"],
             Self::IngredientText => &["ingredient_text"],
+            Self::Recipe => &["recipe"],
         }
     }
 }
@@ -164,6 +171,8 @@ enum Change {
     Active(bool),
     Allergens(BTreeSet<Allergen>),
     IngredientText(String),
+    /// Not a catalogue column: `recipes` writes the link (ADR 0037).
+    Recipe(Option<RecipeId>),
 }
 
 impl Change {
@@ -183,6 +192,7 @@ impl Change {
             Self::Active(on) => input.active = on,
             Self::Allergens(allergens) => input.allergen_info.allergens = allergens,
             Self::IngredientText(text) => input.allergen_info.ingredient_text = text,
+            Self::Recipe(_) => {}
         }
         input
     }
@@ -203,6 +213,8 @@ pub struct ProductForm {
     pub active: bool,
     pub allergens: Vec<AllergenBox>,
     pub ingredient_text: String,
+    /// The recipe id as posted; `None` shows the recipe as stored.
+    pub recipe: Option<String>,
 }
 
 impl ProductForm {
@@ -221,6 +233,7 @@ impl ProductForm {
             active: true,
             allergens: boxes("allergen", |_| false),
             ingredient_text: String::new(),
+            recipe: None,
         }
     }
 
@@ -247,6 +260,7 @@ impl ProductForm {
             active: product.active,
             allergens: boxes("allergen", |a| info.allergens.contains(&a)),
             ingredient_text: info.ingredient_text.clone(),
+            recipe: None,
         }
     }
 
@@ -274,6 +288,7 @@ impl ProductForm {
             Field::IngredientText => {
                 self.ingredient_text = one_newline(fields.raw("ingredient_text"));
             }
+            Field::Recipe => self.recipe = Some(fields.text("recipe").to_owned()),
         }
     }
 
@@ -303,6 +318,21 @@ impl ProductForm {
         let grams = self.unit_weight.parse::<i32>().ok().filter(|g| *g > 0);
         if grams.is_none() {
             errors.add("unit_weight", t(state, "product-error-weight"));
+        }
+        grams.unwrap_or_default()
+    }
+
+    fn dough_weight(&self, state: &AppState, errors: &mut Errors) -> i32 {
+        let grams = if self.dough_weight.is_empty() {
+            Some(0)
+        } else {
+            self.dough_weight
+                .parse::<i32>()
+                .ok()
+                .filter(|g| (0..=1_000_000).contains(g))
+        };
+        if grams.is_none() {
+            errors.add("dough_weight", t(state, "product-error-dough-weight"));
         }
         grams.unwrap_or_default()
     }
@@ -363,24 +393,21 @@ impl ProductForm {
                 Change::VatRate(rate.unwrap_or(VatRate::Nine))
             }
             Field::UnitWeight => Change::UnitWeight(self.unit_weight(state, &mut errors)),
-            Field::DoughWeight => {
-                let grams = if self.dough_weight.is_empty() {
-                    Some(0)
-                } else {
-                    self.dough_weight
-                        .parse::<i32>()
-                        .ok()
-                        .filter(|g| (0..=1_000_000).contains(g))
-                };
-                if grams.is_none() {
-                    errors.add("dough_weight", t(state, "product-error-dough-weight"));
-                }
-                Change::DoughWeight(grams.unwrap_or_default())
-            }
+            Field::DoughWeight => Change::DoughWeight(self.dough_weight(state, &mut errors)),
             Field::SoldOnline => Change::SoldOnline(self.sold_online),
             Field::Active => Change::Active(self.active),
             Field::Allergens => Change::Allergens(self.checked_allergens()),
             Field::IngredientText => Change::IngredientText(self.ingredient_text.trim().to_owned()),
+            Field::Recipe => match self.recipe.as_deref().unwrap_or_default() {
+                "" => Change::Recipe(None),
+                typed => {
+                    let id = typed.parse::<i64>().ok();
+                    if id.is_none() {
+                        errors.add("recipe", t(state, "product-error-recipe"));
+                    }
+                    Change::Recipe(id.map(RecipeId::new))
+                }
+            },
         };
         if errors.is_empty() {
             Ok(change)
@@ -389,14 +416,15 @@ impl ProductForm {
         }
     }
 
-    /// Nieuw: the name and the weight, which has no default. The price starts at €0, so
-    /// the product starts outside the webshop.
+    /// Nieuw: the name and the weight, which has no default, and from a recipe the dough
+    /// per piece. The price starts at €0, so the product starts outside the webshop.
     fn validate_new(&self, state: &AppState) -> Result<ProductInput, Errors> {
         let mut errors = Errors::default();
         if self.name.is_empty() {
             errors.add("name", t(state, "product-error-name"));
         }
         let unit_weight_g = self.unit_weight(state, &mut errors);
+        let dough_g_per_piece = self.dough_weight(state, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -408,7 +436,7 @@ impl ProductForm {
             vat_rate: VatRate::Nine,
             pay_what_you_want: None,
             unit_weight_g,
-            dough_g_per_piece: 0,
+            dough_g_per_piece,
             freezer_days: None,
             allergen_info: AllergenInfo::default(),
             packaged: false,
@@ -436,22 +464,90 @@ pub struct FieldsView {
     pub vat_options: Vec<SelectOption>,
     /// The id of the input that gets `autofocus`, or empty.
     pub focus: String,
+    pub recipe_options: Vec<SelectOption>,
+    /// The recipe as stored.
+    pub linked: Option<Linked>,
+    /// "Bake loss 11%" from the stored dough per piece and weight each, or empty.
+    pub bake_loss: String,
+    /// A recipe without a dough per piece: ingredient needs and costing skip the product.
+    pub dough_missing: bool,
+}
+
+pub struct Linked {
+    pub href: String,
+    /// "Version 3 in use", or empty when the recipe has no version in use.
+    pub version: String,
 }
 
 impl FieldsView {
-    fn new(id: ProductId, form: ProductForm, errors: Errors) -> Self {
-        Self {
-            path: product_path(id),
+    /// `form` as stored or as typed, with the recipes to choose from and what the stored
+    /// recipe and weights mean.
+    async fn new(
+        state: &AppState,
+        product: &Product,
+        form: ProductForm,
+        errors: Errors,
+    ) -> Step<Self> {
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+        let all = recipe_store::list(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let stored = recipes::needs::product_recipes(&mut conn, &[product.id])
+            .await
+            .map_err(|e| fail(state, &e))?
+            .into_iter()
+            .next()
+            .and_then(|p| p.recipe);
+        drop(conn);
+        let stored_id = stored
+            .as_ref()
+            .map(|r| r.recipe_id.get().to_string())
+            .unwrap_or_default();
+        let selected = form.recipe.clone().unwrap_or(stored_id);
+        let recipe_options = all
+            .iter()
+            .map(|summary| {
+                let value = summary.recipe.id.get().to_string();
+                SelectOption {
+                    label: summary.recipe.name.clone(),
+                    selected: value == selected,
+                    value,
+                }
+            })
+            .collect();
+        Ok(Self {
+            path: product_path(product.id),
             vat_options: form.vat_options(),
             form,
             errors,
             focus: String::new(),
-        }
+            recipe_options,
+            dough_missing: stored.is_some() && product.dough_g_per_piece == 0,
+            linked: stored.map(|r| Linked {
+                href: recipe_path(r.recipe_id),
+                version: r.version.map_or_else(String::new, |(_, n)| {
+                    t_with(state, "product-recipe-version", &[("n", n.to_string())])
+                }),
+            }),
+            bake_loss: bake_loss_pct(product.dough_g_per_piece, product.unit_weight_g)
+                .map(|pct| t_with(state, "product-bake-loss", &[("pct", pct.to_string())]))
+                .unwrap_or_default(),
+        })
     }
 
     pub fn action(&self, field: &str) -> String {
         format!("{}/veld/{field}", self.path)
     }
+}
+
+/// (dough − weight) ÷ dough in whole percent, half up; `None` unless both are above 0.
+fn bake_loss_pct(dough: i32, weight: i32) -> Option<i64> {
+    if dough <= 0 || weight <= 0 {
+        return None;
+    }
+    let dough = i64::from(dough);
+    let lost = 100 * (dough - i64::from(weight));
+    Some((2 * lost + dough).div_euclid(2 * dough))
 }
 
 /// The approval as the detail page shows it.
@@ -490,6 +586,8 @@ struct NewPage<'a> {
     layout: Layout<'a>,
     form: ProductForm,
     errors: Errors,
+    /// Made from a recipe's page: the recipe's id, and the line that names it.
+    recipe: Option<(String, String)>,
 }
 
 #[derive(Template)]
@@ -505,7 +603,8 @@ struct DetailPage<'a> {
     labels_href: String,
     costing_href: String,
     saved: bool,
-    recheck: bool,
+    /// Why the approval must be given again after a plain post, or empty.
+    recheck: String,
 }
 
 /// One field after a save: the field, and on success the header, the approval and
@@ -793,6 +892,7 @@ async fn render_new(
     status: StatusCode,
     form: ProductForm,
     errors: Errors,
+    recipe: Option<(String, String)>,
 ) -> Outcome {
     Ok(pages::render(
         state,
@@ -801,26 +901,74 @@ async fn render_new(
             layout: layout(state, session).await?,
             form,
             errors,
+            recipe,
         },
     ))
 }
 
-pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
+/// `?recept=<id>`: Nieuw from a recipe's page, which links the new product to it.
+#[derive(Debug, Default, Deserialize)]
+pub struct NewQuery {
+    recept: Option<String>,
+}
+
+/// The recipe a new product is made from; `None` when there is no such recipe.
+async fn source_recipe(state: &AppState, raw: &str) -> Step<Option<recipes::Recipe>> {
+    let Ok(id) = raw.parse::<i64>() else {
+        return Ok(None);
+    };
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    match recipe_store::get(&mut conn, RecipeId::new(id)).await {
+        Ok(recipe) => Ok(Some(recipe)),
+        Err(recipes::Error::NotFound) => Ok(None),
+        Err(error) => Err(fail(state, &error).into()),
+    }
+}
+
+fn source_line(state: &AppState, raw: &str, recipe: Option<&recipes::Recipe>) -> (String, String) {
+    let text = recipe.map_or_else(String::new, |recipe| {
+        t_with(
+            state,
+            "product-new-from-recipe",
+            &[("recipe", recipe.name.clone())],
+        )
+    });
+    (raw.to_owned(), text)
+}
+
+pub async fn new_form(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    Query(query): Query<NewQuery>,
+) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
+        let mut form = ProductForm::empty();
+        let mut line = None;
+        if let Some(raw) = query.recept.as_deref() {
+            require(&state, &staff, Permission::Production)?;
+            let recipe = source_recipe(&state, raw)
+                .await?
+                .ok_or_else(|| not_found(&state))?;
+            form.name.clone_from(&recipe.name);
+            line = Some(source_line(&state, raw, Some(&recipe)));
+        }
         render_new(
             &state,
             &session,
             StatusCode::OK,
-            ProductForm::empty(),
+            form,
             Errors::default(),
+            line,
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// Nieuw: creates the product and opens its page, which focuses the price.
+/// Nieuw: creates the product and opens its page, which focuses the price. From a recipe's
+/// page it links the product to that recipe in the same transaction.
 pub async fn create(
     State(state): State<AppState>,
     staff: Staff,
@@ -830,19 +978,67 @@ pub async fn create(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
+        let raw = fields.text("recept");
+        let source = if raw.is_empty() {
+            None
+        } else {
+            require(&state, &staff, Permission::Production)?;
+            Some(source_recipe(&state, raw).await?)
+        };
+        let line = source
+            .as_ref()
+            .map(|recipe| source_line(&state, raw, recipe.as_ref()));
         let mut form = ProductForm::empty();
         form.take(Field::Name, &fields);
         form.take(Field::UnitWeight, &fields);
-        let input = match form.validate_new(&state) {
+        if source.is_some() {
+            form.take(Field::DoughWeight, &fields);
+        }
+        let mut checked = form.validate_new(&state);
+        if matches!(source, Some(None)) {
+            let mut errors = checked.err().unwrap_or_default();
+            errors.add("recipe", t(&state, "product-error-recipe"));
+            checked = Err(errors);
+        }
+        let input = match checked {
             Ok(input) => input,
             Err(errors) => {
-                return render_new(&state, &session, invalid_status(&headers), form, errors).await;
+                return render_new(
+                    &state,
+                    &session,
+                    invalid_status(&headers),
+                    form,
+                    errors,
+                    line,
+                )
+                .await;
             }
         };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        let product = products::create(&mut conn, &input)
+        let mut tx = state.pool.begin().await.map_err(|e| fail(&state, &e))?;
+        let product = products::create(&mut tx, &input)
             .await
             .map_err(|e| fail(&state, &e))?;
+        if let Some(Some(recipe)) = &source {
+            match recipe_store::link_product(&mut tx, recipe.id, product.id).await {
+                Ok(()) => {}
+                Err(recipes::Error::NotFound) => {
+                    drop(tx);
+                    let mut errors = Errors::default();
+                    errors.add("recipe", t(&state, "product-error-recipe"));
+                    return render_new(
+                        &state,
+                        &session,
+                        invalid_status(&headers),
+                        form,
+                        errors,
+                        line,
+                    )
+                    .await;
+                }
+                Err(error) => return Err(fail(&state, &error).into()),
+            }
+        }
+        tx.commit().await.map_err(|e| fail(&state, &e))?;
         Ok(redirect(
             &headers,
             format!("{}?nieuw=1", product_path(product.id)),
@@ -931,6 +1127,9 @@ async fn in_use(state: &AppState, id: ProductId) -> Step<bool> {
         .map_err(|e| fail(state, &e).into())
 }
 
+/// `?herkeuren=recept`: a new recipe took the approval away.
+const RECHECK_RECIPE: &str = "recept";
+
 /// `?nieuw=1` after Nieuw, `?verwijderen=1` with the delete question open,
 /// `?opgeslagen=1` after an approval, `?herkeuren=1` after a plain post that took the
 /// approval away.
@@ -980,7 +1179,11 @@ async fn render_detail(
                 String::new()
             },
             saved: query.opgeslagen.is_some(),
-            recheck: query.herkeuren.is_some(),
+            recheck: match query.herkeuren.as_deref() {
+                None => String::new(),
+                Some(RECHECK_RECIPE) => t(state, "product-recheck-recipe"),
+                Some(_) => t(state, "product-recheck"),
+            },
             v,
         },
     ))
@@ -996,7 +1199,13 @@ pub async fn detail(
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
         let product = load(&state, &id).await?;
-        let mut v = FieldsView::new(product.id, ProductForm::of(&product), Errors::default());
+        let mut v = FieldsView::new(
+            &state,
+            &product,
+            ProductForm::of(&product),
+            Errors::default(),
+        )
+        .await?;
         if query.nieuw.is_some() {
             v.focus = v.form.first_empty();
         }
@@ -1033,6 +1242,44 @@ fn refused(state: &AppState, error: catalog::Error) -> Step<Errors> {
     Ok(errors)
 }
 
+/// Links the product to `recipe`, or takes its recipe off, with the rules of the recipe
+/// page (ADR 0037): the database clears the allergen approval when the recipe changes.
+async fn set_recipe(
+    state: &AppState,
+    id: ProductId,
+    recipe: Option<RecipeId>,
+) -> Step<Result<Product, Errors>> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let done = match recipe {
+        Some(recipe) => recipe_store::link_product(&mut conn, recipe, id).await,
+        None => {
+            let current = recipes::needs::product_recipes(&mut conn, &[id])
+                .await
+                .map_err(|e| fail(state, &e))?
+                .into_iter()
+                .find_map(|p| p.recipe);
+            match current {
+                Some(current) => {
+                    recipe_store::unlink_product(&mut conn, current.recipe_id, id).await
+                }
+                None => Ok(()),
+            }
+        }
+    };
+    match done {
+        Ok(()) => products::get(&mut conn, id)
+            .await
+            .map(Ok)
+            .map_err(|e| catalog_error(state, &e).into()),
+        Err(recipes::Error::NotFound) => {
+            let mut errors = Errors::default();
+            errors.add("recipe", t(state, "product-error-recipe"));
+            Ok(Err(errors))
+        }
+        Err(error) => Err(fail(state, &error).into()),
+    }
+}
+
 /// One field of the detail page (ADR 0056): checked with the same rules as before, then
 /// stored on its own. htmx gets the field back, 200 or 422 with a toast; a plain post goes
 /// back to the page, or shows it with the error. Approving the allergens is not a field: it
@@ -1047,12 +1294,16 @@ pub async fn save_field(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
-        let before = load(&state, &id).await?;
         let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
+        if field == Field::Recipe {
+            require(&state, &staff, Permission::Production)?;
+        }
+        let before = load(&state, &id).await?;
         let mut form = ProductForm::of(&before);
         form.take(field, &fields);
         let outcome = match form.change(field, &state) {
             Err(errors) => Err(errors),
+            Ok(Change::Recipe(recipe)) => set_recipe(&state, before.id, recipe).await?,
             Ok(change) => {
                 let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
                 match products::change(&mut conn, before.id, |current| change.apply(current)).await
@@ -1066,7 +1317,12 @@ pub async fn save_field(
             (Ok(after), false) => {
                 let path = product_path(after.id);
                 if before.approval.is_some() && after.approval.is_none() {
-                    return Ok(redirect(&headers, format!("{path}?herkeuren=1")));
+                    let why = if field == Field::Recipe {
+                        RECHECK_RECIPE
+                    } else {
+                        "1"
+                    };
+                    return Ok(redirect(&headers, format!("{path}?herkeuren={why}")));
                 }
                 Ok(redirect(&headers, path))
             }
@@ -1083,12 +1339,12 @@ pub async fn save_field(
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
                     field: field.slug(),
-                    v: FieldsView::new(after.id, shown, Errors::default()),
+                    v: FieldsView::new(&state, &after, shown, Errors::default()).await?,
                     saved: Some((head(&state, &after), aside(&state, &staff, &after).await?)),
-                    toast: if recheck {
-                        t(&state, "product-recheck")
-                    } else {
-                        String::new()
+                    toast: match (recheck, field) {
+                        (false, _) => String::new(),
+                        (true, Field::Recipe) => t(&state, "product-recheck-recipe"),
+                        (true, _) => t(&state, "product-recheck"),
                     },
                     toast_tone: "",
                     toast_id: "toast-herkeuren".to_owned(),
@@ -1115,7 +1371,7 @@ pub async fn save_field(
                     toast_tone: "error",
                     toast_id: format!("toast-veld-{}", field.slug()),
                     toast_href: format!("#veld-{}", field.slug()),
-                    v: FieldsView::new(before.id, form, errors),
+                    v: FieldsView::new(&state, &before, form, errors).await?,
                     saved: None,
                 };
                 Ok(pages::render(
@@ -1125,7 +1381,7 @@ pub async fn save_field(
                 ))
             }
             (Err(errors), false) => {
-                let v = FieldsView::new(before.id, form, errors);
+                let v = FieldsView::new(&state, &before, form, errors).await?;
                 render_detail(
                     &state,
                     &staff,
@@ -1160,7 +1416,13 @@ pub async fn delete(
         match deleted {
             Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
             Err(catalog::Error::InUse) => {
-                let v = FieldsView::new(product.id, ProductForm::of(&product), Errors::default());
+                let v = FieldsView::new(
+                    &state,
+                    &product,
+                    ProductForm::of(&product),
+                    Errors::default(),
+                )
+                .await?;
                 render_detail(
                     &state,
                     &staff,

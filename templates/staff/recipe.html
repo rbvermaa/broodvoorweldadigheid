@@ -40,6 +40,9 @@
 {% call b::button(layout.t("recipe-link")?, variant = "secondary", kind = "submit") %}{% endcall %}
 </form>
 {% endif %}
+{%- if !details.new_product.is_empty() %}
+<p><a class="button button-secondary button-small" href="{{ details.new_product }}"><span class="button-label">{{ layout.t("recipe-new-product")? }}</span></a></p>
+{%- endif %}
 </section>
 <div class="detail-quiet">
 {% call st::inline_delete(delete) %}{% endcall %}

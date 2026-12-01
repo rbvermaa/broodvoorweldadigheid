@@ -67,6 +67,7 @@ recipe-products-none = Nog geen producten met dit recept.
 recipe-link-product = Product koppelen
 recipe-link = Koppelen
 recipe-unlink = Ontkoppelen
+recipe-new-product = Product maken van dit recept
 
 recipe-draft-info = Dit is een concept. Je kunt het nog aanpassen.
 recipe-frozen-info = Deze versie is vastgezet op { $date }. Als je haar aanpast, wordt dat een nieuwe versie.
