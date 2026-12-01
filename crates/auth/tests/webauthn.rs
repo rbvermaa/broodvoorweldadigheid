@@ -1161,3 +1161,21 @@ fn base64_decode(text: &str) -> Vec<u8> {
         .decode(text)
         .expect("base64url")
 }
+
+#[test]
+fn a_registration_challenge_without_its_user_handle_is_refused() {
+    let mut fake = fake();
+    let (options, pending) =
+        webauthn::start_registration(&rp(), &user(), &[], now()).expect("options");
+    let mut stored = serde_json::to_value(&pending).expect("json");
+    stored
+        .as_object_mut()
+        .expect("object")
+        .remove("user_handle");
+    let stripped: Pending = serde_json::from_value(stored).expect("json");
+    let response = fake.create(&options, Alg::Es256);
+    assert_eq!(
+        webauthn::finish_registration(&rp(), stripped, &response.to_string(), now()),
+        Err(Error::WrongCeremony)
+    );
+}

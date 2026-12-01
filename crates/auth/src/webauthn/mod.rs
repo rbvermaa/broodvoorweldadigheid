@@ -398,6 +398,7 @@ pub fn finish_registration(
     now: Timestamp,
 ) -> Result<NewPasskey, Error> {
     pending.check(Ceremony::Register, now)?;
+    let user_handle = pending.user_handle.clone().ok_or(Error::WrongCeremony)?;
     let response: RegistrationJson =
         serde_json::from_str(response_json).map_err(|_| Error::Json)?;
     let id = credential_id(&response.id, &response.raw_id, &response.kind)?;
@@ -450,7 +451,7 @@ pub fn finish_registration(
         backup_eligible: data.backup_eligible(),
         backup_state: data.backup_state(),
         transports,
-        user_handle: pending.user_handle.unwrap_or_default(),
+        user_handle,
     })
 }
 
