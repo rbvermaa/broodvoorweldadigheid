@@ -1,7 +1,7 @@
 //! What share of a recipe's flour is wholegrain, guessed from the ingredient names (F14).
 //! Pure: no I/O.
 
-use crate::formula::{Formula, IngredientRole, Line, Part};
+use crate::formula::{Formula, IngredientRef, IngredientRole, Line, Part, REFERENCE_GRAMS, Scaled};
 
 /// 100% in thousandths.
 const HUNDRED: u128 = 100_000;
@@ -104,45 +104,64 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
     a
 }
 
-struct Sums {
-    wholegrain: Frac,
-    known: Frac,
+/// What kind of flour an ingredient brings, if any.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Wholegrain,
+    Other,
+    Unknown,
+}
+
+fn kind(ingredient: &IngredientRef) -> Option<Kind> {
+    let wholegrain = is_wholegrain(&ingredient.name);
+    match ingredient.role {
+        IngredientRole::Flour | IngredientRole::Starter if wholegrain => Some(Kind::Wholegrain),
+        IngredientRole::Flour => Some(Kind::Other),
+        IngredientRole::Starter => Some(Kind::Unknown),
+        IngredientRole::Water | IngredientRole::Other => None,
+    }
+}
+
+struct Sums<T> {
+    wholegrain: T,
+    known: T,
     unknown: bool,
 }
 
 /// Wholegrain flour ÷ flour of a known kind, over every flour line, those in sub-recipes
-/// included, in exact fractions of the percentages. A starter ingredient counts by its own
-/// name when that says wholegrain; otherwise its flour is of unknown kind and left out.
-/// `None` without flour of a known kind, when a sub-recipe has no weight to split, or in
-/// the unlikely case that the fractions do not fit in 128 bits.
+/// included, rounded half up. A starter ingredient counts by its own name when that says
+/// wholegrain; otherwise its flour is of unknown kind and left out. `None` without flour
+/// of a known kind or when a sub-recipe has no weight to split.
 #[must_use]
 pub fn share(formula: &Formula) -> Option<Wholegrain> {
+    exact(formula).unwrap_or_else(|| scaled(formula))
+}
+
+/// In exact fractions of the percentages; `None` when they do not fit in 128 bits.
+fn exact(formula: &Formula) -> Option<Option<Wholegrain>> {
     let mut sums = Sums {
         wholegrain: Frac::ZERO,
         known: Frac::ZERO,
         unknown: false,
     };
-    add_up(&formula.lines, Frac::ONE, &mut sums)?;
+    add_exact(&formula.lines, Frac::ONE, &mut sums)?;
     let (w, k) = (sums.wholegrain, sums.known);
     if k.num == 0 {
-        return None;
+        return Some(None);
     }
-    // floor(100·W/K + ½) = floor((200·W + K) / 2K) with W = w.num/w.den, K = k.num/k.den.
-    let top = w
-        .num
-        .checked_mul(200)?
-        .checked_mul(k.den)?
-        .checked_add(k.num.checked_mul(w.den)?)?;
-    let bottom = k.num.checked_mul(w.den)?.checked_mul(2)?;
-    Some(Wholegrain {
+    let ratio = w.times(k.den, k.num)?;
+    // floor(100·r + ½) = floor((200·r + 1) / 2) for r = ratio.
+    let top = ratio.num.checked_mul(200)?.checked_add(ratio.den)?;
+    let bottom = ratio.den.checked_mul(2)?;
+    Some(Some(Wholegrain {
         percent: u32::try_from(top / bottom).ok()?,
         excludes_starter: sums.unknown,
-    })
+    }))
 }
 
 /// `factor`: the weight of one thousandth of a percent of these lines, in thousandths of
 /// the recipe's own lines.
-fn add_up(lines: &[Line], factor: Frac, sums: &mut Sums) -> Option<()> {
+fn add_exact(lines: &[Line], factor: Frac, sums: &mut Sums<Frac>) -> Option<()> {
     for line in lines {
         let amount = factor.times(u128::from(line.pct.thousandths()), 1)?;
         match &line.part {
@@ -158,21 +177,113 @@ fn add_up(lines: &[Line], factor: Frac, sums: &mut Sums) -> Option<()> {
                 if flour.num == 0 {
                     continue;
                 }
-                let wholegrain = is_wholegrain(&ingredient.name);
-                if ingredient.role == IngredientRole::Flour || wholegrain {
-                    sums.known = sums.known.plus(flour)?;
-                    if wholegrain {
+                match kind(ingredient) {
+                    Some(Kind::Wholegrain) => {
+                        sums.known = sums.known.plus(flour)?;
                         sums.wholegrain = sums.wholegrain.plus(flour)?;
                     }
-                } else {
-                    sums.unknown = true;
+                    Some(Kind::Other) => sums.known = sums.known.plus(flour)?,
+                    Some(Kind::Unknown) => sums.unknown = true,
+                    None => {}
                 }
             }
             Part::Sub(sub) => {
                 let sum = u128::from(sub.formula.line_sum());
-                add_up(&sub.formula.lines, amount.times(1, sum)?, sums)?;
+                add_exact(&sub.formula.lines, amount.times(1, sum)?, sums)?;
             }
         }
     }
     Some(())
+}
+
+/// From whole grams at [`REFERENCE_GRAMS`]: an exact half percent may round down.
+fn scaled(formula: &Formula) -> Option<Wholegrain> {
+    let scaled = formula.scale(REFERENCE_GRAMS).ok()?;
+    let mut sums = Sums {
+        wholegrain: 0,
+        known: 0,
+        unknown: false,
+    };
+    add_grams(&scaled, &mut sums);
+    if sums.known == 0 {
+        return None;
+    }
+    let percent = (sums.wholegrain * 200 + sums.known) / (sums.known * 2);
+    Some(Wholegrain {
+        percent: u32::try_from(percent).ok()?,
+        excludes_starter: sums.unknown,
+    })
+}
+
+fn add_grams(scaled: &[Scaled<'_>], sums: &mut Sums<u128>) {
+    for line in scaled {
+        match &line.line.part {
+            Part::Ingredient(ingredient) => {
+                let flour = u128::from(ingredient.flour_and_water(line.grams).flour);
+                if flour == 0 {
+                    continue;
+                }
+                match kind(ingredient) {
+                    Some(Kind::Wholegrain) => {
+                        sums.known += flour;
+                        sums.wholegrain += flour;
+                    }
+                    Some(Kind::Other) => sums.known += flour,
+                    Some(Kind::Unknown) => sums.unknown = true,
+                    None => {}
+                }
+            }
+            Part::Sub(_) => add_grams(&line.lines, sums),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::IngredientId;
+
+    use super::*;
+    use crate::formula::Pct;
+
+    fn line(name: &str, role: IngredientRole, hydration: Option<u32>, thousandths: u32) -> Line {
+        Line {
+            pct: Pct::from_thousandths(thousandths),
+            part: Part::Ingredient(IngredientRef {
+                id: IngredientId::new(1),
+                name: name.to_owned(),
+                role,
+                hydration: hydration.map(Pct::from_thousandths),
+            }),
+        }
+    }
+
+    #[test]
+    fn grams_give_the_same_share_away_from_a_midpoint() {
+        let formula = Formula {
+            lines: vec![
+                line("Tarwebloem", IngredientRole::Flour, None, 62_000),
+                line("Tarwemeel", IngredientRole::Flour, None, 38_000),
+                line("Water", IngredientRole::Water, None, 70_000),
+                line("Desem", IngredientRole::Starter, Some(100_000), 20_000),
+                line("Volkoren desem", IngredientRole::Starter, Some(100_000), 0),
+            ],
+        };
+        let expected = Some(Wholegrain {
+            percent: 38,
+            excludes_starter: true,
+        });
+        assert_eq!(scaled(&formula), expected);
+        assert_eq!(exact(&formula), Some(expected));
+        assert_eq!(scaled(&Formula { lines: Vec::new() }), None);
+    }
+
+    #[test]
+    fn fractions_reduce_and_refuse_overflow() {
+        let half = Frac::new(2, 4).unwrap();
+        assert_eq!((half.num, half.den), (1, 2));
+        assert!(Frac::new(1, 0).is_none());
+        let big = Frac::new(u128::MAX, 1).unwrap();
+        assert!(big.times(2, 1).is_none());
+        assert!(big.plus(Frac::ONE).is_none());
+    }
 }

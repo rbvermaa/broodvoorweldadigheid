@@ -390,7 +390,7 @@ pub fn dough_for_sum(dough_grams: u64, old_sum: u64, new_sum: u64) -> u64 {
 
 /// The dough weight [`Formula::analysis`] scales to: large enough that whole-unit
 /// rounding is far below the 0.001% the results show.
-const REFERENCE_GRAMS: u64 = 1_000_000_000_000;
+pub(crate) const REFERENCE_GRAMS: u64 = 1_000_000_000_000;
 
 /// Flour and water over all leaves of a scaled formula, sub-recipes included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

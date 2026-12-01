@@ -291,3 +291,16 @@ fn a_wholegrain_starter_inside_a_sub_recipe_counts() {
 fn a_sub_recipe_without_lines_shows_nothing() {
     assert_eq!(of(vec![white(100), levain(20, Vec::new())]), None);
 }
+
+#[test]
+fn deep_sub_recipes_with_awkward_sums_still_show_a_share() {
+    let at = |line: Line, thousandths: u32| Line {
+        pct: Pct::from_thousandths(thousandths),
+        ..line
+    };
+    let mut inner = vec![wholemeal(100), at(water(0), 100_029)];
+    for rest in [80_009, 80_003] {
+        inner = vec![wholemeal(100), levain(20, inner), at(water(0), rest)];
+    }
+    assert_eq!(of(vec![wholemeal(100), levain(20, inner)]), known(100));
+}
