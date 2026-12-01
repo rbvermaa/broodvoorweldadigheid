@@ -155,7 +155,7 @@ document.addEventListener("click", (event) => {
 });
 const unsaved = (input) => (input.type === "checkbox" ? input.checked !== input.defaultChecked : input.value !== input.defaultValue);
 const dirty = () => [...document.querySelectorAll("[data-autosave] input:not([type=hidden]), [data-autosave] textarea")].some(unsaved)
-  || [...document.querySelectorAll("[data-autosave] option")].some((option) => option.selected !== option.defaultSelected)
+  || [...document.querySelectorAll("[data-autosave] select")].some((select) => select.selectedIndex !== Math.max([...select.options].findIndex((option) => option.defaultSelected), 0))
   || Boolean(document.querySelector("[data-autosave] .field-invalid"));
 let submitting = false;
 document.addEventListener("submit", (event) => {
