@@ -17,6 +17,30 @@ subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW
 
 Caddy's local CA is in the `caddy` volume at /data/caddy/pki/authorities/local/root.crt.
 
+## Staff sign-in by email link (F13)
+
+Open https://localhost:8443/staff/login (in LAN mode: the LAN address, below), enter your
+address and press "Send me a link". Mailpit (https://mail.localhost:8443/, or the LAN
+address on port 8025) catches the email; open it and press the button.
+The link works once, for 15 minutes (ADR 0062). Every address gets the same answer, so a
+typo looks like success: if no mail arrives, check the address with `make staff-list`.
+
+A staff member needs an email address for this. Kanidm sign-ins already copied Kanidm's
+address onto the staff row; check, and set it where it is missing:
+
+    make staff-list                                  # id, role, active, name, email
+    make staff-email ID=1 EMAIL=you@example.org      # where sign-in links go; empty clears it
+
+New staff need no Kanidm account any more:
+
+    make staff-add NAME="Tineke" ROLE=counter EMAIL=tineke@example.org
+
+On an empty database, `BVW_BOOTSTRAP_OWNER_EMAIL=you@example.org make up` lets that
+address ask for a link and become the first owner. It only works while there is no owner.
+
+The sign-in email needs the company name, which the database has from the start (not the
+address and KvK number that order emails need). Links point at `BVW_PUBLIC_URL`.
+
 ## Phone on the home wifi
 
 To try the shop on a phone, start the stack in LAN mode. It takes the Mac's wifi address
@@ -58,10 +82,9 @@ new one, and then the phone needs the new file.
 
 ## Staff login (F13)
 
-Staff can also sign in at `/staff/login` with a link sent by email, once the server has the
-email sign-in. Kanidm is optional: it runs only with `KANIDM=1`, which starts the compose
-profile `kanidm` and points the server at it. Without it the `kanidm` volume and its data
-stay, unused; `make down` also stops a Kanidm started earlier.
+Staff sign in with an email link (above). Kanidm is optional: it runs only with `KANIDM=1`,
+which starts the compose profile `kanidm` and points the server at it. Without it the
+`kanidm` volume and its data stay, unused; `make down` also stops a Kanidm started earlier.
 
 With Kanidm, staff log in at https://localhost:8443/staff with a passkey. Passkeys need a
 real browser, so these steps are manual. Run them once per fresh `kanidm` volume:
@@ -81,7 +104,7 @@ The sub is safer: the email rule trusts Kanidm's `email_verified`.
 
 Everyone after that is added with a role (owner, baker or counter):
 
-    make staff-add SUB=<uuid> NAME="Tineke" ROLE=counter
+    make staff-add SUB=<uuid> NAME="Tineke" ROLE=counter EMAIL=tineke@example.org
 
 Then open https://localhost:8443/staff, log in with the passkey, and you land on the staff
 page. Before `make kanidm-setup`, the Kanidm login does not work yet. Trust Caddy's CA (above) in
