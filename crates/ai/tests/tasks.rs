@@ -470,6 +470,39 @@ async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
     assert!(task.started_at < task.finished_at);
 }
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_waiting_task_switches_reader_and_keeps_its_photos(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = clock();
+    let id = new_task(&mut conn, &clock).await;
+    let before = tasks::images(&mut conn, id).await.unwrap();
+
+    clock.advance(SignedDuration::from_secs(600));
+    tasks::switch_model(&mut conn, &clock, id, "qwen-vl", "claude-app (pasted)")
+        .await
+        .unwrap();
+    let task = tasks::get(&mut conn, id).await.unwrap();
+    assert_eq!(task.model, "claude-app (pasted)");
+    assert_eq!(task.status, Status::Pending);
+    assert_eq!(task.started_at, Some(clock.now()));
+    assert!(matches!(
+        tasks::switch_model(&mut conn, &clock, id, "qwen-vl", "local:x").await,
+        Err(Error::Status(Status::Pending))
+    ));
+    assert_eq!(
+        tasks::get(&mut conn, id).await.unwrap().model,
+        "claude-app (pasted)",
+        "only from the model it still has"
+    );
+
+    tasks::claim(&mut conn, &clock, id).await.unwrap();
+    assert!(matches!(
+        tasks::switch_model(&mut conn, &clock, id, "claude-app (pasted)", "local:x").await,
+        Err(Error::Status(Status::Running))
+    ));
+    assert_eq!(tasks::images(&mut conn, id).await.unwrap(), before);
+}
+
 /// The key a fake server echoes back in its error never reaches `ai_task`.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_api_key_never_reaches_a_stored_error(pool: PgPool) {

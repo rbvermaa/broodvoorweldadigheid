@@ -206,6 +206,39 @@ pub async fn claim(conn: &mut PgConnection, clock: &dyn Clock, id: AiTaskId) -> 
     }
 }
 
+/// Hands a pending task whose model is still `from` to the reader `to`, such as from a
+/// chat app to a model; the wait for an answer starts again. Its photos stay as they are.
+///
+/// # Errors
+/// [`Error::Status`] with the task's status when it is not pending or its model is no
+/// longer `from`, [`Error::NotFound`] or [`Error::Db`].
+pub async fn switch_model(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: AiTaskId,
+    from: &str,
+    to: &str,
+) -> Result<(), Error> {
+    let switched = sqlx::query!(
+        "UPDATE ai_task
+        SET model = $3,
+            started_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status = 'pending' AND model = $2",
+        id.get(),
+        from,
+        to,
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if switched == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
 fn split(rejected: &[Rejected]) -> (Vec<String>, Vec<String>) {
     rejected
         .iter()

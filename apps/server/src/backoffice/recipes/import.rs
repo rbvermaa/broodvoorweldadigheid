@@ -66,6 +66,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/recipes/import/{task}/create", post(create))
         .route("/staff/recipes/import/{task}/retry", post(retry))
         .route("/staff/recipes/import/{task}/paste", post(paste))
+        .route("/staff/recipes/import/{task}/switch", post(switch))
         .route("/staff/recipes/import/{task}/photos/{n}", get(photo))
 }
 
@@ -303,17 +304,14 @@ async fn read_photo(state: &AppState, field: Field<'_>) -> Result<Option<Upload>
     }))
 }
 
-/// The photos and the "Read with" choice of an upload.
-struct Posted {
-    photos: Vec<Upload>,
-    read_with: Option<ReadWith>,
-}
-
-async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Posted, String> {
-    let mut posted = Posted {
-        photos: Vec::new(),
-        read_with: None,
-    };
+/// The photos of an upload. The "Read with" choice comes before them in the form, so it is
+/// in `read_with` also when the photos are refused.
+async fn read_upload(
+    state: &AppState,
+    mut multipart: Multipart,
+    read_with: &mut Option<ReadWith>,
+) -> Result<Vec<Upload>, String> {
+    let mut photos = Vec::new();
     let mut too_many = false;
     loop {
         let field = multipart
@@ -327,13 +325,13 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Poste
                     .text()
                     .await
                     .map_err(|_| upload_error(state, "import-error-upload", ""))?;
-                posted.read_with = ReadWith::parse(state, value.trim());
+                *read_with = ReadWith::parse(state, value.trim());
             }
             Some("photos") => {
                 if let Some(photo) = read_photo(state, field).await? {
-                    too_many |= posted.photos.len() == MAX_FILES;
+                    too_many |= photos.len() == MAX_FILES;
                     if !too_many {
-                        posted.photos.push(photo);
+                        photos.push(photo);
                     }
                 }
             }
@@ -343,10 +341,25 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Poste
     if too_many {
         return Err(upload_error(state, "import-error-too-many", ""));
     }
-    if posted.photos.is_empty() {
+    if photos.is_empty() {
         return Err(upload_error(state, "import-error-none", ""));
     }
-    Ok(posted)
+    Ok(photos)
+}
+
+/// The model a task records for `read_with`.
+fn task_model(state: &AppState, read_with: ReadWith) -> Step<String> {
+    Ok(match read_with {
+        ReadWith::App(app) => app.model().to_owned(),
+        ReadWith::Model(provider) => state
+            .ai
+            .as_deref()
+            .map(|reader| reader.task_model(provider))
+            .transpose()
+            .map_err(|e| fail(state, &e))?
+            .flatten()
+            .ok_or_else(|| fail(state, &"the provider is not set up"))?,
+    })
 }
 
 /// Stores the photos with a new task. A model starts reading them; a chat app waits for
@@ -358,17 +371,7 @@ async fn start_task(
     read_with: ReadWith,
     images: &[NewImage<'_>],
 ) -> Step<AiTaskId> {
-    let model = match read_with {
-        ReadWith::App(app) => app.model().to_owned(),
-        ReadWith::Model(provider) => state
-            .ai
-            .as_deref()
-            .map(|reader| reader.task_model(provider))
-            .transpose()
-            .map_err(|e| fail(state, &e))?
-            .flatten()
-            .ok_or_else(|| fail(state, &"the provider is not set up"))?,
-    };
+    let model = task_model(state, read_with)?;
     let id = tasks::create(
         conn,
         state.clock.as_ref(),
@@ -399,24 +402,20 @@ pub async fn upload(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
+        let mut read_with = None;
         let posted = match multipart {
-            Ok(multipart) => read_upload(&state, multipart).await,
+            Ok(multipart) => read_upload(&state, multipart, &mut read_with).await,
             Err(_) => Err(upload_error(&state, "import-error-upload", "")),
         };
-        let (photos, read_with) = match posted {
-            Ok(Posted {
-                photos,
-                read_with: Some(read_with),
-            }) => (photos, read_with),
-            Ok(Posted {
-                read_with: None, ..
-            }) => {
+        let (photos, read_with) = match (posted, read_with) {
+            (Ok(photos), Some(read_with)) => (photos, read_with),
+            (Ok(_), None) => {
                 let error = t(&state, "import-error-read-with");
                 return render_upload(&state, &session, invalid_status(&headers), None, error)
                     .await;
             }
-            Err(error) => {
-                return render_upload(&state, &session, invalid_status(&headers), None, error)
+            (Err(error), chosen) => {
+                return render_upload(&state, &session, invalid_status(&headers), chosen, error)
                     .await;
             }
         };
@@ -467,6 +466,41 @@ pub async fn retry(
             .collect();
         let id = start_task(&state, &mut conn, &staff, read_with, &images).await?;
         Ok(redirect(&headers, task_path(id)))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Read with this instead" on an import that waits for a chat app: the same task, with
+/// its photos, goes to the model or chat app chosen next to the button.
+pub async fn switch(
+    State(state): State<AppState>,
+    staff: Staff,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        let path = task_path(task.id);
+        let waiting = ai_reader::chat_app(&task).is_some() && task.status == Status::Pending;
+        let Some(read_with) = ReadWith::parse(&state, fields.text("read_with")).filter(|_| waiting)
+        else {
+            return Ok(redirect(&headers, path));
+        };
+        let to = task_model(&state, read_with)?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        match tasks::switch_model(&mut conn, state.clock.as_ref(), task.id, &task.model, &to).await
+        {
+            Ok(()) => {
+                if let ReadWith::Model(provider) = read_with {
+                    ai_reader::start(state.clone(), task.id, provider);
+                }
+            }
+            Err(tasks::Error::Status(_)) => {}
+            Err(other) => return Err(fail(&state, &other).into()),
+        }
+        Ok(redirect(&headers, path))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -1154,6 +1188,9 @@ enum PageState {
         /// Why the last paste was refused, and the message to paste back into the chat.
         refusal: String,
         fix: String,
+        /// Where to send the photos to another reader instead.
+        switch: String,
+        read_with: Vec<SelectOption>,
     },
     Failed {
         reason: String,
@@ -1243,6 +1280,8 @@ async fn render_task(
                     answer: paste.answer,
                     refusal: paste.error,
                     fix: paste.fix,
+                    switch: format!("{path}/switch"),
+                    read_with: read_with_options(state, ReadWith::App(app)),
                 }
             }
             None => PageState::Reading,

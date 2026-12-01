@@ -442,6 +442,72 @@ async fn a_chat_app_answer_is_pasted_back_and_reviewed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_chat_app_import_can_be_read_by_another_reader(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(
+        &baker
+            .upload_with("claude-app", &[("recept.png", PNG)])
+            .await,
+    );
+    let path = format!("/staff/recipes/import/{}", task.get());
+    let stored = |pool: PgPool| async move {
+        let mut conn = pool.acquire().await.expect("conn");
+        ai::tasks::get(&mut conn, task).await.expect("task")
+    };
+
+    let waiting = baker.get(&path).await;
+    waiting.shows(&format!("action=\"{path}/switch\""));
+    waiting.shows_text(&english("import-switch"));
+    waiting.shows("<option value=\"local\"");
+
+    let to_gemini = baker
+        .post(&format!("{path}/switch"), &[("read_with", "gemini-app")])
+        .await;
+    assert_eq!(to_gemini.status, StatusCode::SEE_OTHER);
+    assert_eq!(to_gemini.header(LOCATION.as_str()), path);
+    assert_eq!(stored(pool.clone()).await.model, "gemini-app (pasted)");
+    baker
+        .get(&path)
+        .await
+        .shows("href=\"https://gemini.google.com/app\"");
+
+    let to_model = baker
+        .post(&format!("{path}/switch"), &[("read_with", "local")])
+        .await;
+    assert_eq!(to_model.header(LOCATION.as_str()), path);
+    let read = wait_until_read(&pool, task).await;
+    assert_eq!(read.status, ai::tasks::Status::Done);
+    assert!(read.model.starts_with("local:"), "{}", read.model);
+
+    let again = baker
+        .post(&format!("{path}/switch"), &[("read_with", "claude-app")])
+        .await;
+    assert_eq!(again.header(LOCATION.as_str()), path);
+    assert_eq!(
+        stored(pool.clone()).await.model,
+        read.model,
+        "a task that was read keeps its reader"
+    );
+
+    let images: Vec<(i64, Vec<u8>)> = sqlx::query_as("SELECT ai_task_id, bytes FROM ai_task_image")
+        .fetch_all(&pool)
+        .await
+        .expect("images");
+    assert_eq!(
+        images,
+        [(task.get(), PNG.to_vec())],
+        "the same photos, once"
+    );
+    let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_task")
+        .fetch_one(&pool)
+        .await
+        .expect("tasks");
+    assert_eq!(tasks, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn settings_mark_the_models_that_are_not_set_up(pool: PgPool) {
     let model = fake_model(Vec::new()).await;
     let app = app(pool, Some(&model));
@@ -529,6 +595,21 @@ async fn uploads_are_checked_before_anything_is_stored(pool: PgPool) {
         .await
         .expect("count");
     assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_upload_keeps_who_reads(pool: PgPool) {
+    let model = fake_model(Vec::new()).await;
+    let app = app(pool, Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let seven: Vec<(&str, &[u8])> = (0..7).map(|_| ("a.png", PNG)).collect();
+    let heic: &[(&str, &[u8])] = &[("IMG_0001.HEIC", b"\0\0\0\x18ftypheic")];
+    for files in [&seven[..], heic, &[]] {
+        let refused = baker.upload_with("gemini-app", files).await;
+        refused.shows("<option value=\"gemini-app\" selected>");
+        refused.lacks("<option value=\"local\" selected>");
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

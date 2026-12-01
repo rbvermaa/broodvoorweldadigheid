@@ -479,6 +479,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         Action,
     ),
     (
+        "recipes/import.rs",
+        "/staff/recipes/import/{task}/switch",
+        "switch",
+        Action,
+    ),
+    (
         "reports.rs",
         "/staff/reports/contribution/costs",
         "add_cost",
