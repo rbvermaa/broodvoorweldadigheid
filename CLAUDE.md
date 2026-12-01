@@ -76,7 +76,7 @@ Docker Desktop on this Mac runs the `x86_64-linux` images under emulation; `aarc
 images are built and tested in CI only (ADR 0002). `make images` builds the images on a
 Linux builder (`LINUX_BUILDER` / `LINUX_STORE` in the Makefile) and loads them.
 `make up` / `make down` run the stack from `deploy/compose.yaml`; `make smoke` runs a
-throwaway stack next to it and checks health, Kanidm, backup and restore.
+throwaway stack next to it and checks health, the passkey sign-in page, backup and restore.
 
 ## Commands
 
