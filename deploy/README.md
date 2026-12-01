@@ -4,23 +4,65 @@ in compose.yaml.
 
     make images                      # build and load the bvw-*:dev images
     nix develop -c cargo run -p cli -- dev-secrets deploy/secrets   # with an older secrets dir: mkdir -m 755 deploy/secrets/oidc
-    make up                          # https://localhost:8443/ and https://idm.localhost:8443/
-                                     # and Mailpit, which catches all email, at https://mail.localhost:8443/
+    make up                          # https://localhost:8443/, and Mailpit, which catches all email,
+                                     # at https://mail.localhost:8443/
+    make up KANIDM=1                 # the same with Kanidm at https://idm.localhost:8443/ (below)
+    make up LAN=1                    # also reachable from a phone on the wifi (below)
     make smoke                       # throwaway stack on 18080/18443: health, Kanidm, redirects, session, backup and restore test
-    make down
+    make down                        # stops everything, Kanidm included; the data stays
 
-Ports bind to 127.0.0.1; set `BVW_BIND_ADDRESS=0.0.0.0` to expose them. `make up` uses the
+Ports bind to 127.0.0.1; `make up LAN=1` binds them on 0.0.0.0. `make up` uses the
 subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW_SUBNET` and
 `BVW_CADDY_IP` change them if they clash with another network.
 
 Caddy's local CA is in the `caddy` volume at /data/caddy/pki/authorities/local/root.crt.
 
+## Phone on the home wifi
+
+To try the shop on a phone, start the stack in LAN mode. It takes the Mac's wifi address
+from `ipconfig getifaddr en0`; `LAN_IP=192.168.1.20` sets another:
+
+    make down
+    make up LAN=1
+
+Then, on the phone (same wifi):
+
+| What | URL |
+|---|---|
+| Shop and back office | https://<LAN_IP>:8443/ (now https://10.0.0.18:8443/) |
+| Mailpit | https://<LAN_IP>:8025/ |
+
+In LAN mode the server's `PUBLIC_URL` is the LAN address, so links in emails (orders,
+sign-in links) open on the phone. Use the LAN address on the Mac too: a session from
+https://localhost:8443 does not carry over to the LAN address, and email links point at the
+LAN address. `make down` and `make up` (without `LAN=1`) go back to 127.0.0.1 only. The
+first time, macOS may ask whether Docker may accept incoming connections; allow it.
+Kanidm (KANIDM=1) works on the Mac only, since the phone cannot resolve idm.localhost.
+
+Caddy signs the LAN address with its own local CA, so Safari warns the first time. Either
+tap "Show Details" → "visit this website" (Safari asks again now and then), or trust the
+CA once:
+
+1. Copy the CA to the Mac: `docker compose --file deploy/compose.yaml --project-name bvw cp caddy:/data/caddy/pki/authorities/local/root.crt ~/Desktop/bvw-caddy-root.crt`
+2. AirDrop `bvw-caddy-root.crt` to the iPhone and allow it. Then Settings → General → VPN &
+   Device Management → the downloaded profile → Install.
+3. Settings → General → About → Certificate Trust Settings → turn on full trust for
+   "Caddy Local Authority".
+
+The CA stays the same as long as the `caddy` volume does; `docker compose down -v` makes a
+new one, and then the phone needs the new file.
+
 ## Staff login (F13)
 
-Staff log in at https://localhost:8443/staff through Kanidm with a passkey. Passkeys need a
+Staff can also sign in with a link sent by email (the server's `/staff/login`); see the staff
+sign-in section. Kanidm is optional: it runs only with `KANIDM=1`, which starts the compose
+profile `kanidm` and points the server at it. Without it the `kanidm` volume and its data
+stay, unused; `make down` also stops a Kanidm started earlier.
+
+With Kanidm, staff log in at https://localhost:8443/staff with a passkey. Passkeys need a
 real browser, so these steps are manual. Run them once per fresh `kanidm` volume:
 
-    make up
+    make up KANIDM=1
     make kanidm-setup        # group bvw_staff and OAuth2 client bvw-staff; writes secrets/oidc/client-secret
     make kanidm-person NAME=bas DISPLAY_NAME="Bas" MAIL=bas@example.org
 
@@ -29,7 +71,7 @@ their `sub` (their Kanidm UUID) and a reset link. Open the
 link, add a passkey, then let the person in. The very first owner can come from the
 environment instead; it only works while there is no owner yet:
 
-    BVW_BOOTSTRAP_OWNER_SUB=<uuid> make up     # or BVW_BOOTSTRAP_OWNER_EMAIL=bas@example.org
+    BVW_BOOTSTRAP_OWNER_SUB=<uuid> make up KANIDM=1     # or BVW_BOOTSTRAP_OWNER_EMAIL=bas@example.org
 
 The sub is safer: the email rule trusts Kanidm's `email_verified`.
 
@@ -38,7 +80,7 @@ Everyone after that is added with a role (owner, baker or counter):
     make staff-add SUB=<uuid> NAME="Tineke" ROLE=counter
 
 Then open https://localhost:8443/staff, log in with the passkey, and you land on the staff
-page. Before `make kanidm-setup`, `/staff/login` answers 503. Trust Caddy's CA (above) in
+page. Before `make kanidm-setup`, the Kanidm login does not work yet. Trust Caddy's CA (above) in
 the browser, or accept the warnings for localhost and idm.localhost.
 
 `make kanidm-setup` resets the `idm_admin` password each time it runs; nothing else uses it
@@ -66,7 +108,7 @@ the backup volume. `make down` never does.
 `make down` and `make up` keep the data; it lives in Docker volumes. To also survive
 `down -v` or a broken volume, back it up to a directory on the Mac (ADR 0050):
 
-    make backup              # database and Kanidm to ~/Backups/bvw, then thin out old runs
+    make backup              # database (and Kanidm, if it ran) to ~/Backups/bvw, then thin out old runs
     make backup-schedule     # the same every hour; log in ~/Backups/bvw/backup.log
     make backup-unschedule   # stop the hourly backups
     make backup-list         # the runs, newest first
@@ -74,6 +116,10 @@ the backup volume. `make down` never does.
 `BVW_BACKUP_DIR=/other/dir` puts the backups elsewhere (an absolute path). The backups keep
 24 hourly, 14 daily and 8 weekly runs. The first backup copies `secrets/rustic-password` to
 the backup directory; keep it, since the backups only open with it.
+
+Without Kanidm backups in the `kanidm` volume (Kanidm never ran, or not yet), a run stores
+the database only and warns; it does not fail. The online backups Kanidm wrote before stay
+in its volume and go into every run until Kanidm runs again.
 
 To put a run back (the server stops for a moment; the data from before stays as a second
 database, `postgres_before_<number>`):

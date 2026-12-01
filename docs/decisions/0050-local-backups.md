@@ -18,5 +18,8 @@ Owner request: back up the local stack regularly, so the data survives more than
 | `make backup-schedule` writes a LaunchAgent from `deploy/launchd/` that runs `make backup` every hour (`StartInterval` 3600, not at load) with the installing shell's `PATH`, logging to `BVW_BACKUP_DIR/backup.log`; `make backup-unschedule` removes it | launchd starts jobs with a bare `PATH`, without nix or docker |
 | `make smoke` sets `BVW_BACKUP_DIR=backup` and a Kanidm backup every minute, waits for a run with Kanidm in it, then prunes, runs the restore test, drops a table, restores and checks the row is back | The throwaway stack never writes to the owner's backups, and every new command runs against real images |
 
+Amended 2026-12-01: Kanidm is optional (ADR 0010). A run without Kanidm backups (missing
+or empty directory) stores the database only and warns; it never fails for that.
+
 Not covered: uploads (the stack has none yet; `--uploads` exists for when it does) and the
 Caddy CA (Caddy makes a new one; browsers then need to trust it again).

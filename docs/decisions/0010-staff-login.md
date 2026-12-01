@@ -74,6 +74,11 @@ issuer `https://idm.localhost:8443/...` directly on Kanidm's own port and certif
 the client secret into `deploy/secrets/oidc/`, which the server mounts read-only. The
 server gets Kanidm's CA from the `kanidm_ca` volume (below). `make kanidm-person` creates a person in that group. See deploy/README.md.
 
+Amended 2026-12-01: Kanidm is optional locally. It runs only with the compose profile
+`kanidm` (`make up KANIDM=1`), which also sets `OIDC_ISSUER`; without it the server runs
+without OIDC. `make down`, `make kanidm-setup` and `make kanidm-person` always include the
+profile. The `kanidm` and `kanidm_ca` volumes stay either way. `make smoke` runs with it.
+
 The e2e VM keeps the dev login: a Kanidm login needs a passkey ceremony in the browser,
 which the WebDriver flows cannot do cheaply. The OIDC flow is covered by the server tests
 against `FakeOidc`.
