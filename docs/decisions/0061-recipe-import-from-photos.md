@@ -26,3 +26,23 @@ The upload route (slice 3) checks the image type before calling the model: llama
 
 Privacy: imports hold recipes and staff ids, never customer data. The F12 export and
 erase (ADR 0031) do not touch them.
+
+## Providers
+
+Owner, 2026-12-01: an import can also be read by Claude, Gemini or a hosted model. The
+prompt, the schema, the retry-once rule, `Output::check`, "Rust calculates" and keeping the
+original photos are the same for every provider.
+
+| Choice | Why |
+|---|---|
+| `ai::Provider` has four variants, named by `domain::AiProvider`: `Local` (`AI_*`) and `Local2` (`AI2_*`) are OpenAI-compatible endpoints, `Claude` and `Gemini` the external services. `Providers::from_env` reads them all; `configured()` lists the ones that are set up, for the import page's "Read with" choice | Two OpenAI-compatible endpoints let the Mac and a hosted model (for example Hetzner, `AI2_LABEL=Hetzner`, model GLM 5.3 Flash, the one of theirs that reads images; EU-hosted, zero data retention) both be set up |
+| **Claude and Gemini are optional external services, used only to read recipe photos, never with customer data. The local model stays the default.** A provider counts as set up only when its key (or, for an OpenAI-compatible endpoint, its URL and model) is set | The owner decided this; spec "External integrations" and CLAUDE.md say the same |
+| Keys come only from the environment (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `AI_API_KEY`, `AI2_API_KEY`), fed from the optional `deploy/secrets/ai.env`. `ai::ApiKey` has no `Display`, a redacted `Debug`, goes out as a sensitive header, and is replaced by `[redacted]` in every server answer before it reaches an error or `ai_task`. A test stores a failure from servers that echo the key and checks the row | A key must never reach the database, a log line or an error message |
+| Claude uses the native Messages API over reqwest (no Rust SDK): `anthropic-version: 2026-10-21`, images as base64 `image` blocks before the text, `output_config.format` `json_schema` with the same schema, `output_config.effort: medium`, `max_tokens` 16000, model `claude-opus-5-5` (`CLAUDE_MODEL`). No `temperature`, `top_p` or `thinking` (400 on this version and model); thinking stays at its default | Structured outputs make the JSON follow the schema; the schema already has `additionalProperties: false` everywhere and no length or number limits |
+| Claude's `stop_reason` is checked before `content`: `refusal` is `Error::Refused` (with its category) and `max_tokens` is `Error::CutOff`, neither retried nor parsed | A refusal or a cut-off answer is not a bad answer; asking again gives the same result |
+| Server-side fallbacks are on: beta `server-side-fallback-2026-07-01` with `fallbacks: "default"`. The model that answered is kept, so a fallback shows as `claude:claude-opus-5` | A refused photo gets a second reader without code on our side |
+| Gemini uses Google's OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key) with the same client as the local model: images as data URLs and `response_format` `json_schema`, both in Google's docs. Model `gemini-4-hydrogen` (`GEMINI_MODEL`) | One client for every OpenAI-compatible server |
+| An OpenAI-compatible server that answers 400 about `response_format` gets `json_object`, then no `response_format` with the schema written into the system prompt. The format that worked is remembered per endpoint while the process runs. `Output::check` applies either way | Hosted servers such as Hetzner's may not take `json_schema` |
+| `ai_task.model` and `answered_model` carry the provider: `local:qwen2.5-vl-7b`, `claude:claude-opus-5-5`, `gemini:gemini-4-hydrogen` | Every import shows who read it |
+| Settings has "Default model for recipe import" (`company.import_provider`, autosave, ADR 0056). The import page starts with it when it is set up, else with the first that is (`Providers::pick`) | The baker can still pick another per import |
+| **Chat-app mode** needs no key: `recipe::chat_prompt()` is one text with the same rules and the schema, for the owner to paste into the Claude or Gemini app with the photos. `recipe::parse_pasted` takes the first JSON object (inside a ```` ```json ```` block when there is one), warns when there are more, refuses more than 200 KB, and runs `Output::check`; a refusal comes with a message to paste back into the chat. `tasks::finish_pasted` stores the whole paste with the model `claude-app (pasted)`, `gemini-app (pasted)` or `other (pasted)` | Uses the owner's Claude Pro or Gemini Pro subscription instead of API billing |

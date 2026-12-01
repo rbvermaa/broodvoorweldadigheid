@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use catalog::company::KitchenMayContain;
 use catalog::{Approval, Error, SourdoughDeadline, company};
-use domain::{Allergen, Clock, StaffUserId};
+use domain::{AiProvider, Allergen, Clock, StaffUserId};
 use jiff::civil::time;
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
@@ -342,4 +342,24 @@ async fn every_kitchen_approval_is_logged_and_a_refused_one_is_not(
     assert_eq!(logged[0].1, r#"{"may_contain": ["nuts", "sesame_seeds"]}"#);
     assert_eq!(logged[1].1, r#"{"may_contain": []}"#);
     assert_eq!(logged[1].2, "true");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recipe_import_reads_with_the_local_model_until_another_is_chosen(
+    mut conn: PoolConnection<Postgres>,
+) {
+    assert_eq!(
+        company::import_provider(&mut conn).await.unwrap(),
+        AiProvider::Local
+    );
+    for provider in AiProvider::ALL {
+        company::set_import_provider(&mut conn, provider)
+            .await
+            .unwrap();
+        assert_eq!(company::import_provider(&mut conn).await.unwrap(), provider);
+    }
+    let refused = sqlx::query("UPDATE company SET import_provider = 'openai'")
+        .execute(&mut *conn)
+        .await;
+    assert!(refused.is_err(), "the database knows the providers too");
 }

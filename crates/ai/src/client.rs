@@ -1,19 +1,24 @@
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::Url;
-use reqwest::header::CONTENT_TYPE;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::config::{Config, ConfigError};
+use crate::secret::{ApiKey, redact};
 
 /// Invalid output is asked for again once; the second failure goes to a person.
 const ATTEMPTS: usize = 2;
 const MAX_TOKENS: u32 = 8192;
 /// A longer rejected output is not sent back on the retry; it would crowd the context.
-const MAX_ECHO_BYTES: usize = 4096;
-const MAX_ERROR_BODY_CHARS: usize = 1000;
+pub(crate) const MAX_ECHO_BYTES: usize = 4096;
+pub(crate) const MAX_ERROR_BODY_CHARS: usize = 1000;
 
 /// A reply shape the model must follow: a JSON schema for `response_format`, and checks
 /// the schema cannot express.
@@ -27,7 +32,7 @@ pub trait Output: DeserializeOwned {
     fn check(&self) -> Result<(), String>;
 }
 
-/// An image exactly as uploaded; it goes to the model as a base64 data URL.
+/// An image exactly as uploaded; it goes to the model as base64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Image<'a> {
     pub mime: &'a str,
@@ -36,8 +41,13 @@ pub struct Image<'a> {
 
 impl Image<'_> {
     #[must_use]
+    pub fn base64(&self) -> String {
+        STANDARD.encode(self.bytes)
+    }
+
+    #[must_use]
     pub fn data_url(&self) -> String {
-        format!("data:{};base64,{}", self.mime, STANDARD.encode(self.bytes))
+        format!("data:{};base64,{}", self.mime, self.base64())
     }
 }
 
@@ -67,14 +77,21 @@ pub enum Error {
     Http(#[source] reqwest::Error),
     #[error("model server did not answer in time")]
     Timeout,
+    /// The body has any API key in it replaced.
     #[error("model server answered {status}: {body}")]
     Status { status: u16, body: String },
     /// The output stayed invalid after the retry.
     #[error("model output is invalid: {reason}")]
     InvalidOutput { reason: String },
+    /// The model declined to read the photos (Claude `stop_reason: refusal`).
+    #[error("the model refused to answer{}", category.as_deref().map(|c| format!(" ({c})")).unwrap_or_default())]
+    Refused { category: Option<String> },
+    /// The answer hit the output limit before it was complete.
+    #[error("the model's answer was cut off at the output limit")]
+    CutOff,
 }
 
-/// A failed [`Client::complete`], with the outputs rejected before it failed.
+/// A failed call, with the outputs rejected before it failed.
 #[derive(Debug, thiserror::Error)]
 #[error("{error}")]
 pub struct Failure {
@@ -89,20 +106,12 @@ impl From<reqwest::Error> for Error {
         if error.is_timeout() {
             Self::Timeout
         } else {
-            Self::Http(error)
+            Self::Http(error.without_url())
         }
     }
 }
 
-/// A client for `POST /v1/chat/completions` on an OpenAI-compatible server.
-#[derive(Debug, Clone)]
-pub struct Client {
-    http: reqwest::Client,
-    endpoint: Url,
-    model: String,
-}
-
-enum Attempt<T> {
+pub(crate) enum Attempt<T> {
     Valid {
         value: T,
         raw: String,
@@ -117,19 +126,129 @@ enum Attempt<T> {
 }
 
 impl<T> Attempt<T> {
-    fn invalid(raw: String, reason: String) -> Self {
+    pub(crate) fn invalid(raw: String, reason: String) -> Self {
         Self::Invalid {
             raw,
             reason,
             echo: false,
         }
     }
+
+    /// The model's own complete `raw` answer, parsed and checked.
+    pub(crate) fn of_answer(raw: String, model: String) -> Self
+    where
+        T: Output,
+    {
+        let reject = |raw: String, reason: String| Self::Invalid {
+            echo: raw.len() <= MAX_ECHO_BYTES,
+            raw,
+            reason,
+        };
+        let value = match serde_json::from_str::<T>(&raw) {
+            Ok(value) => value,
+            Err(error) => return reject(raw, error.to_string()),
+        };
+        match value.check() {
+            Ok(()) => Self::Valid { value, raw, model },
+            Err(reason) => reject(raw, reason),
+        }
+    }
 }
 
 /// What the retry tells the model about the rejected output.
-struct Retry<'a> {
-    reason: &'a str,
-    output: Option<&'a str>,
+pub(crate) struct Retry {
+    pub reason: String,
+    /// The rejected output, when it is safe to show again.
+    pub output: Option<String>,
+}
+
+impl Retry {
+    pub(crate) fn feedback(&self) -> String {
+        format!(
+            "Your answer was rejected: {}. Answer again with JSON that follows the schema.",
+            self.reason
+        )
+    }
+}
+
+/// Runs `attempt` and, when the output is invalid, once more with a [`Retry`].
+pub(crate) async fn run<T, F, Fut>(mut attempt: F) -> Result<Reply<T>, Failure>
+where
+    F: FnMut(Option<Retry>) -> Fut,
+    Fut: Future<Output = Result<Attempt<T>, Error>>,
+{
+    let mut rejected: Vec<Rejected> = Vec::new();
+    let mut echo = false;
+    while rejected.len() < ATTEMPTS {
+        let retry = rejected.last().map(|last| Retry {
+            reason: last.reason.clone(),
+            output: echo.then(|| last.raw.clone()),
+        });
+        match attempt(retry).await {
+            Err(error) => return Err(Failure { error, rejected }),
+            Ok(Attempt::Valid { value, raw, model }) => {
+                return Ok(Reply {
+                    value,
+                    raw,
+                    model,
+                    rejected,
+                });
+            }
+            Ok(Attempt::Invalid {
+                raw,
+                reason,
+                echo: show,
+            }) => {
+                echo = show;
+                rejected.push(Rejected { raw, reason });
+            }
+        }
+    }
+    let reason = rejected
+        .last()
+        .map(|r| r.reason.clone())
+        .unwrap_or_default();
+    Err(Failure {
+        error: Error::InvalidOutput { reason },
+        rejected,
+    })
+}
+
+/// The schema written into the prompt, for a server or chat app that cannot enforce it.
+pub(crate) fn schema_in_prompt(schema: &Value) -> String {
+    let schema = serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string());
+    format!("Answer with only one JSON object that follows this JSON schema:\n{schema}")
+}
+
+/// How an OpenAI-compatible server is asked for JSON. Servers that refuse `json_schema`
+/// get the next one; the schema then goes into the prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    JsonSchema,
+    JsonObject,
+    PromptOnly,
+}
+
+impl Format {
+    const fn next(self) -> Option<Self> {
+        match self {
+            Self::JsonSchema => Some(Self::JsonObject),
+            Self::JsonObject => Some(Self::PromptOnly),
+            Self::PromptOnly => None,
+        }
+    }
+}
+
+/// The format each endpoint accepted, for as long as the process runs.
+static FORMATS: LazyLock<Mutex<HashMap<String, Format>>> = LazyLock::new(Mutex::default);
+
+/// A client for `POST /v1/chat/completions` on an OpenAI-compatible server.
+#[derive(Debug, Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    endpoint: Url,
+    model: String,
+    api_key: Option<ApiKey>,
 }
 
 #[derive(Deserialize)]
@@ -149,19 +268,38 @@ struct Message {
     content: Option<String>,
 }
 
+pub(crate) fn http_client(timeout: Duration) -> Result<reqwest::Client, Error> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(Error::Http)
+}
+
 impl Client {
     /// # Errors
     /// [`Error::Config`] for a base URL that cannot take the API path, [`Error::Http`]
     /// when the HTTP client cannot be built.
     pub fn new(config: &Config) -> Result<Self, Error> {
-        let http = reqwest::Client::builder()
-            .timeout(config.timeout)
-            .build()
-            .map_err(Error::Http)?;
+        Self::at(
+            config.chat_completions_url()?,
+            &config.model,
+            config.timeout,
+            config.api_key.clone(),
+        )
+    }
+
+    /// A client for the full chat-completions URL `endpoint`.
+    pub(crate) fn at(
+        endpoint: Url,
+        model: &str,
+        timeout: Duration,
+        api_key: Option<ApiKey>,
+    ) -> Result<Self, Error> {
         Ok(Self {
-            http,
-            endpoint: config.chat_completions_url()?,
-            model: config.model.clone(),
+            http: http_client(timeout)?,
+            endpoint,
+            model: model.to_owned(),
+            api_key,
         })
     }
 
@@ -170,14 +308,31 @@ impl Client {
         &self.model
     }
 
+    fn format(&self) -> Format {
+        FORMATS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(self.endpoint.as_str())
+            .copied()
+            .unwrap_or(Format::JsonSchema)
+    }
+
+    fn remember(&self, format: Format) {
+        FORMATS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.endpoint.to_string(), format);
+    }
+
     /// The JSON body for one attempt. A retry tells the model why its output was rejected,
     /// so at temperature 0 it does not repeat it.
     fn request_body<T: Output>(
         &self,
+        format: Format,
         system: &str,
         user: &str,
         images: &[Image<'_>],
-        retry: Option<&Retry<'_>>,
+        retry: Option<&Retry>,
     ) -> Value {
         let mut content = vec![json!({ "type": "text", "text": user })];
         content.extend(
@@ -185,32 +340,39 @@ impl Client {
                 |image| json!({ "type": "image_url", "image_url": { "url": image.data_url() } }),
             ),
         );
+        let system = match format {
+            Format::JsonSchema => system.to_owned(),
+            Format::JsonObject | Format::PromptOnly => {
+                format!("{system}\n\n{}", schema_in_prompt(&T::schema()))
+            }
+        };
         let mut messages = vec![
             json!({ "role": "system", "content": system }),
             json!({ "role": "user", "content": content }),
         ];
         if let Some(retry) = retry {
-            if let Some(output) = retry.output {
+            if let Some(output) = &retry.output {
                 messages.push(json!({ "role": "assistant", "content": output }));
             }
-            messages.push(json!({
-                "role": "user",
-                "content": format!(
-                    "Your answer was rejected: {}. Answer again with JSON that follows the schema.",
-                    retry.reason
-                ),
-            }));
+            messages.push(json!({ "role": "user", "content": retry.feedback() }));
         }
-        json!({
+        let mut body = json!({
             "model": self.model,
             "temperature": 0,
             "max_tokens": MAX_TOKENS,
             "messages": messages,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": { "name": T::SCHEMA_NAME, "strict": true, "schema": T::schema() },
-            },
-        })
+        });
+        match format {
+            Format::JsonSchema => {
+                body["response_format"] = json!({
+                    "type": "json_schema",
+                    "json_schema": { "name": T::SCHEMA_NAME, "strict": true, "schema": T::schema() },
+                });
+            }
+            Format::JsonObject => body["response_format"] = json!({ "type": "json_object" }),
+            Format::PromptOnly => {}
+        }
+        body
     }
 
     /// Asks the model for one `T`, retrying once when the output is invalid.
@@ -224,73 +386,57 @@ impl Client {
         user: &str,
         images: &[Image<'_>],
     ) -> Result<Reply<T>, Failure> {
-        let mut rejected: Vec<Rejected> = Vec::new();
-        let mut echo = false;
-        while rejected.len() < ATTEMPTS {
-            let retry = rejected.last().map(|last| Retry {
-                reason: &last.reason,
-                output: echo.then_some(last.raw.as_str()),
-            });
-            let body = self
-                .request_body::<T>(system, user, images, retry.as_ref())
-                .to_string();
-            let attempt = match self.attempt::<T>(body).await {
-                Ok(attempt) => attempt,
-                Err(error) => return Err(Failure { error, rejected }),
-            };
-            match attempt {
-                Attempt::Valid { value, raw, model } => {
-                    return Ok(Reply {
-                        value,
-                        raw,
-                        model,
-                        rejected,
-                    });
-                }
-                Attempt::Invalid {
-                    raw,
-                    reason,
-                    echo: show,
-                } => {
-                    echo = show;
-                    rejected.push(Rejected { raw, reason });
-                }
-            }
-        }
-        let reason = rejected
-            .last()
-            .map(|r| r.reason.clone())
-            .unwrap_or_default();
-        Err(Failure {
-            error: Error::InvalidOutput { reason },
-            rejected,
+        run(|retry| async move {
+            self.attempt::<T>(system, user, images, retry.as_ref())
+                .await
         })
+        .await
     }
 
-    async fn attempt<T: Output>(&self, body: String) -> Result<Attempt<T>, Error> {
-        let response = self
-            .http
-            .post(self.endpoint.clone())
-            .header(CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await?;
-        let status = response.status();
-        let text = response.text().await?;
-        if !status.is_success() {
-            return Err(Error::Status {
-                status: status.as_u16(),
-                body: text.chars().take(MAX_ERROR_BODY_CHARS).collect(),
-            });
+    async fn attempt<T: Output>(
+        &self,
+        system: &str,
+        user: &str,
+        images: &[Image<'_>],
+        retry: Option<&Retry>,
+    ) -> Result<Attempt<T>, Error> {
+        loop {
+            let format = self.format();
+            let body = self
+                .request_body::<T>(format, system, user, images, retry)
+                .to_string();
+            let mut request = self
+                .http
+                .post(self.endpoint.clone())
+                .header(CONTENT_TYPE, "application/json")
+                .body(body);
+            if let Some(key) = &self.api_key {
+                request = request.header(AUTHORIZATION, key.header("Bearer "));
+            }
+            let response = request.send().await?;
+            let status = response.status();
+            let text = redact(self.api_key.as_ref(), response.text().await?);
+            if status.as_u16() == 400
+                && text.to_ascii_lowercase().contains("response_format")
+                && let Some(next) = format.next()
+            {
+                self.remember(next);
+                continue;
+            }
+            if !status.is_success() {
+                return Err(Error::Status {
+                    status: status.as_u16(),
+                    body: text.chars().take(MAX_ERROR_BODY_CHARS).collect(),
+                });
+            }
+            return Ok(self.read(text));
         }
+    }
+
+    fn read<T: Output>(&self, text: String) -> Attempt<T> {
         let completion = match serde_json::from_str::<Completion>(&text) {
             Ok(completion) => completion,
-            Err(error) => {
-                return Ok(Attempt::invalid(
-                    text,
-                    format!("not a chat completion: {error}"),
-                ));
-            }
+            Err(error) => return Attempt::invalid(text, format!("not a chat completion: {error}")),
         };
         let model = completion.model.unwrap_or_else(|| self.model.clone());
         let Some((raw, finish_reason)) = completion
@@ -299,27 +445,11 @@ impl Client {
             .next()
             .and_then(|choice| Some((choice.message.content?, choice.finish_reason)))
         else {
-            return Ok(Attempt::invalid(
-                text,
-                "the completion has no message".to_owned(),
-            ));
+            return Attempt::invalid(text, "the completion has no message".to_owned());
         };
-        let cut_off = finish_reason.as_deref() == Some("length");
-        let reject = |raw: String, reason: String| Attempt::Invalid {
-            echo: !cut_off && raw.len() <= MAX_ECHO_BYTES,
-            raw,
-            reason,
-        };
-        if cut_off {
-            return Ok(reject(raw, "the answer was cut off".to_owned()));
+        if finish_reason.as_deref() == Some("length") {
+            return Attempt::invalid(raw, "the answer was cut off".to_owned());
         }
-        let value = match serde_json::from_str::<T>(&raw) {
-            Ok(value) => value,
-            Err(error) => return Ok(reject(raw, error.to_string())),
-        };
-        Ok(match value.check() {
-            Ok(()) => Attempt::Valid { value, raw, model },
-            Err(reason) => reject(raw, reason),
-        })
+        Attempt::of_answer(raw, model)
     }
 }

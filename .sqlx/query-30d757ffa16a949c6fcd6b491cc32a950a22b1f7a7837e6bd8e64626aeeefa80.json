@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT import_provider FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "import_provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "import_provider"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "30d757ffa16a949c6fcd6b491cc32a950a22b1f7a7837e6bd8e64626aeeefa80"
+}

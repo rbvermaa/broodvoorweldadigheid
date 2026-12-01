@@ -2,33 +2,64 @@ use std::time::Duration;
 
 use reqwest::Url;
 
+use crate::secret::ApiKey;
+
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
-const BASE_URL: &str = "AI_BASE_URL";
-const MODEL: &str = "AI_MODEL";
-const TIMEOUT_SECS: &str = "AI_TIMEOUT_SECS";
+/// The variables of one OpenAI-compatible endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Vars {
+    pub base_url: &'static str,
+    pub model: &'static str,
+    pub api_key: &'static str,
+    pub label: &'static str,
+    pub timeout: &'static str,
+}
 
-/// Where the OpenAI-compatible model server is. `base_url` is the server root; a trailing
+/// The first endpoint: the model on the owner's Mac, or a hosted one such as Hetzner.
+pub const AI: Vars = Vars {
+    base_url: "AI_BASE_URL",
+    model: "AI_MODEL",
+    api_key: "AI_API_KEY",
+    label: "AI_LABEL",
+    timeout: "AI_TIMEOUT_SECS",
+};
+
+/// A second endpoint, so the Mac and a hosted one can both be set up.
+pub const AI2: Vars = Vars {
+    base_url: "AI2_BASE_URL",
+    model: "AI2_MODEL",
+    api_key: "AI2_API_KEY",
+    label: "AI2_LABEL",
+    timeout: "AI2_TIMEOUT_SECS",
+};
+
+/// Where an OpenAI-compatible model server is. `base_url` is the server root; a trailing
 /// `/v1` is allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub base_url: Url,
     pub model: String,
     pub timeout: Duration,
+    /// Sent as `Authorization: Bearer`; a server on the LAN needs none.
+    pub api_key: Option<ApiKey>,
+    /// The name staff see, such as "Hetzner".
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     #[error("{0} is set but {1} is not")]
     Incomplete(&'static str, &'static str),
-    #[error("{BASE_URL} is not an http(s) URL: {0}")]
-    BaseUrl(String),
-    #[error("{TIMEOUT_SECS} is not a positive number of seconds: {0}")]
-    Timeout(String),
+    #[error("{0} is not an http(s) URL: {1}")]
+    BaseUrl(&'static str, String),
+    #[error("{0} is not a positive number of seconds: {1}")]
+    Timeout(&'static str, String),
 }
 
 impl Config {
-    /// `Ok(None)` when neither `AI_BASE_URL` nor `AI_MODEL` is set: AI is not set up.
+    /// The endpoint from `AI_*`. `Ok(None)` when neither `AI_BASE_URL` nor `AI_MODEL` is
+    /// set: it is not set up.
     ///
     /// # Errors
     /// When only one of the two is set, or a value does not parse.
@@ -41,31 +72,34 @@ impl Config {
     /// # Errors
     /// See [`Config::from_env`].
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        Self::from_named_vars(&AI, var)
+    }
+
+    /// The endpoint named by `names`, such as [`AI2`].
+    ///
+    /// # Errors
+    /// See [`Config::from_env`].
+    pub fn from_named_vars(
+        names: &Vars,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Self>, ConfigError> {
         let get = |name| var(name).filter(|value| !value.trim().is_empty());
-        let (base_url, model) = match (get(BASE_URL), get(MODEL)) {
+        let (base_url, model) = match (get(names.base_url), get(names.model)) {
             (None, None) => return Ok(None),
-            (Some(_), None) => return Err(ConfigError::Incomplete(BASE_URL, MODEL)),
-            (None, Some(_)) => return Err(ConfigError::Incomplete(MODEL, BASE_URL)),
+            (Some(_), None) => return Err(ConfigError::Incomplete(names.base_url, names.model)),
+            (None, Some(_)) => return Err(ConfigError::Incomplete(names.model, names.base_url)),
             (Some(base_url), Some(model)) => (base_url, model),
         };
         let base_url = Url::parse(base_url.trim())
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-            .ok_or_else(|| ConfigError::BaseUrl(base_url.clone()))?;
-        let timeout = match get(TIMEOUT_SECS) {
-            None => DEFAULT_TIMEOUT,
-            Some(secs) => secs
-                .trim()
-                .parse::<u64>()
-                .ok()
-                .filter(|&secs| secs > 0)
-                .map(Duration::from_secs)
-                .ok_or(ConfigError::Timeout(secs))?,
-        };
+            .ok_or_else(|| ConfigError::BaseUrl(names.base_url, base_url.clone()))?;
         Ok(Some(Self {
             base_url,
             model: model.trim().to_owned(),
-            timeout,
+            timeout: timeout(names.timeout, get(names.timeout))?,
+            api_key: get(names.api_key).and_then(|key| ApiKey::new(&key)),
+            label: get(names.label).map(|label| label.trim().to_owned()),
         }))
     }
 
@@ -73,7 +107,20 @@ impl Config {
         let root = self.base_url.as_str().trim_end_matches('/');
         let root = root.strip_suffix("/v1").unwrap_or(root);
         Url::parse(&format!("{root}/v1/chat/completions"))
-            .map_err(|_| ConfigError::BaseUrl(self.base_url.to_string()))
+            .map_err(|_| ConfigError::BaseUrl("base URL", self.base_url.to_string()))
+    }
+}
+
+pub(crate) fn timeout(name: &'static str, secs: Option<String>) -> Result<Duration, ConfigError> {
+    match secs {
+        None => Ok(DEFAULT_TIMEOUT),
+        Some(secs) => secs
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|&secs| secs > 0)
+            .map(Duration::from_secs)
+            .ok_or(ConfigError::Timeout(name, secs)),
     }
 }
 
@@ -81,12 +128,20 @@ impl Config {
 mod tests {
     use super::*;
 
+    const BASE_URL: &str = AI.base_url;
+    const MODEL: &str = AI.model;
+    const TIMEOUT_SECS: &str = AI.timeout;
+
     fn vars(pairs: &[(&str, &str)]) -> Result<Option<Config>, ConfigError> {
+        named(&AI, pairs)
+    }
+
+    fn named(names: &Vars, pairs: &[(&str, &str)]) -> Result<Option<Config>, ConfigError> {
         let pairs: Vec<(String, String)> = pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        Config::from_vars(|name| {
+        Config::from_named_vars(names, |name| {
             pairs
                 .iter()
                 .find(|(k, _)| k == name)
@@ -108,10 +163,37 @@ mod tests {
         assert_eq!(config.base_url.as_str(), "http://127.0.0.1:8081/");
         assert_eq!(config.model, "qwen");
         assert_eq!(config.timeout, DEFAULT_TIMEOUT);
+        assert_eq!(config.api_key, None);
+        assert_eq!(config.label, None);
         assert_eq!(
             config.chat_completions_url().unwrap().as_str(),
             "http://127.0.0.1:8081/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn a_hosted_endpoint_has_a_key_and_a_label() {
+        let config = named(
+            &AI2,
+            &[
+                ("AI2_BASE_URL", "https://inference.example/v1"),
+                ("AI2_MODEL", "glm-5.3-flash"),
+                ("AI2_API_KEY", " hz-key "),
+                ("AI2_LABEL", " Hetzner "),
+                ("AI2_TIMEOUT_SECS", "60"),
+                (BASE_URL, "http://ignored"),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.api_key, ApiKey::new("hz-key"));
+        assert_eq!(config.label.as_deref(), Some("Hetzner"));
+        assert_eq!(config.timeout, Duration::from_secs(60));
+        assert_eq!(
+            config.chat_completions_url().unwrap().as_str(),
+            "https://inference.example/v1/chat/completions"
+        );
+        assert!(!format!("{config:?}").contains("hz-key"));
     }
 
     #[test]
@@ -146,22 +228,26 @@ mod tests {
             vars(&[(MODEL, "m")]),
             Err(ConfigError::Incomplete(MODEL, BASE_URL))
         );
+        assert_eq!(
+            named(&AI2, &[("AI2_MODEL", "m")]),
+            Err(ConfigError::Incomplete("AI2_MODEL", "AI2_BASE_URL"))
+        );
     }
 
     #[test]
     fn bad_values_are_errors() {
         assert!(matches!(
             vars(&[(BASE_URL, "ftp://x"), (MODEL, "m")]),
-            Err(ConfigError::BaseUrl(_))
+            Err(ConfigError::BaseUrl(BASE_URL, _))
         ));
         assert!(matches!(
             vars(&[(BASE_URL, "not a url"), (MODEL, "m")]),
-            Err(ConfigError::BaseUrl(_))
+            Err(ConfigError::BaseUrl(BASE_URL, _))
         ));
         for bad in ["0", "-1", "soon"] {
             assert_eq!(
                 vars(&[(BASE_URL, "http://x"), (MODEL, "m"), (TIMEOUT_SECS, bad)]),
-                Err(ConfigError::Timeout(bad.to_owned()))
+                Err(ConfigError::Timeout(TIMEOUT_SECS, bad.to_owned()))
             );
         }
         let config = vars(&[(BASE_URL, "http://x"), (MODEL, "m"), (TIMEOUT_SECS, "30")])

@@ -508,6 +508,15 @@ settings-public-donations-title = Donations page
 settings-public-donations-intro = On the donations page, anyone can see how much was raised per Bread Drop and per charity, without names or single amounts. Turn it on when you’re ready; a link then also appears at the bottom of the site.
 settings-public-donations = Show donations page on the site
 settings-public-donations-view = View the donations page
+settings-import-provider-title = Recipe import
+settings-import-provider-intro = Which model reads recipe photos, unless you pick another when you import. Claude and Gemini are outside services; they only get the photos, never customer data.
+settings-import-provider = Default model for recipe import
+settings-import-provider-hint = The import page only offers models that are set up on the server.
+settings-import-provider-error = Choose one of the models.
+settings-import-provider-local = Local model
+settings-import-provider-local2 = Second model server
+settings-import-provider-claude = Claude
+settings-import-provider-gemini = Gemini
 # Search above a list (F24)
 search-label = Search
 search-submit = Search
