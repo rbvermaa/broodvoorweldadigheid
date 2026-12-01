@@ -100,8 +100,13 @@ impl PublicKey {
                 let (Some(n), Some(e)) = (bytes(-1), bytes(-2)) else {
                     return Err(Error::UnsupportedKey("RS256 needs n and e"));
                 };
-                let n_ok = (RSA_MIN..=RSA_MAX).contains(&n.len()) && n.first() != Some(&0);
-                let e_ok = (1..=4).contains(&e.len()) && e.first() != Some(&0);
+                let n_ok = (RSA_MIN..=RSA_MAX).contains(&n.len())
+                    && n.first().is_some_and(|top| *top >= 0x80);
+                let e_value = e.iter().fold(0_u64, |acc, b| (acc << 8) | u64::from(*b));
+                let e_ok = (1..=4).contains(&e.len())
+                    && e.first() != Some(&0)
+                    && e_value >= 3
+                    && e_value % 2 == 1;
                 if !n_ok || !e_ok {
                     return Err(Error::UnsupportedKey("RS256 key size"));
                 }

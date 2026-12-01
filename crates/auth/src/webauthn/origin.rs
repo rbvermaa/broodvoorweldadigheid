@@ -20,7 +20,7 @@ impl RelyingParty {
         }
         let (host, port) = match authority.rsplit_once(':') {
             Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
-                (host, Some(port.parse::<u16>().ok()?))
+                (host, Some(port.parse::<u16>().ok().filter(|p| *p != 0)?))
             }
             Some(_) => return None,
             None => (authority, None),
@@ -36,10 +36,12 @@ impl RelyingParty {
                 && !label.ends_with('-')
         };
         let is_ip = host.parse::<std::net::Ipv4Addr>().is_ok() || host.starts_with('[');
-        let last_is_numeric = host
-            .rsplit('.')
-            .next()
-            .is_some_and(|label| label.bytes().all(|b| b.is_ascii_digit()));
+        let last_is_numeric = host.rsplit('.').next().is_some_and(|label| {
+            label.bytes().all(|b| b.is_ascii_digit())
+                || label
+                    .strip_prefix("0x")
+                    .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
         if is_ip || last_is_numeric || host.len() > 253 || !host.split('.').all(label_ok) {
             return None;
         }
@@ -137,6 +139,8 @@ mod tests {
             "https://[::1]:8443",
             "https://[fe80::1]",
             "https://10.0.0.1",
+            "https://0x7f000001",
+            "https://shop.0x7f",
         ] {
             assert_eq!(rp(url), None, "{url}");
         }
@@ -152,6 +156,7 @@ mod tests {
             "https://shop.example.org:",
             "https://shop.example.org:99999",
             "https://shop.example.org:x",
+            "https://shop.example.org:0",
             "https://shop..example.org",
             "https://-shop.example.org",
             "https://shop_1.example.org",

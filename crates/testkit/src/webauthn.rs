@@ -39,6 +39,8 @@ pub struct Tamper {
     pub top_origin: Option<String>,
     /// Sent instead of the clientDataJSON, still signed.
     pub client_data: Option<Vec<u8>>,
+    /// Sent instead of the clientDataJSON that was signed.
+    pub unsigned_client_data: Option<Vec<u8>>,
     /// Hash this RP ID into the authenticator data instead of the one in the options.
     pub rp_id: Option<String>,
     pub clear_flags: u8,
@@ -271,7 +273,7 @@ impl FakeAuthenticator {
             "authenticatorAttachment": "platform",
             "clientExtensionResults": {},
             "response": {
-                "clientDataJSON": encode(&client_data),
+                "clientDataJSON": encode(tamper.unsigned_client_data.as_ref().unwrap_or(&client_data)),
                 "authenticatorData": encode(&auth_data),
                 "signature": encode(&signature),
                 "userHandle": user_handle,

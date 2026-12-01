@@ -113,13 +113,17 @@ pub enum Ceremony {
 }
 
 /// A challenge waiting for its answer, kept in the session. Taking it out of the session
-/// and passing it here by value makes it single use.
+/// and passing it here by value makes it single use within one session; two requests that
+/// load the same session at once can both see it (ADR 0063).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
     ceremony: Ceremony,
     /// base64url of 32 random bytes.
     challenge: String,
     expires_at: Timestamp,
+    /// The `user.id` a registration was offered for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_handle: Option<Vec<u8>>,
 }
 
 impl Pending {
@@ -130,6 +134,7 @@ impl Pending {
             expires_at: now
                 .checked_add(CHALLENGE_VALID)
                 .map_err(|_| Error::Random)?,
+            user_handle: None,
         })
     }
 
@@ -201,6 +206,9 @@ pub struct NewPasskey {
     pub backup_eligible: bool,
     pub backup_state: bool,
     pub transports: Vec<String>,
+    /// The `user.id` the options carried; the caller stores the passkey only for the staff
+    /// member who has it.
+    pub user_handle: Vec<u8>,
 }
 
 /// What a verified sign-in changes on the stored passkey.
@@ -222,7 +230,8 @@ pub fn start_registration(
     exclude: &[Vec<u8>],
     now: Timestamp,
 ) -> Result<(Value, Pending), Error> {
-    let pending = Pending::new(Ceremony::Register, now)?;
+    let mut pending = Pending::new(Ceremony::Register, now)?;
+    pending.user_handle = Some(user.handle.to_vec());
     let params: Vec<Value> = cose::ALGORITHMS
         .iter()
         .map(|alg| json!({ "type": "public-key", "alg": alg }))
@@ -395,8 +404,8 @@ pub fn finish_registration(
     let client_data = b64(&response.response.client_data_json)?;
     check_client_data(rp, &pending, &client_data, "webauthn.create")?;
 
-    // Step 12: fmt, authData and attStmt. `none` is the only format we accept, and with
-    // `none` attestation conveys nothing, so attStmt and the format name are not used.
+    // Step 12: fmt, authData and attStmt. We ask for `none` and treat every format as
+    // `none`: neither fmt nor attStmt is checked.
     let object = b64(&response.response.attestation_object)?;
     let mut rest = object.as_slice();
     let value = cbor::decode(&mut rest)?;
@@ -415,6 +424,9 @@ pub fn finish_registration(
 
     let data = AuthenticatorData::parse(auth_data)?;
     check_flags(rp, &data)?;
+    if let Some(extensions) = &data.extensions {
+        check_registration_extensions(extensions)?;
+    }
     let attested = data.attested.as_ref().ok_or(Error::AttestedDataMissing)?;
     if attested.credential_id.is_empty() || attested.credential_id.len() > MAX_CREDENTIAL_ID {
         return Err(Error::CredentialIdLength);
@@ -438,7 +450,23 @@ pub fn finish_registration(
         backup_eligible: data.backup_eligible(),
         backup_state: data.backup_state(),
         transports,
+        user_handle: pending.user_handle.unwrap_or_default(),
     })
+}
+
+/// §7.1 step 20. We ask for no extensions, but Chromium asks security keys for
+/// `credProtect` on discoverable credentials, and the key reports it. That output is
+/// harmless; anything else is refused.
+fn check_registration_extensions(extensions: &ciborium::Value) -> Result<(), Error> {
+    let [cred_protect] = cbor::text_fields(extensions, ["credProtect"])?;
+    let known = usize::from(cred_protect.is_some());
+    if cbor::map_entries(extensions)?.len() != known {
+        return Err(Error::Extensions);
+    }
+    match cred_protect.map(cbor::int_key) {
+        None | Some(Some(1..=3)) => Ok(()),
+        Some(_) => Err(Error::Extensions),
+    }
 }
 
 /// A sign-in answer, parsed so the caller can look up the passkey it names.
@@ -513,6 +541,9 @@ pub fn finish_sign_in(
     let data = AuthenticatorData::parse(&assertion.authenticator_data)?;
     if data.attested.is_some() {
         return Err(Error::AttestedDataOnSignIn);
+    }
+    if data.extensions.is_some() {
+        return Err(Error::Extensions);
     }
     check_flags(rp, &data)?;
     if data.backup_eligible() != stored.backup_eligible {

@@ -19,26 +19,24 @@ pub struct Attested<'a> {
     pub public_key: &'a [u8],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AuthenticatorData<'a> {
     pub rp_id_hash: &'a [u8],
     flags: u8,
     pub sign_count: u32,
     pub attested: Option<Attested<'a>>,
+    /// The extension outputs map, when ED is set.
+    pub extensions: Option<ciborium::Value>,
 }
 
 impl<'a> AuthenticatorData<'a> {
-    /// Splits the bytes into their parts. Extensions (ED) are refused: we ask for none and
-    /// handle none. Nothing may follow the last part.
+    /// Splits the bytes into their parts. Nothing may follow the last part.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
         if bytes.len() < HEADER {
             return Err(Error::Truncated);
         }
         let (header, mut rest) = bytes.split_at(HEADER);
         let flags = header[32];
-        if flags & ED != 0 {
-            return Err(Error::Extensions);
-        }
         let sign_count = u32::from_be_bytes([header[33], header[34], header[35], header[36]]);
         let attested = if flags & AT == 0 {
             None
@@ -61,6 +59,13 @@ impl<'a> AuthenticatorData<'a> {
                 public_key,
             })
         };
+        let extensions = if flags & ED == 0 {
+            None
+        } else {
+            let value = cbor::decode(&mut rest)?;
+            cbor::map_entries(&value)?;
+            Some(value)
+        };
         if !rest.is_empty() {
             return Err(Error::TrailingBytes);
         }
@@ -69,6 +74,7 @@ impl<'a> AuthenticatorData<'a> {
             flags,
             sign_count,
             attested,
+            extensions,
         })
     }
 
@@ -162,9 +168,17 @@ mod tests {
     }
 
     #[test]
-    fn extensions_are_refused() {
+    fn extensions_are_one_map_after_everything_else() {
         let mut bytes = header(UP | ED, 0);
         bytes.push(0xa0);
-        assert_eq!(AuthenticatorData::parse(&bytes), Err(Error::Extensions));
+        let data = AuthenticatorData::parse(&bytes).expect("parse");
+        assert_eq!(data.extensions, Some(ciborium::Value::Map(Vec::new())));
+        let missing = header(UP | ED, 0);
+        assert_eq!(AuthenticatorData::parse(&missing), Err(Error::Cbor));
+        let mut not_a_map = header(UP | ED, 0);
+        not_a_map.push(0x01);
+        assert_eq!(AuthenticatorData::parse(&not_a_map), Err(Error::Cbor));
+        bytes.push(0);
+        assert_eq!(AuthenticatorData::parse(&bytes), Err(Error::TrailingBytes));
     }
 }

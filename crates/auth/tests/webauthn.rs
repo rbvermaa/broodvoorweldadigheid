@@ -163,6 +163,7 @@ mod registration {
             assert_eq!(passkey.sign_count, 0);
             assert!(!passkey.backup_eligible && !passkey.backup_state);
             assert_eq!(passkey.transports, ["internal", "hybrid"]);
+            assert_eq!(passkey.user_handle, HANDLE);
         }
     }
 
@@ -367,13 +368,112 @@ mod registration {
     }
 
     #[test]
-    fn step_20_extensions_are_refused() {
-        let tamper = Tamper {
+    fn step_20_only_cred_protect_is_accepted() {
+        let extensions = |entries: &[(&str, i64)]| {
+            let mut out = Vec::new();
+            cbor::map_header(&mut out, entries.len() as u64);
+            for (key, value) in entries {
+                cbor::text(&mut out, key);
+                cbor::int(&mut out, *value);
+            }
+            Tamper {
+                set_flags: ED,
+                trailing: out,
+                ..Tamper::default()
+            }
+        };
+        tamper_register(extensions(&[("credProtect", 2)])).expect("credProtect is harmless");
+        tamper_register(extensions(&[])).expect("an empty map");
+        assert_eq!(
+            tamper_register(extensions(&[("credProtect", 9)])),
+            Err(Error::Extensions)
+        );
+        assert_eq!(
+            tamper_register(extensions(&[("hmac-secret", 1)])),
+            Err(Error::Extensions)
+        );
+        assert_eq!(
+            tamper_register(extensions(&[("credProtect", 2), ("minPinLength", 4)])),
+            Err(Error::Extensions)
+        );
+        let not_a_map = Tamper {
             set_flags: ED,
-            trailing: vec![0xa0],
+            trailing: vec![0x01],
             ..Tamper::default()
         };
-        assert_eq!(tamper_register(tamper), Err(Error::Extensions));
+        assert_eq!(tamper_register(not_a_map), Err(Error::Cbor));
+    }
+
+    #[test]
+    fn attestation_object_fields_have_their_types() {
+        let mut fake = fake();
+        let (options, _) =
+            webauthn::start_registration(&rp(), &user(), &[], now()).expect("options");
+        let good = fake.create(&options, Alg::Es256);
+        let object = base64_decode(
+            good["response"]["attestationObject"]
+                .as_str()
+                .expect("object"),
+        );
+        // {"fmt": "none", "attStmt": {}, "authData": h'..'} as the fake writes it.
+        let auth_data_at = object.iter().position(|b| *b == 0x58).expect("byte string");
+        let mut replaced = Vec::new();
+        for (index, broken) in [
+            // authData as text instead of bytes
+            {
+                let mut o = object.clone();
+                o[auth_data_at] = 0x78;
+                o
+            },
+            // a non-text key
+            {
+                let mut o = vec![0xa4, 0x01, 0x01];
+                o.extend_from_slice(&object[1..]);
+                o
+            },
+            // a key twice
+            {
+                let mut o = vec![0xa4, 0x63, b'f', b'm', b't', 0x64, b'n', b'o', b'n', b'e'];
+                o.extend_from_slice(&object[1..]);
+                o
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (options, pending) =
+                webauthn::start_registration(&rp(), &user(), &[], now()).expect("options");
+            let mut response = fake.create(&options, Alg::Es256);
+            response["response"]["attestationObject"] = encode(&broken).into();
+            replaced.push((
+                index,
+                webauthn::finish_registration(&rp(), pending, &response.to_string(), now()),
+            ));
+        }
+        for (index, result) in replaced {
+            assert_eq!(result, Err(Error::Cbor), "case {index}");
+        }
+    }
+
+    #[test]
+    fn a_tagged_cose_key_is_refused() {
+        let mut fake = fake();
+        let (options, _) =
+            webauthn::start_registration(&rp(), &user(), &[], now()).expect("options");
+        fake.create(&options, Alg::EdDsa);
+        let mut key = vec![0xd8, 0x18];
+        cbor::map_header(&mut key, 4);
+        for (label, value) in [(1, 1), (3, -8), (-1, 6)] {
+            cbor::int(&mut key, label);
+            cbor::int(&mut key, value);
+        }
+        cbor::int(&mut key, -2);
+        cbor::bytes(&mut key, &[1; 32]);
+        let tamper = Tamper {
+            cose_key: Some(key),
+            ..Tamper::default()
+        };
+        assert_eq!(tamper_register(tamper), Err(Error::Cbor));
     }
 
     #[test]
@@ -532,9 +632,24 @@ mod registration {
         assert!(unsupported(cose(&[
             (1, Int(3)),
             (3, Int(-257)),
-            (-1, Bytes(vec![1; 256])),
+            (-1, Bytes(vec![0xc1; 256])),
             (-2, Bytes(vec![1; 5]))
         ])));
+        // A modulus short of 2048 bits, an exponent of 1, an even exponent
+        let mut short = vec![0xc1; 256];
+        short[0] = 0x7f;
+        for (n, e) in [
+            (short, vec![1, 0, 1]),
+            (vec![0xc1; 256], vec![1]),
+            (vec![0xc1; 256], vec![1, 0, 0]),
+        ] {
+            assert!(unsupported(cose(&[
+                (1, Int(3)),
+                (3, Int(-257)),
+                (-1, Bytes(n)),
+                (-2, Bytes(e))
+            ])));
+        }
         // PS256, no alg, no kty, a label twice
         assert!(unsupported(cose(&[
             (1, Int(3)),
@@ -852,6 +967,28 @@ mod sign_in {
     }
 
     #[test]
+    fn step_21_the_signature_covers_the_client_data() {
+        let mut fake = fake();
+        let stored = registered(&mut fake, Alg::Es256);
+        let (options, pending) = webauthn::start_sign_in(&rp(), now()).expect("options");
+        // Valid client data for this challenge, but not the bytes that were signed.
+        let other = format!(
+            r#"{{"type":"webauthn.get","challenge":"{}","origin":"{ORIGIN}","crossOrigin":false,"x":1}}"#,
+            options["challenge"].as_str().expect("challenge")
+        );
+        let tamper = Tamper {
+            unsigned_client_data: Some(other.into_bytes()),
+            ..Tamper::default()
+        };
+        let assertion =
+            Assertion::from_json(&fake.get_with(&options, &tamper).to_string()).expect("parsed");
+        assert_eq!(
+            webauthn::finish_sign_in(&rp(), pending, &assertion, &stored, now()),
+            Err(Error::BadSignature)
+        );
+    }
+
+    #[test]
     fn step_21_another_passkeys_signature_does_not_verify() {
         let mut fake = fake();
         let stored = registered(&mut fake, Alg::Es256);
@@ -920,7 +1057,7 @@ mod sign_in {
     }
 
     #[test]
-    fn a_challenge_expires_after_5_minutes_also_across_the_october_clock_change() {
+    fn a_sign_in_challenge_expires_after_5_minutes() {
         let mut fake = fake();
         let stored = registered(&mut fake, Alg::Es256);
         let (options, pending) = webauthn::start_sign_in(&rp(), now()).expect("options");
@@ -964,7 +1101,23 @@ proptest! {
         let text = String::from_utf8_lossy(&bytes);
         let (_, pending) = webauthn::start_registration(&rp(), &user(), &[], now()).expect("options");
         prop_assert!(webauthn::finish_registration(&rp(), pending, &text, now()).is_err());
-        prop_assert!(Assertion::from_json(&text).is_err() || text.contains("public-key"));
+        prop_assert!(Assertion::from_json(&text).is_err());
+    }
+
+    #[test]
+    fn a_counter_changed_after_signing_fails_on_the_signature(byte in 33_usize..37, bit in 0_u8..8) {
+        let mut fake = fake();
+        let stored = registered(&mut fake, Alg::EdDsa);
+        let (options, pending) = webauthn::start_sign_in(&rp(), now()).expect("options");
+        let mut response = fake.get(&options);
+        let mut data = base64_decode(response["response"]["authenticatorData"].as_str().expect("data"));
+        data[byte] ^= 1 << bit;
+        response["response"]["authenticatorData"] = encode(&data).into();
+        let assertion = Assertion::from_json(&response.to_string()).expect("parsed");
+        prop_assert_eq!(
+            webauthn::finish_sign_in(&rp(), pending, &assertion, &stored, now()),
+            Err(Error::BadSignature)
+        );
     }
 
     #[test]
