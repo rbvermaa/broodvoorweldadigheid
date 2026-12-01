@@ -52,6 +52,7 @@ logboek-event-batch-label-approved = Labels of batch { $code } approved
 logboek-event-recipe-version-frozen = { $recipe } version { $version } frozen
 logboek-event-recipe-version-from-batch = { $recipe } version { $version } made from batch { $code }
 logboek-event-recipe-version-in-use = { $recipe } version { $version } put into use
+logboek-event-recipe-imported = { $recipe } imported from photos
 logboek-event-ingredient-price-added = New price for { $ingredient }: { $price }, from { $date }
 logboek-event-ingredient-price-changed = New price for { $ingredient }, from { $date }
 logboek-event-product-approved = Allergens of { $product } approved

@@ -8,7 +8,7 @@
 {% block page %}
 {% call st::page_header(layout.t("staff-nav-recipes")?, layout.t("recipes-description")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
-{% call st::list_toolbar(search, "/staff/recipes/new", layout.t("recipe-new")?) %}{% endcall %}
+{% call st::list_toolbar(search, "/staff/recipes/new", layout.t("recipe-new")?, import_href, layout.t("import-title")?, "camera") %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("recipes-empty-title")?, layout.t("recipes-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}

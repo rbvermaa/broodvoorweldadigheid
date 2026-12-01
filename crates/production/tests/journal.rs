@@ -608,7 +608,7 @@ async fn entries_and_activity_merge_in_time_order(pool: PgPool) {
             Kind::BatchStarted | Kind::BatchMixed | Kind::BatchBaked | Kind::BatchLabelApproved => {
                 batch_link.clone()
             }
-            Kind::RecipeVersionInUse | Kind::KitchenMayContainApproved => {
+            Kind::RecipeVersionInUse | Kind::RecipeImported | Kind::KitchenMayContainApproved => {
                 panic!("not in this day: {event:?}")
             }
             Kind::RecipeVersionFromBatch => format!(
@@ -1066,4 +1066,51 @@ async fn an_opening_from_before_recording_stays_scheduled_next_to_a_recorded_clo
     let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
     let days: Vec<Date> = page.months[0].days.iter().map(|d| d.day).collect();
     assert_eq!(days, [date(2026, 12, 3), date(2026, 12, 1)]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recipe_imported_from_photos_gets_a_line_on_its_day(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let anna = staff(&mut conn, "Anna").await;
+    let (recipe, draft) = store::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Fotobrood".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .unwrap();
+    orders::audit::record(
+        &mut conn,
+        &orders::audit::Entry {
+            entity: store::AUDIT_ENTITY,
+            entity_id: recipe.id.get(),
+            action: store::AUDIT_IMPORTED,
+            before: None,
+            after: Some(serde_json::json!({ "ai_task_id": 1, "version_id": draft.id.get() })),
+            actor: Actor::Staff(anna),
+            at: ts("2026-12-02T09:30:00Z"),
+        },
+    )
+    .await
+    .unwrap();
+
+    let clock = clock("2026-12-03T12:00:00Z");
+    let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
+    assert_eq!(page.months[0].days[0].day, date(2026, 12, 2), "{page:?}");
+    assert_eq!(page.months[0].days[0].events, 1);
+    let lines = journal::day(&mut conn, &clock, date(2026, 12, 2))
+        .await
+        .unwrap()
+        .lines;
+    let [Line::Event(event)] = lines.as_slice() else {
+        panic!("{lines:?}");
+    };
+    assert_eq!(event.kind, Kind::RecipeImported);
+    assert_eq!(event.link, format!("/staff/recipes/{}", recipe.id.get()));
+    assert!(matches!(
+        &event.subject,
+        Subject::RecipeVersion { recipe, version: 1, .. } if recipe == "Fotobrood"
+    ));
 }

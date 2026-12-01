@@ -55,6 +55,15 @@
 </div>
 {% endmacro %}
 
+{# file: photos to upload. accept: the MIME types offered, such as image/jpeg,image/png. #}
+{% macro file(name, label, accept, hint = "", error = "", required = false) %}
+<div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
+{% call label(name, label, required) %}{% endcall %}
+{% call help(name, hint, error) %}{% endcall %}
+<input class="field-input" type="file" id="{{ name }}" name="{{ name }}" accept="{{ accept }}" multiple{% call described(name, hint, error, required, false) %}{% endcall %}>
+</div>
+{% endmacro %}
+
 {% macro checkbox(name, label, checked = false, error = "", required = false, disabled = false, autofocus = false) %}
 <div class="field field-check{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call help(name, "", error) %}{% endcall %}

@@ -28,6 +28,9 @@ enum After {
 
 use After::{Action, Autosave, Detail, Hub, Inline, List, Settings};
 
+/// Creates a recipe from the review of a photo import (F20) and opens it, like Nieuw.
+const IMPORT_CREATE: &str = "/staff/recipes/import/{task}/create";
+
 /// (file, route, handler, after). Sorted by file, then as the router lists them.
 const ROUTES: &[(&str, &str, &str, After)] = &[
     (
@@ -456,6 +459,19 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "make_current",
         Hub,
     ),
+    ("recipes/import.rs", "UPLOAD", "upload", Hub),
+    (
+        "recipes/import.rs",
+        "/staff/recipes/import/{task}/create",
+        "create",
+        Detail,
+    ),
+    (
+        "recipes/import.rs",
+        "/staff/recipes/import/{task}/retry",
+        "retry",
+        Action,
+    ),
     (
         "reports.rs",
         "/staff/reports/contribution/costs",
@@ -579,8 +595,9 @@ fn autosave_and_nieuw_routes_follow_the_detail_page_pattern() {
                  or /staff/settings/veld/{{field}} on the one settings page"
             ),
             Detail => assert!(
-                route.ends_with("/new"),
-                "{file} {handler}: a Nieuw route ends in /new"
+                route.ends_with("/new") || *route == IMPORT_CREATE,
+                "{file} {handler}: a Nieuw route ends in /new; only an import creates its \
+                 recipe from the review page"
             ),
             _ => {}
         }

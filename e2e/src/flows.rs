@@ -11,6 +11,7 @@ use crate::Error;
 use crate::browser::{
     LAPTOP, PHONE, choose, click, fill, firefox, path, set_value, wait_for, wait_for_text,
 };
+use crate::model::FakeModel;
 use crate::mollie::{CHECKOUT_BASE, MockMollie, Payment, on_server};
 use crate::seed::{self, OpenDrop};
 
@@ -26,6 +27,8 @@ pub struct Ctx {
     pub webdriver: String,
     pub pool: PgPool,
     pub mollie: MockMollie,
+    /// The model the server reads recipe photos with (F20).
+    pub model: FakeModel,
     pub axe_js: PathBuf,
     pub i18n: Translator,
     /// The back office's texts (ADR 0060).
@@ -72,10 +75,11 @@ pub enum Flow {
     Logboek,
     RecipeFlour,
     IngredientAutosave,
+    RecipeImport,
 }
 
 impl Flow {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -87,6 +91,7 @@ impl Flow {
         Self::Logboek,
         Self::RecipeFlour,
         Self::IngredientAutosave,
+        Self::RecipeImport,
     ];
 
     #[must_use]
@@ -108,6 +113,9 @@ impl Flow {
             }
             Self::IngredientAutosave => {
                 "an ingredient saves field by field, shows a refused save, is deleted in place (ADR 0056)"
+            }
+            Self::RecipeImport => {
+                "import a recipe from a photo, change a match and create the draft (F20)"
             }
         }
     }
@@ -138,6 +146,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::Logboek => logboek(ctx, &driver).await,
         Flow::RecipeFlour => recipe_flour(ctx, &driver).await,
         Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
+        Flow::RecipeImport => recipe_import(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -1036,6 +1045,127 @@ async fn max_qty_is(ctx: &Ctx, day: i64, product: i64, max: i32) -> Result<(), E
         .map(|_| ()))
     })
     .await
+}
+
+/// A 1×1 PNG: a synthetic recipe photo, no real data.
+const RECIPE_PHOTO: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let kitchen = seed::import_kitchen(&ctx.pool).await?;
+    let tag = &kitchen.tag;
+    let line = |amount: &str, name: String, role: &str| {
+        serde_json::json!({
+            "text": format!("{amount} g {name}"), "name": name, "amount": amount,
+            "unit": "g", "role_hint": role, "section": null,
+        })
+    };
+    ctx.model.answer_with(serde_json::json!({
+        "name": format!("Fotobrood {tag}"),
+        "kind": "brood",
+        "dough_weight_g": null,
+        "lines": [
+            line("400", format!("Tarwebloem {tag}"), "flour"),
+            line("100", format!("Roggebloem {tag}"), "flour"),
+            line("350", format!("Water {tag}"), "water"),
+        ],
+        "steps": ["Alles mengen", "Bakken"],
+        "notes": null,
+    }));
+    staff_sign_in(ctx, driver, kitchen.owner).await?;
+    driver.goto(ctx.url("/staff/recipes")).await?;
+    click(driver, "a[href=\"/staff/recipes/import\"]").await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("import-title")?).await?;
+    axe(ctx, driver, "recipe import upload").await?;
+
+    driver
+        .execute(
+            "const files = new DataTransfer();
+             files.items.add(new File([new Uint8Array(arguments[0])], 'recept.png', {type: 'image/png'}));
+             document.querySelector('#photos').files = files.files;",
+            vec![serde_json::json!(RECIPE_PHOTO)],
+        )
+        .await?;
+    click(driver, "#import-form button[type=submit]").await?;
+    wait_for_text(driver, "#import-status h2", &ctx.staff_t("import-review")?).await?;
+    let review = path(driver).await?;
+    axe(ctx, driver, "recipe import review").await?;
+    fits_a_phone(driver, "recipe import review").await?;
+
+    choose(driver, "#line-0", &kitchen.spelt.to_string()).await?;
+    click(driver, "form[action$=\"/create\"] button[type=submit]").await?;
+    let recipe: i64 = wait_for("the new recipe", || async {
+        let now = path(driver).await?;
+        Ok(now
+            .strip_prefix("/staff/recipes/")
+            .and_then(|id| id.parse().ok()))
+    })
+    .await?;
+    wait_for_text(driver, "#bron", &ctx.staff_t("recipe-source")?).await?;
+    axe(ctx, driver, "recipe with its source").await?;
+
+    let (version, frozen): (i64, bool) =
+        sqlx::query_as("SELECT id, frozen_at IS NOT NULL FROM recipe_version WHERE recipe_id = $1")
+            .bind(recipe)
+            .fetch_one(&ctx.pool)
+            .await?;
+    if frozen {
+        return Err("the imported draft is frozen".into());
+    }
+    let stored: Vec<(i64, i32)> = sqlx::query_as(
+        "SELECT ingredient_id, bakers_pct_x1000 FROM recipe_line
+         WHERE recipe_version_id = $1 ORDER BY position",
+    )
+    .bind(version)
+    .fetch_all(&ctx.pool)
+    .await?;
+    let flour: Vec<i32> = stored.iter().take(2).map(|(_, pct)| *pct).collect();
+    if stored.len() != 3 || stored[0].0 != kitchen.spelt || flour != [80_000, 20_000] {
+        return Err(format!("stored {stored:?}, want the spelt and flour at 100%").into());
+    }
+
+    driver
+        .goto(ctx.url(&format!("/staff/recipes/{recipe}/versions/{version}")))
+        .await?;
+    wait_for_text(driver, "#receptuur", &format!("Speltbloem {tag}")).await?;
+    wait_for_text(driver, "#receptuur", &format!("Roggebloem {tag}")).await?;
+
+    driver
+        .goto(ctx.url(&format!("/staff/recipes/{recipe}")))
+        .await?;
+    let original = driver
+        .find(By::Css("#bron a"))
+        .await?
+        .attr("href")
+        .await?
+        .ok_or("the source photo has no link")?;
+    if !original.starts_with(&review) {
+        return Err(format!("the photo {original} is not from the import {review}").into());
+    }
+    let cookies = driver
+        .get_all_cookies()
+        .await?
+        .into_iter()
+        .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let bytes = reqwest::Client::new()
+        .get(ctx.url(&original))
+        .header("cookie", cookies)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    if bytes.as_ref() != RECIPE_PHOTO {
+        return Err(format!("the original came back as {} other bytes", bytes.len()).into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

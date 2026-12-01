@@ -136,8 +136,9 @@ rule = "3px"
 
 # Fixed sizes: icons, touch targets (WCAG 2.2 target size), the reading width, the page
 # width from the lg breakpoint, the staff sidebar and its narrow rail, the height of a
-# back-office control, the side column (cart), the logo, and the text of a number input
-# that holds seven characters such as 100.000 or 99,999 (em: it follows the input's font).
+# back-office control, the side column (cart), the logo, a photo thumbnail, and the text of
+# a number input that holds seven characters such as 100.000 or 99,999 (em: it follows
+# the input's font).
 [size]
 icon = "1.25rem"
 icon-lg = "2.5rem"
@@ -152,6 +153,7 @@ control = "2.25rem"
 aside = "22rem"
 logo-hero = "13.125rem"
 logo-header = "2.75rem"
+thumb = "5rem"
 digits = "4.25em"
 
 # ring: the logo's double ring (ink, paper, ink) around round and pill elements. It adds

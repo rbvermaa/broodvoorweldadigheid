@@ -30,6 +30,9 @@ pub struct AppState {
     pub order_emails: Arc<OrderEmails>,
     pub payment_lookups: Arc<PaymentLookups>,
     pub public_donations: Arc<Switch>,
+    /// The model that reads recipe photos (F20); `None` when AI is not set up.
+    #[cfg(feature = "ai")]
+    pub ai: Option<Arc<crate::ai_reader::Reader>>,
 }
 
 impl AppState {
@@ -55,6 +58,8 @@ impl AppState {
             payments: Arc::new(Unconfigured),
             clock: Arc::new(SystemClock),
             staff_login,
+            #[cfg(feature = "ai")]
+            ai: None,
         }
     }
 
@@ -67,6 +72,13 @@ impl AppState {
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
+        self
+    }
+
+    #[cfg(feature = "ai")]
+    #[must_use]
+    pub fn with_ai(mut self, reader: crate::ai_reader::Reader) -> Self {
+        self.ai = Some(Arc::new(reader));
         self
     }
 

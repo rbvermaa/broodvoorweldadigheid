@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT v.id, v.recipe_id, r.name, v.version,\n            (extract(epoch FROM a.at) * 1000000)::bigint AS \"at_us!\"\n        FROM audit_log a\n        JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint\n        JOIN recipe r ON r.id = v.recipe_id\n        WHERE a.entity = 'recipe' AND a.action = 'taken_into_use'\n            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY a.id",
+  "query": "SELECT v.id, v.recipe_id, r.name, v.version, a.action,\n            (extract(epoch FROM a.at) * 1000000)::bigint AS \"at_us!\"\n        FROM audit_log a\n        JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint\n        JOIN recipe r ON r.id = v.recipe_id\n        WHERE a.entity = 'recipe' AND a.action IN ('taken_into_use', 'imported')\n            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY a.id",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "action",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_log",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "at_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -65,8 +76,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "734c789f0923e0b14c2146883bf7b16ec7c316087da02c8993f9a4489ec9d0bf"
+  "hash": "04ddc649137031c02f6bcc4a8ebbd8c72c2a2c6d63d4d5c9fddb5d7e5273f068"
 }

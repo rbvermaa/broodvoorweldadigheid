@@ -4,8 +4,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(feature = "ai")]
-use ai as _;
 use clap::{Parser, Subcommand};
 use i18n::Translator;
 use notify::subscribers::Links;
@@ -73,6 +71,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let payments = server::payment_provider::from_config(&config)?;
     let sender = mail_sender()?;
     let state = AppState::new(pool, Translator::dutch()?, config).with_payments(payments);
+    #[cfg(feature = "ai")]
+    let state = with_ai(state)?;
     let mail = jobs::Mail {
         sender,
         i18n: Arc::clone(&state.i18n),
@@ -110,5 +110,21 @@ fn mail_sender() -> Result<Option<Arc<dyn EmailSender>>, SmtpConfigError> {
             Ok(None)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// The model that reads recipe photos, from `AI_*` (F20, ADR 0061). Without them recipe
+/// import says it is not set up.
+#[cfg(feature = "ai")]
+fn with_ai(state: AppState) -> Result<AppState, Box<dyn std::error::Error>> {
+    match ai::Config::from_env()? {
+        Some(config) => {
+            tracing::info!(model = %config.model, url = %config.base_url, "recipe import reads with this model");
+            Ok(state.with_ai(server::ai_reader::Reader::new(config)?))
+        }
+        None => {
+            tracing::info!("AI_BASE_URL and AI_MODEL are not set: recipe import is off");
+            Ok(state)
+        }
     }
 }

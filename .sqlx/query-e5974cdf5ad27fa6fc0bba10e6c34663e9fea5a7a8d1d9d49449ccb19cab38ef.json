@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT sort_order, filename, mime, octet_length(bytes)::bigint AS \"size!\"\n            FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order",
+  "query": "SELECT sort_order, filename, mime, octet_length(bytes)::bigint AS \"size!\"\n        FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order",
   "describe": {
     "columns": [
       {
@@ -55,5 +55,5 @@
       null
     ]
   },
-  "hash": "2c8a9de21a7504788c6602ef5c87452bd7831c516bf14945092f99aa757ec5fc"
+  "hash": "e5974cdf5ad27fa6fc0bba10e6c34663e9fea5a7a8d1d9d49449ccb19cab38ef"
 }

@@ -1,0 +1,1314 @@
+//! Recipe import from photos (F20, ADR 0061): upload, reading in the background, the
+//! review of the draft proposal, and creating the draft recipe from it.
+
+use std::collections::HashMap;
+
+use ai::tasks::{self, Kind, NewImage, NewTask, Status, Task};
+use askama::Template;
+use auth::Permission;
+use axum::Router;
+use axum::extract::multipart::{Field, Multipart};
+use axum::extract::{DefaultBodyLimit, Form, Path, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use db::audit::{self, Actor};
+use domain::{AiTaskId, IngredientId, RecipeId};
+use recipes::flour::{self, Share};
+use recipes::import::{
+    self as proposal, DraftProposal, Extract, ExtractLine, LineWarning, Match, ProposedLine, Unit,
+    Warning,
+};
+use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
+use recipes::{
+    DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Method,
+    MethodKind, Pct, RecipeInput, RecipeKind,
+};
+use sqlx::PgConnection;
+use tower_sessions::Session;
+
+use super::super::form::{Errors, Fields, pct_text, pct_value};
+use super::super::ingredients::{parse_hydration, role_label};
+use super::super::{
+    Outcome, Rejection, Step, fail, invalid_status, layout, not_found, path_id, redirect, require,
+    t, t_with,
+};
+use super::{PhotoLink, Source, date_text, grams_text, kind_options, recipe_path};
+use crate::ai_reader;
+use crate::components::{Pill, SelectOption};
+use crate::pages::{self, Layout};
+use crate::staff::Staff;
+use crate::state::AppState;
+
+pub const UPLOAD: &str = "/staff/recipes/import";
+pub const MAX_FILES: usize = 6;
+pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+/// Every photo at its largest, and room for the form around them.
+const BODY_LIMIT: usize = MAX_FILES * MAX_FILE_BYTES + 1024 * 1024;
+const MAX_FILENAME_CHARS: usize = 255;
+/// What the file input offers; iOS then hands over HEIC photos as JPEG.
+pub const ACCEPT: &str = "image/jpeg,image/png,image/webp";
+const NEW: &str = "new";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            UPLOAD,
+            get(upload_form)
+                .post(upload)
+                .layer(DefaultBodyLimit::max(BODY_LIMIT)),
+        )
+        .route("/staff/recipes/import/{task}", get(task_page))
+        .route("/staff/recipes/import/{task}/create", post(create))
+        .route("/staff/recipes/import/{task}/retry", post(retry))
+        .route("/staff/recipes/import/{task}/photos/{n}", get(photo))
+}
+
+fn task_path(id: AiTaskId) -> String {
+    format!("{UPLOAD}/{}", id.get())
+}
+
+fn photo_path(id: AiTaskId, sort_order: i32) -> String {
+    format!("{UPLOAD}/{}/photos/{sort_order}", id.get())
+}
+
+fn task_error(state: &AppState, error: &tasks::Error) -> Rejection {
+    match error {
+        tasks::Error::NotFound => not_found(state).into(),
+        other => fail(state, other).into(),
+    }
+}
+
+async fn load_task(state: &AppState, raw: &str) -> Step<Task> {
+    let id = AiTaskId::new(path_id(state, raw)?);
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let task = tasks::get(&mut conn, id)
+        .await
+        .map_err(|e| task_error(state, &e))?;
+    if task.kind == Kind::RecipeImport {
+        Ok(task)
+    } else {
+        Err(not_found(state).into())
+    }
+}
+
+/// The type of an image from its first bytes; the name a browser gives is not trusted.
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+#[derive(Template)]
+#[template(path = "staff/recipe_import.html")]
+struct UploadPage<'a> {
+    layout: Layout<'a>,
+    ready: bool,
+    hint: String,
+    accept: &'static str,
+    error: String,
+}
+
+async fn render_upload(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    error: String,
+) -> Outcome {
+    Ok(pages::render(
+        state,
+        status,
+        &UploadPage {
+            layout: layout(state, session).await?,
+            ready: state.ai.is_some(),
+            hint: t_with(
+                state,
+                "import-photos-hint",
+                &[
+                    ("max", MAX_FILES.to_string()),
+                    ("mb", (MAX_FILE_BYTES / 1024 / 1024).to_string()),
+                ],
+            ),
+            accept: ACCEPT,
+            error,
+        },
+    ))
+}
+
+pub async fn upload_form(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        render_upload(&state, &session, StatusCode::OK, String::new()).await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// A photo as received and checked.
+struct Upload {
+    filename: String,
+    mime: &'static str,
+    bytes: Vec<u8>,
+}
+
+/// Why an upload is refused, as the message the form shows.
+fn upload_error(state: &AppState, id: &str, name: &str) -> String {
+    t_with(
+        state,
+        id,
+        &[
+            ("name", name.to_owned()),
+            ("max", MAX_FILES.to_string()),
+            ("mb", (MAX_FILE_BYTES / 1024 / 1024).to_string()),
+        ],
+    )
+}
+
+async fn read_photo(state: &AppState, field: Field<'_>) -> Result<Option<Upload>, String> {
+    let filename: String = field
+        .file_name()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_FILENAME_CHARS)
+        .collect();
+    let bytes = field
+        .bytes()
+        .await
+        .map_err(|_| upload_error(state, "import-error-upload", ""))?;
+    if bytes.is_empty() && filename.is_empty() {
+        return Ok(None);
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(upload_error(state, "import-error-too-large", &filename));
+    }
+    let Some(mime) = sniff(&bytes) else {
+        return Err(upload_error(state, "import-error-type", &filename));
+    };
+    Ok(Some(Upload {
+        filename,
+        mime,
+        bytes: bytes.to_vec(),
+    }))
+}
+
+async fn read_photos(state: &AppState, mut multipart: Multipart) -> Result<Vec<Upload>, String> {
+    let mut photos = Vec::new();
+    loop {
+        let field = multipart
+            .next_field()
+            .await
+            .map_err(|_| upload_error(state, "import-error-upload", ""))?;
+        let Some(field) = field else { break };
+        if field.name() != Some("photos") {
+            continue;
+        }
+        if let Some(photo) = read_photo(state, field).await? {
+            if photos.len() == MAX_FILES {
+                return Err(upload_error(state, "import-error-too-many", ""));
+            }
+            photos.push(photo);
+        }
+    }
+    if photos.is_empty() {
+        return Err(upload_error(state, "import-error-none", ""));
+    }
+    Ok(photos)
+}
+
+/// Stores the photos with a new task and starts reading them.
+async fn start_task(
+    state: &AppState,
+    conn: &mut PgConnection,
+    staff: &Staff,
+    reader: &ai_reader::Reader,
+    images: &[NewImage<'_>],
+) -> Step<AiTaskId> {
+    let id = tasks::create(
+        conn,
+        state.clock.as_ref(),
+        &NewTask {
+            kind: Kind::RecipeImport,
+            model: reader.model(),
+            prompt: ai::recipe::RECIPE_PROMPT,
+            staff_user_id: Some(staff.0.id),
+        },
+        images,
+    )
+    .await
+    .map_err(|e| fail(state, &e))?;
+    ai_reader::start(state.clone(), id);
+    Ok(id)
+}
+
+/// The upload is posted by htmx: the CSRF token travels in its header, since the check
+/// reads a token from urlencoded forms only.
+pub async fn upload(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let Some(reader) = state.ai.clone() else {
+            return render_upload(&state, &session, StatusCode::CONFLICT, String::new()).await;
+        };
+        let photos = match multipart {
+            Ok(multipart) => read_photos(&state, multipart).await,
+            Err(_) => Err(upload_error(&state, "import-error-upload", "")),
+        };
+        let photos = match photos {
+            Ok(photos) => photos,
+            Err(error) => {
+                return render_upload(&state, &session, invalid_status(&headers), error).await;
+            }
+        };
+        let images: Vec<NewImage<'_>> = photos
+            .iter()
+            .map(|photo| NewImage {
+                filename: &photo.filename,
+                mime: photo.mime,
+                bytes: &photo.bytes,
+            })
+            .collect();
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let id = start_task(&state, &mut conn, &staff, &reader, &images).await?;
+        Ok(redirect(&headers, task_path(id)))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Try again": a new task with the same photos. The failed one stays as it is.
+pub async fn retry(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        if task.status != Status::Failed {
+            return Ok(redirect(&headers, task_path(task.id)));
+        }
+        let Some(reader) = state.ai.clone() else {
+            return render_upload(&state, &session, StatusCode::CONFLICT, String::new()).await;
+        };
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let stored = tasks::images(&mut conn, task.id)
+            .await
+            .map_err(|e| fail(&state, &e))?;
+        let images: Vec<NewImage<'_>> = stored
+            .iter()
+            .map(|image| NewImage {
+                filename: &image.filename,
+                mime: &image.mime,
+                bytes: &image.bytes,
+            })
+            .collect();
+        let id = start_task(&state, &mut conn, &staff, &reader, &images).await?;
+        Ok(redirect(&headers, task_path(id)))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// The original photo, byte for byte.
+pub async fn photo(
+    State(state): State<AppState>,
+    staff: Staff,
+    Path((raw, n)): Path<(String, String)>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        let sort_order = i32::try_from(path_id(&state, &n)?).map_err(|_| not_found(&state))?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let image = tasks::image(&mut conn, task.id, sort_order)
+            .await
+            .map_err(|e| task_error(&state, &e))?;
+        let mime = if ACCEPT.split(',').any(|allowed| allowed == image.mime) {
+            HeaderValue::from_str(&image.mime).map_err(|e| fail(&state, &e))?
+        } else {
+            HeaderValue::from_static("application/octet-stream")
+        };
+        Ok((
+            [
+                (CONTENT_TYPE, mime),
+                (
+                    CACHE_CONTROL,
+                    HeaderValue::from_static("private, max-age=86400"),
+                ),
+            ],
+            image.bytes,
+        )
+            .into_response())
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+fn photo_links(state: &AppState, id: AiTaskId, images: &[tasks::ImageInfo]) -> Vec<PhotoLink> {
+    images
+        .iter()
+        .map(|image| PhotoLink {
+            href: photo_path(id, image.sort_order),
+            alt: t_with(
+                state,
+                "recipe-source-photo",
+                &[
+                    ("n", (image.sort_order + 1).to_string()),
+                    ("name", image.filename.clone()),
+                ],
+            ),
+        })
+        .collect()
+}
+
+/// The imports a recipe was made from, for its page.
+pub(super) async fn sources(state: &AppState, recipe: RecipeId) -> Step<Vec<Source>> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let imports = tasks::for_recipe(&mut conn, recipe)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
+    let mut sources = Vec::with_capacity(imports.len());
+    for import in imports {
+        let who = match import.task.staff_user_id {
+            Some(id) => auth::staff::find(&state.pool, id)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .map(|staff| staff.name)
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        sources.push(Source {
+            text: t_with(
+                state,
+                "recipe-source-import",
+                &[
+                    ("date", date_text(state, import.task.created_at)),
+                    ("who", who),
+                    (
+                        "model",
+                        import
+                            .task
+                            .answered_model
+                            .clone()
+                            .unwrap_or_else(|| import.task.model.clone()),
+                    ),
+                ],
+            ),
+            photos: photo_links(state, import.task.id, &import.images),
+        });
+    }
+    Ok(sources)
+}
+
+/// What was read, as `recipes::import` takes it. The model writes canonical decimals
+/// (`"1.25"`); `recipes::import` reads numbers the Dutch way, so the point becomes a comma.
+fn to_extract(read: &ai::RecipeExtract) -> Extract {
+    Extract {
+        name: read.name.trim().to_owned(),
+        kind: read.kind.as_deref().and_then(kind_from_text),
+        dough_weight_g: read.dough_weight_g.as_deref().map(dutch_decimal),
+        lines: read.lines.iter().map(to_line).collect(),
+        steps: read.steps.clone(),
+        notes: read.notes.clone(),
+    }
+}
+
+fn to_line(line: &ai::ExtractLine) -> ExtractLine {
+    let unit = match line.unit {
+        ai::Unit::Gram => Unit::G,
+        ai::Unit::Kilogram => Unit::Kg,
+        ai::Unit::Millilitre => Unit::Ml,
+        ai::Unit::Litre => Unit::L,
+        ai::Unit::Percent => Unit::Pct,
+        ai::Unit::Pieces => Unit::Pcs,
+        ai::Unit::Tablespoon => Unit::El,
+        ai::Unit::Teaspoon => Unit::Tl,
+        ai::Unit::Other => Unit::Other,
+    };
+    let amount = line.amount.as_deref().map(dutch_decimal);
+    ExtractLine {
+        text: line.text.clone(),
+        name: line.name.clone(),
+        pct: if unit == Unit::Pct {
+            amount.clone()
+        } else {
+            None
+        },
+        amount,
+        unit,
+        role_hint: match line.role_hint {
+            ai::RoleHint::Flour => IngredientRole::Flour,
+            ai::RoleHint::Water => IngredientRole::Water,
+            ai::RoleHint::Starter => IngredientRole::Starter,
+            ai::RoleHint::Other => IngredientRole::Other,
+        },
+        section: line.section.clone(),
+        hydration_pct: None,
+    }
+}
+
+fn dutch_decimal(canonical: &str) -> String {
+    canonical.replace('.', ",")
+}
+
+/// The recipe kind from what the model read, in Dutch or English; `None` when it is not
+/// clear, and the baker chooses.
+fn kind_from_text(text: &str) -> Option<RecipeKind> {
+    let key = i18n::search_key(text);
+    if let Ok(kind) = key.parse() {
+        return Some(kind);
+    }
+    let words: [(&str, RecipeKind); 9] = [
+        ("brood", RecipeKind::Dough),
+        ("deeg", RecipeKind::Dough),
+        ("bread", RecipeKind::Dough),
+        ("voordeeg", RecipeKind::Preferment),
+        ("levain", RecipeKind::Preferment),
+        ("poolish", RecipeKind::Preferment),
+        ("vulling", RecipeKind::Filling),
+        ("weekmengsel", RecipeKind::Soaker),
+        ("soaker", RecipeKind::Soaker),
+    ];
+    words
+        .into_iter()
+        .find(|(word, _)| key == *word)
+        .map(|(_, kind)| kind)
+}
+
+fn unit_text(unit: Unit) -> &'static str {
+    match unit {
+        Unit::G => "g",
+        Unit::Kg => "kg",
+        Unit::Ml => "ml",
+        Unit::L => "l",
+        Unit::Pct => "%",
+        Unit::Pcs => "pcs",
+        Unit::El => "el",
+        Unit::Tl => "tl",
+        Unit::Other => "?",
+    }
+}
+
+fn role_text(state: &AppState, role: IngredientRole) -> String {
+    t(state, role_label(role)).to_lowercase()
+}
+
+fn line_warning(state: &AppState, warning: &LineWarning) -> String {
+    match warning {
+        LineWarning::AmountUnreadable => t(state, "import-warn-amount-unreadable"),
+        LineWarning::AmbiguousNumber => t(state, "import-warn-ambiguous-number"),
+        LineWarning::NotAWeight(unit) => t_with(
+            state,
+            "import-warn-not-a-weight",
+            &[("unit", unit_text(*unit).to_owned())],
+        ),
+        LineWarning::NoPct => t(state, "import-warn-no-pct"),
+        LineWarning::PctUnreadable => t(state, "import-warn-pct-unreadable"),
+        LineWarning::PctDiffers { read, computed } => t_with(
+            state,
+            "import-warn-pct-differs",
+            &[("read", pct_text(*read)), ("computed", pct_text(*computed))],
+        ),
+        LineWarning::PctOutOfRange => t(state, "import-warn-pct-out-of-range"),
+        LineWarning::NoMatch => t(state, "import-warn-no-match"),
+        LineWarning::AmbiguousMatch => t(state, "import-warn-ambiguous-match"),
+        LineWarning::RoleDiffers { read, ingredient } => t_with(
+            state,
+            "import-warn-role-differs",
+            &[
+                ("read", role_text(state, *read)),
+                ("ingredient", role_text(state, *ingredient)),
+            ],
+        ),
+        LineWarning::StarterNoHydration => t(state, "import-warn-starter-no-hydration"),
+        LineWarning::HydrationUnreadable => t(state, "import-warn-hydration-unreadable"),
+        LineWarning::HydrationDiffers { read, ingredient } => t_with(
+            state,
+            "import-warn-hydration-differs",
+            &[
+                ("read", pct_text(*read)),
+                ("ingredient", pct_text(*ingredient)),
+            ],
+        ),
+        LineWarning::InStarterSection => t(state, "import-warn-in-starter-section"),
+    }
+}
+
+fn warning(state: &AppState, warning: &Warning) -> String {
+    match warning {
+        Warning::FlourRescaled { from } => t_with(
+            state,
+            "import-warn-flour-rescaled",
+            &[("from", pct_text(*from))],
+        ),
+        Warning::NoMainFlour => t(state, "import-warn-no-main-flour"),
+        Warning::DoughWeightUnreadable => t(state, "import-warn-dough-weight-unreadable"),
+        Warning::DoughWeightAmbiguous => t(state, "import-warn-dough-weight-ambiguous"),
+    }
+}
+
+/// A line that can go into the draft: a percentage a draft line can hold.
+fn usable(line: &ProposedLine) -> Option<Pct> {
+    line.pct
+        .filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
+}
+
+fn in_starter_section(line: &ProposedLine) -> bool {
+    line.warnings.contains(&LineWarning::InStarterSection)
+}
+
+/// The proposal for a done task, against the ingredients there are now.
+async fn proposal_for(state: &AppState, task: &Task) -> Step<(DraftProposal, Vec<Ingredient>)> {
+    let raw = task
+        .raw_output
+        .as_deref()
+        .ok_or_else(|| fail(state, &"done task without output"))?;
+    let read: ai::RecipeExtract = serde_json::from_str(raw).map_err(|e| fail(state, &e))?;
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let ingredients = recipes::ingredients::list(&mut conn)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    Ok((
+        proposal::propose(&to_extract(&read), &ingredients),
+        ingredients,
+    ))
+}
+
+/// The review form as posted, or as proposed before the first post.
+struct Review {
+    name: String,
+    kind: String,
+    method: String,
+    notes: String,
+    /// Per line: an ingredient id or [`NEW`].
+    choices: Vec<String>,
+    roles: Vec<String>,
+    hydrations: Vec<String>,
+}
+
+fn steps_text(steps: &[String]) -> String {
+    steps
+        .iter()
+        .map(|step| step.trim())
+        .filter(|step| !step.is_empty())
+        .enumerate()
+        .map(|(i, step)| format!("{}. {step}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Review {
+    fn proposed(proposal: &DraftProposal) -> Self {
+        Self {
+            name: proposal.name.clone(),
+            kind: proposal.kind.unwrap_or(RecipeKind::Dough).code().to_owned(),
+            method: steps_text(&proposal.steps),
+            notes: proposal.notes.clone().unwrap_or_default(),
+            choices: proposal
+                .lines
+                .iter()
+                .map(|line| match &line.matched {
+                    Match::Existing(id) => id.get().to_string(),
+                    Match::New { .. } => NEW.to_owned(),
+                })
+                .collect(),
+            roles: proposal
+                .lines
+                .iter()
+                .map(|line| line.role.code().to_owned())
+                .collect(),
+            hydrations: proposal
+                .lines
+                .iter()
+                .map(|line| line.hydration.map(pct_value).unwrap_or_default())
+                .collect(),
+        }
+    }
+
+    fn posted(fields: &Fields, lines: usize) -> Self {
+        let each = |prefix: &str| {
+            (0..lines)
+                .map(|i| fields.text(&format!("{prefix}-{i}")).to_owned())
+                .collect()
+        };
+        Self {
+            name: fields.text("name").to_owned(),
+            kind: fields.text("kind").to_owned(),
+            method: fields.raw("method").to_owned(),
+            notes: fields.raw("notes").trim().to_owned(),
+            choices: each("line"),
+            roles: each("role"),
+            hydrations: each("hydration"),
+        }
+    }
+}
+
+struct LineView {
+    text: String,
+    section: String,
+    amount: String,
+    left_out: bool,
+    choice: String,
+    options: Vec<SelectOption>,
+    role: String,
+    roles: Vec<SelectOption>,
+    /// The hydration field of a new starter; empty on other lines.
+    hydration: String,
+    hydration_value: String,
+    warnings: Vec<String>,
+}
+
+fn line_views(
+    state: &AppState,
+    proposal: &DraftProposal,
+    ingredients: &[Ingredient],
+    review: &Review,
+) -> Vec<LineView> {
+    proposal
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let chosen = review.choices.get(i).map_or("", String::as_str);
+            let new_name = match &line.matched {
+                Match::New { name } => name.clone(),
+                Match::Existing(_) => line.text.clone(),
+            };
+            let mut options = vec![SelectOption {
+                value: NEW.to_owned(),
+                label: t_with(state, "import-line-new", &[("name", new_name)]),
+                selected: chosen == NEW,
+            }];
+            options.extend(ingredients.iter().map(|ingredient| {
+                let value = ingredient.id.get().to_string();
+                SelectOption {
+                    selected: chosen == value,
+                    value,
+                    label: ingredient.name.clone(),
+                }
+            }));
+            let role = review.roles.get(i).map_or("", String::as_str);
+            let amount = match (line.grams_x1000, line.pct) {
+                (Some(grams), Some(pct)) => t_with(
+                    state,
+                    "import-line-amount",
+                    &[("grams", grams_text(grams / 1000)), ("pct", pct_text(pct))],
+                ),
+                (None, Some(pct)) => {
+                    t_with(state, "import-line-amount-pct", &[("pct", pct_text(pct))])
+                }
+                _ => String::new(),
+            };
+            LineView {
+                text: line.text.clone(),
+                section: line.section.as_deref().map_or_else(String::new, |section| {
+                    t_with(
+                        state,
+                        "import-line-section",
+                        &[("section", section.to_owned())],
+                    )
+                }),
+                amount,
+                left_out: usable(line).is_none(),
+                choice: format!("line-{i}"),
+                options,
+                role: format!("role-{i}"),
+                roles: IngredientRole::ALL
+                    .into_iter()
+                    .map(|r| SelectOption {
+                        value: r.code().to_owned(),
+                        label: t(state, role_label(r)),
+                        selected: r.code() == role,
+                    })
+                    .collect(),
+                hydration: if line.role == IngredientRole::Starter || role == "starter" {
+                    format!("hydration-{i}")
+                } else {
+                    String::new()
+                },
+                hydration_value: review.hydrations.get(i).cloned().unwrap_or_default(),
+                warnings: line
+                    .warnings
+                    .iter()
+                    .map(|warning| line_warning(state, warning))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The page of one import: reading, the review, or why it failed.
+#[derive(Template)]
+#[template(path = "staff/recipe_import_task.html")]
+struct TaskPage<'a> {
+    layout: Layout<'a>,
+    path: String,
+    /// Still reading: the page asks again every 2 s.
+    polling: bool,
+    chips: Vec<Pill>,
+    state: PageState,
+    photos: Vec<PhotoLink>,
+    errors: Errors,
+}
+
+enum PageState {
+    Reading,
+    Failed {
+        reason: String,
+        retry: String,
+    },
+    Made {
+        text: String,
+        href: String,
+    },
+    Review {
+        action: String,
+        recipe_name: String,
+        kinds: Vec<SelectOption>,
+        warnings: Vec<String>,
+        lines: Vec<LineView>,
+        method_text: String,
+        notes_text: String,
+    },
+}
+
+async fn render_task(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    task: &Task,
+    review: Option<Review>,
+    errors: Errors,
+) -> Outcome {
+    let path = task_path(task.id);
+    let page_state = match task.status {
+        _ if ai_reader::is_stale(state.ai.as_deref(), task, state.clock.now()) => {
+            PageState::Failed {
+                reason: t_with(
+                    state,
+                    "import-failed-reason",
+                    &[("reason", t(state, "import-interrupted"))],
+                ),
+                retry: format!("{path}/retry"),
+            }
+        }
+        Status::Pending | Status::Running => PageState::Reading,
+        Status::Failed => PageState::Failed {
+            reason: t_with(
+                state,
+                "import-failed-reason",
+                &[("reason", task.error.clone().unwrap_or_default())],
+            ),
+            retry: format!("{path}/retry"),
+        },
+        Status::Done => match task.recipe_id {
+            Some(recipe_id) => {
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+                let recipe = store::get(&mut conn, recipe_id)
+                    .await
+                    .map_err(|e| fail(state, &e))?;
+                PageState::Made {
+                    text: t_with(state, "import-made", &[("recipe", recipe.name)]),
+                    href: recipe_path(recipe_id),
+                }
+            }
+            None => {
+                let (proposal, ingredients) = proposal_for(state, task).await?;
+                let review = review.unwrap_or_else(|| Review::proposed(&proposal));
+                PageState::Review {
+                    action: format!("{path}/create"),
+                    kinds: kind_options(state, &review.kind),
+                    warnings: proposal
+                        .warnings
+                        .iter()
+                        .map(|w| warning(state, w))
+                        .collect(),
+                    lines: line_views(state, &proposal, &ingredients, &review),
+                    recipe_name: review.name,
+                    method_text: review.method,
+                    notes_text: review.notes,
+                }
+            }
+        },
+    };
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let images = tasks::image_infos(&mut conn, task.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
+    Ok(pages::render(
+        state,
+        status,
+        &TaskPage {
+            layout: layout(state, session).await?,
+            path,
+            polling: matches!(page_state, PageState::Reading),
+            chips: Vec::new(),
+            state: page_state,
+            photos: photo_links(state, task.id, &images),
+            errors,
+        },
+    ))
+}
+
+pub async fn task_page(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    Path(raw): Path<String>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        render_task(
+            &state,
+            &session,
+            StatusCode::OK,
+            &task,
+            None,
+            Errors::default(),
+        )
+        .await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// One line of the draft to create.
+struct Planned {
+    part: Part,
+    pct: Pct,
+    flour: bool,
+}
+
+enum Part {
+    Existing(IngredientId),
+    /// An index into the new ingredients.
+    New(usize),
+}
+
+struct Plan {
+    input: RecipeInput,
+    lines: Vec<Planned>,
+    new_ingredients: Vec<IngredientInput>,
+    method: String,
+    notes: String,
+}
+
+/// The draft the reviewed form asks for, or the form's mistakes. Lines without a usable
+/// percentage are left out; the flour of the main dough ends at exactly 100%.
+fn plan(
+    state: &AppState,
+    proposal: &DraftProposal,
+    ingredients: &[Ingredient],
+    review: &Review,
+) -> Result<Plan, Errors> {
+    let mut errors = Errors::default();
+    if review.name.is_empty() {
+        errors.add("name", t(state, "recipe-error-name"));
+    }
+    let kind = review.kind.parse::<RecipeKind>();
+    if kind.is_err() {
+        errors.add("kind", t(state, "recipe-error-kind"));
+    }
+    let by_id: HashMap<String, &Ingredient> = ingredients
+        .iter()
+        .map(|ingredient| (ingredient.id.get().to_string(), ingredient))
+        .collect();
+    let mut lines = Vec::new();
+    let mut new_ingredients: Vec<IngredientInput> = Vec::new();
+    for (i, line) in proposal.lines.iter().enumerate() {
+        let Some(pct) = usable(line) else { continue };
+        let choice = review.choices.get(i).map_or("", String::as_str);
+        let (part, role) = if choice == NEW {
+            let Ok(role) = review.roles.get(i).map_or("", String::as_str).parse() else {
+                errors.add(&format!("role-{i}"), t(state, "ingredient-error-role"));
+                continue;
+            };
+            let hydration = if role == IngredientRole::Starter {
+                let typed = review.hydrations.get(i).map_or("", String::as_str);
+                let Some(hydration) = parse_hydration(typed) else {
+                    errors.add(
+                        &format!("hydration-{i}"),
+                        t(state, "import-error-hydration"),
+                    );
+                    continue;
+                };
+                Some(hydration)
+            } else {
+                None
+            };
+            let name = match &line.matched {
+                Match::New { name } => name.clone(),
+                Match::Existing(_) => line.text.clone(),
+            };
+            let key = i18n::search_key(&name);
+            let index = new_ingredients
+                .iter()
+                .position(|new| i18n::search_key(&new.name) == key)
+                .unwrap_or_else(|| {
+                    new_ingredients.push(IngredientInput {
+                        name,
+                        label_name: String::new(),
+                        role,
+                        hydration,
+                        supplier_name: String::new(),
+                        allergens: std::collections::BTreeSet::new(),
+                    });
+                    new_ingredients.len() - 1
+                });
+            (Part::New(index), new_ingredients[index].role)
+        } else if let Some(ingredient) = by_id.get(choice) {
+            (Part::Existing(ingredient.id), ingredient.role)
+        } else {
+            errors.add(&format!("line-{i}"), t(state, "import-error-choose"));
+            continue;
+        };
+        lines.push(Planned {
+            part,
+            pct,
+            flour: role == IngredientRole::Flour && !in_starter_section(line),
+        });
+    }
+    if lines.len() > MAX_LINES {
+        errors.add(
+            "lines",
+            t_with(
+                state,
+                "import-error-too-many-lines",
+                &[("max", MAX_LINES.to_string())],
+            ),
+        );
+    }
+    let (Ok(kind), true) = (kind, errors.is_empty()) else {
+        return Err(errors);
+    };
+    let shares: Vec<Share> = lines
+        .iter()
+        .map(|line| Share {
+            pct: line.pct,
+            flour: line.flour,
+        })
+        .collect();
+    if !flour::is_hundred(&shares) {
+        for (line, pct) in lines.iter_mut().zip(flour::to_hundred(&shares)) {
+            line.pct = pct;
+        }
+    }
+    Ok(Plan {
+        input: RecipeInput {
+            name: review.name.clone(),
+            kind,
+        },
+        lines,
+        new_ingredients,
+        method: review.method.clone(),
+        notes: review.notes.clone(),
+    })
+}
+
+/// Why the draft could not be made, for the field the baker can fix.
+enum Refused {
+    Form(Errors),
+    Linked(RecipeId),
+}
+
+/// The recipe, its draft v1, the new ingredients, the method and the link from the task,
+/// in one transaction. New ingredients start without allergens: nothing is approved, so
+/// labels stay blocked until someone checks them (F17).
+async fn make(
+    state: &AppState,
+    staff: &Staff,
+    task: &Task,
+    plan: &Plan,
+) -> Result<Result<RecipeId, Refused>, Rejection> {
+    let mut tx = state.pool.begin().await.map_err(|e| fail(state, &e))?;
+    let (recipe, draft) = match store::create(&mut tx, &plan.input).await {
+        Ok(made) => made,
+        Err(recipes::Error::Duplicate) => {
+            let mut errors = Errors::default();
+            errors.add("name", t(state, "recipe-error-duplicate"));
+            return Ok(Err(Refused::Form(errors)));
+        }
+        Err(other) => return Err(fail(state, &other).into()),
+    };
+    let mut created = Vec::with_capacity(plan.new_ingredients.len());
+    for input in &plan.new_ingredients {
+        match recipes::ingredients::create(&mut tx, input).await {
+            Ok(ingredient) => created.push(ingredient.id),
+            Err(recipes::Error::Duplicate) => {
+                let mut errors = Errors::default();
+                errors.add("lines", t(state, "import-error-duplicate-ingredient"));
+                return Ok(Err(Refused::Form(errors)));
+            }
+            Err(other) => return Err(fail(state, &other).into()),
+        }
+    }
+    let lines: Vec<LineInput> = plan
+        .lines
+        .iter()
+        .map(|line| LineInput {
+            pct: line.pct,
+            part: LinePart::Ingredient(match line.part {
+                Part::Existing(id) => id,
+                Part::New(index) => created[index],
+            }),
+        })
+        .collect();
+    store::save_draft(
+        &mut tx,
+        draft.id,
+        &DraftInput {
+            lines,
+            lead_time_hours: None,
+            notes: plan.notes.clone(),
+        },
+    )
+    .await
+    .map_err(|e| fail(state, &e))?;
+    if !plan.method.trim().is_empty() {
+        let seen = recipes::method::stamp(&Method::None);
+        recipes::method::set_kind(&mut tx, draft.id, &seen, MethodKind::Text)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        match recipes::method::save_text(&mut tx, draft.id, &plan.method).await {
+            Ok(_) => {}
+            Err(recipes::Error::Invalid(_)) => {
+                let mut errors = Errors::default();
+                errors.add("method", t(state, "import-error-method"));
+                return Ok(Err(Refused::Form(errors)));
+            }
+            Err(other) => return Err(fail(state, &other).into()),
+        }
+    }
+    match tasks::set_recipe(&mut tx, task.id, recipe.id).await {
+        Ok(()) => {}
+        Err(tasks::Error::Linked(made)) => return Ok(Err(Refused::Linked(made))),
+        Err(other) => return Err(fail(state, &other).into()),
+    }
+    audit::record(
+        &mut tx,
+        &audit::Entry {
+            entity: AUDIT_ENTITY,
+            entity_id: recipe.id.get(),
+            action: AUDIT_IMPORTED,
+            before: None,
+            after: Some(serde_json::json!({
+                "ai_task_id": task.id.get(),
+                "version_id": draft.id.get(),
+            })),
+            actor: Actor::Staff(staff.0.id),
+            at: state.clock.now(),
+        },
+    )
+    .await
+    .map_err(|e| fail(state, &e))?;
+    tx.commit().await.map_err(|e| fail(state, &e))?;
+    Ok(Ok(recipe.id))
+}
+
+/// "Create draft recipe". A second post for the same import changes nothing and opens
+/// the recipe the first one made.
+pub async fn create(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        if let Some(made) = task.recipe_id {
+            return Ok(redirect(&headers, recipe_path(made)));
+        }
+        if task.status != Status::Done {
+            return Ok(redirect(&headers, task_path(task.id)));
+        }
+        let (proposal, ingredients) = proposal_for(&state, &task).await?;
+        let review = Review::posted(&fields, proposal.lines.len());
+        let refused = match plan(&state, &proposal, &ingredients, &review) {
+            Ok(plan) => match make(&state, &staff, &task, &plan).await? {
+                Ok(recipe) => {
+                    return Ok(redirect(
+                        &headers,
+                        format!("{}?nieuw=1", recipe_path(recipe)),
+                    ));
+                }
+                Err(refused) => refused,
+            },
+            Err(errors) => Refused::Form(errors),
+        };
+        match refused {
+            Refused::Linked(made) => Ok(redirect(&headers, recipe_path(made))),
+            Refused::Form(errors) => {
+                render_task(
+                    &state,
+                    &session,
+                    invalid_status(&headers),
+                    &task,
+                    Some(review),
+                    errors,
+                )
+                .await
+            }
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_line(amount: &str, unit: ai::Unit) -> ai::ExtractLine {
+        ai::ExtractLine {
+            text: format!("{amount} {unit:?} tarwebloem"),
+            name: "tarwebloem".to_owned(),
+            amount: Some(amount.to_owned()),
+            unit,
+            role_hint: ai::RoleHint::Flour,
+            section: None,
+        }
+    }
+
+    fn read(lines: Vec<ai::ExtractLine>) -> ai::RecipeExtract {
+        ai::RecipeExtract {
+            name: " Desembrood ".to_owned(),
+            kind: Some("Brood".to_owned()),
+            dough_weight_g: None,
+            lines,
+            steps: vec!["Mengen".to_owned()],
+            notes: None,
+        }
+    }
+
+    fn water(amount: &str) -> ai::ExtractLine {
+        ai::ExtractLine {
+            text: format!("{amount} g water"),
+            name: "water".to_owned(),
+            amount: Some(amount.to_owned()),
+            unit: ai::Unit::Gram,
+            role_hint: ai::RoleHint::Water,
+            section: None,
+        }
+    }
+
+    #[test]
+    fn canonical_decimals_become_grams_without_ambiguity() {
+        let extract = to_extract(&read(vec![
+            read_line("1.25", ai::Unit::Kilogram),
+            water("500"),
+        ]));
+        assert_eq!(extract.lines[0].amount.as_deref(), Some("1,25"));
+        let proposal = proposal::propose(&extract, &[]);
+        assert_eq!(proposal.lines[0].grams_x1000, Some(1_250_000));
+        assert_eq!(proposal.lines[1].grams_x1000, Some(500_000));
+        for line in &proposal.lines {
+            assert!(
+                !line.warnings.contains(&LineWarning::AmbiguousNumber),
+                "{line:?}"
+            );
+        }
+        assert_eq!(proposal.lines[0].pct, Some(Pct::HUNDRED));
+        assert_eq!(proposal.lines[1].pct, Some(Pct::from_thousandths(40_000)));
+        assert_eq!(proposal.name, "Desembrood");
+        assert_eq!(proposal.kind, Some(RecipeKind::Dough));
+    }
+
+    #[test]
+    fn a_thousand_written_canonically_is_not_ambiguous() {
+        let extract = to_extract(&read(vec![read_line("1000", ai::Unit::Gram)]));
+        let proposal = proposal::propose(&extract, &[]);
+        assert_eq!(proposal.lines[0].grams_x1000, Some(1_000_000));
+        assert!(
+            !proposal.lines[0]
+                .warnings
+                .contains(&LineWarning::AmbiguousNumber)
+        );
+    }
+
+    #[test]
+    fn a_percent_line_carries_its_amount_as_the_percentage() {
+        let mut line = water("70");
+        line.unit = ai::Unit::Percent;
+        let extract = to_extract(&read(vec![line]));
+        assert_eq!(extract.lines[0].pct.as_deref(), Some("70"));
+        assert_eq!(extract.lines[0].unit, Unit::Pct);
+        assert_eq!(extract.lines[0].hydration_pct, None);
+        let grams = to_extract(&read(vec![water("70")]));
+        assert_eq!(grams.lines[0].pct, None);
+    }
+
+    #[test]
+    fn every_unit_and_role_maps_to_its_twin() {
+        let units = [
+            (ai::Unit::Gram, Unit::G),
+            (ai::Unit::Kilogram, Unit::Kg),
+            (ai::Unit::Millilitre, Unit::Ml),
+            (ai::Unit::Litre, Unit::L),
+            (ai::Unit::Percent, Unit::Pct),
+            (ai::Unit::Pieces, Unit::Pcs),
+            (ai::Unit::Tablespoon, Unit::El),
+            (ai::Unit::Teaspoon, Unit::Tl),
+            (ai::Unit::Other, Unit::Other),
+        ];
+        for (read_unit, unit) in units {
+            assert_eq!(to_line(&read_line("1", read_unit)).unit, unit);
+        }
+        let roles = [
+            (ai::RoleHint::Flour, IngredientRole::Flour),
+            (ai::RoleHint::Water, IngredientRole::Water),
+            (ai::RoleHint::Starter, IngredientRole::Starter),
+            (ai::RoleHint::Other, IngredientRole::Other),
+        ];
+        for (hint, role) in roles {
+            let mut line = read_line("1", ai::Unit::Gram);
+            line.role_hint = hint;
+            assert_eq!(to_line(&line).role_hint, role);
+        }
+    }
+
+    #[test]
+    fn kinds_are_read_in_dutch_and_english_or_left_to_the_baker() {
+        assert_eq!(kind_from_text("dough"), Some(RecipeKind::Dough));
+        assert_eq!(kind_from_text("Brood"), Some(RecipeKind::Dough));
+        assert_eq!(kind_from_text("Levain"), Some(RecipeKind::Preferment));
+        assert_eq!(kind_from_text("Vulling"), Some(RecipeKind::Filling));
+        assert_eq!(kind_from_text("taart"), None);
+    }
+
+    #[test]
+    fn only_jpeg_png_and_webp_are_recognised() {
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff(b"ftypheic"), None);
+        assert_eq!(sniff(b"GIF89a"), None);
+        assert_eq!(sniff(b"RIFF\0\0\0\0WAVE"), None);
+        assert_eq!(sniff(b""), None);
+    }
+
+    #[test]
+    fn steps_become_numbered_method_text() {
+        assert_eq!(
+            steps_text(&[" Mengen ".to_owned(), String::new(), "Bakken".to_owned()]),
+            "1. Mengen\n2. Bakken"
+        );
+    }
+}

@@ -82,6 +82,9 @@ let
           PUBLIC_URL = "https://broodvoorweldadigheid.test";
           MOLLIE_API_KEY_FILE = "${mollieKey}";
           MOLLIE_API_URL = "http://127.0.0.1:8090/v2/";
+          # The e2e binary serves a fake model here (e2e/src/model.rs).
+          AI_BASE_URL = "http://127.0.0.1:8091";
+          AI_MODEL = "fake-vl";
         };
         serviceConfig.ExecStart = "${server}/bin/server";
       };

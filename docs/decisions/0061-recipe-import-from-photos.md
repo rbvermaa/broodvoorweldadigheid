@@ -26,3 +26,17 @@ The upload route (slice 3) checks the image type before calling the model: llama
 
 Privacy: imports hold recipes and staff ids, never customer data. The F12 export and
 erase (ADR 0031) do not touch them.
+
+## Screens (slice 3)
+
+| Choice | Why |
+|---|---|
+| `/staff/recipes/import` takes 1–6 photos of at most 10 MB each. The type comes from the first bytes (JPEG, PNG, WebP), not from what the browser says; anything else is refused with its file name. The file input offers `image/jpeg,image/png,image/webp`, so iOS hands over HEIC photos as JPEG | llama.cpp cannot read HEIC, and the photos are served back later with their stored type |
+| The upload form posts with htmx (`hx-encoding="multipart/form-data"`), which sends the CSRF token as a header. `csrf.rs` reads a form token from urlencoded bodies only | Reading a token out of a multipart body would mean buffering or re-streaming up to 61 MB in the middleware |
+| The server reads in a tokio task (`server::ai_reader`): claim, read, finish or fail. The page polls every 2 s. A task still pending or running after twice the timeout plus a minute shows as failed ("the server stopped while it was reading") | One reading at a time on a local model needs no queue, and `jobs` would have to depend on `ai`. A restart loses only the reading; the photos are stored before it starts |
+| "Try again" makes a new task with the same photos; the failed one stays | Every call is kept for audit |
+| The review re-runs `recipes::import::propose` on the stored output against today's ingredients. The model writes canonical decimals (`1.25`); `propose` reads the Dutch way, so the server turns the point into a comma. Lines without a usable percentage are left out and say so. After the baker's choices the main-dough flour is brought to exactly 100% again (`flour::to_hundred`) | Rust calculates; the baker can change a match without the flour drifting |
+| Creating the draft is one transaction: recipe and draft v1, new ingredients (no allergens, so nothing is approved), the steps as free-text method, `ai::tasks::set_recipe`, and an audit `recipe`/`imported` that the logboek shows. `set_recipe` links a task once: a second create, also a concurrent one, opens the first recipe | Never a frozen version; a double click makes one recipe |
+| The recipe page lists its imports on a "Source" card: date, who, model, and thumbnails that link to the originals at `/staff/recipes/import/{task}/photos/{n}` | It must always be visible where a recipe came from |
+| The server image is built with `--features ai`; without `AI_BASE_URL` and `AI_MODEL` the import page says it is not set up and the list hides its link. `cargo build -p server` without the feature still builds (spec rule 6) | The deploy turns import on with two variables |
+| Choosing a provider per import and the chat-app copy-and-paste mode come later. `ai_reader::Reader` is the one place that knows which model reads | They wait for the provider work in `ai` |
