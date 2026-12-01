@@ -1235,6 +1235,8 @@ enum PageState {
     /// A chat app reads: copy the prompt, attach the photos there, paste the answer here.
     Paste {
         prompt: String,
+        /// The chat app the paste form is for, so a form from before a switch is refused.
+        app: &'static str,
         app_href: &'static str,
         app_label: String,
         action: String,
@@ -1328,6 +1330,7 @@ async fn render_task(
                 let (app_href, app_label) = app_link(app);
                 PageState::Paste {
                     prompt: ai::recipe::chat_prompt(),
+                    app: ReadWith::App(app).value(),
                     app_href,
                     app_label: t(state, app_label),
                     action: format!("{path}/paste"),
@@ -1408,7 +1411,9 @@ pub async fn paste(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let task = load_task(&state, &raw).await?;
-        let Some(app) = ai_reader::chat_app(&task).filter(|_| task.status == Status::Pending)
+        let waiting = task.status == Status::Pending;
+        let Some(app) = ai_reader::chat_app(&task)
+            .filter(|app| waiting && fields.text("app") == ReadWith::App(*app).value())
         else {
             return Ok(redirect(&headers, task_path(task.id)));
         };

@@ -414,11 +414,15 @@ async fn a_chat_app_answer_is_pasted_back_and_reviewed(pool: PgPool) {
     waiting.shows_text("Read the recipe in the attached photos.");
     waiting.shows("href=\"https://claude.ai/new\"");
     waiting.shows(&format!("action=\"{path}/paste\""));
+    waiting.shows("name=\"app\" value=\"claude-app\"");
 
     let refused = baker
         .post(
             &format!("{path}/paste"),
-            &[("answer", "Sorry, I cannot read it.")],
+            &[
+                ("app", "claude-app"),
+                ("answer", "Sorry, I cannot read it."),
+            ],
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -428,7 +432,10 @@ async fn a_chat_app_answer_is_pasted_back_and_reviewed(pool: PgPool) {
     refused.shows_text("Sorry, I cannot read it.");
 
     let pasted = baker
-        .post(&format!("{path}/paste"), &[("answer", &chat_answer())])
+        .post(
+            &format!("{path}/paste"),
+            &[("app", "claude-app"), ("answer", &chat_answer())],
+        )
         .await;
     assert_eq!(pasted.status, StatusCode::SEE_OTHER, "{}", pasted.text());
     assert_eq!(pasted.header(LOCATION.as_str()), path);
@@ -468,6 +475,18 @@ async fn a_chat_app_import_can_be_read_by_another_reader(pool: PgPool) {
     assert_eq!(to_gemini.status, StatusCode::SEE_OTHER);
     assert_eq!(to_gemini.header(LOCATION.as_str()), path);
     assert_eq!(stored(pool.clone()).await.model, "gemini-app (pasted)");
+    let stale_tab = baker
+        .post(
+            &format!("{path}/paste"),
+            &[("app", "claude-app"), ("answer", &chat_answer())],
+        )
+        .await;
+    assert_eq!(stale_tab.header(LOCATION.as_str()), path);
+    assert_eq!(
+        stored(pool.clone()).await.status,
+        ai::tasks::Status::Pending,
+        "a paste from the Claude form does not finish a Gemini task"
+    );
     baker
         .get(&path)
         .await

@@ -13,7 +13,7 @@
 {%- when PageState::Reading %}
 <p class="import-reading" role="status">{{ layout.icon("loader-circle")? }}<span>{{ layout.t("import-reading")? }}</span></p>
 <p>{{ layout.t("import-reading-hint")? }}</p>
-{%- when PageState::Paste with { prompt, app_href, app_label, action, answer, refusal, fix, switch, read_with } %}
+{%- when PageState::Paste with { prompt, app, app_href, app_label, action, answer, refusal, fix, switch, read_with } %}
 <h2>{{ layout.t("import-paste-title")? }}</h2>
 <p>{{ layout.t("import-paste-step-prompt")? }}</p>
 {% call f::field("textarea", "import-prompt", layout.t("import-paste-prompt")?, value = prompt) %}{% endcall %}
@@ -25,6 +25,7 @@
 <p>{{ layout.t("import-paste-step-answer")? }}</p>
 <form method="post" action="{{ action }}">
 {% call s::csrf() %}{% endcall %}
+<input type="hidden" name="app" value="{{ app }}">
 {% call f::field("textarea", "answer", layout.t("import-paste-answer")?, value = answer, error = refusal, required = true) %}{% endcall %}
 {%- if !fix.is_empty() %}
 <p>{{ layout.t("import-paste-fix")? }}</p>
