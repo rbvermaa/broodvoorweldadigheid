@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM vote WHERE poll_id = $1) AS \"voted!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "voted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5e1f39fcabf94e9f70569e75dd36a33a47ce736e294de569f4afc1030cd1f1d2"
+}

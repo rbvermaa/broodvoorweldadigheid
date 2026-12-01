@@ -5,8 +5,8 @@ use domain::{BakeDayId, Clock, PollId, PollOptionId};
 use i18n::Translator;
 use jiff::{SignedDuration, Timestamp};
 use notify::polls::{
-    self, Ballot, CONFIRM_VALID, Confirmed, Invalid, KEEP_ADDRESS, Link, NewOption, PollError,
-    PollInput, RESEND_AFTER, Voted,
+    self, Ballot, CONFIRM_VALID, Confirmed, Invalid, KEEP_ADDRESS, Link, NewOption, Poll,
+    PollError, PollInput, RESEND_AFTER, Voted,
 };
 use notify::subscribers::Links;
 use notify::{Company, Composer};
@@ -667,4 +667,90 @@ async fn confirmed_votes_lose_their_address_30_days_after_the_poll_closed(
         "a second run changes nothing"
     );
     assert_eq!(counts(&mut conn, id).await, [1, 1]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_setting_changes_on_its_own_and_a_closed_poll_stays_closed(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = now();
+    let (id, _, _) = poll(&mut conn, &clock).await;
+    let before = polls::get(&mut conn, id).await.unwrap();
+    let renamed = polls::change(&mut conn, &clock, id, |poll| PollInput {
+        title: " Welke rogge? ".to_owned(),
+        ..poll.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.title, "Welke rogge?");
+    assert_eq!(renamed.closes_at, before.closes_at);
+    assert_eq!(renamed.options, before.options);
+    assert!(matches!(
+        polls::change(&mut conn, &clock, id, |poll| PollInput {
+            title: " ".to_owned(),
+            ..poll.input()
+        })
+        .await,
+        Err(PollError::Invalid(Invalid::Title))
+    ));
+
+    polls::close(&mut conn, &clock, id).await.unwrap();
+    let closed = polls::get(&mut conn, id).await.unwrap();
+    assert_eq!(closed.closes_at, clock.now());
+    assert!(!closed.is_open(clock.now()));
+    polls::close(&mut conn, &clock, id).await.unwrap();
+    assert_eq!(
+        polls::get(&mut conn, id).await.unwrap().closes_at,
+        clock.now(),
+        "closing a closed poll changes nothing"
+    );
+    assert!(matches!(
+        polls::change(&mut conn, &clock, id, |poll| PollInput {
+            closes_at: clock.now() + SignedDuration::from_hours(1),
+            ..poll.input()
+        })
+        .await,
+        Err(PollError::Invalid(Invalid::Reopen))
+    ));
+    let public = polls::change(&mut conn, &clock, id, |poll| PollInput {
+        public_results: true,
+        ..poll.input()
+    })
+    .await
+    .unwrap();
+    assert!(public.public_results, "a closed poll still takes its settings");
+    assert!(matches!(
+        polls::close(&mut conn, &clock, PollId::new(999)).await,
+        Err(PollError::NotFound)
+    ));
+    assert!(matches!(
+        polls::change(&mut conn, &clock, PollId::new(999), Poll::input).await,
+        Err(PollError::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_a_poll_without_votes_is_deleted(mut conn: PoolConnection<Postgres>) {
+    let clock = now();
+    let (unused, _, _) = poll(&mut conn, &clock).await;
+    polls::delete(&mut conn, unused).await.unwrap();
+    assert!(matches!(
+        polls::get(&mut conn, unused).await,
+        Err(PollError::NotFound)
+    ));
+    assert!(matches!(
+        polls::delete(&mut conn, unused).await,
+        Err(PollError::NotFound)
+    ));
+
+    let (voted, spelt, _) = poll(&mut conn, &clock).await;
+    vote(&mut conn, &clock, voted, spelt, "iemand@example.nl", "")
+        .await
+        .unwrap();
+    assert!(polls::has_votes(&mut conn, voted).await.unwrap());
+    assert!(matches!(
+        polls::delete(&mut conn, voted).await,
+        Err(PollError::InUse)
+    ));
+    assert_eq!(polls::get(&mut conn, voted).await.unwrap().options.len(), 2);
 }

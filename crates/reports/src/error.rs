@@ -4,6 +4,8 @@ use domain::{Money, MoneyError, OrderId};
 pub enum Error {
     #[error("not found")]
     NotFound,
+    #[error("still in use")]
+    InUse,
     #[error("invalid {0}")]
     Invalid(&'static str),
     #[error("order {0:?} is already invoiced")]

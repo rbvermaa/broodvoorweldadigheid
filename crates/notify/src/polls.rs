@@ -46,6 +46,8 @@ pub enum PollError {
     NotFound,
     #[error("poll is closed")]
     Closed,
+    #[error("poll has votes")]
+    InUse,
     #[error("not a candidate of this poll")]
     Choice,
     #[error("not an email address")]
@@ -100,6 +102,17 @@ impl Poll {
     #[must_use]
     pub fn is_open(&self, now: Timestamp) -> bool {
         now < self.closes_at
+    }
+
+    /// The settings as stored, to change one of them ([`change`]).
+    #[must_use]
+    pub fn input(&self) -> PollInput {
+        PollInput {
+            title: self.title.clone(),
+            bake_day: self.bake_day,
+            closes_at: self.closes_at,
+            public_results: self.public_results,
+        }
     }
 }
 
@@ -315,6 +328,85 @@ pub async fn update(
             PollError::NotFound
         });
     }
+    Ok(())
+}
+
+/// Changes the settings of a poll as `edit` makes them from what is stored now, read
+/// under a row lock, with the rules of [`update`]. Two settings saved at once never undo
+/// each other.
+///
+/// # Errors
+/// As [`update`].
+pub async fn change(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: PollId,
+    edit: impl FnOnce(&Poll) -> PollInput + Send,
+) -> Result<Poll, PollError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query_scalar!("SELECT id FROM poll WHERE id = $1 FOR UPDATE", id.get())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PollError::NotFound)?;
+    let current = get(&mut tx, id).await?;
+    update(&mut tx, clock, id, &edit(&current)).await?;
+    let changed = get(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Closes an open poll now; a closed poll stays as it is.
+///
+/// # Errors
+/// [`PollError::NotFound`] or [`PollError::Db`].
+pub async fn close(conn: &mut PgConnection, clock: &dyn Clock, id: PollId) -> Result<(), PollError> {
+    let found = sqlx::query_scalar!(
+        "UPDATE poll SET closes_at = LEAST(closes_at,
+            timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
+        WHERE id = $1 RETURNING id",
+        id.get(),
+        micros(clock.now()),
+    )
+    .fetch_optional(conn)
+    .await?;
+    found.map(|_| ()).ok_or(PollError::NotFound)
+}
+
+/// Whether anyone voted in the poll, confirmed or not, so it cannot be deleted.
+///
+/// # Errors
+/// [`PollError::Db`].
+pub async fn has_votes(conn: &mut PgConnection, id: PollId) -> Result<bool, PollError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM vote WHERE poll_id = $1) AS "voted!""#,
+        id.get(),
+    )
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Deletes a poll nobody voted in, with its candidates.
+///
+/// # Errors
+/// [`PollError::NotFound`], [`PollError::InUse`] when it has votes, or [`PollError::Db`].
+pub async fn delete(conn: &mut PgConnection, id: PollId) -> Result<(), PollError> {
+    let mut tx = conn.begin().await?;
+    // A vote being cast holds a key-share lock on the poll row (its foreign key), so this
+    // waits for it and then sees the vote.
+    sqlx::query_scalar!("SELECT id FROM poll WHERE id = $1 FOR UPDATE", id.get())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PollError::NotFound)?;
+    if has_votes(&mut tx, id).await? {
+        return Err(PollError::InUse);
+    }
+    sqlx::query!("DELETE FROM poll_option WHERE poll_id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM poll WHERE id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
