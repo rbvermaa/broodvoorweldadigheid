@@ -13,6 +13,9 @@ pub enum Error {
     /// The product is made from a recipe; only the values it computes can be approved.
     #[error("only computed allergen data can be approved for this product")]
     ComputedOnly,
+    /// Something still names the object, so it cannot be deleted.
+    #[error("still in use")]
+    InUse,
     #[error("stored data is invalid: {0}")]
     Corrupt(String),
     #[error("database error: {0}")]

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use catalog::company::KitchenMayContain;
 use catalog::{
-    AllergenInfo, Approval, ApprovalCleared, Error, Pricing, ProductInput, PublishedAllergens,
-    products,
+    AllergenInfo, Approval, ApprovalCleared, Error, Pricing, Product, ProductInput,
+    PublishedAllergens, products,
 };
 use domain::{Allergen, InvalidPriceRange, Money, ProductId, StaffUserId, VatRate};
 use jiff::{SignedDuration, Timestamp};
@@ -789,4 +789,84 @@ async fn every_approval_is_logged_and_a_refused_one_is_not(mut conn: PoolConnect
             ),
         ]
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn change_edits_the_product_as_stored_now(mut conn: PoolConnection<Postgres>) {
+    let product = products::create(&mut conn, &sourdough()).await.unwrap();
+    products::update(
+        &mut conn,
+        product.id,
+        &ProductInput {
+            description_nl: "Volkoren".to_owned(),
+            ..sourdough()
+        },
+    )
+    .await
+    .unwrap();
+
+    let changed = products::change(&mut conn, product.id, |current| ProductInput {
+        price_incl: eur(700),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.pricing, Pricing::Fixed(eur(700)));
+    assert_eq!(changed.description_nl, "Volkoren", "read inside the change");
+    assert_eq!(changed.freezer_days, Some(90));
+    assert_eq!(changed.estimated_cost, Some(eur(140)));
+
+    let refused = products::change(&mut conn, product.id, |current| ProductInput {
+        unit_weight_g: 0,
+        ..current.input()
+    })
+    .await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert!(matches!(
+        products::change(&mut conn, ProductId::new(999), Product::input).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn input_round_trips_through_update(mut conn: PoolConnection<Postgres>) {
+    let pwyw = ProductInput {
+        pay_what_you_want: Some((eur(250), eur(2500))),
+        ..sourdough()
+    };
+    let product = products::create(&mut conn, &pwyw).await.unwrap();
+    assert_eq!(product.input(), pwyw);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_unused_product_is_deleted(mut conn: PoolConnection<Postgres>) {
+    let unused = products::create(&mut conn, &sourdough()).await.unwrap();
+    assert!(!products::in_use(&mut conn, unused.id).await.unwrap());
+    products::delete(&mut conn, unused.id).await.unwrap();
+    assert!(matches!(
+        products::get(&mut conn, unused.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        products::delete(&mut conn, unused.id).await,
+        Err(Error::NotFound)
+    ));
+
+    let voted = products::create(&mut conn, &sourdough()).await.unwrap();
+    sqlx::query(
+        "WITH p AS (INSERT INTO poll (title, closes_at, created_at)
+            VALUES ('Welk brood?', now(), now()) RETURNING id)
+        INSERT INTO poll_option (poll_id, product_id, name, position)
+        SELECT id, $1, 'Desem', 0 FROM p",
+    )
+    .bind(voted.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    assert!(products::in_use(&mut conn, voted.id).await.unwrap());
+    assert!(matches!(
+        products::delete(&mut conn, voted.id).await,
+        Err(Error::InUse)
+    ));
+    products::get(&mut conn, voted.id).await.unwrap();
 }

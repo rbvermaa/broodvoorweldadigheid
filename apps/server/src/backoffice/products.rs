@@ -1,4 +1,5 @@
-//! Products and the allergen approval (F10, F4b).
+//! Products and the allergen approval (F10, F4b). The detail page saves each field on its
+//! own (ADR 0056); the allergen approval stays an explicit button on its own page.
 
 use std::collections::BTreeSet;
 
@@ -20,10 +21,12 @@ use tower_sessions::Session;
 use super::costing;
 use super::form::{Errors, Fields, money_value, parse_money};
 use super::{
-    Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
-    layout, not_found, path_id, require, saved, saved_to_list, t, t_with,
+    Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, is_htmx,
+    layout, not_found, path_id, redirect, require, saved, t, t_with,
 };
-use crate::components::{Cell, ListedIngredient as Listed, SelectOption, Table, listed};
+use crate::components::{
+    Cell, InlineDelete, ListedIngredient as Listed, Pill, SelectOption, Table, listed,
+};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -34,8 +37,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(LIST, get(list))
         .route("/staff/products/new", get(new_form).post(create))
-        .route("/staff/products/check", post(check))
-        .route("/staff/products/{id}", get(edit_form).post(update))
+        .route("/staff/products/{id}", get(detail))
+        .route("/staff/products/{id}/veld/{field}", post(save_field))
+        .route("/staff/products/{id}/verwijderen", post(delete))
         .route(
             "/staff/products/{id}/approve",
             get(approve_form).post(approve),
@@ -46,7 +50,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-const CHECK: &str = "/staff/products/check";
 /// The highest price a product may have, so that a Dutch thousands dot typed as a decimal
 /// point (`4.500`) is caught.
 const MAX_PRICE_CENTS: i64 = 100_000;
@@ -55,24 +58,6 @@ pub struct AllergenBox {
     pub field: String,
     pub code: &'static str,
     pub checked: bool,
-}
-
-/// What the product form shows, as typed.
-pub struct ProductForm {
-    pub name: String,
-    pub description: String,
-    pub price: String,
-    pub vat_rate: String,
-    pub pwyw: bool,
-    pub min_price: String,
-    pub max_price: String,
-    pub unit_weight: String,
-    /// `None` when the post had no such field: the stored value stays.
-    pub dough_weight: Option<String>,
-    pub sold_online: bool,
-    pub active: bool,
-    pub allergens: Vec<AllergenBox>,
-    pub ingredient_text: String,
 }
 
 pub(super) fn boxes(prefix: &str, checked: impl Fn(Allergen) -> bool) -> Vec<AllergenBox> {
@@ -86,11 +71,141 @@ pub(super) fn boxes(prefix: &str, checked: impl Fn(Allergen) -> bool) -> Vec<All
         .collect()
 }
 
-impl ProductForm {
-    pub fn dough_value(&self) -> &str {
-        self.dough_weight.as_deref().unwrap_or_default()
+/// One field of the detail page, with its own form and route (ADR 0056). The price and
+/// the pay-what-you-want bounds only make sense together, so they share one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    Description,
+    Price,
+    VatRate,
+    UnitWeight,
+    DoughWeight,
+    SoldOnline,
+    Active,
+    Allergens,
+    IngredientText,
+}
+
+impl Field {
+    const ALL: [Self; 10] = [
+        Self::Name,
+        Self::Description,
+        Self::Price,
+        Self::VatRate,
+        Self::UnitWeight,
+        Self::DoughWeight,
+        Self::SoldOnline,
+        Self::Active,
+        Self::Allergens,
+        Self::IngredientText,
+    ];
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Description => "description",
+            Self::Price => "price",
+            Self::VatRate => "vat_rate",
+            Self::UnitWeight => "unit_weight",
+            Self::DoughWeight => "dough_weight",
+            Self::SoldOnline => "sold_online",
+            Self::Active => "active",
+            Self::Allergens => "allergens",
+            Self::IngredientText => "ingredient_text",
+        }
     }
 
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.slug() == slug)
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "product-name",
+            Self::Description => "product-description",
+            Self::Price => "product-price",
+            Self::VatRate => "product-vat",
+            Self::UnitWeight => "product-unit-weight",
+            Self::DoughWeight => "product-dough-weight",
+            Self::SoldOnline => "product-sold-online",
+            Self::Active => "product-active",
+            Self::Allergens => "product-allergens",
+            Self::IngredientText => "product-ingredient-text",
+        }
+    }
+
+    /// The error keys of the field's inputs, in page order.
+    const fn error_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Name => &["name"],
+            Self::Description => &["description"],
+            Self::Price => &["price", "min_price", "max_price"],
+            Self::VatRate => &["vat_rate"],
+            Self::UnitWeight => &["unit_weight"],
+            Self::DoughWeight => &["dough_weight"],
+            Self::SoldOnline => &["sold_online"],
+            Self::Active => &["active"],
+            Self::Allergens => &["allergens"],
+            Self::IngredientText => &["ingredient_text"],
+        }
+    }
+}
+
+/// What a valid field changes on the product as stored.
+enum Change {
+    Name(String),
+    Description(String),
+    Price(Money, Option<(Money, Money)>),
+    VatRate(VatRate),
+    UnitWeight(i32),
+    DoughWeight(i32),
+    SoldOnline(bool),
+    Active(bool),
+    Allergens(BTreeSet<Allergen>),
+    IngredientText(String),
+}
+
+impl Change {
+    fn apply(self, current: &Product) -> ProductInput {
+        let mut input = current.input();
+        match self {
+            Self::Name(name) => input.name_nl = name,
+            Self::Description(text) => input.description_nl = text,
+            Self::Price(price, bounds) => {
+                input.price_incl = price;
+                input.pay_what_you_want = bounds;
+            }
+            Self::VatRate(rate) => input.vat_rate = rate,
+            Self::UnitWeight(grams) => input.unit_weight_g = grams,
+            Self::DoughWeight(grams) => input.dough_g_per_piece = grams,
+            Self::SoldOnline(on) => input.sold_online = on,
+            Self::Active(on) => input.active = on,
+            Self::Allergens(allergens) => input.allergen_info.allergens = allergens,
+            Self::IngredientText(text) => input.allergen_info.ingredient_text = text,
+        }
+        input
+    }
+}
+
+/// What the product's fields show, as stored or as typed.
+pub struct ProductForm {
+    pub name: String,
+    pub description: String,
+    pub price: String,
+    pub vat_rate: String,
+    pub pwyw: bool,
+    pub min_price: String,
+    pub max_price: String,
+    pub unit_weight: String,
+    pub dough_weight: String,
+    pub sold_online: bool,
+    pub active: bool,
+    pub allergens: Vec<AllergenBox>,
+    pub ingredient_text: String,
+}
+
+impl ProductForm {
     fn empty() -> Self {
         Self {
             name: String::new(),
@@ -101,8 +216,8 @@ impl ProductForm {
             min_price: String::new(),
             max_price: String::new(),
             unit_weight: String::new(),
-            dough_weight: Some(String::new()),
-            sold_online: true,
+            dough_weight: String::new(),
+            sold_online: false,
             active: true,
             allergens: boxes("allergen", |_| false),
             ingredient_text: String::new(),
@@ -127,7 +242,7 @@ impl ProductForm {
             min_price: min,
             max_price: max,
             unit_weight: product.unit_weight_g.to_string(),
-            dough_weight: Some(product.dough_g_per_piece.to_string()),
+            dough_weight: product.dough_g_per_piece.to_string(),
             sold_online: product.sold_online,
             active: product.active,
             allergens: boxes("allergen", |a| info.allergens.contains(&a)),
@@ -135,26 +250,30 @@ impl ProductForm {
         }
     }
 
-    fn posted(fields: &Fields) -> Self {
-        Self {
-            name: fields.text("name").to_owned(),
-            description: fields.raw("description").to_owned(),
-            price: fields.text("price").to_owned(),
-            vat_rate: fields.text("vat_rate").to_owned(),
-            pwyw: fields.checked("pwyw"),
-            min_price: fields.text("min_price").to_owned(),
-            max_price: fields.text("max_price").to_owned(),
-            unit_weight: fields.text("unit_weight").to_owned(),
-            dough_weight: fields
-                .all("dough_weight")
-                .next()
-                .map(|v| v.trim().to_owned()),
-            sold_online: fields.checked("sold_online"),
-            active: fields.checked("active"),
-            allergens: boxes("allergen", |a| {
-                fields.checked(&format!("allergen_{}", a.code()))
-            }),
-            ingredient_text: one_newline(fields.raw("ingredient_text").trim()),
+    /// Replaces `field` with what was posted for it, as typed.
+    fn take(&mut self, field: Field, fields: &Fields) {
+        match field {
+            Field::Name => self.name = fields.text("name").to_owned(),
+            Field::Description => self.description = fields.raw("description").to_owned(),
+            Field::Price => {
+                self.price = fields.text("price").to_owned();
+                self.pwyw = fields.checked("pwyw");
+                self.min_price = fields.text("min_price").to_owned();
+                self.max_price = fields.text("max_price").to_owned();
+            }
+            Field::VatRate => self.vat_rate = fields.text("vat_rate").to_owned(),
+            Field::UnitWeight => self.unit_weight = fields.text("unit_weight").to_owned(),
+            Field::DoughWeight => self.dough_weight = fields.text("dough_weight").to_owned(),
+            Field::SoldOnline => self.sold_online = fields.checked("sold_online"),
+            Field::Active => self.active = fields.checked("active"),
+            Field::Allergens => {
+                self.allergens = boxes("allergen", |a| {
+                    fields.checked(&format!("allergen_{}", a.code()))
+                });
+            }
+            Field::IngredientText => {
+                self.ingredient_text = one_newline(fields.raw("ingredient_text").trim());
+            }
         }
     }
 
@@ -172,31 +291,25 @@ impl ProductForm {
             .collect()
     }
 
-    fn allergen_info(&self) -> AllergenInfo {
-        let set = |boxes: &[AllergenBox]| -> BTreeSet<Allergen> {
-            boxes
-                .iter()
-                .filter(|b| b.checked)
-                .filter_map(|b| b.code.parse().ok())
-                .collect()
-        };
-        AllergenInfo {
-            allergens: set(&self.allergens),
-            ingredient_text: self.ingredient_text.clone(),
-        }
+    fn checked_allergens(&self) -> BTreeSet<Allergen> {
+        self.allergens
+            .iter()
+            .filter(|b| b.checked)
+            .filter_map(|b| b.code.parse().ok())
+            .collect()
     }
 
-    /// The input for the catalogue, or the Dutch message per wrong field. Fields the form
-    /// does not show are taken from `existing`.
-    fn validate(
-        &self,
-        state: &AppState,
-        existing: Option<&Product>,
-    ) -> Result<ProductInput, Errors> {
-        let mut errors = Errors::default();
-        if self.name.is_empty() {
-            errors.add("name", t(state, "product-error-name"));
+    fn unit_weight(&self, state: &AppState, errors: &mut Errors) -> i32 {
+        let grams = self.unit_weight.parse::<i32>().ok().filter(|g| *g > 0);
+        if grams.is_none() {
+            errors.add("unit_weight", t(state, "product-error-weight"));
         }
+        grams.unwrap_or_default()
+    }
+
+    /// `field` checked, as the change it makes.
+    fn change(&self, field: Field, state: &AppState) -> Result<Change, Errors> {
+        let mut errors = Errors::default();
         let money = |errors: &mut Errors, field: &str, value: &str| {
             let cents = parse_money(value);
             match cents {
@@ -213,87 +326,152 @@ impl ProductForm {
             }
             cents.map(Money::from_cents)
         };
-        let price = money(&mut errors, "price", &self.price);
-        let vat_rate = VatRate::ALL
-            .into_iter()
-            .find(|rate| rate.percent().to_string() == self.vat_rate);
-        if vat_rate.is_none() {
-            errors.add("vat_rate", t(state, "product-error-vat"));
-        }
-        let pwyw = if self.pwyw {
-            let min = money(&mut errors, "min_price", &self.min_price);
-            let max = money(&mut errors, "max_price", &self.max_price);
-            match (price, min, max) {
-                (Some(price), Some(min), Some(max)) => {
-                    if PayWhatYouWant::new(price, min, max).is_err() {
-                        errors.add("min_price", t(state, "product-error-pwyw"));
-                    }
-                    Some((min, max))
+        let change = match field {
+            Field::Name => {
+                if self.name.is_empty() {
+                    errors.add("name", t(state, "product-error-name"));
                 }
-                _ => None,
+                Change::Name(self.name.clone())
             }
+            Field::Description => Change::Description(self.description.trim().to_owned()),
+            Field::Price => {
+                let price = money(&mut errors, "price", &self.price);
+                let bounds = if self.pwyw {
+                    let min = money(&mut errors, "min_price", &self.min_price);
+                    let max = money(&mut errors, "max_price", &self.max_price);
+                    match (price, min, max) {
+                        (Some(price), Some(min), Some(max)) => {
+                            if PayWhatYouWant::new(price, min, max).is_err() {
+                                errors.add("min_price", t(state, "product-error-pwyw"));
+                            }
+                            Some((min, max))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                Change::Price(price.unwrap_or(Money::ZERO), bounds)
+            }
+            Field::VatRate => {
+                let rate = VatRate::ALL
+                    .into_iter()
+                    .find(|rate| rate.percent().to_string() == self.vat_rate);
+                if rate.is_none() {
+                    errors.add("vat_rate", t(state, "product-error-vat"));
+                }
+                Change::VatRate(rate.unwrap_or(VatRate::Nine))
+            }
+            Field::UnitWeight => Change::UnitWeight(self.unit_weight(state, &mut errors)),
+            Field::DoughWeight => {
+                let grams = if self.dough_weight.is_empty() {
+                    Some(0)
+                } else {
+                    self.dough_weight
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|g| (0..=1_000_000).contains(g))
+                };
+                if grams.is_none() {
+                    errors.add("dough_weight", t(state, "product-error-dough-weight"));
+                }
+                Change::DoughWeight(grams.unwrap_or_default())
+            }
+            Field::SoldOnline => Change::SoldOnline(self.sold_online),
+            Field::Active => Change::Active(self.active),
+            Field::Allergens => Change::Allergens(self.checked_allergens()),
+            Field::IngredientText => Change::IngredientText(self.ingredient_text.clone()),
+        };
+        if errors.is_empty() {
+            Ok(change)
         } else {
-            None
-        };
-        let unit_weight = self.unit_weight.parse::<i32>().ok().filter(|g| *g > 0);
-        if unit_weight.is_none() {
-            errors.add("unit_weight", t(state, "product-error-weight"));
+            Err(errors)
         }
-        let dough_weight = match self.dough_weight.as_deref() {
-            None => Some(existing.map_or(0, |p| p.dough_g_per_piece)),
-            Some("") => Some(0),
-            Some(raw) => raw
-                .parse::<i32>()
-                .ok()
-                .filter(|g| (0..=1_000_000).contains(g)),
-        };
-        if dough_weight.is_none() {
-            errors.add("dough_weight", t(state, "product-error-dough-weight"));
+    }
+
+    /// Nieuw: the name and the weight, which has no default. The price starts at €0, so
+    /// the product starts outside the webshop.
+    fn validate_new(&self, state: &AppState) -> Result<ProductInput, Errors> {
+        let mut errors = Errors::default();
+        if self.name.is_empty() {
+            errors.add("name", t(state, "product-error-name"));
         }
-        match (price, vat_rate, unit_weight) {
-            (Some(price_incl), Some(vat_rate), Some(unit_weight_g)) if errors.is_empty() => {
-                Ok(ProductInput {
-                    name_nl: self.name.clone(),
-                    description_nl: self.description.trim().to_owned(),
-                    photo_path: existing.and_then(|p| p.photo_path.clone()),
-                    price_incl,
-                    vat_rate,
-                    pay_what_you_want: pwyw,
-                    unit_weight_g,
-                    dough_g_per_piece: dough_weight.unwrap_or(0),
-                    freezer_days: existing.and_then(|p| p.freezer_days),
-                    allergen_info: self.allergen_info(),
-                    packaged: existing.is_some_and(|p| p.packaged),
-                    sold_online: self.sold_online,
-                    estimated_cost: existing.and_then(|p| p.estimated_cost),
-                    active: self.active,
-                })
-            }
-            _ => Err(errors),
+        let unit_weight_g = self.unit_weight(state, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(ProductInput {
+            name_nl: self.name.clone(),
+            description_nl: String::new(),
+            photo_path: None,
+            price_incl: Money::ZERO,
+            vat_rate: VatRate::Nine,
+            pay_what_you_want: None,
+            unit_weight_g,
+            dough_g_per_piece: 0,
+            freezer_days: None,
+            allergen_info: AllergenInfo::default(),
+            packaged: false,
+            sold_online: false,
+            estimated_cost: None,
+            active: true,
+        })
+    }
+
+    /// The id of the input that gets `autofocus` after Nieuw: the price, while it is €0.
+    fn first_empty(&self) -> String {
+        if parse_money(&self.price) == Some(0) {
+            "price".to_owned()
+        } else {
+            String::new()
         }
     }
 }
 
-/// The approval as the edit page shows it.
+/// What the field macros in templates/staff/product_fields.html read.
+pub struct FieldsView {
+    path: String,
+    pub form: ProductForm,
+    pub errors: Errors,
+    pub vat_options: Vec<SelectOption>,
+    /// The id of the input that gets `autofocus`, or empty.
+    pub focus: String,
+}
+
+impl FieldsView {
+    fn new(id: ProductId, form: ProductForm, errors: Errors) -> Self {
+        Self {
+            path: product_path(id),
+            vat_options: form.vat_options(),
+            form,
+            errors,
+            focus: String::new(),
+        }
+    }
+
+    pub fn action(&self, field: &str) -> String {
+        format!("{}/veld/{field}", self.path)
+    }
+}
+
+/// The approval as the detail page shows it.
 pub struct ApprovalView {
     pub approved: bool,
     pub text: String,
 }
 
-#[derive(Template)]
-#[template(path = "staff/product.html")]
-struct ProductPage<'a> {
-    layout: Layout<'a>,
-    heading: String,
-    action: String,
-    check: &'static str,
-    form: ProductForm,
-    vat_options: Vec<SelectOption>,
-    errors: Errors,
-    saved: bool,
-    approval: Option<ApprovalView>,
-    approve_href: String,
-    recheck: bool,
+/// The header of the detail page.
+pub struct Head {
+    pub title: String,
+    pub subtitle: String,
+    pub chips: Vec<Pill>,
+}
+
+/// The aside: the allergen approval with its button, and Berekend.
+pub struct Aside {
+    pub approval: ApprovalView,
+    pub approve_href: String,
+    pub derived: Vec<(String, String)>,
 }
 
 #[derive(Template)]
@@ -304,6 +482,45 @@ struct ListPage<'a> {
     saved: SavedRow,
     search: SearchBox,
     kitchen_unapproved: bool,
+}
+
+#[derive(Template)]
+#[template(path = "staff/product_new.html")]
+struct NewPage<'a> {
+    layout: Layout<'a>,
+    form: ProductForm,
+    errors: Errors,
+}
+
+#[derive(Template)]
+#[template(path = "staff/product.html")]
+struct DetailPage<'a> {
+    layout: Layout<'a>,
+    head: Head,
+    v: FieldsView,
+    aside: Aside,
+    delete: InlineDelete,
+    /// The quiet links at the bottom: label details, and the cost price for those who may
+    /// see costs (else empty).
+    labels_href: String,
+    costing_href: String,
+    saved: bool,
+    recheck: bool,
+}
+
+/// One field after a save: the field, and on success the header, the approval and
+/// Berekend out of band; on a refusal the field as typed with its error and a toast.
+#[derive(Template)]
+#[template(path = "staff/product_field.html")]
+struct FieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: FieldsView,
+    saved: Option<(Head, Aside)>,
+    toast: String,
+    toast_tone: &'static str,
+    toast_id: String,
+    toast_href: String,
 }
 
 #[derive(Template)]
@@ -382,12 +599,6 @@ pub(super) fn reviewed_computed(fields: &Fields) -> Option<ComputedAllergens> {
     })
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct EditFlash {
-    opgeslagen: Option<String>,
-    herkeuren: Option<String>,
-}
-
 pub(super) fn product_path(id: ProductId) -> String {
     format!("/staff/products/{}", id.get())
 }
@@ -447,14 +658,21 @@ async fn load(state: &AppState, raw_id: &str) -> Step<Product> {
         .map_err(|e| catalog_error(state, &e).into())
 }
 
+/// `?verwijderd=1` after an inline delete.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListFlash {
+    verwijderd: Option<String>,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     Query(flash): Query<Flash>,
+    Query(deleted): Query<ListFlash>,
     Query(search): Query<Search>,
 ) -> Response {
-    run_list(&state, &staff, &session, &flash, &search)
+    run_list(&state, &staff, &session, &flash, &deleted, &search)
         .await
         .unwrap_or_else(Rejection::into_response)
 }
@@ -464,6 +682,7 @@ async fn run_list(
     staff: &Staff,
     session: &Session,
     flash: &Flash,
+    deleted: &ListFlash,
     search: &Search,
 ) -> Outcome {
     require(state, staff, Permission::EditAllergens)?;
@@ -547,7 +766,14 @@ async fn run_list(
             })
             .collect(),
     };
-    let saved = flash.row(state, &table, |id| product_path(ProductId::new(id)));
+    let saved = if deleted.verwijderd.is_some() {
+        SavedRow {
+            text: t(state, "product-deleted"),
+            href: String::new(),
+        }
+    } else {
+        flash.row(state, &table, |id| product_path(ProductId::new(id)))
+    };
     Ok(pages::render(
         state,
         StatusCode::OK,
@@ -561,68 +787,40 @@ async fn run_list(
     ))
 }
 
+async fn render_new(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    form: ProductForm,
+    errors: Errors,
+) -> Outcome {
+    Ok(pages::render(
+        state,
+        status,
+        &NewPage {
+            layout: layout(state, session).await?,
+            form,
+            errors,
+        },
+    ))
+}
+
 pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
-        let form = ProductForm::empty();
-        render_form(
+        render_new(
             &state,
             &session,
             StatusCode::OK,
-            None,
-            form,
+            ProductForm::empty(),
             Errors::default(),
-            &Flash::default(),
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-async fn render_form(
-    state: &AppState,
-    session: &Session,
-    status: StatusCode,
-    product: Option<(&Product, bool)>,
-    form: ProductForm,
-    errors: Errors,
-    flash: &Flash,
-) -> Outcome {
-    let (heading, action, approval, approve_href, recheck) = match product {
-        Some((product, recheck)) => (
-            product.name_nl.clone(),
-            product_path(product.id),
-            Some(approval_view(state, product).await?),
-            format!("{}/approve", product_path(product.id)),
-            recheck,
-        ),
-        None => (
-            t(state, "product-new"),
-            "/staff/products/new".to_owned(),
-            None,
-            String::new(),
-            false,
-        ),
-    };
-    Ok(pages::render(
-        state,
-        status,
-        &ProductPage {
-            layout: layout(state, session).await?,
-            heading,
-            action,
-            check: CHECK,
-            vat_options: form.vat_options(),
-            form,
-            errors,
-            saved: flash.saved(),
-            approval,
-            approve_href,
-            recheck,
-        },
-    ))
-}
-
+/// Nieuw: creates the product and opens its page, which focuses the price.
 pub async fn create(
     State(state): State<AppState>,
     staff: Staff,
@@ -632,132 +830,342 @@ pub async fn create(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
-        let form = ProductForm::posted(&fields);
-        let input = match form.validate(&state, None) {
+        let mut form = ProductForm::empty();
+        form.take(Field::Name, &fields);
+        form.take(Field::UnitWeight, &fields);
+        let input = match form.validate_new(&state) {
             Ok(input) => input,
             Err(errors) => {
-                return render_form(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    None,
-                    form,
-                    errors,
-                    &Flash::default(),
-                )
-                .await;
+                return render_new(&state, &session, invalid_status(&headers), form, errors).await;
             }
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let product = products::create(&mut conn, &input)
             .await
             .map_err(|e| fail(&state, &e))?;
-        Ok(saved_to_list(
+        Ok(redirect(
             &headers,
-            LIST,
-            RowChange::Added,
-            product.id.get(),
+            format!("{}?nieuw=1", product_path(product.id)),
         ))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// Inline check while typing: the form page with this input's errors. htmx picks out
-/// the field that changed.
-pub async fn check(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    Form(fields): Form<Fields>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::EditAllergens)?;
-        let form = ProductForm::posted(&fields);
-        let errors = form.validate(&state, None).err().unwrap_or_default();
-        render_form(
-            &state,
-            &session,
-            StatusCode::OK,
-            None,
-            form,
-            errors,
-            &Flash::default(),
-        )
-        .await
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
+fn head(state: &AppState, product: &Product) -> Head {
+    let mut chips = vec![if product.approval.is_some() {
+        Pill {
+            text: t(state, "product-approved"),
+            tone: "ok",
+        }
+    } else {
+        Pill {
+            text: t(state, "product-chip-not-approved"),
+            tone: "warn",
+        }
+    }];
+    if !product.active {
+        chips.push(Pill {
+            text: t(state, "product-chip-inactive"),
+            tone: "",
+        });
+    } else if !product.sold_online {
+        chips.push(Pill {
+            text: t(state, "product-chip-offline"),
+            tone: "",
+        });
+    }
+    Head {
+        title: product.name_nl.clone(),
+        subtitle: [
+            crate::backoffice::money(product.pricing.price_incl().cents()),
+            format!("{}%", product.vat_rate.percent()),
+            t_with(
+                state,
+                "product-subtitle-weight",
+                &[("grams", product.unit_weight_g.to_string())],
+            ),
+        ]
+        .join(" · "),
+        chips,
+    }
 }
 
-pub async fn edit_form(
+async fn aside(state: &AppState, staff: &Staff, product: &Product) -> Step<Aside> {
+    let price_excl = product.vat_rate.net_part(product.pricing.price_incl());
+    let mut derived = vec![(
+        t(state, "margin-price-excl"),
+        crate::backoffice::money(price_excl.cents()),
+    )];
+    if staff.0.role.can(Permission::Costing) {
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+        let threshold = catalog::company::margin_threshold(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let today = recipes::prices::today(state.clock.as_ref());
+        let margins =
+            recipes::margin::margins(&mut conn, std::slice::from_ref(product), today, threshold)
+                .await
+                .map_err(|e| fail(state, &e))?;
+        if let Some(m) = margins.first() {
+            derived.push((
+                t(state, "margin-percent"),
+                costing::margin_pct(&m.margin).unwrap_or_else(|| t(state, "margin-unknown")),
+            ));
+            derived.push((
+                t(state, "margin-col-health"),
+                t(state, costing::health_message(m.margin.health())),
+            ));
+        }
+    }
+    Ok(Aside {
+        approval: approval_view(state, product).await?,
+        approve_href: format!("{}/approve", product_path(product.id)),
+        derived,
+    })
+}
+
+async fn in_use(state: &AppState, id: ProductId) -> Step<bool> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    products::in_use(&mut conn, id)
+        .await
+        .map_err(|e| fail(state, &e).into())
+}
+
+/// `?nieuw=1` after Nieuw, `?verwijderen=1` with the delete question open,
+/// `?opgeslagen=1` after an approval, `?herkeuren=1` after a plain post that took the
+/// approval away.
+#[derive(Debug, Default, Deserialize)]
+pub struct DetailQuery {
+    nieuw: Option<String>,
+    verwijderen: Option<String>,
+    opgeslagen: Option<String>,
+    herkeuren: Option<String>,
+}
+
+/// The detail page; `v` holds what the fields show (as stored, or as typed with errors).
+async fn render_detail(
+    state: &AppState,
+    staff: &Staff,
+    session: &Session,
+    status: StatusCode,
+    product: &Product,
+    v: FieldsView,
+    query: &DetailQuery,
+) -> Outcome {
+    let path = product_path(product.id);
+    let refused = if in_use(state, product.id).await? {
+        vec![t(state, "product-delete-in-use")]
+    } else {
+        Vec::new()
+    };
+    Ok(pages::render(
+        state,
+        status,
+        &DetailPage {
+            layout: layout(state, session).await?,
+            head: head(state, product),
+            aside: aside(state, staff, product).await?,
+            delete: InlineDelete {
+                label: t(state, "product-delete"),
+                action: format!("{path}/verwijderen"),
+                ask_href: format!("{path}?verwijderen=1"),
+                cancel_href: path.clone(),
+                confirming: query.verwijderen.is_some(),
+                refused,
+            },
+            labels_href: format!("{path}/etiket"),
+            costing_href: if staff.0.role.can(Permission::Costing) {
+                costing::product_path(product.id)
+            } else {
+                String::new()
+            },
+            saved: query.opgeslagen.is_some(),
+            recheck: query.herkeuren.is_some(),
+            v,
+        },
+    ))
+}
+
+pub async fn detail(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
-    Query(flash): Query<EditFlash>,
+    Query(query): Query<DetailQuery>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
         let product = load(&state, &id).await?;
-        let form = ProductForm::of(&product);
-        render_form(
+        let mut v = FieldsView::new(product.id, ProductForm::of(&product), Errors::default());
+        if query.nieuw.is_some() {
+            v.focus = v.form.first_empty();
+        }
+        render_detail(
             &state,
+            &staff,
             &session,
             StatusCode::OK,
-            Some((&product, flash.herkeuren.is_some())),
-            form,
-            Errors::default(),
-            &Flash {
-                opgeslagen: flash.opgeslagen,
-                toegevoegd: None,
-                gearchiveerd: None,
-            },
+            &product,
+            v,
+            &query,
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn update(
+/// The errors a store refusal means; anything else is a 404 or 500.
+fn refused(state: &AppState, error: catalog::Error) -> Step<Errors> {
+    let mut errors = Errors::default();
+    match error {
+        catalog::Error::Invalid("name") => errors.add("name", t(state, "product-error-name")),
+        catalog::Error::Invalid("unit weight") => {
+            errors.add("unit_weight", t(state, "product-error-weight"));
+        }
+        catalog::Error::Invalid("dough weight") => {
+            errors.add("dough_weight", t(state, "product-error-dough-weight"));
+        }
+        catalog::Error::Invalid("price") => errors.add("price", t(state, "form-error-money")),
+        catalog::Error::Price(_) => errors.add("min_price", t(state, "product-error-pwyw")),
+        catalog::Error::NotFound => return Err(not_found(state).into()),
+        other => return Err(fail(state, &other).into()),
+    }
+    Ok(errors)
+}
+
+/// One field of the detail page (ADR 0056): checked with the same rules as before, then
+/// stored on its own. htmx gets the field back, 200 or 422 with a toast; a plain post goes
+/// back to the page, or shows it with the error. Approving the allergens is not a field: it
+/// stays a button on its own page.
+pub async fn save_field(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
-    Path(id): Path<String>,
+    Path((id, field)): Path<(String, String)>,
     Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::EditAllergens)?;
         let before = load(&state, &id).await?;
-        let form = ProductForm::posted(&fields);
-        let input = match form.validate(&state, Some(&before)) {
-            Ok(input) => input,
-            Err(errors) => {
-                return render_form(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    Some((&before, false)),
-                    form,
-                    errors,
-                    &Flash::default(),
-                )
-                .await;
+        let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
+        let mut form = ProductForm::of(&before);
+        form.take(field, &fields);
+        let outcome = match form.change(field, &state) {
+            Err(errors) => Err(errors),
+            Ok(change) => {
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+                match products::change(&mut conn, before.id, |current| change.apply(current)).await
+                {
+                    Ok(saved) => Ok(saved),
+                    Err(error) => Err(refused(&state, error)?),
+                }
             }
         };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        let after = products::update(&mut conn, before.id, &input)
-            .await
-            .map_err(|e| catalog_error(&state, &e))?;
-        let path = product_path(after.id);
-        if before.approval.is_some() && after.approval.is_none() {
-            return Ok(saved(&headers, &format!("{path}?herkeuren=1")));
+        match (outcome, is_htmx(&headers)) {
+            (Ok(after), false) => {
+                let path = product_path(after.id);
+                if before.approval.is_some() && after.approval.is_none() {
+                    return Ok(redirect(&headers, format!("{path}?herkeuren=1")));
+                }
+                Ok(redirect(&headers, path))
+            }
+            (Ok(after), true) => {
+                let recheck = before.approval.is_some() && after.approval.is_none();
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    v: FieldsView::new(after.id, ProductForm::of(&after), Errors::default()),
+                    saved: Some((head(&state, &after), aside(&state, &staff, &after).await?)),
+                    toast: if recheck {
+                        t(&state, "product-recheck")
+                    } else {
+                        String::new()
+                    },
+                    toast_tone: "",
+                    toast_id: "toast-herkeuren".to_owned(),
+                    toast_href: String::new(),
+                };
+                Ok(pages::render(&state, StatusCode::OK, &page))
+            }
+            (Err(errors), true) => {
+                let error = field
+                    .error_keys()
+                    .iter()
+                    .map(|key| errors.get(key))
+                    .find(|message| !message.is_empty())
+                    .unwrap_or_default()
+                    .to_owned();
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    toast: t_with(
+                        &state,
+                        "toast-not-saved",
+                        &[("field", t(&state, field.label())), ("error", error)],
+                    ),
+                    toast_tone: "error",
+                    toast_id: format!("toast-veld-{}", field.slug()),
+                    toast_href: format!("#veld-{}", field.slug()),
+                    v: FieldsView::new(before.id, form, errors),
+                    saved: None,
+                };
+                Ok(pages::render(
+                    &state,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &page,
+                ))
+            }
+            (Err(errors), false) => {
+                let v = FieldsView::new(before.id, form, errors);
+                render_detail(
+                    &state,
+                    &staff,
+                    &session,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &before,
+                    v,
+                    &DetailQuery::default(),
+                )
+                .await
+            }
         }
-        Ok(saved_to_list(
-            &headers,
-            LIST,
-            RowChange::Saved,
-            after.id.get(),
-        ))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Ja" of the inline delete: only a product nothing names; otherwise the page with the
+/// reason (409).
+pub async fn delete(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::EditAllergens)?;
+        let product = load(&state, &id).await?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let deleted = products::delete(&mut conn, product.id).await;
+        drop(conn);
+        match deleted {
+            Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
+            Err(catalog::Error::InUse) => {
+                let v = FieldsView::new(product.id, ProductForm::of(&product), Errors::default());
+                render_detail(
+                    &state,
+                    &staff,
+                    &session,
+                    StatusCode::CONFLICT,
+                    &product,
+                    v,
+                    &DetailQuery::default(),
+                )
+                .await
+            }
+            Err(other) => Err(catalog_error(&state, &other).into()),
+        }
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

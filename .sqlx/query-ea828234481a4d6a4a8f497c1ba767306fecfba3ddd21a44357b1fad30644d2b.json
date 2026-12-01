@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM bake_day_product WHERE product_id = $1)\n            OR EXISTS (SELECT 1 FROM production_extra WHERE product_id = $1)\n            OR EXISTS (SELECT 1 FROM order_line WHERE product_id = $1)\n            OR EXISTS (SELECT 1 FROM batch_output WHERE product_id = $1)\n            OR EXISTS (SELECT 1 FROM poll_option WHERE product_id = $1) AS \"used!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ea828234481a4d6a4a8f497c1ba767306fecfba3ddd21a44357b1fad30644d2b"
+}

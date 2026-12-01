@@ -369,22 +369,35 @@ async fn saturday_for(pool: &PgPool, charity_id: Option<CharityId>) -> BakeDayId
     .id
 }
 
-/// The fields of a valid product; `extra` replaces or adds fields.
-fn product_form<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-    let mut fields = vec![
-        ("name", "Spelt"),
-        ("description", "Volkoren spelt"),
-        ("price", "5,25"),
-        ("vat_rate", "9"),
-        ("unit_weight", "750"),
-        ("sold_online", "ja"),
-        ("active", "ja"),
-        ("allergen_cereals_containing_gluten", "ja"),
-        ("ingredient_text", "SPELTbloem, water, zout"),
-    ];
+/// Nieuw for a product (ADR 0056): its name and weight. Returns its id.
+async fn new_product(baker: &Client<'_>, name: &str) -> i64 {
+    baker
+        .post(
+            "/staff/products/new",
+            &[("name", name), ("unit_weight", "750")],
+        )
+        .await
+        .opens_new("/staff/products")
+}
+
+/// Where one field of a product's page saves (ADR 0056).
+fn product_field(id: i64, field: &str) -> String {
+    format!("/staff/products/{id}/veld/{field}")
+}
+
+/// The price fields of a product's page: they save together.
+fn price_fields<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![("price", "5,25")];
     fields.retain(|(name, _)| !extra.iter().any(|(other, _)| other == name));
     fields.extend_from_slice(extra);
     fields
+}
+
+async fn stored_product(pool: &PgPool, id: i64) -> catalog::Product {
+    let mut conn = pool.acquire().await.expect("conn");
+    products::get(&mut conn, ProductId::new(id))
+        .await
+        .expect("product")
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -418,8 +431,8 @@ async fn counter_cannot_open_the_catalogue_or_bake_days(pool: PgPool) {
     assert_eq!(approve.status, StatusCode::FORBIDDEN);
     let edit = counter
         .post(
-            &format!("/staff/products/{}", product.get()),
-            &product_form(&[]),
+            &product_field(product.get(), "name"),
+            &[("name", "Gestolen")],
         )
         .await;
     assert_eq!(edit.status, StatusCode::FORBIDDEN);
@@ -472,32 +485,68 @@ async fn a_new_product_is_saved_but_not_approved(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
-    let page = baker.get("/staff/products/new").await;
+    let form = baker.get("/staff/products/new").await;
+    assert_eq!(form.status, StatusCode::OK);
+    form.shows("name=\"name\"");
+    form.shows("name=\"unit_weight\"");
+    form.lacks("name=\"price\"");
+    form.lacks("name=\"allergen_cereals_containing_gluten\"");
+
+    let id = new_product(&baker, "Spelt").await;
+    let page = baker.get(&format!("/staff/products/{id}?nieuw=1")).await;
     assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.text.matches(" autofocus").count(), 1, "{}", page.text);
+    page.shows("id=\"price\" name=\"price\" value=\"0.00\" autofocus");
+    page.shows(&english("product-not-approved"));
     page.shows(&english("allergen-cereals_containing_gluten"));
     page.lacks("name=\"may_molluscs\"");
     page.shows(&english("product-may-contain-kitchen"));
     page.lacks("name=\"lead_time\"");
+    baker
+        .get(&format!("/staff/products/{id}"))
+        .await
+        .lacks(" autofocus");
+    let fresh = stored_product(&pool, id).await;
+    assert!(
+        !fresh.sold_online,
+        "a product without a price stays out of the webshop"
+    );
+    assert_eq!(fresh.pricing.price_incl(), Money::ZERO);
 
-    let reply = baker.post("/staff/products/new", &product_form(&[])).await;
-    let id = reply.back_to_list("/staff/products", "toegevoegd");
-    let saved = baker.get(&format!("/staff/products/{id}")).await;
-    saved.shows(&english("product-not-approved"));
+    for (field, fields) in [
+        ("price", price_fields(&[])),
+        (
+            "allergens",
+            vec![("allergen_cereals_containing_gluten", "ja")],
+        ),
+        (
+            "ingredient_text",
+            vec![("ingredient_text", "SPELTbloem, water, zout")],
+        ),
+        ("sold_online", vec![("sold_online", "ja")]),
+    ] {
+        let reply = baker.htmx(&product_field(id, field), &fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+    }
 
     let list = baker.get("/staff/products").await;
     list.shows("Spelt");
     list.shows(&english("product-not-approved"));
     list.shows("€5.25");
 
-    let mut conn = pool.acquire().await.expect("conn");
-    let all = products::list_all(&mut conn).await.expect("list");
-    let spelt = all.iter().find(|p| p.name_nl == "Spelt").expect("spelt");
+    let spelt = stored_product(&pool, id).await;
+    assert_eq!(spelt.name_nl, "Spelt");
     assert_eq!(spelt.pricing.price_incl(), Money::from_cents(525));
     assert_eq!(spelt.vat_rate, VatRate::Nine);
     assert_eq!(spelt.unit_weight_g, 750);
+    assert!(spelt.sold_online);
     assert_eq!(
         spelt.allergen_info.allergens,
         [Allergen::CerealsContainingGluten].into()
+    );
+    assert_eq!(
+        spelt.allergen_info.ingredient_text,
+        "SPELTbloem, water, zout"
     );
     assert_eq!(spelt.approval, None);
 }
@@ -507,52 +556,56 @@ async fn wrong_product_input_gets_english_messages(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
-    let reply = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("name", ""), ("price", "zes"), ("unit_weight", "0")]),
-        )
+    let nieuw = baker
+        .post("/staff/products/new", &[("name", ""), ("unit_weight", "0")])
         .await;
-    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    reply.shows(&english("form-has-errors"));
-    reply.shows(&english("form-error-money"));
-    reply.shows(&english("product-error-weight"));
-    reply.shows("value=\"zes\"");
+    assert_eq!(nieuw.status, StatusCode::UNPROCESSABLE_ENTITY);
+    nieuw.shows(&english("form-has-errors"));
+    nieuw.shows(&english("product-error-name"));
+    nieuw.shows(&english("product-error-weight"));
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        products::list_all(&mut conn)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    drop(conn);
+
+    let id = new_product(&baker, "Spelt").await;
+    let before = stored_product(&pool, id).await;
+    let price = product_field(id, "price");
+
+    let money = baker.htmx(&price, &price_fields(&[("price", "zes")])).await;
+    assert_eq!(money.status, StatusCode::UNPROCESSABLE_ENTITY);
+    money.shows(&english("form-error-money"));
+    money.shows("value=\"zes\"");
+    money.shows("hx-swap-oob=\"beforeend:#toasts\"");
+    money.shows("<div class=\"toast toast-error\" id=\"toast-veld-price\" role=\"alert\">");
 
     let pwyw = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("pwyw", "ja"), ("min_price", "6,00"), ("max_price", "10")]),
+        .htmx(
+            &price,
+            &price_fields(&[("pwyw", "ja"), ("min_price", "6,00"), ("max_price", "10")]),
         )
         .await;
     assert_eq!(pwyw.status, StatusCode::UNPROCESSABLE_ENTITY);
     pwyw.shows(&english("product-error-pwyw"));
-
-    let check = baker
-        .htmx(
-            "/staff/products/check",
-            &product_form(&[("price", "6,505")]),
-        )
-        .await;
-    assert_eq!(check.status, StatusCode::OK, "htmx only swaps 2xx");
-    check.shows("id=\"f-price\"");
-    check.shows(&english("form-error-money"));
+    pwyw.shows("value=\"6,00\"");
 
     let too_high = english_with(
         "product-error-price-high",
         &[("max", &english_money(100_000))],
     );
-    for price in ["4,500.00", "1.000,01"] {
-        let reply = baker
-            .post("/staff/products/new", &product_form(&[("price", price)]))
-            .await;
-        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{price}");
+    for typed in ["4,500.00", "1.000,01"] {
+        let reply = baker.htmx(&price, &price_fields(&[("price", typed)])).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
         reply.shows(&too_high);
     }
     let pwyw_high = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[
+        .htmx(
+            &price,
+            &price_fields(&[
                 ("pwyw", "ja"),
                 ("min_price", "2,50"),
                 ("max_price", "2,500.00"),
@@ -562,12 +615,37 @@ async fn wrong_product_input_gets_english_messages(pool: PgPool) {
     assert_eq!(pwyw_high.status, StatusCode::UNPROCESSABLE_ENTITY);
     pwyw_high.shows(&too_high);
 
-    let mut conn = pool.acquire().await.expect("conn");
-    assert!(
-        products::list_all(&mut conn)
-            .await
-            .expect("list")
-            .is_empty()
+    for (field, value, message) in [
+        ("name", "", "product-error-name"),
+        ("unit_weight", "0", "product-error-weight"),
+        ("dough_weight", "veel", "product-error-dough-weight"),
+        ("vat_rate", "7", "product-error-vat"),
+    ] {
+        let reply = baker
+            .htmx(&product_field(id, field), &[(field, value)])
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        reply.shows(&english(message));
+        reply.shows(&format!("id=\"toast-veld-{field}\" role=\"alert\""));
+    }
+    assert_eq!(stored_product(&pool, id).await, before);
+
+    let plain = baker
+        .post(&product_field(id, "name"), &[("name", "")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("product-error-name"));
+    plain.shows("id=\"veld-price\"");
+    baker
+        .post(
+            &product_field(id, "description"),
+            &[("description", "Volkoren spelt")],
+        )
+        .await
+        .redirects_to(&format!("/staff/products/{id}"));
+    assert_eq!(
+        stored_product(&pool, id).await.description_nl,
+        "Volkoren spelt"
     );
 }
 
@@ -575,18 +653,20 @@ async fn wrong_product_input_gets_english_messages(pool: PgPool) {
 async fn pay_what_you_want_saves_its_bounds(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let id = new_product(&baker, "Spelt").await;
     let reply = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("pwyw", "ja"), ("min_price", "2,50"), ("max_price", "25")]),
+        .htmx(
+            &product_field(id, "price"),
+            &price_fields(&[("pwyw", "ja"), ("min_price", "2,50"), ("max_price", "25")]),
         )
         .await;
-    let id = reply.back_to_list("/staff/products", "toegevoegd");
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    reply.shows("value=\"2.50\"");
+    reply.shows("value=\"25.00\"");
     let edit = baker.get(&format!("/staff/products/{id}")).await;
     edit.shows("value=\"2.50\"");
     edit.shows("value=\"25.00\"");
-    let mut conn = pool.acquire().await.expect("conn");
-    let product = &products::list_all(&mut conn).await.expect("list")[0];
+    let product = stored_product(&pool, id).await;
     assert!(matches!(
         product.pricing,
         catalog::Pricing::PayWhatYouWant(pwyw)
@@ -627,34 +707,44 @@ async fn approving_allergens_approves_exactly_what_was_shown(pool: PgPool) {
     assert_eq!(approved.approval.map(|a| a.at), Some(app.clock.now()));
     drop(conn);
 
+    let renamed = baker
+        .htmx(
+            &product_field(id.get(), "name"),
+            &[("name", "Desembrood licht")],
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.lacks(&english("product-recheck"));
+    assert!(
+        stored_product(&pool, id.get()).await.approval.is_some(),
+        "a name does not count for the allergens"
+    );
+
     let changed = baker
-        .post(
-            &path,
+        .htmx(
+            &product_field(id.get(), "allergens"),
             &[
-                ("name", "Desembrood wit"),
-                ("description", "Licht zuur"),
-                ("price", "6,50"),
-                ("vat_rate", "9"),
-                ("unit_weight", "800"),
-                ("sold_online", "ja"),
-                ("active", "ja"),
                 ("allergen_cereals_containing_gluten", "ja"),
                 ("allergen_milk", "ja"),
-                ("ingredient_text", "TARWEbloem, water, MELK, zout"),
             ],
         )
         .await;
-    changed.redirects_to(&format!("{path}?herkeuren=1&opgeslagen=1"));
-    let after = baker.get(changed.header("location")).await;
-    after.shows(&english("product-recheck"));
-    after.shows(&english("product-not-approved"));
-    let mut conn = pool.acquire().await.expect("conn");
-    let cleared = products::get(&mut conn, id).await.expect("product");
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    changed.shows(&english("product-recheck"));
+    changed.lacks("role=\"alert\"");
+    changed.shows("id=\"goedkeuring\" hx-swap-oob=\"true\"");
+    changed.shows(&english("product-not-approved"));
+    baker
+        .get(&path)
+        .await
+        .shows(&english("product-not-approved"));
+    let cleared = stored_product(&pool, id.get()).await;
     assert_eq!(cleared.approval, None, "the trigger cleared the approval");
     assert_eq!(
         cleared.dough_g_per_piece, 900,
         "fields not on the form stay"
     );
+    assert_eq!(cleared.name_nl, "Desembrood licht");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -735,13 +825,21 @@ async fn an_approve_page_opened_before_a_recipe_change_cannot_approve(pool: PgPo
 async fn ingredient_text_with_line_breaks_can_be_approved(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
-    let created = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("ingredient_text", "SPELTbloem\r\nwater")]),
-        )
-        .await;
-    let path = created.added_path("/staff/products");
+    let id = new_product(&baker, "Spelt").await;
+    let path = format!("/staff/products/{id}");
+    for (field, fields) in [
+        (
+            "allergens",
+            vec![("allergen_cereals_containing_gluten", "ja")],
+        ),
+        (
+            "ingredient_text",
+            vec![("ingredient_text", "SPELTbloem\r\nwater")],
+        ),
+    ] {
+        let saved = baker.htmx(&product_field(id, field), &fields).await;
+        assert_eq!(saved.status, StatusCode::OK, "{field}: {}", saved.text);
+    }
     let reply = baker
         .post(
             &format!("{path}/approve"),
@@ -753,6 +851,223 @@ async fn ingredient_text_with_line_breaks_can_be_approved(pool: PgPool) {
         )
         .await;
     reply.redirects_to(&format!("{path}?opgeslagen=1"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_product_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/products/{id}");
+
+    let page = baker.get(&path).await;
+    for field in [
+        "name",
+        "description",
+        "price",
+        "vat_rate",
+        "unit_weight",
+        "dough_weight",
+        "sold_online",
+        "active",
+        "allergens",
+        "ingredient_text",
+    ] {
+        page.shows(&format!("action=\"{}\"", product_field(id, field)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+    page.shows("hx-trigger=\"keyup changed delay:600ms, change, submit\"");
+
+    let described = baker
+        .htmx(
+            &product_field(id, "description"),
+            &[("description", "Licht zuur, krokant")],
+        )
+        .await;
+    assert_eq!(described.status, StatusCode::OK, "{}", described.text);
+    described.shows("<form class=\"autosave\" id=\"veld-description\"");
+    described.shows("Licht zuur, krokant</textarea>");
+    described.lacks("<html");
+    described.lacks("role=\"alert\"");
+
+    let renamed = baker
+        .htmx(&product_field(id, "name"), &[("name", " Desem rond ")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("value=\"Desem rond\"");
+    renamed.shows("<h1 id=\"detail-titel\">Desem rond</h1>");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    renamed.shows("id=\"berekend\" hx-swap-oob=\"true\"");
+
+    for (field, fields) in [
+        ("price", vec![("price", "7,00")]),
+        ("vat_rate", vec![("vat_rate", "21")]),
+        ("unit_weight", vec![("unit_weight", "750")]),
+        ("dough_weight", vec![("dough_weight", "820")]),
+        ("sold_online", vec![]),
+        ("active", vec![]),
+    ] {
+        let reply = baker.htmx(&product_field(id, field), &fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+        reply.shows(&format!("id=\"veld-{field}\""));
+    }
+    let saved = stored_product(&pool, id).await;
+    assert_eq!(saved.name_nl, "Desem rond");
+    assert_eq!(saved.description_nl, "Licht zuur, krokant");
+    assert_eq!(
+        saved.pricing,
+        catalog::Pricing::Fixed(Money::from_cents(700))
+    );
+    assert_eq!(saved.vat_rate, VatRate::TwentyOne);
+    assert_eq!(saved.unit_weight_g, 750);
+    assert_eq!(saved.dough_g_per_piece, 820);
+    assert!(!saved.sold_online);
+    assert!(!saved.active);
+    assert_eq!(
+        saved.allergen_info.ingredient_text, "TARWEbloem, water, zout",
+        "other fields stay"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn allergen_approval_stays_an_explicit_button(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/products/{id}");
+
+    let page = baker.get(&path).await;
+    page.shows(&format!("href=\"{path}/approve\""));
+    for form in page.text.split("<form ").skip(1) {
+        let head = form.split('>').next().unwrap_or_default();
+        assert!(!head.contains("/approve"), "{head}");
+        if head.contains("class=\"autosave\"") {
+            assert!(head.contains(&format!("action=\"{path}/veld/")), "{head}");
+        }
+    }
+    let approve = baker.get(&format!("{path}/approve")).await;
+    assert_eq!(approve.status, StatusCode::OK);
+    approve.lacks("class=\"autosave\"");
+    approve.shows("type=\"submit\"");
+    let approving: Vec<_> = approve
+        .text
+        .split("<form ")
+        .filter_map(|form| form.split('>').next())
+        .filter(|head| head.contains(&format!("action=\"{path}/approve")))
+        .collect();
+    assert!(!approving.is_empty(), "{}", approve.text);
+    for head in approving {
+        assert!(!head.contains("hx-"), "an approval is a plain form: {head}");
+    }
+
+    let reviewed = [
+        ("allergen_cereals_containing_gluten", "ja"),
+        ("allergens", "cereals_containing_gluten"),
+        ("ingredient_text", "TARWEbloem, water, zout"),
+        ("revisie", "0"),
+    ];
+    for field in [
+        "approve",
+        "approval",
+        "approve-computed",
+        "revisie",
+        "approved",
+    ] {
+        let reply = baker.htmx(&product_field(id, field), &reviewed).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{field}");
+    }
+    for field in ["allergens", "ingredient_text"] {
+        let reply = baker.htmx(&product_field(id, field), &reviewed).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+    }
+    assert_eq!(
+        stored_product(&pool, id).await.approval,
+        None,
+        "saving what the approve page shows does not approve it"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn product_field_saves_need_the_role_and_a_known_field(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    assert_eq!(
+        counter
+            .htmx(&product_field(id, "name"), &[("name", "Gestolen")])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/staff/products/999/veld/name".to_owned(),
+        "/staff/products/x/veld/name".to_owned(),
+        product_field(id, "photo_path"),
+        product_field(id, "estimated_cost"),
+    ] {
+        assert_eq!(
+            baker.htmx(&path, &[("name", "Gestolen")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(stored_product(&pool, id).await.name_nl, "Desembrood wit");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unused_product_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let id = new_product(&baker, "Spelt").await;
+    let page = format!("/staff/products/{id}");
+    let delete = format!("{page}/verwijderen");
+
+    let quiet = baker.get(&page).await;
+    quiet.shows(&format!("href=\"{page}?verwijderen=1\""));
+    quiet.lacks(&format!("action=\"{delete}\""));
+    let asked = baker.get(&format!("{page}?verwijderen=1")).await;
+    asked.shows(&english("inline-delete-ask"));
+    asked.shows(&format!("action=\"{delete}\""));
+
+    assert_eq!(
+        counter.post(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    baker
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/products?verwijderd=1");
+    baker
+        .get("/staff/products?verwijderd=1")
+        .await
+        .shows(&english("product-deleted"));
+    assert_eq!(baker.get(&page).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(baker.post(&delete, &[]).await.status, StatusCode::NOT_FOUND);
+
+    let bread = product(&pool).await;
+    let day = saturday(&pool).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    range::set_product(
+        &mut conn,
+        day,
+        &BakeDayProduct {
+            product_id: bread,
+            max_qty: Some(12),
+        },
+    )
+    .await
+    .expect("range");
+    drop(conn);
+    let used = format!("/staff/products/{}", bread.get());
+    let shown = baker.get(&used).await;
+    shown.shows(&english("product-delete-in-use"));
+    shown.lacks(&format!("href=\"{used}?verwijderen=1\""));
+    let refused = baker.post(&format!("{used}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&english("product-delete-in-use"));
+    stored_product(&pool, bread.get()).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4020,29 +4335,19 @@ async fn an_order_on_account_is_placed_without_its_email_when_company_details_ar
 async fn the_product_form_sets_the_dough_per_piece(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
-    let wrong = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("dough_weight", "veel")]),
-        )
-        .await;
+    let id = new_product(&baker, "Spelt").await;
+    let field = product_field(id, "dough_weight");
+    let wrong = baker.htmx(&field, &[("dough_weight", "veel")]).await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
     wrong.shows(&english("product-error-dough-weight"));
-    let reply = baker
-        .post(
-            "/staff/products/new",
-            &product_form(&[("dough_weight", "900")]),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
-    let mut conn = pool.acquire().await.expect("conn");
-    let product = &products::list_all(&mut conn).await.expect("list")[0];
-    assert_eq!(product.dough_g_per_piece, 900);
-    drop(conn);
-    let page = baker
-        .get(&format!("/staff/products/{}", product.id.get()))
-        .await;
+    let reply = baker.htmx(&field, &[("dough_weight", "900")]).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(stored_product(&pool, id).await.dough_g_per_piece, 900);
+    let page = baker.get(&format!("/staff/products/{id}")).await;
     page.shows("value=\"900\"");
+    let cleared = baker.htmx(&field, &[("dough_weight", "")]).await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_product(&pool, id).await.dough_g_per_piece, 0);
 }
 
 /// `n` more paid orders of one bread on `paid`'s drop, each from another guest.
@@ -4465,29 +4770,26 @@ fn saved_row(name: &str) -> String {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_product_form_goes_back_to_the_product_list(pool: PgPool) {
+async fn a_new_product_opens_its_page_where_each_field_stays_in_place(pool: PgPool) {
     let app = app(pool);
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let list = "/staff/products";
+    baker.get(list).await.shows(
+        "href=\"/staff/products/new\" title=\"New product\" aria-keyshortcuts=\"n\" data-new",
+    );
 
-    let id = baker
-        .post("/staff/products/new", &product_form(&[]))
-        .await
-        .back_to_list(list, "toegevoegd");
+    let id = new_product(&baker, "Spelt").await;
     let path = format!("{list}/{id}");
-    baker
-        .get(&format!("{list}?toegevoegd={id}"))
-        .await
-        .names_saved_row(&added("Spelt"), &path);
-
     let edited = baker
-        .post(&path, &product_form(&[("name", "Spelt rond")]))
+        .post(&product_field(id, "name"), &[("name", "Spelt rond")])
         .await;
-    assert_eq!(edited.back_to_list(list, "opgeslagen"), id);
-    baker
-        .get(&format!("{list}?opgeslagen={id}"))
-        .await
-        .names_saved_row(&saved_row("Spelt rond"), &path);
+    edited.redirects_to(&path);
+    let renamed = baker
+        .htmx(&product_field(id, "name"), &[("name", "Spelt vierkant")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    assert_eq!(renamed.header("hx-redirect"), "");
+    renamed.shows("<h1 id=\"detail-titel\">Spelt vierkant</h1>");
     baker.get(list).await.lacks("table-row-saved");
 }
 
@@ -4725,10 +5027,7 @@ async fn products_ingredients_recipes_and_polls_are_searched_by_name(pool: PgPoo
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     product(&pool).await;
-    baker
-        .post("/staff/products/new", &product_form(&[]))
-        .await
-        .back_to_list("/staff/products", "toegevoegd");
+    new_product(&baker, "Spelt").await;
     let page = baker.get("/staff/products?q=desem").await;
     page.shows("Desembrood wit");
     page.lacks(">Spelt<");

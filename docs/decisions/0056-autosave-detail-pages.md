@@ -53,3 +53,22 @@ Each area gets its own PR: a `veld/{name}` route with the module's parser, a fra
 template for its fields, a Nieuw form, the detail layout, and its rows in
 `save_to_list.rs`. Archiving, where an area has it, uses the inline two-step with an undo
 toast. The full edit route of an area is removed when its detail page autosaves.
+
+## Owner decision, 2026-11-30: ingredient allergens save on every click
+
+On an ingredient's page the allergen checkboxes save on every click (option A), like every
+other field. A mis-click on an ingredient used in a recipe clears the allergen approval of
+the products made with it (database trigger, ADR 0037), so someone has to approve them
+again. The owner accepts that: the approval exists to catch exactly such a change, and
+the rule stays simple.
+
+## Products (F10, F4b)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the name and the weight each | The store needs a weight above 0 and it goes on the label, so there is no safe default |
+| A new product starts at €0 and outside the webshop; the page focuses the price | Nothing is sold at a price nobody chose. Ordering also still needs the allergen approval |
+| The price and the pay-what-you-want bounds are one field | The bounds are checked against the price |
+| A change to the allergens or the ingredient text that takes the approval away answers with a neutral toast ("approve them again") and swaps the approval card | The approval is gone, not refused; an alert would read as a failure |
+| The allergen approval card holds a link to the approve page; approving stays a button there, with its revision check | Approving is a decision, not an edit (see above) |
+| Delete in place only for a product that no Bread Drop, order, batch or poll names; otherwise the page says to untick Active | Those rows keep their history |

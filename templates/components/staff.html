@@ -95,9 +95,10 @@
 </aside>
 {% endmacro %}
 
-{# aside_card: a titled block in the aside, such as "Gebruikt in". #}
-{% macro aside_card(title, id = "") %}
-<section class="aside-card"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>
+{# aside_card: a titled block in the aside, such as "Gebruikt in". `oob` marks it for an
+   out-of-band swap after a save; it then needs an id. #}
+{% macro aside_card(title, id = "", oob = false) %}
+<section class="aside-card"{% if !id.is_empty() %} id="{{ id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
 <h2 class="aside-card-title">{{ title }}</h2>
 {{ caller() }}
 </section>
