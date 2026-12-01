@@ -278,3 +278,4 @@ import-paste-no-json = The answer has no recipe in it.
 import-paste-bad-json = The recipe in the answer cannot be read: { $detail }
 import-paste-invalid = The recipe in the answer is not complete: { $reason }
 import-paste-more-than-one = The answer held more than one recipe; the first one is shown.
+import-line-left-out-section = Left out: this line is part of a starter, and the starter line stands for it. To keep its ingredients, make the starter a recipe of its own.

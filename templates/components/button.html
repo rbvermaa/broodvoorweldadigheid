@@ -13,3 +13,9 @@
 {%- if loading %}<span class="button-spinner">{{ layout.icon_labelled("loader-circle", layout.t("button-loading")?.as_str())? }}</span>{% endif -%}
 <span class="button-label">{{ label }}</span></button>
 {% endmacro %}
+
+{# link_button: a link that looks like a button, such as one that opens another site in a
+   new tab (`new_tab`). #}
+{% macro link_button(label, href, variant = "secondary", new_tab = false) %}
+<a class="button {% if variant == "secondary" %}button-secondary{% else %}button-primary{% endif %}" href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}><span class="button-label">{{ label }}</span></a>
+{%- endmacro %}

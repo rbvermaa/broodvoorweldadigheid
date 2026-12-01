@@ -789,3 +789,137 @@ async fn reading_polls_and_a_lost_reading_shows_as_failed(pool: PgPool) {
         &[("reason", &english("import-interrupted"))],
     ));
 }
+
+async fn draft_pcts(pool: &PgPool, recipe: RecipeId) -> Vec<Pct> {
+    let mut conn = pool.acquire().await.expect("conn");
+    let versions = store::versions(&mut conn, recipe).await.expect("versions");
+    store::lines(&mut conn, versions[0].id)
+        .await
+        .expect("lines")
+        .iter()
+        .map(|line| line.pct)
+        .collect()
+}
+
+fn made_recipe(reply: &Reply) -> RecipeId {
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text());
+    let id = reply
+        .header(LOCATION.as_str())
+        .strip_prefix("/staff/recipes/")
+        .and_then(|rest| rest.split('?').next())
+        .expect("recipe page")
+        .parse()
+        .expect("id");
+    RecipeId::new(id)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_line_that_stops_being_flour_is_worked_out_again_from_grams(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "other"),
+                ("line-2", "new"),
+                ("role-2", "water"),
+            ],
+        )
+        .await;
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        draft_pcts(&pool, recipe).await,
+        [
+            Pct::HUNDRED,
+            Pct::from_thousandths(25_000),
+            Pct::from_thousandths(87_500),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_section_is_left_out_of_the_draft(pool: PgPool) {
+    let read = READ.replacen(
+        r#""role_hint": "flour", "section": null},
+        {"text": "100 g roggebloem""#,
+        r#""role_hint": "flour", "section": null},
+        {"text": "50 g bloem", "name": "levainbloem", "amount": "50", "unit": "g", "role_hint": "flour", "section": "Levain"},
+        {"text": "100 g roggebloem""#,
+        1,
+    );
+    assert_ne!(read, READ);
+    let model = fake_model(vec![(200, completion(&read))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    baker
+        .get(&path)
+        .await
+        .shows_text(&english("import-line-left-out-section"));
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-2", "new"),
+                ("role-2", "flour"),
+                ("line-3", "new"),
+                ("role-3", "water"),
+            ],
+        )
+        .await;
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        draft_pcts(&pool, recipe).await,
+        [
+            Pct::from_thousandths(80_000),
+            Pct::from_thousandths(20_000),
+            Pct::from_thousandths(70_000),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_double_click_opens_the_one_recipe_it_made(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let create = format!("/staff/recipes/import/{}/create", task.get());
+    wait_until_read(&pool, task).await;
+
+    let fields = [
+        ("name", "Fotobrood"),
+        ("kind", "dough"),
+        ("line-0", "new"),
+        ("role-0", "flour"),
+        ("line-1", "new"),
+        ("role-1", "flour"),
+        ("line-2", "new"),
+        ("role-2", "water"),
+    ];
+    let (first, second) = tokio::join!(baker.post(&create, &fields), baker.post(&create, &fields));
+    assert_eq!(made_recipe(&first), made_recipe(&second));
+    let recipes_made: i64 = sqlx::query_scalar("SELECT count(*) FROM recipe")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(recipes_made, 1);
+}

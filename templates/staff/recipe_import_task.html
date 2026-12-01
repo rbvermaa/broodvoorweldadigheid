@@ -19,7 +19,7 @@
 {% call f::field("textarea", "import-prompt", layout.t("import-paste-prompt")?, value = prompt) %}{% endcall %}
 <p class="import-actions">
 {% call b::button(layout.t("import-copy-prompt")?, variant = "secondary", copies = "import-prompt") %}{% endcall %}
-<a class="button button-secondary" href="{{ app_href }}" target="_blank" rel="noopener noreferrer"><span class="button-label">{{ app_label }}</span></a>
+{% call b::link_button(app_label, app_href, new_tab = true) %}{% endcall %}
 </p>
 <p>{{ layout.t("import-paste-step-app")? }}</p>
 <p>{{ layout.t("import-paste-step-answer")? }}</p>
@@ -73,8 +73,8 @@
 {%- endfor %}
 </ul>
 {%- endif %}
-{%- if line.left_out %}
-<p class="import-line-meta">{{ layout.t("import-line-left-out")? }}</p>
+{%- if !line.left_out.is_empty() %}
+<p class="import-line-meta">{{ line.left_out }}</p>
 {%- else %}
 {% call f::select(line.choice, layout.t("import-line-ingredient")?, line.options.iter(), error = errors.get(line.choice), required = true) %}{% endcall %}
 {% call f::select(line.role, layout.t("import-line-role")?, line.roles.iter(), error = errors.get(line.role)) %}{% endcall %}

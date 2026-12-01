@@ -278,3 +278,4 @@ import-paste-no-json = Er staat geen recept in het antwoord.
 import-paste-bad-json = Het recept in het antwoord is niet te lezen: { $detail }
 import-paste-invalid = Het recept in het antwoord is niet compleet: { $reason }
 import-paste-more-than-one = Het antwoord bevatte meer dan één recept; het eerste staat hieronder.
+import-line-left-out-section = Weggelaten: deze regel hoort bij een desem, en de desemregel staat ervoor. Maak de desem een eigen recept om zijn ingrediënten te houden.

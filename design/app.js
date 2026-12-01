@@ -228,7 +228,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy]");
   const field = button && document.getElementById(button.dataset.copy);
-  if (!field) {
+  if (!field || !navigator.clipboard) {
     return;
   }
   navigator.clipboard.writeText(field.value).then(() => {

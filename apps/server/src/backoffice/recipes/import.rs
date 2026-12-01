@@ -25,7 +25,7 @@ use recipes::import::{
 use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
 use recipes::{
     DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Method,
-    MethodKind, Pct, RecipeInput, RecipeKind,
+    MethodKind, Pct, RecipeInput, RecipeKind, pct_for_grams,
 };
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -710,9 +710,20 @@ fn warning(state: &AppState, warning: &Warning) -> String {
 }
 
 /// A line that can go into the draft: a percentage a draft line can hold.
+/// A line that can go into the draft: a percentage a draft line can hold, and not part of
+/// a starter section, which the starter line itself stands for.
 fn usable(line: &ProposedLine) -> Option<Pct> {
     line.pct
         .filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
+        .filter(|_| !in_starter_section(line))
+}
+
+/// The name a new ingredient gets: the one proposed, or else the name as read.
+fn new_name(line: &ProposedLine, names: &[String], i: usize) -> String {
+    match &line.matched {
+        Match::New { name } => name.clone(),
+        Match::Existing(_) => names.get(i).cloned().unwrap_or_else(|| line.text.clone()),
+    }
 }
 
 fn in_starter_section(line: &ProposedLine) -> bool {
@@ -723,6 +734,8 @@ fn in_starter_section(line: &ProposedLine) -> bool {
 /// A model's answer is the JSON alone; a pasted one is read again as it was pasted.
 struct Proposed {
     proposal: DraftProposal,
+    /// Each line's ingredient name as read, for a new ingredient made from it.
+    names: Vec<String>,
     ingredients: Vec<Ingredient>,
     /// The paste held more than one recipe; the first was taken.
     more_than_one: bool,
@@ -746,6 +759,11 @@ async fn proposal_for(state: &AppState, task: &Task) -> Step<Proposed> {
         .map_err(|e| fail(state, &e))?;
     Ok(Proposed {
         proposal: proposal::propose(&to_extract(&read), &ingredients),
+        names: read
+            .lines
+            .iter()
+            .map(|line| line.name.trim().to_owned())
+            .collect(),
         ingredients,
         more_than_one,
     })
@@ -824,7 +842,8 @@ struct LineView {
     text: String,
     section: String,
     amount: String,
-    left_out: bool,
+    /// Why the line stays out of the draft; empty when it goes in.
+    left_out: String,
     choice: String,
     options: Vec<SelectOption>,
     role: String,
@@ -838,6 +857,7 @@ struct LineView {
 fn line_views(
     state: &AppState,
     proposal: &DraftProposal,
+    names: &[String],
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Vec<LineView> {
@@ -847,10 +867,7 @@ fn line_views(
         .enumerate()
         .map(|(i, line)| {
             let chosen = review.choices.get(i).map_or("", String::as_str);
-            let new_name = match &line.matched {
-                Match::New { name } => name.clone(),
-                Match::Existing(_) => line.text.clone(),
-            };
+            let new_name = new_name(line, names, i);
             let mut options = vec![SelectOption {
                 value: NEW.to_owned(),
                 label: t_with(state, "import-line-new", &[("name", new_name)]),
@@ -869,7 +886,10 @@ fn line_views(
                 (Some(grams), Some(pct)) => t_with(
                     state,
                     "import-line-amount",
-                    &[("grams", grams_text(grams / 1000)), ("pct", pct_text(pct))],
+                    &[
+                        ("grams", grams_text((grams + 500) / 1000)),
+                        ("pct", pct_text(pct)),
+                    ],
                 ),
                 (None, Some(pct)) => {
                     t_with(state, "import-line-amount-pct", &[("pct", pct_text(pct))])
@@ -886,7 +906,11 @@ fn line_views(
                     )
                 }),
                 amount,
-                left_out: usable(line).is_none(),
+                left_out: match usable(line) {
+                    Some(_) => String::new(),
+                    None if in_starter_section(line) => t(state, "import-line-left-out-section"),
+                    None => t(state, "import-line-left-out"),
+                },
                 choice: format!("line-{i}"),
                 options,
                 role: format!("role-{i}"),
@@ -1052,6 +1076,7 @@ async fn render_task(
             None => {
                 let Proposed {
                     proposal,
+                    names,
                     ingredients,
                     more_than_one,
                 } = proposal_for(state, task).await?;
@@ -1068,7 +1093,7 @@ async fn render_task(
                     action: format!("{path}/create"),
                     kinds: kind_options(state, &review.kind),
                     warnings,
-                    lines: line_views(state, &proposal, &ingredients, &review),
+                    lines: line_views(state, &proposal, &names, &ingredients, &review),
                     recipe_name: review.name,
                     method_text: review.method,
                     notes_text: review.notes,
@@ -1178,6 +1203,9 @@ struct Planned {
     part: Part,
     pct: Pct,
     flour: bool,
+    /// Counted as main-dough flour in the proposal.
+    proposed_flour: bool,
+    grams_x1000: Option<u64>,
 }
 
 enum Part {
@@ -1199,6 +1227,7 @@ struct Plan {
 fn plan(
     state: &AppState,
     proposal: &DraftProposal,
+    names: &[String],
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Result<Plan, Errors> {
@@ -1237,10 +1266,7 @@ fn plan(
             } else {
                 None
             };
-            let name = match &line.matched {
-                Match::New { name } => name.clone(),
-                Match::Existing(_) => line.text.clone(),
-            };
+            let name = new_name(line, names, i);
             let key = i18n::search_key(&name);
             let index = new_ingredients
                 .iter()
@@ -1266,7 +1292,9 @@ fn plan(
         lines.push(Planned {
             part,
             pct,
-            flour: role == IngredientRole::Flour && !in_starter_section(line),
+            flour: role == IngredientRole::Flour,
+            proposed_flour: line.role == IngredientRole::Flour,
+            grams_x1000: line.grams_x1000,
         });
     }
     if lines.len() > MAX_LINES {
@@ -1282,6 +1310,7 @@ fn plan(
     let (Ok(kind), true) = (kind, errors.is_empty()) else {
         return Err(errors);
     };
+    regram(&mut lines);
     let shares: Vec<Share> = lines
         .iter()
         .map(|line| Share {
@@ -1304,6 +1333,41 @@ fn plan(
         method: review.method.clone(),
         notes: review.notes.clone(),
     })
+}
+
+/// When the baker's choices change which lines are main-dough flour, every line is worked
+/// out again from its grams against the new flour (ADR 0053). Without grams on every line,
+/// or when a result does not fit a draft line, the percentages stay as proposed.
+fn regram(lines: &mut [Planned]) {
+    if lines.iter().all(|line| line.flour == line.proposed_flour) {
+        return;
+    }
+    let Some(grams) = lines
+        .iter()
+        .map(|line| line.grams_x1000)
+        .collect::<Option<Vec<u64>>>()
+    else {
+        return;
+    };
+    let base: u64 = lines
+        .iter()
+        .zip(&grams)
+        .filter(|(line, _)| line.flour)
+        .map(|(_, grams)| *grams)
+        .sum();
+    let hundred = u64::from(Pct::HUNDRED.thousandths());
+    let pcts: Option<Vec<Pct>> = grams
+        .iter()
+        .map(|grams| {
+            pct_for_grams(*grams, base, hundred)
+                .filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
+        })
+        .collect();
+    if let Some(pcts) = pcts.filter(|_| base > 0) {
+        for (line, pct) in lines.iter_mut().zip(pcts) {
+            line.pct = pct;
+        }
+    }
 }
 
 /// Why the draft could not be made, for the field the baker can fix.
@@ -1427,11 +1491,12 @@ pub async fn create(
         }
         let Proposed {
             proposal,
+            names,
             ingredients,
             ..
         } = proposal_for(&state, &task).await?;
         let review = Review::posted(&fields, proposal.lines.len());
-        let refused = match plan(&state, &proposal, &ingredients, &review) {
+        let refused = match plan(&state, &proposal, &names, &ingredients, &review) {
             Ok(plan) => match make(&state, &staff, &task, &plan).await? {
                 Ok(recipe) => {
                     return Ok(redirect(
@@ -1443,6 +1508,13 @@ pub async fn create(
             },
             Err(errors) => Refused::Form(errors),
         };
+        if let Refused::Form(_) = refused {
+            // A double click: the other post may have made the recipe while this one waited
+            // on its name.
+            if let Some(made) = load_task(&state, &raw).await?.recipe_id {
+                return Ok(redirect(&headers, recipe_path(made)));
+            }
+        }
         match refused {
             Refused::Linked(made) => Ok(redirect(&headers, recipe_path(made))),
             Refused::Form(errors) => {
