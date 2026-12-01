@@ -6,7 +6,7 @@ use auth::Permission;
 use axum::Router;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use catalog::products;
 use domain::{BatchId, IngredientId, Money, ProductId};
@@ -26,8 +26,8 @@ use tower_sessions::Session;
 use super::form::{Errors, Fields, parse_date, parse_grams, parse_money};
 use super::reports::money;
 use super::{
-    Flash, Outcome, Rejection, Step, fail, invalid_status, layout, not_found, path_id, require,
-    saved, t, t_with,
+    Outcome, Rejection, Step, fail, is_htmx, layout, not_found, path_id, redirect, require, t,
+    t_with,
 };
 use crate::components::{Cell, Pill, StackedBar, Table, Tone};
 use crate::pages::{self, Layout};
@@ -40,9 +40,10 @@ const BATCH_DAYS: i32 = 60;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/staff/costing", get(overview))
+        .route("/staff/costing/ingredients/{id}", get(ingredient_page))
         .route(
-            "/staff/costing/ingredients/{id}",
-            get(ingredient_page).post(add_price),
+            "/staff/costing/ingredients/{id}/veld/{field}",
+            post(save_field),
         )
         .route(
             "/staff/costing/ingredients/{id}/preview",
@@ -528,18 +529,50 @@ impl PriceForm {
     }
 }
 
+/// What the price field in templates/staff/costing_price_fields.html reads.
+pub struct PriceView {
+    pub action: String,
+    pub preview: String,
+    pub form: PriceForm,
+    pub errors: Errors,
+    pub conversion: String,
+}
+
+impl PriceView {
+    fn new(state: &AppState, ingredient: IngredientId, form: PriceForm, errors: Errors) -> Self {
+        let path = ingredient_path(ingredient);
+        Self {
+            action: format!("{path}/veld/price"),
+            preview: format!("{path}/preview"),
+            conversion: if errors.get("price").is_empty() && errors.get("weight_g").is_empty() {
+                form.conversion(state)
+            } else {
+                t(state, "costing-conversion-empty")
+            },
+            form,
+            errors,
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "staff/costing_ingredient.html")]
 struct IngredientPage<'a> {
     layout: Layout<'a>,
     heading: String,
-    action: String,
-    preview: String,
     history: Table,
-    conversion: String,
-    form: PriceForm,
-    errors: Errors,
-    saved: bool,
+    v: PriceView,
+}
+
+/// The price field after a save: emptied for the next price, with the history out of
+/// band; after a refusal as typed with its error and a toast.
+#[derive(Template)]
+#[template(path = "staff/costing_price_field.html")]
+struct PriceFieldPage<'a> {
+    layout: Layout<'a>,
+    v: PriceView,
+    history: Option<Table>,
+    toast: String,
 }
 
 async fn load_ingredient(state: &AppState, raw_id: &str) -> Step<Ingredient> {
@@ -551,21 +584,13 @@ async fn load_ingredient(state: &AppState, raw_id: &str) -> Step<Ingredient> {
     })
 }
 
-async fn render_ingredient(
-    state: &AppState,
-    session: &Session,
-    status: StatusCode,
-    ingredient: &Ingredient,
-    form: PriceForm,
-    errors: Errors,
-    saved: bool,
-) -> Outcome {
+async fn price_history(state: &AppState, ingredient: IngredientId) -> Step<Table> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
-    let history = prices::history(&mut conn, ingredient.id)
+    let history = prices::history(&mut conn, ingredient)
         .await
         .map_err(|e| fail(state, &e))?;
     drop(conn);
-    let history = Table {
+    Ok(Table {
         id: "prijshistorie".to_owned(),
         caption: t(state, "costing-history-caption"),
         head: [Cell::text(t(state, "costing-col-valid-from"))]
@@ -587,8 +612,18 @@ async fn render_ingredient(
                     .collect()
             })
             .collect(),
-    };
-    let action = ingredient_path(ingredient.id);
+    })
+}
+
+async fn render_ingredient(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    ingredient: &Ingredient,
+    form: PriceForm,
+    errors: Errors,
+) -> Outcome {
+    let history = price_history(state, ingredient.id).await?;
     Ok(pages::render(
         state,
         status,
@@ -599,17 +634,8 @@ async fn render_ingredient(
                 "costing-ingredient-heading",
                 &[("name", ingredient.name.clone())],
             ),
-            preview: format!("{action}/preview"),
-            action,
             history,
-            conversion: if errors.get("price").is_empty() && errors.get("weight_g").is_empty() {
-                form.conversion(state)
-            } else {
-                t(state, "costing-conversion-empty")
-            },
-            form,
-            errors,
-            saved,
+            v: PriceView::new(state, ingredient.id, form, errors),
         },
     ))
 }
@@ -619,7 +645,6 @@ async fn ingredient_page(
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
-    Query(flash): Query<Flash>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Costing)?;
@@ -637,7 +662,6 @@ async fn ingredient_page(
             &ingredient,
             form,
             Errors::default(),
-            flash.saved(),
         )
         .await
     };
@@ -663,25 +687,36 @@ async fn preview_price(
             &ingredient,
             PriceForm::from_fields(&fields),
             Errors::default(),
-            false,
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-async fn add_price(
+/// The price field (ADR 0056): the price, the weight it is for and the date it counts
+/// from, which only make sense together. A save appends a price to the history; it never
+/// changes one (ADR 0045). htmx gets the field back, emptied for the next price, or 422
+/// with a toast; while the price or the weight is still empty there is nothing to save
+/// yet (204). A plain post goes back to the page, or shows it with the errors.
+async fn save_field(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
-    Path(id): Path<String>,
+    Path((id, field)): Path<(String, String)>,
     Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Costing)?;
         let ingredient = load_ingredient(&state, &id).await?;
+        if field != "price" {
+            return Err(not_found(&state).into());
+        }
         let form = PriceForm::from_fields(&fields);
+        let htmx = is_htmx(&headers);
+        if htmx && (form.price.is_empty() || form.weight_g.is_empty()) {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         let mut errors = Errors::default();
         let price = form.unit_price(&state, &mut errors);
         let valid_from = parse_date(&form.valid_from);
@@ -689,16 +724,38 @@ async fn add_price(
             errors.add("valid_from", t(&state, "costing-error-valid-from"));
         }
         let (Some(price), Some(valid_from)) = (price, valid_from) else {
-            return render_ingredient(
+            if !htmx {
+                return render_ingredient(
+                    &state,
+                    &session,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &ingredient,
+                    form,
+                    errors,
+                )
+                .await;
+            }
+            let error = ["price", "weight_g", "valid_from"]
+                .into_iter()
+                .map(|key| errors.get(key))
+                .find(|message| !message.is_empty())
+                .unwrap_or_default()
+                .to_owned();
+            let page = PriceFieldPage {
+                layout: layout(&state, &session).await?,
+                toast: t_with(
+                    &state,
+                    "toast-not-saved",
+                    &[("field", t(&state, "costing-new-price")), ("error", error)],
+                ),
+                v: PriceView::new(&state, ingredient.id, form, errors),
+                history: None,
+            };
+            return Ok(pages::render(
                 &state,
-                &session,
-                invalid_status(&headers),
-                &ingredient,
-                form,
-                errors,
-                false,
-            )
-            .await;
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &page,
+            ));
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         prices::add(
@@ -713,7 +770,27 @@ async fn add_price(
         )
         .await
         .map_err(|e| fail(&state, &e))?;
-        Ok(saved(&headers, &ingredient_path(ingredient.id)))
+        drop(conn);
+        tracing::info!(
+            staff = staff.0.id.get(),
+            ingredient = ingredient.id.get(),
+            "ingredient price added"
+        );
+        if !htmx {
+            return Ok(redirect(&headers, ingredient_path(ingredient.id)));
+        }
+        let next = PriceForm {
+            price: String::new(),
+            weight_g: String::new(),
+            valid_from: form.valid_from,
+        };
+        let page = PriceFieldPage {
+            layout: layout(&state, &session).await?,
+            v: PriceView::new(&state, ingredient.id, next, Errors::default()),
+            history: Some(price_history(&state, ingredient.id).await?),
+            toast: String::new(),
+        };
+        Ok(pages::render(&state, StatusCode::OK, &page))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

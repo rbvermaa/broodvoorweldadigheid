@@ -21,7 +21,6 @@ product-labels-freezer-days-hint = Best before on the freezer label = freezing d
 product-labels-days-invalid = Enter a whole number of days, from 1 to { $max }.
 # $max: 200
 product-labels-storage-too-long = Use { $max } characters at most.
-product-labels-back = Back to the product
 
 # Back office: a batch's label files
 batch-labels-link = Labels for the Niimbot

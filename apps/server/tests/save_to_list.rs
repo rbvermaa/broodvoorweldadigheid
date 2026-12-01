@@ -192,9 +192,9 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     (
         "costing.rs",
-        "/staff/costing/ingredients/{id}",
-        "add_price",
-        Hub,
+        "/staff/costing/ingredients/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     (
         "costing.rs",
@@ -324,9 +324,9 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ("polls.rs", "/staff/polls/{id}/close", "close", Hub),
     (
         "product_labels.rs",
-        "/staff/products/{id}/etiket",
-        "save",
-        List("/staff/products"),
+        "/staff/products/{id}/etiket/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     ("products.rs", "/staff/products/new", "create", Detail),
     (
@@ -474,9 +474,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "add_cost",
         Hub,
     ),
-    ("settings.rs", "PATH", "save", Settings),
-    ("settings.rs", "ADDRESS_PATH", "save_address", Settings),
-    ("settings.rs", "MARGIN_PATH", "save_margin", Settings),
+    (
+        "settings.rs",
+        "/staff/settings/veld/{field}",
+        "save_field",
+        Autosave,
+    ),
     (
         "sick_day.rs",
         "/staff/bake-days/{id}/cancel",
@@ -582,8 +585,10 @@ fn autosave_and_nieuw_routes_follow_the_detail_page_pattern() {
     for (file, route, handler, after) in ROUTES {
         match after {
             Autosave => assert!(
-                route.ends_with("/{id}/veld/{field}"),
-                "{file} {handler}: an autosave route is /staff/<area>/{{id}}/veld/{{field}}"
+                route.ends_with("/veld/{field}")
+                    && (route.contains("/{id}/") || *route == "/staff/settings/veld/{field}"),
+                "{file} {handler}: an autosave route is /staff/<area>/{{id}}/…/veld/{{field}}, \
+                 or /staff/settings/veld/{{field}} on the one settings page"
             ),
             Detail => assert!(
                 route.ends_with("/new"),
@@ -639,6 +644,45 @@ fn invoicing_ordering_on_account_and_closing_a_poll_never_autosave() {
         assert_ne!(
             listed.3, Autosave,
             "{file} {handler}: {route} is a decision with its own button (ADR 0056)"
+        );
+    }
+}
+
+#[test]
+fn allergen_label_and_may_contain_approvals_never_autosave() {
+    for (file, route, handler) in [
+        ("products.rs", "/staff/products/{id}/approve", "approve"),
+        (
+            "products.rs",
+            "/staff/products/{id}/approve-computed",
+            "approve_computed",
+        ),
+        (
+            "batch_labels.rs",
+            "/staff/bake-days/{id}/batches/{batch}/etiket/{product}/approve",
+            "approve",
+        ),
+        ("kitchen.rs", "APPROVE_PATH", "approve"),
+    ] {
+        let listed = ROUTES
+            .iter()
+            .find(|(f, r, h, _)| *f == file && *r == route && *h == handler)
+            .unwrap_or_else(|| panic!("{file} {route} is listed"));
+        assert_ne!(
+            listed.3, Autosave,
+            "{file} {handler}: {route} is a decision with its own button (ADR 0056)"
+        );
+    }
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/staff");
+    for page in [
+        "product_approve.html",
+        "batch_label.html",
+        "kitchen_may_contain.html",
+    ] {
+        let source = std::fs::read_to_string(templates.join(page)).expect("template");
+        assert!(
+            !source.contains("autosave"),
+            "{page}: an approval page has no fields that save on their own (ADR 0056)"
         );
     }
 }

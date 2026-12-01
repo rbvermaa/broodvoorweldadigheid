@@ -49,7 +49,6 @@ product-labels-freezer-days-hint = Ten minste houdbaar tot op het vriezeretiket 
 product-labels-days-invalid = Vul een heel aantal dagen in, van 1 tot { $max }.
 # $max: 200
 product-labels-storage-too-long = Gebruik hoogstens { $max } tekens.
-product-labels-back = Terug naar het product
 
 # Back office: a batch's label files
 batch-labels-link = Etiketten voor de Niimbot

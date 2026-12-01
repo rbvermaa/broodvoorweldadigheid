@@ -53,7 +53,6 @@ costing-conversion = That’s { $per_kg } per kilo and { $per_gram } per gram.
 costing-conversion-empty = Enter price and weight to see the price per kilo and per gram here.
 costing-valid-from = Valid from
 costing-valid-from-hint = A new price on the same day replaces the previous one from that day.
-costing-save-price = Save price
 costing-error-price = Enter an amount from 0 to 100,000 euros, for example 21.37.
 costing-error-weight = Enter the weight in whole grams, from 1 to 1,000,000, for example 25000.
 costing-error-per-kg-high = That’s more than €100,000 per kg. Is the weight right?

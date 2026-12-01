@@ -1,0 +1,33 @@
+{#- The fields of the settings page, each saving on its own (ADR 0056). They read
+   `v`: backoffice::settings::FieldsView. #}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+
+{% macro public_donations() %}
+{% call st::autosave("public_donations", v.action("public_donations"), layout.t("settings-public-donations")?) %}
+{% call f::checkbox("public_donations", layout.t("settings-public-donations")?, checked = v.public_donations) %}{% endcall %}
+{%- if v.public_donations %}
+<p><a href="/giften">{{ layout.t("settings-public-donations-view")? }}</a></p>
+{%- endif %}
+{% endcall %}
+{% endmacro %}
+
+{% macro address() %}
+{% call st::autosave("address", v.action("address"), layout.t("settings-address")?) %}
+{% call f::field("text", "address", layout.t("settings-address")?, value = v.address, hint = layout.t("settings-address-hint")?, error = v.errors.get("address")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro margin_threshold() %}
+{% call st::autosave("margin_threshold", v.action("margin_threshold"), layout.t("settings-margin")?) %}
+{% call f::field("whole", "margin_threshold", layout.t("settings-margin")?, value = v.margin, hint = layout.t("settings-margin-hint")?, error = v.errors.get("margin_threshold")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{# One field by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "public_donations" %}{% call public_donations() %}{% endcall %}
+{%- else if which == "address" %}{% call address() %}{% endcall %}
+{%- else if which == "margin_threshold" %}{% call margin_threshold() %}{% endcall %}
+{%- endif %}
+{% endmacro %}

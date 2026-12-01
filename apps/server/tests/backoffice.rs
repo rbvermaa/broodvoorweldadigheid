@@ -4870,7 +4870,10 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
     );
     assert_eq!(
         baker
-            .post("/staff/settings", &[("public_donations", "ja")])
+            .post(
+                "/staff/settings/veld/public_donations",
+                &[("public_donations", "ja")]
+            )
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -4883,7 +4886,10 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
     };
     assert_eq!(
         forged
-            .post("/staff/settings", &[("public_donations", "ja")])
+            .post(
+                "/staff/settings/veld/public_donations",
+                &[("public_donations", "ja")]
+            )
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -4894,11 +4900,14 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
     assert_eq!(settings.status, StatusCode::OK, "{}", settings.text);
     settings.shows(&english("settings-public-donations"));
     owner
-        .post("/staff/settings", &[("public_donations", "ja")])
+        .post(
+            "/staff/settings/veld/public_donations",
+            &[("public_donations", "ja")],
+        )
         .await
-        .redirects_to("/staff/settings?opgeslagen=1");
+        .redirects_to("/staff/settings");
     owner
-        .get("/staff/settings?opgeslagen=1")
+        .get("/staff/settings")
         .await
         .shows("name=\"public_donations\" value=\"ja\" checked");
 
@@ -4914,10 +4923,13 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
     page.lacks("klant@example.org");
     visitor.get("/faq").await.shows("href=\"/giften\"");
 
-    owner
-        .post("/staff/settings", &[])
-        .await
-        .redirects_to("/staff/settings?opgeslagen=1");
+    let off = owner
+        .htmx("/staff/settings/veld/public_donations", &[])
+        .await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.text);
+    off.shows("<form class=\"autosave\" id=\"veld-public_donations\"");
+    off.lacks(" checked");
+    off.lacks("href=\"/giften\"");
     assert_eq!(visitor.get("/giften").await.status, StatusCode::NOT_FOUND);
     visitor.get("/faq").await.lacks("href=\"/giften\"");
 }

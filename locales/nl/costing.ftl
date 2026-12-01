@@ -53,7 +53,6 @@ costing-conversion = Dat is { $per_kg } per kilo en { $per_gram } per gram.
 costing-conversion-empty = Vul prijs en gewicht in, dan zie je hier de prijs per kilo en per gram.
 costing-valid-from = Geldig vanaf
 costing-valid-from-hint = Een nieuwe prijs op dezelfde dag vervangt de vorige vanaf die dag.
-costing-save-price = Prijs opslaan
 costing-error-price = Vul een bedrag in van 0 tot 100.000 euro, bijvoorbeeld 21,37.
 costing-error-weight = Vul het gewicht in hele grammen in, van 1 tot 1.000.000, bijvoorbeeld 25000.
 costing-error-per-kg-high = Dat is meer dan € 100.000 per kilo. Klopt het gewicht?
