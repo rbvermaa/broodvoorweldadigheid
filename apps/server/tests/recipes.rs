@@ -509,10 +509,14 @@ async fn baker_writes_a_recipe_with_levain_and_scales_it(pool: PgPool) {
         baker
             .post(
                 &recipe_field(k.dough, field),
-                &[("versie", draft.as_str()), (field, value)],
+                &[
+                    ("versie", draft.as_str()),
+                    ("gewicht", "1500"),
+                    (field, value),
+                ],
             )
             .await
-            .redirects_to(&format!("{version}/edit"));
+            .redirects_to(&format!("{version}/edit?gewicht=1500"));
     }
 
     let page = baker.get(&format!("{version}?gewicht=1870&open=3")).await;

@@ -7,20 +7,20 @@
 
 {% macro lead_time() %}
 {% call st::autosave("lead_time", v.action("lead_time"), layout.t("recipe-lead-time")?) %}
-<input type="hidden" name="versie" value="{{ v.version }}">
+<input type="hidden" name="versie" value="{{ v.version }}"><input type="hidden" name="gewicht" value="{{ v.grams }}">
 {% call f::field("number", "lead_time", layout.t("recipe-lead-time")?, value = v.lead_time, hint = layout.t("recipe-lead-time-hint")?, error = v.errors.get("lead_time")) %}{% endcall %}
 {% endcall %}
 {% endmacro %}
 
 {% macro notes() %}
 {% call st::autosave("notes", v.action("notes"), layout.t("recipe-notes")?, "keyup changed delay:600ms, change") %}
-<input type="hidden" name="versie" value="{{ v.version }}">
+<input type="hidden" name="versie" value="{{ v.version }}"><input type="hidden" name="gewicht" value="{{ v.grams }}">
 {% call f::field("textarea", "notes", layout.t("recipe-notes")?, value = v.notes, error = v.errors.get("notes")) %}{% endcall %}
 {% endcall %}
 {% endmacro %}
 
 {% macro method_text() %}
-{% call m::text_field(v.action("method_text"), v.version, v.method_text, v.errors.get("method_text")) %}{% endcall %}
+{% call m::text_field(v.action("method_text"), v.version, v.grams, v.method_text, v.errors.get("method_text")) %}{% endcall %}
 {% endmacro %}
 
 {# One field by its slug, for the answer to a save. #}

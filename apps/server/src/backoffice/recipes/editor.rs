@@ -1276,7 +1276,7 @@ pub(super) struct Reply<'a> {
     pub(super) status: StatusCode,
 }
 
-pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, view: EditView) -> Outcome {
+pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, mut view: EditView) -> Outcome {
     let state = reply.state;
     let path = version_path(loaded.recipe.id, loaded.version.id);
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
@@ -1294,10 +1294,16 @@ pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, view: EditVi
     let stored = recipes::method::method(&mut conn, loaded.version.id)
         .await
         .map_err(|e| fail(state, &e))?;
+    let grams = view.scale.grams.to_string();
+    let mut v = view
+        .fields
+        .take()
+        .unwrap_or_else(|| VersionFields::of(&loaded.version, String::new()));
+    v.grams.clone_from(&grams);
     let method = method_editor(
         state,
         &path,
-        view.scale.grams.to_string(),
+        grams.clone(),
         &stored,
         view.method,
         &default_start(&state.clock.now_in_bakery()),
@@ -1333,9 +1339,7 @@ pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, view: EditVi
             ),
             saved: view.details_saved,
             editor,
-            v: view
-                .fields
-                .unwrap_or_else(|| VersionFields::of(&loaded.version, String::new())),
+            v,
             method,
         },
     ))
@@ -1408,6 +1412,8 @@ struct VersionFieldPage<'a> {
     layout: Layout<'a>,
     field: &'static str,
     v: VersionFields,
+    /// After the free text saved: the kind switches, with the new stamp.
+    method: Option<MethodEditor>,
     toast: String,
     toast_id: String,
     toast_href: String,
@@ -1441,6 +1447,7 @@ pub(super) async fn save_version_field(
         .await
         .map_err(|e| recipe_error(state, &e))?;
     let mut v = VersionFields::of(&version, String::new());
+    v.grams = fields.text("gewicht").to_owned();
     let result = match field {
         Field::LeadTime => {
             v.lead_time = fields.text("lead_time").to_owned();
@@ -1470,16 +1477,39 @@ pub(super) async fn save_version_field(
     drop(conn);
     let error = match result {
         Ok(()) if !is_htmx(headers) => {
+            let loaded = load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
+            let scale = Scale::read(state, fields, &loaded.products);
             return Ok(redirect(
                 headers,
-                format!("{}/edit", version_path(recipe.id, id)),
+                format!("{}/edit?{}", version_path(recipe.id, id), scale.query()),
             ));
         }
         Ok(()) => {
+            let method = if field == Field::MethodText {
+                let loaded =
+                    load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
+                let scale = Scale::read(state, fields, &loaded.products);
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+                let stored = recipes::method::method(&mut conn, id)
+                    .await
+                    .map_err(|e| fail(state, &e))?;
+                Some(method_editor(
+                    state,
+                    &version_path(recipe.id, id),
+                    scale.grams.to_string(),
+                    &stored,
+                    MethodState::default(),
+                    &default_start(&state.clock.now_in_bakery()),
+                    &BTreeSet::new(),
+                ))
+            } else {
+                None
+            };
             let page = VersionFieldPage {
                 layout: layout(state, reply.session).await?,
                 field: field.slug(),
                 v,
+                method,
                 toast: String::new(),
                 toast_id: String::new(),
                 toast_href: String::new(),
@@ -1502,6 +1532,7 @@ pub(super) async fn save_version_field(
             toast_id: format!("toast-veld-{}", field.slug()),
             toast_href: format!("#veld-{}", field.slug()),
             v,
+            method: None,
         };
         return Ok(pages::render(
             state,
@@ -1512,9 +1543,21 @@ pub(super) async fn save_version_field(
     let loaded = load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
     let mut view = EditView::new(Scale::read(state, fields, &loaded.products));
     if matches!(error, recipes::Error::Frozen | recipes::Error::Stale) {
+        let text = if field == Field::MethodText
+            && matches!(error, recipes::Error::Stale)
+            && !v.method_text.trim().is_empty()
+        {
+            t_with(
+                state,
+                "method-error-stale-text",
+                &[("text", v.method_text.trim().to_owned())],
+            )
+        } else {
+            v.errors.get(field.input()).to_owned()
+        };
         view.notice = Some(Message {
             kind: "error",
-            text: v.errors.get(field.input()).to_owned(),
+            text,
             link: None,
         });
     }

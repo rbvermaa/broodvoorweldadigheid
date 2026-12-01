@@ -98,13 +98,11 @@
 {% endmacro %}
 
 {# The free text of draft `version`, in a form of its own that saves as you type. #}
-{% macro text_field(action, version, text, error) %}
-<div class="method-form">
+{% macro text_field(action, version, grams, text, error) %}
 {% call st::autosave("method_text", action, layout.t("method-text-label")?, "keyup changed delay:600ms, change") %}
-<input type="hidden" name="versie" value="{{ version }}">
+<input type="hidden" name="versie" value="{{ version }}"><input type="hidden" name="gewicht" value="{{ grams }}">
 {% call f::field("textarea", "method_text", layout.t("method-text-label")?, value = text, hint = layout.t("method-text-hint")?, error = error) %}{% endcall %}
 {% endcall %}
-</div>
 {% endmacro %}
 
 {% macro method_editor(m) %}
@@ -117,7 +115,9 @@
 {%- if m.kind == "none" %}
 <p class="field-hint">{{ layout.t("method-none-hint")? }}</p>
 {%- else if m.kind == "text" %}
-{% call text_field(m.text_action, m.version, m.text, m.text_error) %}{% endcall %}
+<div class="method-form">
+{% call text_field(m.text_action, m.version, m.grams, m.text, m.text_error) %}{% endcall %}
+</div>
 {%- else %}
 <p class="field-hint">{% if m.steps.is_empty() %}{{ layout.t("method-steps-empty")? }}{% else %}{{ layout.t("method-edit-hint")? }}{% endif %}</p>
 {%- if !m.steps.is_empty() %}
@@ -185,6 +185,14 @@
 <p class="field-hint">{{ layout.t("method-error-steps")? }}</p>
 {%- endif %}
 {%- endif %}
+{% call switches(m, false) %}{% endcall %}
+</section>
+{% endmacro %}
+
+{# The switches to another kind; they post the stamp of the instructions shown. `oob`
+   swaps them after the free text saved on its own, so they carry its new stamp. #}
+{% macro switches(m, oob) %}
+<div id="werkwijze-wissel"{% if oob %} hx-swap-oob="true"{% endif %}>
 {% call l::cluster() %}
 {%- for sw in m.switches %}
 {%- if m.asks %}
@@ -203,5 +211,5 @@
 {% call d::confirm_dialog(sw.dialog, sw.label, sw.text, sw.confirm, m.kind_action) %}<input type="hidden" name="kind" value="{{ sw.kind }}"><input type="hidden" name="seen" value="{{ m.stamp }}"><input type="hidden" name="gewicht" value="{{ m.grams }}">{% endcall %}
 {%- endfor %}
 {%- endif %}
-</section>
+</div>
 {% endmacro %}

@@ -994,36 +994,6 @@ pub async fn add_new_ingredient(
     Ok(created)
 }
 
-/// Saves the lead time and notes of a draft; its lines stay as they are.
-///
-/// # Errors
-/// [`Error::NotFound`], [`Error::Frozen`], or [`Error::Invalid`] for a bad lead time.
-pub async fn save_details(
-    conn: &mut PgConnection,
-    id: RecipeVersionId,
-    lead_time_hours: Option<i32>,
-    notes: &str,
-) -> Result<Version, Error> {
-    validate_draft(&DraftInput {
-        lines: Vec::new(),
-        lead_time_hours,
-        notes: String::new(),
-    })?;
-    let mut tx = conn.begin().await?;
-    let recipe_id = lock_draft(&mut tx, id).await?;
-    sqlx::query!(
-        "UPDATE recipe_version SET lead_time_hours = $2, notes = $3 WHERE id = $1",
-        id.get(),
-        lead_time_hours,
-        notes,
-    )
-    .execute(&mut *tx)
-    .await?;
-    let saved = version(&mut tx, recipe_id, id).await?;
-    tx.commit().await?;
-    Ok(saved)
-}
-
 /// Saves the lead time of a draft; nothing else changes.
 ///
 /// # Errors

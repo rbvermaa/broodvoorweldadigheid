@@ -869,3 +869,63 @@ async fn open_notes_stay_open_and_the_end_warns_about_untimed_steps(pool: PgPool
     saved.shows("id=\"stap-0-neer\"");
     saved.shows_text("1 step has no duration and isn’t counted.");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_kind_switch_after_the_text_saved_on_its_own_is_not_stale(pool: PgPool) {
+    let app = app(pool.clone());
+    let (recipe_id, v1) = recipe(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = version_path(recipe_id, v1);
+    let s = seen(&pool, v1).await;
+    baker
+        .post(&format!("{path}/method"), &[("kind", "text"), ("seen", &s)])
+        .await;
+    let page = baker.get(&format!("{path}/edit?gewicht=1500")).await;
+    page.shows("id=\"werkwijze-wissel\"");
+    page.shows("<input type=\"hidden\" name=\"gewicht\" value=\"1500\">");
+    let saved = baker
+        .post_htmx(
+            &format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
+            &[
+                ("versie", &v1.get().to_string()),
+                ("gewicht", "1500"),
+                ("method_text", "Meng alles"),
+            ],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<div id=\"werkwijze-wissel\" hx-swap-oob=\"true\">");
+    let fresh = seen(&pool, v1).await;
+    assert_ne!(fresh, s);
+    saved.shows(&format!("name=\"seen\" value=\"{fresh}\""));
+    saved.shows("name=\"gewicht\" value=\"1500\"");
+    let switched = baker
+        .post(
+            &format!("{path}/method"),
+            &[("kind", "steps"), ("seen", &fresh)],
+        )
+        .await;
+    assert_eq!(switched.status, StatusCode::SEE_OTHER, "{}", switched.text);
+    assert_eq!(stored(&pool, v1).await, Method::Steps(Vec::new()));
+    saved.lacks("method-form");
+
+    let lost = baker
+        .post(
+            &format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
+            &[
+                ("versie", &v1.get().to_string()),
+                ("method_text", "Kneden "),
+            ],
+        )
+        .await;
+    assert_eq!(
+        lost.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        lost.text
+    );
+    lost.shows_text(&english_with(
+        "method-error-stale-text",
+        &[("text", "Kneden")],
+    ));
+}

@@ -297,6 +297,8 @@ pub struct VersionFields {
     path: String,
     /// The version's id, posted back as `versie`.
     pub version: String,
+    /// The dough weight the page shows, kept by the kind switches.
+    pub grams: String,
     pub lead_time: String,
     pub notes: String,
     /// Only for the answer to a save: the edit page shows the text in the method editor.
@@ -309,6 +311,7 @@ impl VersionFields {
         Self {
             path: recipe_path(version.recipe_id),
             version: version.id.get().to_string(),
+            grams: String::new(),
             lead_time: version
                 .lead_time_hours
                 .map(|h| h.to_string())

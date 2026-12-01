@@ -962,16 +962,15 @@ async fn a_draft_line_is_edited_added_and_removed_on_its_own(mut conn: PoolConne
         vec![line(flour, 100), line(salt, 2)]
     );
 
-    let details = store::save_details(&mut conn, v1.id, Some(12), "Warm rijzen")
+    store::set_lead_time(&mut conn, v1.id, Some(12))
+        .await
+        .unwrap();
+    let details = store::set_notes(&mut conn, v1.id, "Warm rijzen")
         .await
         .unwrap();
     assert_eq!(details.lead_time_hours, Some(12));
     assert_eq!(details.notes, "Warm rijzen");
     assert_eq!(store::lines(&mut conn, v1.id).await.unwrap().len(), 2);
-    assert!(matches!(
-        store::save_details(&mut conn, v1.id, Some(169), "").await,
-        Err(Error::Invalid("lead_time_hours"))
-    ));
 
     let full = draft(vec![line(flour, 1); store::MAX_LINES]);
     store::save_draft(&mut conn, v1.id, &full).await.unwrap();
@@ -1012,7 +1011,7 @@ async fn a_frozen_version_refuses_line_edits(mut conn: PoolConnection<Postgres>)
         let refused = edit_now(&mut conn, v1.id, &edit).await;
         assert!(matches!(refused, Err(Error::Frozen)), "{refused:?}");
     }
-    let refused = store::save_details(&mut conn, v1.id, Some(1), "x").await;
+    let refused = store::set_lead_time(&mut conn, v1.id, Some(1)).await;
     assert!(matches!(refused, Err(Error::Frozen)), "{refused:?}");
     assert_eq!(
         store::lines(&mut conn, v1.id).await.unwrap(),
