@@ -1869,7 +1869,12 @@ fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, new_flour: boo
                 index: position,
                 flour: new_flour,
             },
-            scale.open.clone(),
+            scale
+                .open
+                .iter()
+                .copied()
+                .filter(|i| *i != position)
+                .collect(),
         ),
     };
     let shares = shares(formula);
@@ -1986,7 +1991,7 @@ async fn change_line(
                     loaded
                 };
                 let mut view = EditView::refused(scale, text, add);
-                view.swap = swap;
+                view.swap = swap.filter(|_| !matches!(error, recipes::Error::Stale));
                 return render_edit(&reply, &current, view).await;
             }
         };

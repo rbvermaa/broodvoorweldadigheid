@@ -906,7 +906,7 @@ async fn recipe_line_swap(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .await?
         .send_keys(Key::Enter)
         .await?;
-    fill(driver, "#wissel-1", "volkoren").await?;
+    fill(driver, "#wissel-1", &wholemeal_name).await?;
     let suggestion = format!("#wissel-1-suggesties button[value=\"i{wholemeal}\"]");
     wait_for("the swap suggestion", || async {
         Ok(driver.find(By::Css(&suggestion)).await.ok().map(|_| ()))
@@ -916,7 +916,12 @@ async fn recipe_line_swap(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     fits_a_phone(driver, "the recipe edit page with a swap open").await?;
     driver.set_window_rect(0, 0, PHONE.0, PHONE.1).await?;
     click(driver, &suggestion).await?;
-    wait_for_text(driver, "#receptuur tbody:nth-of-type(2)", &wholemeal_name).await?;
+    wait_for_text(
+        driver,
+        "#receptuur tbody:nth-of-type(2) .recipe-name-line",
+        &wholemeal_name,
+    )
+    .await?;
     let stored: Vec<(Option<i64>, i32)> = sqlx::query_as(
         "SELECT ingredient_id, bakers_pct_x1000 FROM recipe_line
          WHERE recipe_version_id = $1 ORDER BY position",

@@ -145,6 +145,7 @@ recipe-add-error-choose = Pick an ingredient or recipe from the list, or create 
 recipe-swap = Change { $name }
 recipe-swap-label = Replace { $name } with
 recipe-swap-hint = Type a name and pick from the list. The line keeps its percentage.
+recipe-swap-submit = Replace
 recipe-swap-error-choose = Pick an ingredient or recipe from the list to replace { $name }.
 recipe-add-error-first-pct = Enter a percentage for the first line.
 recipe-line-error-grams = Enter a whole number of grams above 0.

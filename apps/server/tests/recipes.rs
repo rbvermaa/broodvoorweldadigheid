@@ -3251,6 +3251,10 @@ async fn a_draft_line_swaps_its_ingredient_in_place(pool: PgPool) {
     ));
     unknown.shows("<details class=\"recipe-swap\" open>");
     unknown.shows("id=\"wissel-2\" name=\"q\" value=\"Spelt\"");
+    let form = &unknown.text[unknown.text.find("id=\"wissel-2\"").expect("swap input")..];
+    let submit = form.find(&english("recipe-swap-submit")).expect("submit");
+    let matches = form.find("id=\"wissel-2-suggesties\"").expect("matches");
+    assert!(submit < matches, "Enter must not pick the first match");
 
     let itself = baker
         .htmx_post(

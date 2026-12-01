@@ -45,7 +45,7 @@
 {% endmacro %}
 
 {#- Replaces what a draft line holds, keeping its percentage: a pencil opens a type-ahead
-   whose matches submit as `to`; Enter takes an exact name. #}
+   whose matches submit as `to`; Enter or the button takes an exact name. #}
 {% macro swap(e, row) %}
 <details class="recipe-swap"{% if row.swap.open %} open{% endif %}>
 <summary class="recipe-swap-summary">{{ layout.icon("pencil")? }}<span class="visually-hidden">{{ row.swap.summary }}</span></summary>
@@ -55,6 +55,7 @@
 <label class="field-label" for="{{ row.swap.id }}">{{ row.swap.label }}</label>
 <input class="field-input" id="{{ row.swap.id }}" name="q" value="{{ row.swap.q }}" type="search" autocomplete="off" aria-describedby="{{ row.swap.id }}-hint" aria-controls="{{ row.swap.id }}-suggesties" hx-get="{{ row.swap.search }}" hx-trigger="input changed delay:200ms, search" hx-target="#{{ row.swap.id }}-suggesties" hx-swap="innerHTML" hx-sync="this:replace">
 <p class="field-hint" id="{{ row.swap.id }}-hint">{{ layout.t("recipe-swap-hint")? }}</p>
+<button type="submit" class="button button-secondary button-small"><span class="button-label">{{ layout.t("recipe-swap-submit")? }}</span></button>
 <div id="{{ row.swap.id }}-suggesties" class="recipe-suggestions">{% call matches(row.swap.matches, "to") %}{% endcall %}</div>
 </form>
 </details>

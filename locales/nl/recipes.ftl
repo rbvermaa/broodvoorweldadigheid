@@ -145,6 +145,7 @@ recipe-add-error-choose = Kies een ingrediënt of recept uit de lijst, of maak e
 recipe-swap = { $name } wijzigen
 recipe-swap-label = { $name } vervangen door
 recipe-swap-hint = Typ een naam en kies uit de lijst. De regel houdt zijn percentage.
+recipe-swap-submit = Vervangen
 recipe-swap-error-choose = Kies een ingrediënt of recept uit de lijst om { $name } te vervangen.
 recipe-add-error-first-pct = Vul voor de eerste regel een percentage in.
 recipe-line-error-grams = Vul een heel aantal gram in boven 0.
