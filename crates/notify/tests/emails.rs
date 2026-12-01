@@ -7,8 +7,9 @@ use jiff::civil::{Date, date};
 use notify::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, Email, EmailKind, Item, LoginLink, OnAccountConfirmation, OrderCancelled,
-    OrderConfirmation, OrderLine, OutgoingEmail, Pickup, PickupMoved, PickupReminder, Recipient,
-    SendError, SickDayCancelled, SubscriptionConfirmation, VoteConfirmation,
+    OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange, PasskeyChanged, Pickup,
+    PickupMoved, PickupReminder, Recipient, SendError, SickDayCancelled, SubscriptionConfirmation,
+    VoteConfirmation,
 };
 
 const NBSP: char = '\u{a0}';
@@ -526,6 +527,51 @@ fn staff_login_link_is_english_and_needs_only_the_company_name() {
     };
     assert!(matches!(
         Composer::new(&english, &nameless).staff_login_link(&link),
+        Err(ComposeError::Company)
+    ));
+}
+
+#[test]
+fn staff_passkey_changed_is_english_for_each_change() {
+    let english = Translator::english().expect("English texts");
+    let company = company();
+    let composer = Composer::new(&english, &company);
+    let change = |change| PasskeyChanged {
+        to: "eigenaar@example.org".to_owned(),
+        staff_name: "Bas".to_owned(),
+        passkey_name: "Work phone".to_owned(),
+        change,
+        at: "Tuesday 1 December 2026, 09:00".to_owned(),
+    };
+    let added = composer
+        .staff_passkey_changed(&change(PasskeyChange::Added))
+        .expect("compose");
+    assert_eq!(added.kind, EmailKind::StaffPasskeyChanged);
+    assert!(
+        added.subject.contains("Bas added a passkey"),
+        "{}",
+        added.subject
+    );
+    assert!(added.text.contains("Work phone"), "{}", added.text);
+    snapshot("staff-passkey-added", &added);
+    let removed = composer
+        .staff_passkey_changed(&change(PasskeyChange::Removed))
+        .expect("compose");
+    assert!(
+        removed.subject.contains("removed a passkey"),
+        "{}",
+        removed.subject
+    );
+    let reset = composer
+        .staff_passkey_changed(&change(PasskeyChange::Reset))
+        .expect("compose");
+    assert!(reset.text.contains("command line"), "{}", reset.text);
+    let nameless = Company {
+        name: String::new(),
+        ..company.clone()
+    };
+    assert!(matches!(
+        Composer::new(&english, &nameless).staff_passkey_changed(&change(PasskeyChange::Added)),
         Err(ComposeError::Company)
     ));
 }

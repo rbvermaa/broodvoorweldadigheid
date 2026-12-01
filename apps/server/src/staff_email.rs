@@ -239,5 +239,5 @@ pub async fn use_link(
         return server_error(&state, &error);
     }
     tracing::info!(staff = user.id.get(), role = %user.role, "staff signed in with an email link");
-    Redirect::to("/staff").into_response()
+    Redirect::to(&crate::staff_passkey::after_link_sign_in(&state, user.id).await).into_response()
 }

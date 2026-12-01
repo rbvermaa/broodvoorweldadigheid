@@ -266,7 +266,7 @@ backup-unschedule: ## Stop the hourly backups and remove the LaunchAgent
 
 # The values reach the cli as environment variables, never spliced into the command line,
 # so names like "Bas van 't Hof" survive.
-.PHONY: staff-list staff-email
+.PHONY: staff-list staff-email staff-passkey-reset
 staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links) and/or SUB (Kanidm UUID)
 	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL$$SUB" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org [SUB=<kanidm uuid>]"; exit 2; }
 	STAFF_SUB="$$SUB" STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
@@ -278,6 +278,10 @@ staff-list: ## List the staff with their id, role and email (stack must be up)
 staff-email: ## Set where a staff member's sign-in links go: ID (from staff-list), EMAIL (empty clears it)
 	@test -n "$$ID" || { echo "usage: make staff-email ID=1 EMAIL=bas@example.org"; exit 2; }
 	STAFF_ID="$$ID" STAFF_EMAIL="$$EMAIL" $(COMPOSE) run --rm --no-deps -e STAFF_ID -e STAFF_EMAIL migrate staff set-email
+
+staff-passkey-reset: ## Remove all passkeys of staff member ID (lost or stolen device); the owners get an email
+	@test -n "$$ID" || { echo "usage: make staff-passkey-reset ID=1"; exit 2; }
+	STAFF_ID="$$ID" $(COMPOSE) run --rm --no-deps -e STAFF_ID migrate staff passkey-reset
 
 kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/client-secret (stack must be up)
 	@mkdir -p $(OIDC_DIR) && chmod 755 $(OIDC_DIR)

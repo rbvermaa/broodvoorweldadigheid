@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, backup_state,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS \"created!\",\n            (extract(epoch FROM last_used_at) * 1000000)::bigint AS last_used\n         FROM staff_passkey WHERE staff_id = $1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "backup_state",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "backup_state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_used",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "62cd6ff6c4bd8f862e34f9388d9e2f3e625166f90c2529ad0746fb38e60d7102"
+}

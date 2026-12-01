@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff_passkey SET name = $3 WHERE id = $2 AND staff_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "91fd0065de3834e5c3959f593d41b5c824410ab2a7dd3e6043c6012c6796478e"
+}

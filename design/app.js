@@ -505,3 +505,49 @@ document.addEventListener("click", (event) => {
     shown.querySelector("[data-import-clip-box]").focus();
   });
 });
+
+// Passkeys (templates/components/button.html passkey_button, ADR 0063). The options come
+// with the page, so the browser's prompt opens straight from the tap: Safari refuses it
+// after an await. The answer goes back as JSON; a failure brings fresh options.
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-passkey]");
+  if (!button) {
+    return;
+  }
+  const message = document.getElementById(button.dataset.message);
+  const say = (text) => {
+    message.textContent = text;
+    message.hidden = false;
+  };
+  const credentials = window.PublicKeyCredential;
+  if (!credentials?.parseCreationOptionsFromJSON || !credentials?.parseRequestOptionsFromJSON) {
+    say(button.dataset.unsupported);
+    return;
+  }
+  const options = JSON.parse(button.dataset.options);
+  let credential;
+  try {
+    credential = button.dataset.passkey === "register"
+      ? await navigator.credentials.create({ publicKey: credentials.parseCreationOptionsFromJSON(options) })
+      : await navigator.credentials.get({ publicKey: credentials.parseRequestOptionsFromJSON(options) });
+  } catch {
+    say(button.dataset.failed);
+    return;
+  }
+  const name = document.getElementById(button.dataset.nameField)?.value ?? "";
+  const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+  const response = await fetch(button.dataset.action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+    body: JSON.stringify({ credential: credential.toJSON(), name }),
+  }).catch(() => null);
+  const answer = await response?.json().catch(() => null);
+  if (answer?.redirect) {
+    window.location.assign(answer.redirect);
+    return;
+  }
+  if (answer?.options) {
+    button.dataset.options = JSON.stringify(answer.options);
+  }
+  say(answer?.error ?? button.dataset.failed);
+});

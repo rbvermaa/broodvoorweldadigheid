@@ -81,7 +81,7 @@ The MVP gets the bakery selling online. Phase 2 moves recipes and labels into th
 | F11d | Public donation page | Totals per drop and per charity on the site, switched on when you are ready; never shows names or individual amounts | Phase 2 |
 | F11e | Your contribution | For admins. Per drop and per charity, the costs the bakery covers so the charity gets the full amount: BTW owed on the donations, Mollie fees, ingredient cost and other costs entered per drop (packaging, energy). Shows the total and what it means per euro donated, for example “for every €1 the charity received, you covered €0.38”. Ingredient cost uses a per-product estimate until costing (F16) ships, then the actual batch cost | MVP |
 | F12 | Privacy tools | Export and delete a customer's data; marketing consent | MVP |
-| F13 | Staff roles | Owner, baker and counter roles; passkey login (planned in our own server), with an emailed sign-in link as fallback and for local testing; Kanidm is being phased out (owner 2026-12-01); owner and baker can refund an order, only the owner can cancel a whole bake day | MVP |
+| F13 | Staff roles | Owner, baker and counter roles; passkey login checked by our own server (ADR 0063), with an emailed sign-in link as fallback, for recovery and for local testing; Kanidm is being phased out (owner 2026-12-01); owner and baker can refund an order, only the owner can cancel a whole bake day | MVP |
 | F14 | Recipe versions | Base recipes in baker's percentages with sub-recipes, preferments and hydration, relative to the recipe's own flour (main dough = 100%, owner 2026-11-26); a version freezes once a batch uses it, and editing creates the next version | Phase 2 |
 | F14a | Batches | The baker starts each batch by hand for any quantity; each batch copies the recipe version; the baker adjusts lines and quantities with an optional reason; grams recalculate live; a batch locks when mixed; actual pieces and waste are recorded after baking | Phase 2 |
 | F14b | Promote an adjustment | Save a batch formula as the next recipe version in one action | Phase 2 |
@@ -503,7 +503,7 @@ Only the shop and the Mollie webhook face the internet; everything else needs a 
 
 **Access**
 
-- Staff sign in with passkeys (planned in our own server) or with a one-time link emailed to their address, which is also how local testing signs in. Kanidm still works but is being phased out (owner 2026-12-01). Roles limit who can refund, edit allergens or close a bake day. Owner and baker can refund an order; only the owner can cancel a whole bake day.
+- Staff sign in with passkeys, which our own server checks (WebAuthn, ADR 0063), or with a one-time link emailed to their address, which is also how they recover a lost device and how local testing signs in. The owners get an email when a passkey is added or removed. Kanidm still works but is being phased out (owner 2026-12-01). Roles limit who can refund, edit allergens or close a bake day. Owner and baker can refund an order; only the owner can cancel a whole bake day.
 
 - Customers log in with email magic links, so no customer passwords are stored.
 

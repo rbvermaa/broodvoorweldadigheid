@@ -19,3 +19,13 @@
 {% macro link_button(label, href, variant = "secondary", new_tab = false) %}
 <a class="button {% if variant == "secondary" %}button-secondary{% else %}button-primary{% endif %}" href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}><span class="button-label">{{ label }}</span></a>
 {%- endmacro %}
+
+{# passkey_button: starts a passkey ceremony in design/app.js (ADR 0063). `ceremony` is
+   "register" or "sign-in", `options` the server's JSON, `action` where the answer goes;
+   texts appear in the element with id `message`. `name_field` is the id of the field with
+   the new passkey's name. #}
+{% macro passkey_button(label, ceremony, options, action, message, name_field = "") %}
+<button type="button" class="button button-primary" data-passkey="{{ ceremony }}" data-options="{{ options }}" data-action="{{ action }}" data-message="{{ message }}" data-unsupported='{{ layout.t("staff-passkey-unsupported")? }}' data-failed='{{ layout.t("staff-passkey-failed")? }}'
+{%- if !name_field.is_empty() %} data-name-field="{{ name_field }}"{% endif %}><span class="button-label">{{ label }}</span></button>
+<p class="field-error" id="{{ message }}" role="alert" hidden></p>
+{% endmacro %}

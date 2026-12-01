@@ -37,6 +37,7 @@ email_kinds! {
     PickupReminder => "pickup_reminder",
     SickDayCancelled => "sick_day_cancelled",
     StaffLoginLink => "staff_login_link",
+    StaffPasskeyChanged => "staff_passkey_changed",
     SubscriptionConfirmation => "subscription_confirmation",
     VoteConfirmation => "vote_confirmation",
 }

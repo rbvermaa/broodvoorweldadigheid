@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.public_key, p.sign_count, p.backup_eligible,\n            s.webauthn_user_handle AS \"handle!\"\n         FROM staff_passkey p JOIN staff_user s ON s.id = p.staff_id\n         WHERE p.credential_id = $1 AND s.active AND s.webauthn_user_handle IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sign_count",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "sign_count"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "backup_eligible",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "staff_passkey",
+            "name": "backup_eligible"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "handle!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "staff_user",
+            "name": "webauthn_user_handle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "0a1e61692cf93a3b983d7abc0fd1f09c1922c7a80e1d4ce95d715e93617ae3de"
+}

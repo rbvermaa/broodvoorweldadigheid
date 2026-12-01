@@ -31,6 +31,7 @@ pub mod site;
 pub mod staff;
 pub mod staff_email;
 pub mod staff_login;
+pub mod staff_passkey;
 pub mod staff_session;
 pub mod state;
 #[cfg(test)]
@@ -75,7 +76,8 @@ pub fn router(state: AppState) -> Router {
         .merge(privacy::routes())
         .merge(public_donations::routes())
         .route("/staff/logout", post(staff::logout))
-        .merge(backoffice::routes());
+        .merge(backoffice::routes())
+        .merge(staff_passkey::routes());
     if state.config.dev_staff_login {
         routes = routes.route(staff::DEV_LOGIN_PATH, post(staff::dev_login));
     }
@@ -102,6 +104,7 @@ pub fn router(state: AppState) -> Router {
                     get(staff::login).post(staff_email::request_link),
                 )
                 .route(staff::KANIDM_PATH, get(staff::kanidm))
+                .route(staff_passkey::SIGN_IN_PATH, post(staff_passkey::sign_in))
                 .route(
                     &format!("{}/{{token}}", staff_email::LINK_PATH),
                     get(staff_email::link_page).post(staff_email::use_link),

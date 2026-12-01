@@ -13,7 +13,9 @@ base64.workspace = true
 clap = { workspace = true, features = ["env"] }
 db = { path = "../../crates/db" }
 domain = { path = "../../crates/domain" }
+i18n = { path = "../../crates/i18n" }
 jiff.workspace = true
+notify = { path = "../../crates/notify" }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

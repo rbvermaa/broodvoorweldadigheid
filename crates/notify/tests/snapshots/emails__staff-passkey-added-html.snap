@@ -1,0 +1,32 @@
+---
+source: crates/notify/tests/emails.rs
+expression: email.html
+---
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Bas added a passkey</title>
+</head>
+<body style="margin: 0; padding: 0; background: #ffffff; color: #111111; font-family: 'Inter', system-ui, 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', sans-serif; font-size: 16px; line-height: 1.5;">
+<table role="presentation" style="background: #ffffff;" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="padding: 24px 12px;" align="center">
+<table role="presentation" style="max-width: 768px; border: 2px solid #111111; border-collapse: collapse; background: #ffffff;" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="padding: 24px 24px 16px; border-bottom: 3px double #111111; color: #111111; font-family: 'Oswald', 'Arial Narrow', 'Roboto Condensed', sans-serif; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; text-align: center; text-transform: uppercase;">Brood voor Weldadigheid<br><span style="font-family: 'Inter', system-ui, 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', sans-serif; font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none;">#payitforward</span></td></tr>
+<tr><td style="padding: 24px;">
+<h1 style="margin: 0 0 16px; color: #111111; font-family: 'Oswald', 'Arial Narrow', 'Roboto Condensed', sans-serif; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; text-transform: uppercase;">Passkeys changed</h1>
+<p style="margin: 0 0 16px;">Hi,</p>
+<p style="margin: 0 0 16px;">Bas added a passkey called “Work phone” on Tuesday 1 December 2026, 09:00.</p>
+<p style="margin: 0 0 16px;">Didn’t expect this? Remove their passkeys with make staff-passkey-reset and check who can read their email.</p>
+<p style="margin: 0 0 16px;">See you in the bakery</p>
+</td></tr>
+<tr><td style="padding: 16px 24px; border-top: 1px solid #e5e5e5; color: #525252; font-size: 14px;">
+<p style="margin: 0 0 8px;">Brood voor Weldadigheid</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

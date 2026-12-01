@@ -70,6 +70,16 @@ pub enum StaffCommand {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
     },
+    #[command(
+        about = "Remove all passkeys of a staff member, for a lost or stolen device; they sign in \
+                 with an email link and add a new passkey. The owners get an email"
+    )]
+    PasskeyReset {
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+        #[arg(long, env = "STAFF_ID")]
+        id: i64,
+    },
     #[command(about = "Set the address that sign-in links go to; empty clears it")]
     SetEmail {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
@@ -228,6 +238,14 @@ pub enum Error {
     BadEmail(String),
     #[error("there is no staff member with id {0}")]
     NoSuchStaff(i64),
+    #[error(transparent)]
+    Passkey(#[from] auth::passkey::Error),
+    #[error(transparent)]
+    Notice(#[from] notify::staff::NoticeError),
+    #[error(transparent)]
+    I18n(#[from] i18n::I18nError),
+    #[error("database error: {0}")]
+    Sqlx(#[from] sqlx::Error),
 }
 
 pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode, Error> {
@@ -240,7 +258,7 @@ pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode,
             println!("migrations applied");
         }
         Command::Kanidm(command) => print!("{}", kanidm::execute(command)?),
-        Command::Staff(command) => execute_staff(command).await?,
+        Command::Staff(command) => execute_staff(command, now).await?,
         Command::DevSecrets { dir } => {
             for path in dev_secrets::write(&dir, dev_secrets::random_password)? {
                 println!("wrote {}", path.display());
@@ -265,7 +283,7 @@ fn non_blank(email: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
+async fn execute_staff(command: StaffCommand, now: jiff::Timestamp) -> Result<(), Error> {
     match command {
         StaffCommand::Add {
             database_url,
@@ -298,6 +316,15 @@ async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
                 added.id.get()
             );
         }
+        StaffCommand::PasskeyReset { database_url, id } => {
+            let pool = db::connect(&database_url).await?;
+            let reset = reset_passkeys(&pool, domain::StaffUserId::new(id), now).await;
+            pool.close().await;
+            let removed = reset?.ok_or(Error::NoSuchStaff(id))?;
+            println!(
+                "removed {removed} passkeys of staff member {id}; they sign in with an email link now"
+            );
+        }
         StaffCommand::List { database_url } => {
             let pool = db::connect(&database_url).await?;
             let staff = auth::staff::list(&pool).await;
@@ -324,6 +351,44 @@ async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+struct At(jiff::Timestamp);
+
+impl domain::Clock for At {
+    fn now(&self) -> jiff::Timestamp {
+        self.0
+    }
+}
+
+/// Removes the passkeys and queues the owners' notice in one transaction; `None` when
+/// there is no such staff member.
+async fn reset_passkeys(
+    pool: &db::PgPool,
+    id: domain::StaffUserId,
+    now: jiff::Timestamp,
+) -> Result<Option<u64>, Error> {
+    let Some(staff) = auth::staff::find(pool, id).await? else {
+        return Ok(None);
+    };
+    let english = i18n::Translator::english()?;
+    let mut tx = pool.begin().await?;
+    let removed = auth::passkey::remove_all(&mut tx, id).await?;
+    if removed > 0 {
+        let owners = auth::passkey::owner_addresses(&mut tx).await?;
+        notify::staff::queue_passkey_changed(
+            &mut tx,
+            &english,
+            &At(now),
+            &owners,
+            &staff.name,
+            "",
+            notify::PasskeyChange::Reset,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(removed))
 }
 
 /// One line per staff member, tab-separated.

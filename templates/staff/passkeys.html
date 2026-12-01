@@ -1,0 +1,40 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/dialog.html" as d %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("staff-passkeys-title")? }}{% endblock %}
+{% block page %}
+{% call st::page_header(layout.t("staff-passkeys-title")?, layout.t("staff-passkeys-intro")?) %}{% endcall %}
+{% call s::status(saved) %}{% endcall %}
+{% if last %}{% call fb::alert("error", layout.t("staff-passkeys-last")?) %}{% endcall %}{% endif %}
+{% if duplicate %}{% call fb::alert("warning", layout.t("staff-passkeys-duplicate")?) %}{% endcall %}{% endif %}
+{%- if let Some(options) = options %}
+{% if prompt %}{% call fb::alert("info", layout.t("staff-passkeys-prompt")?) %}{% endcall %}{% endif %}
+<div>
+{% call f::field("text", "passkey-name", layout.t("staff-passkeys-name")?) %}{% endcall %}
+{% call b::passkey_button(layout.t("staff-passkeys-add")?, "register", options, action, "passkey-message", "passkey-name") %}{% endcall %}
+{% if prompt %}{% call b::link_button(layout.t("staff-passkeys-skip")?, "/staff") %}{% endcall %}{% endif %}
+</div>
+{%- else %}
+{% call fb::alert("info", layout.t("staff-passkeys-unavailable")?) %}{% endcall %}
+{%- endif %}
+{% if rows.is_empty() %}
+<p>{{ layout.t("staff-passkeys-none")? }}</p>
+{% endif %}
+{% for row in rows %}
+<section aria-labelledby="passkey-{{ row.id }}">
+<h2 id="passkey-{{ row.id }}">{{ row.name }}</h2>
+<p class="field-hint">{{ layout.t("staff-passkeys-col-created")? }}: {{ row.created }} · {{ layout.t("staff-passkeys-col-used")? }}: {{ row.used }}{% if row.synced %} · {{ layout.t("staff-passkeys-synced")? }}{% endif %}</p>
+<form method="post" action="{{ row.rename_action }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", row.field, layout.t("staff-passkeys-col-name")?, value = row.name) %}{% endcall %}
+{% call b::button(layout.t("staff-passkeys-rename")?, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+{% call b::button(layout.t("staff-passkeys-remove")?, variant = "danger", small = true, opens = row.dialog) %}{% endcall %}
+</form>
+{% call d::confirm_dialog(row.dialog, layout.t("staff-passkeys-remove")?, row.remove_text, layout.t("staff-passkeys-remove")?, row.remove_action) %}{% endcall %}
+</section>
+{% endfor %}
+{% endblock %}

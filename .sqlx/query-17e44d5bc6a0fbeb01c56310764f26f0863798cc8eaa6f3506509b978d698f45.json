@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT btrim(email) AS \"email!\" FROM staff_user\n         WHERE role = 'owner' AND active AND COALESCE(btrim(email), '') <> ''\n         ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "17e44d5bc6a0fbeb01c56310764f26f0863798cc8eaa6f3506509b978d698f45"
+}
