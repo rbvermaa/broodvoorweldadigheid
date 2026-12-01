@@ -544,3 +544,38 @@ async fn an_api_key_never_reaches_a_stored_error(pool: PgPool) {
         format!("Bearer {KEY}")
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_section_recipes_of_an_import_list_it_too(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = clock();
+    let pending = new_task(&mut conn, &clock).await;
+    let done = done_task(&mut conn, &clock).await;
+    let dough = recipe(&mut conn, "Kaneelbroodjes").await;
+    let starter = recipe(&mut conn, "Kaneelbroodjes – Desem").await;
+
+    assert!(matches!(
+        tasks::add_recipe(&mut conn, pending, starter).await,
+        Err(Error::Status(Status::Pending))
+    ));
+    tasks::set_recipe(&mut conn, done, dough).await.unwrap();
+    tasks::add_recipe(&mut conn, done, starter).await.unwrap();
+    tasks::add_recipe(&mut conn, done, starter).await.unwrap();
+    tasks::add_recipe(&mut conn, done, dough).await.unwrap();
+
+    for made in [dough, starter] {
+        let imports = tasks::for_recipe(&mut conn, made).await.unwrap();
+        assert_eq!(imports.len(), 1, "{made:?}");
+        assert_eq!(imports[0].task.id, done);
+        assert_eq!(imports[0].task.recipe_id, Some(dough));
+        assert_eq!(imports[0].images.len(), 2);
+    }
+
+    sqlx::query("DELETE FROM recipe WHERE id = $1")
+        .bind(starter.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(tasks::for_recipe(&mut conn, dough).await.unwrap().len(), 1);
+    assert_eq!(tasks::images(&mut conn, done).await.unwrap().len(), 2);
+}

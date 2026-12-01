@@ -9,7 +9,7 @@ use crate::provider::Provider;
 
 pub const RECIPE_PROMPT: &str = "\
 You read bread and pastry recipes from photos and screenshots. The recipe is usually in \
-Dutch. Return the recipe as JSON that follows the schema.
+Dutch. Return the recipe as JSON that follows the schema. Several images show one recipe.
 
 Rules:
 - Copy every number exactly as it is written. Never calculate, convert, round, scale or \
@@ -17,28 +17,73 @@ add up anything. Leave a value null when it is not written.
 - Write amounts with a point as decimal separator and without thousands separators: \
 \"1,5\" becomes \"1.5\" and \"1.000 g\" becomes \"1000\". When an amount is not a plain \
 number, such as a range, a fraction or \"a pinch\", set amount to null and unit to \"other\".
+- yield_text is the yield as written, such as \"makes eight 121-gram buns\" or \"2 broden\", \
+or null.
+- sections lists every heading of the recipe in order: title as written, and kind_hint: \
+starter for a starter, levain, desem, poolish, biga or other preferment; dough for a dough; \
+filling for a filling, schmear, cream or spread; topping for a topping, crumble or glaze; \
+note for a heading with only text and no ingredients of the recipe, such as timing, \
+equipment, or an ingredient used outside the recipe such as butter for the tin; other \
+otherwise. text is the text under a note heading as written, otherwise null. A recipe \
+without headings has no sections.
 - One entry in lines per ingredient line. text is the whole line as written. name is the \
 ingredient name as written, without the amount or unit.
 - unit is the unit as written: g, kg, ml, l, % (baker's percentage), pcs (pieces), el \
 (eetlepel), tl (theelepel), or other.
+- pct is the baker's percentage printed next to the line's amount, such as \"6.5\" for \
+\"6.5%\", or null.
 - role_hint is flour for any flour or meal, water for water, starter for a sourdough \
 starter, levain, desem or zuurdesem, and other for everything else.
-- section is the heading the line is under, such as \"Levain\" or \"Deeg\", or null.
+- section is the title of the heading the line is under, exactly as in sections, or null.
+- refers_to is the title of another section, exactly as in sections, when the line uses \
+that section, such as \"Freshly fed starter (above)\", \"levain (hierboven)\" or a line \
+named after a section; otherwise null.
 - steps are the method steps in order, each as written. notes is any other text, or null.
 - Keep the language of the recipe. Do not translate.";
 
 pub const RECIPE_USER_TEXT: &str = "Read the recipe in these images.";
 
 /// The model's reading of a recipe. Numbers are decimal strings as written, such as
-/// `"500"` or `"1.5"`; nothing in here is computed.
+/// `"500"` or `"1.5"`; nothing in here is computed. Answers from before sections existed
+/// have no `yield_text`, `sections`, `pct` or `refers_to` and still read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeExtract {
     pub name: String,
     pub kind: Option<String>,
+    /// Such as "makes eight 121-gram buns".
+    #[serde(default)]
+    pub yield_text: Option<String>,
     pub dough_weight_g: Option<String>,
+    /// Empty: one recipe without headings.
+    #[serde(default)]
+    pub sections: Vec<Section>,
     pub lines: Vec<ExtractLine>,
     pub steps: Vec<String>,
     pub notes: Option<String>,
+}
+
+/// A heading of the recipe: a part with its own ingredients, or a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Section {
+    pub title: String,
+    pub kind_hint: SectionHint,
+    /// The text under a note heading.
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionHint {
+    Starter,
+    Dough,
+    Filling,
+    Topping,
+    Other,
+    Note,
+}
+
+impl SectionHint {
+    const ALL: [&'static str; 6] = ["starter", "dough", "filling", "topping", "other", "note"];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,9 +93,15 @@ pub struct ExtractLine {
     pub name: String,
     pub amount: Option<String>,
     pub unit: Unit,
+    /// The baker's percentage printed next to the amount.
+    #[serde(default)]
+    pub pct: Option<String>,
     pub role_hint: RoleHint,
-    /// The heading the line is under, such as a levain.
+    /// The title of the section the line is under.
     pub section: Option<String>,
+    /// The title of another section this line uses, such as "starter (above)".
+    #[serde(default)]
+    pub refers_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,24 +159,38 @@ impl Output for RecipeExtract {
         let line = json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["text", "name", "amount", "unit", "role_hint", "section"],
+            "required": ["text", "name", "amount", "unit", "pct", "role_hint", "section", "refers_to"],
             "properties": {
                 "text": text,
                 "name": text,
                 "amount": decimal,
                 "unit": { "type": "string", "enum": ["g", "kg", "ml", "l", "%", "pcs", "el", "tl", "other"] },
+                "pct": decimal,
                 "role_hint": { "type": "string", "enum": ["flour", "water", "starter", "other"] },
                 "section": optional_text,
+                "refers_to": optional_text,
+            },
+        });
+        let section = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "kind_hint", "text"],
+            "properties": {
+                "title": text,
+                "kind_hint": { "type": "string", "enum": SectionHint::ALL },
+                "text": optional_text,
             },
         });
         json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "kind", "dough_weight_g", "lines", "steps", "notes"],
+            "required": ["name", "kind", "yield_text", "dough_weight_g", "sections", "lines", "steps", "notes"],
             "properties": {
                 "name": text,
                 "kind": optional_text,
+                "yield_text": optional_text,
                 "dough_weight_g": decimal,
+                "sections": { "type": "array", "items": section },
                 "lines": { "type": "array", "items": line },
                 "steps": { "type": "array", "items": text },
                 "notes": optional_text,
@@ -140,6 +205,20 @@ impl Output for RecipeExtract {
         if let Some(weight) = self.dough_weight_g.as_deref().filter(|w| !is_decimal(w)) {
             return Err(format!("dough_weight_g {weight:?} is not a decimal"));
         }
+        let mut titles: Vec<String> = Vec::with_capacity(self.sections.len());
+        for (index, section) in self.sections.iter().enumerate() {
+            let title = title_key(&section.title);
+            if title.is_empty() {
+                return Err(format!("section {index} has no title"));
+            }
+            if titles.contains(&title) {
+                return Err(format!(
+                    "two sections are titled {:?}; give each its own title",
+                    section.title.trim()
+                ));
+            }
+            titles.push(title);
+        }
         for (index, line) in self.lines.iter().enumerate() {
             if line.name.trim().is_empty() {
                 return Err(format!("line {index} has no name"));
@@ -147,9 +226,31 @@ impl Output for RecipeExtract {
             if let Some(amount) = line.amount.as_deref().filter(|a| !is_decimal(a)) {
                 return Err(format!("line {index} amount {amount:?} is not a decimal"));
             }
+            if let Some(pct) = line.pct.as_deref().filter(|p| !is_decimal(p)) {
+                return Err(format!("line {index} pct {pct:?} is not a decimal"));
+            }
+            if let Some(section) = line.section.as_deref().filter(|_| !titles.is_empty())
+                && !titles.contains(&title_key(section))
+            {
+                return Err(format!(
+                    "line {index} section {section:?} is not the title of one of the sections"
+                ));
+            }
+            if line
+                .refers_to
+                .as_deref()
+                .is_some_and(|to| title_key(to).is_empty())
+            {
+                return Err(format!("line {index} refers_to is empty; use null"));
+            }
         }
         Ok(())
     }
+}
+
+/// A section title as it is compared: trimmed and lowercase.
+fn title_key(title: &str) -> String {
+    title.trim().to_lowercase()
 }
 
 /// Reads one recipe from `images`, in the order given.
@@ -371,20 +472,32 @@ mod tests {
         let mut value = RecipeExtract {
             name: "Desembrood".to_owned(),
             kind: None,
+            yield_text: None,
             dough_weight_g: Some("900".to_owned()),
+            sections: vec![],
             lines: vec![ExtractLine {
                 text: "500 g tarwebloem".to_owned(),
                 name: "tarwebloem".to_owned(),
                 amount: Some("500".to_owned()),
                 unit: Unit::Gram,
+                pct: None,
                 role_hint: RoleHint::Flour,
                 section: None,
+                refers_to: None,
             }],
             steps: vec![],
             notes: None,
         };
         edit(&mut value);
         value.check()
+    }
+
+    fn section(title: &str, kind_hint: SectionHint) -> Section {
+        Section {
+            title: title.to_owned(),
+            kind_hint,
+            text: None,
+        }
     }
 
     #[test]
@@ -399,6 +512,65 @@ mod tests {
         assert!(extract_with(|v| v.dough_weight_g = Some("ca. 900".to_owned())).is_err());
         assert!(extract_with(|v| v.lines[0].name = String::new()).is_err());
         assert!(extract_with(|v| v.lines[0].amount = Some("1,5".to_owned())).is_err());
+        assert!(extract_with(|v| v.lines[0].pct = Some("6,5".to_owned())).is_err());
+    }
+
+    #[test]
+    fn check_accepts_sections_and_references() {
+        let sections = |v: &mut RecipeExtract| {
+            v.sections = vec![
+                section("STARTER", SectionHint::Starter),
+                section("Dough", SectionHint::Dough),
+                section("Timing", SectionHint::Note),
+            ];
+            v.lines[0].section = Some("dough ".to_owned());
+            v.lines[0].pct = Some("6.5".to_owned());
+            v.lines[0].refers_to = Some("Starter".to_owned());
+        };
+        assert_eq!(extract_with(sections), Ok(()));
+        assert_eq!(
+            extract_with(|v| v.lines[0].section = Some("Deeg".to_owned())),
+            Ok(()),
+            "without sections a line's heading is free text"
+        );
+    }
+
+    #[test]
+    fn check_refuses_sections_that_do_not_fit_together() {
+        let with = |edit: fn(&mut RecipeExtract)| {
+            extract_with(|v| {
+                v.sections = vec![
+                    section("Starter", SectionHint::Starter),
+                    section("Dough", SectionHint::Dough),
+                ];
+                edit(v);
+            })
+        };
+        assert!(with(|v| v.sections[1].title = " ".to_owned()).is_err());
+        assert!(with(|v| v.sections[1].title = "starter".to_owned()).is_err());
+        assert!(with(|v| v.lines[0].section = Some("Filling".to_owned())).is_err());
+        assert!(with(|v| v.lines[0].refers_to = Some(String::new())).is_err());
+        assert_eq!(
+            with(|v| v.lines[0].refers_to = Some("Filling".to_owned())),
+            Ok(()),
+            "recipes::import warns about a reference it cannot place"
+        );
+    }
+
+    #[test]
+    fn an_answer_from_before_sections_still_reads() {
+        let old: RecipeExtract = serde_json::from_str(
+            r#"{"name": "Desembrood", "kind": null, "dough_weight_g": null,
+              "lines": [{"text": "500 g tarwebloem", "name": "tarwebloem", "amount": "500",
+                         "unit": "g", "role_hint": "flour", "section": "Deeg"}],
+              "steps": [], "notes": null}"#,
+        )
+        .unwrap();
+        assert!(old.sections.is_empty());
+        assert_eq!(old.yield_text, None);
+        assert_eq!(old.lines[0].pct, None);
+        assert_eq!(old.lines[0].refers_to, None);
+        assert_eq!(old.check(), Ok(()));
     }
 
     #[test]
@@ -411,18 +583,29 @@ mod tests {
             serde_json::to_string(&RoleHint::Starter).unwrap(),
             r#""starter""#
         );
+        let hints: Vec<SectionHint> = serde_json::from_value(json!(SectionHint::ALL)).unwrap();
+        assert_eq!(hints.len(), 6);
     }
 
     #[test]
     fn the_schema_requires_every_field_and_lists_every_unit() {
         let schema = RecipeExtract::schema();
-        assert_eq!(schema["required"].as_array().unwrap().len(), 6);
+        assert_eq!(schema["required"].as_array().unwrap().len(), 8);
+        let line = &schema["properties"]["lines"]["items"];
         assert_eq!(
-            schema["properties"]["lines"]["items"]["properties"]["unit"]["enum"]
-                .as_array()
-                .unwrap()
-                .len(),
+            line["properties"]["unit"]["enum"].as_array().unwrap().len(),
             9
+        );
+        assert_eq!(line["required"].as_array().unwrap().len(), 8);
+        for field in ["pct", "refers_to"] {
+            assert!(line["required"].as_array().unwrap().contains(&json!(field)));
+        }
+        let section = &schema["properties"]["sections"]["items"];
+        assert_eq!(section["required"], json!(["title", "kind_hint", "text"]));
+        assert_eq!(section["additionalProperties"], json!(false));
+        assert_eq!(
+            section["properties"]["kind_hint"]["enum"],
+            json!(["starter", "dough", "filling", "topping", "other", "note"])
         );
     }
 }

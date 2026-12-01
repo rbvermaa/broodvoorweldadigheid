@@ -135,3 +135,48 @@ fn pasted_answers_name_their_source() {
     assert_eq!(PastedSource::GeminiApp.model(), "gemini-app (pasted)");
     assert_eq!(PastedSource::Other.model(), "other (pasted)");
 }
+
+#[test]
+fn an_answer_with_sections_and_references_is_read() {
+    let answer = r#"Here it is:
+```json
+{"name": "Kaneelbroodjes", "kind": null, "yield_text": "8 broodjes van 121 g",
+ "dough_weight_g": null,
+ "sections": [
+   {"title": "Desem", "kind_hint": "starter", "text": null},
+   {"title": "Deeg", "kind_hint": "dough", "text": null},
+   {"title": "Extra", "kind_hint": "note", "text": "60 g boter voor de vorm"}],
+ "lines": [
+   {"text": "100% 50 g volkoren tarwebloem", "name": "volkoren tarwebloem", "amount": "50",
+    "unit": "g", "pct": "100", "role_hint": "flour", "section": "Desem", "refers_to": null},
+   {"text": "30% 92 g desem (hierboven)", "name": "desem", "amount": "92", "unit": "g",
+    "pct": "30", "role_hint": "starter", "section": "Deeg", "refers_to": "Desem"}],
+ "steps": [], "notes": null}
+```"#;
+    let pasted = parse_pasted(answer).unwrap();
+    let value = pasted.value;
+    assert_eq!(value.yield_text.as_deref(), Some("8 broodjes van 121 g"));
+    assert_eq!(value.sections.len(), 3);
+    assert_eq!(value.sections[2].kind_hint, ai::SectionHint::Note);
+    assert_eq!(
+        value.sections[2].text.as_deref(),
+        Some("60 g boter voor de vorm")
+    );
+    assert_eq!(value.lines[0].pct.as_deref(), Some("100"));
+    assert_eq!(value.lines[1].refers_to.as_deref(), Some("Desem"));
+}
+
+#[test]
+fn a_line_under_a_heading_that_is_not_listed_is_refused() {
+    let answer = r#"{"name": "Kaneelbroodjes", "kind": null, "yield_text": null,
+ "dough_weight_g": null,
+ "sections": [{"title": "Deeg", "kind_hint": "dough", "text": null}],
+ "lines": [{"text": "50 g bloem", "name": "bloem", "amount": "50", "unit": "g", "pct": null,
+            "role_hint": "flour", "section": "Desem", "refers_to": null}],
+ "steps": [], "notes": null}"#;
+    let refused = parse_pasted(answer).unwrap_err();
+    assert!(
+        matches!(&refused, PasteError::Invalid(reason) if reason.contains("\"Desem\"")),
+        "{refused:?}"
+    );
+}
