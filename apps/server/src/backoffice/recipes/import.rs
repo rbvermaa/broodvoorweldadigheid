@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use ai::AiProvider;
+use ai::recipe::{PasteError, PastedSource};
 use ai::tasks::{self, Kind, NewImage, NewTask, Status, Task};
 use askama::Template;
 use auth::Permission;
@@ -30,6 +32,7 @@ use tower_sessions::Session;
 
 use super::super::form::{Errors, Fields, pct_text, pct_value};
 use super::super::ingredients::{parse_hydration, role_label};
+use super::super::settings::provider_label;
 use super::super::{
     Outcome, Rejection, Step, fail, invalid_status, layout, not_found, path_id, redirect, require,
     t, t_with,
@@ -62,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/recipes/import/{task}", get(task_page))
         .route("/staff/recipes/import/{task}/create", post(create))
         .route("/staff/recipes/import/{task}/retry", post(retry))
+        .route("/staff/recipes/import/{task}/paste", post(paste))
         .route("/staff/recipes/import/{task}/photos/{n}", get(photo))
 }
 
@@ -106,11 +110,103 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Who reads the photos: a model set up on the server, or a chat app the owner pastes the
+/// answer from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadWith {
+    Model(AiProvider),
+    App(PastedSource),
+}
+
+impl ReadWith {
+    fn value(self) -> &'static str {
+        match self {
+            Self::Model(provider) => provider.slug(),
+            Self::App(PastedSource::ClaudeApp) => "claude-app",
+            Self::App(PastedSource::GeminiApp) => "gemini-app",
+            Self::App(PastedSource::Other) => "other-app",
+        }
+    }
+
+    fn parse(state: &AppState, value: &str) -> Option<Self> {
+        if let Some(app) = ai_reader::CHAT_APPS
+            .into_iter()
+            .find(|app| Self::App(*app).value() == value)
+        {
+            return Some(Self::App(app));
+        }
+        let provider = AiProvider::from_slug(value).ok()?;
+        let reader = state.ai.as_deref()?;
+        reader
+            .configured()
+            .iter()
+            .any(|choice| choice.provider == provider)
+            .then_some(Self::Model(provider))
+    }
+}
+
+const fn app_label(app: PastedSource) -> &'static str {
+    match app {
+        PastedSource::ClaudeApp => "import-read-with-claude-app",
+        PastedSource::GeminiApp => "import-read-with-gemini-app",
+        PastedSource::Other => "import-read-with-other-app",
+    }
+}
+
+/// The default: the model chosen in Settings when it is set up, else the first model that
+/// is, else the Claude app.
+async fn default_read_with(state: &AppState) -> Step<ReadWith> {
+    let Some(reader) = state.ai.as_deref() else {
+        return Ok(ReadWith::App(PastedSource::ClaudeApp));
+    };
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let preferred = catalog::company::import_provider(&mut conn)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    Ok(reader
+        .pick(preferred)
+        .map_or(ReadWith::App(PastedSource::ClaudeApp), ReadWith::Model))
+}
+
+fn read_with_options(state: &AppState, chosen: ReadWith) -> Vec<SelectOption> {
+    let models = state
+        .ai
+        .as_deref()
+        .map(ai_reader::Reader::configured)
+        .unwrap_or_default();
+    let models = models.into_iter().map(|choice| {
+        let name = choice
+            .label
+            .unwrap_or_else(|| t(state, provider_label(choice.provider)));
+        (
+            ReadWith::Model(choice.provider),
+            t_with(
+                state,
+                "import-read-with-model",
+                &[("name", name), ("model", choice.model)],
+            ),
+        )
+    });
+    let apps = ai_reader::CHAT_APPS
+        .into_iter()
+        .map(|app| (ReadWith::App(app), t(state, app_label(app))));
+    models
+        .chain(apps)
+        .map(|(read_with, label)| SelectOption {
+            value: read_with.value().to_owned(),
+            label,
+            selected: read_with == chosen,
+        })
+        .collect()
+}
+
 #[derive(Template)]
 #[template(path = "staff/recipe_import.html")]
 struct UploadPage<'a> {
     layout: Layout<'a>,
-    ready: bool,
+    /// A model is set up; without one only the chat apps read.
+    models: bool,
+    read_with: Vec<SelectOption>,
     hint: String,
     accept: &'static str,
     error: String,
@@ -120,14 +216,20 @@ async fn render_upload(
     state: &AppState,
     session: &Session,
     status: StatusCode,
+    chosen: Option<ReadWith>,
     error: String,
 ) -> Outcome {
+    let chosen = match chosen {
+        Some(chosen) => chosen,
+        None => default_read_with(state).await?,
+    };
     Ok(pages::render(
         state,
         status,
         &UploadPage {
             layout: layout(state, session).await?,
-            ready: state.ai.is_some(),
+            models: state.ai.is_some(),
+            read_with: read_with_options(state, chosen),
             hint: t_with(
                 state,
                 "import-photos-hint",
@@ -149,7 +251,7 @@ pub async fn upload_form(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        render_upload(&state, &session, StatusCode::OK, String::new()).await
+        render_upload(&state, &session, StatusCode::OK, None, String::new()).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -201,44 +303,78 @@ async fn read_photo(state: &AppState, field: Field<'_>) -> Result<Option<Upload>
     }))
 }
 
-async fn read_photos(state: &AppState, mut multipart: Multipart) -> Result<Vec<Upload>, String> {
-    let mut photos = Vec::new();
+/// The photos and the "Read with" choice of an upload.
+struct Posted {
+    photos: Vec<Upload>,
+    read_with: Option<ReadWith>,
+}
+
+async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Posted, String> {
+    let mut posted = Posted {
+        photos: Vec::new(),
+        read_with: None,
+    };
+    let mut too_many = false;
     loop {
         let field = multipart
             .next_field()
             .await
             .map_err(|_| upload_error(state, "import-error-upload", ""))?;
         let Some(field) = field else { break };
-        if field.name() != Some("photos") {
-            continue;
-        }
-        if let Some(photo) = read_photo(state, field).await? {
-            if photos.len() == MAX_FILES {
-                return Err(upload_error(state, "import-error-too-many", ""));
+        match field.name() {
+            Some("read_with") => {
+                let value = field
+                    .text()
+                    .await
+                    .map_err(|_| upload_error(state, "import-error-upload", ""))?;
+                posted.read_with = ReadWith::parse(state, value.trim());
             }
-            photos.push(photo);
+            Some("photos") => {
+                if let Some(photo) = read_photo(state, field).await? {
+                    too_many |= posted.photos.len() == MAX_FILES;
+                    if !too_many {
+                        posted.photos.push(photo);
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    if photos.is_empty() {
+    if too_many {
+        return Err(upload_error(state, "import-error-too-many", ""));
+    }
+    if posted.photos.is_empty() {
         return Err(upload_error(state, "import-error-none", ""));
     }
-    Ok(photos)
+    Ok(posted)
 }
 
-/// Stores the photos with a new task and starts reading them.
+/// Stores the photos with a new task. A model starts reading them; a chat app waits for
+/// the answer the owner pastes.
 async fn start_task(
     state: &AppState,
     conn: &mut PgConnection,
     staff: &Staff,
-    reader: &ai_reader::Reader,
+    read_with: ReadWith,
     images: &[NewImage<'_>],
 ) -> Step<AiTaskId> {
+    let model = match read_with {
+        ReadWith::App(app) => app.model().to_owned(),
+        ReadWith::Model(provider) => state
+            .ai
+            .as_deref()
+            .map(|reader| reader.task_model(provider))
+            .transpose()
+            .map_err(|e| fail(state, &e))?
+            .flatten()
+            .ok_or_else(|| fail(state, &"the provider is not set up"))?,
+    };
     let id = tasks::create(
         conn,
         state.clock.as_ref(),
         &NewTask {
             kind: Kind::RecipeImport,
-            model: reader.model(),
+            model: &model,
             prompt: ai::recipe::RECIPE_PROMPT,
             staff_user_id: Some(staff.0.id),
         },
@@ -246,7 +382,9 @@ async fn start_task(
     )
     .await
     .map_err(|e| fail(state, &e))?;
-    ai_reader::start(state.clone(), id);
+    if let ReadWith::Model(provider) = read_with {
+        ai_reader::start(state.clone(), id, provider);
+    }
     Ok(id)
 }
 
@@ -261,17 +399,25 @@ pub async fn upload(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let Some(reader) = state.ai.clone() else {
-            return render_upload(&state, &session, StatusCode::CONFLICT, String::new()).await;
-        };
-        let photos = match multipart {
-            Ok(multipart) => read_photos(&state, multipart).await,
+        let posted = match multipart {
+            Ok(multipart) => read_upload(&state, multipart).await,
             Err(_) => Err(upload_error(&state, "import-error-upload", "")),
         };
-        let photos = match photos {
-            Ok(photos) => photos,
+        let (photos, read_with) = match posted {
+            Ok(Posted {
+                photos,
+                read_with: Some(read_with),
+            }) => (photos, read_with),
+            Ok(Posted {
+                read_with: None, ..
+            }) => {
+                let error = t(&state, "import-error-read-with");
+                return render_upload(&state, &session, invalid_status(&headers), None, error)
+                    .await;
+            }
             Err(error) => {
-                return render_upload(&state, &session, invalid_status(&headers), error).await;
+                return render_upload(&state, &session, invalid_status(&headers), None, error)
+                    .await;
             }
         };
         let images: Vec<NewImage<'_>> = photos
@@ -283,28 +429,29 @@ pub async fn upload(
             })
             .collect();
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        let id = start_task(&state, &mut conn, &staff, &reader, &images).await?;
+        let id = start_task(&state, &mut conn, &staff, read_with, &images).await?;
         Ok(redirect(&headers, task_path(id)))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// "Try again": a new task with the same photos. The failed one stays as it is.
+/// "Try again": a new task with the same photos, read by the model or chat app chosen
+/// next to the button. The failed one stays as it is.
 pub async fn retry(
     State(state): State<AppState>,
     staff: Staff,
-    session: Session,
     headers: HeaderMap,
     Path(raw): Path<String>,
+    Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let task = load_task(&state, &raw).await?;
-        if task.status != Status::Failed {
+        let failed = task.status == Status::Failed
+            || ai_reader::is_stale(state.ai.as_deref(), &task, state.clock.now());
+        let Some(read_with) = ReadWith::parse(&state, fields.text("read_with")).filter(|_| failed)
+        else {
             return Ok(redirect(&headers, task_path(task.id)));
-        }
-        let Some(reader) = state.ai.clone() else {
-            return render_upload(&state, &session, StatusCode::CONFLICT, String::new()).await;
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let stored = tasks::images(&mut conn, task.id)
@@ -318,7 +465,7 @@ pub async fn retry(
                 bytes: &image.bytes,
             })
             .collect();
-        let id = start_task(&state, &mut conn, &staff, &reader, &images).await?;
+        let id = start_task(&state, &mut conn, &staff, read_with, &images).await?;
         Ok(redirect(&headers, task_path(id)))
     };
     run.await.unwrap_or_else(Rejection::into_response)
@@ -573,20 +720,35 @@ fn in_starter_section(line: &ProposedLine) -> bool {
 }
 
 /// The proposal for a done task, against the ingredients there are now.
-async fn proposal_for(state: &AppState, task: &Task) -> Step<(DraftProposal, Vec<Ingredient>)> {
+/// A model's answer is the JSON alone; a pasted one is read again as it was pasted.
+struct Proposed {
+    proposal: DraftProposal,
+    ingredients: Vec<Ingredient>,
+    /// The paste held more than one recipe; the first was taken.
+    more_than_one: bool,
+}
+
+async fn proposal_for(state: &AppState, task: &Task) -> Step<Proposed> {
     let raw = task
         .raw_output
         .as_deref()
         .ok_or_else(|| fail(state, &"done task without output"))?;
-    let read: ai::RecipeExtract = serde_json::from_str(raw).map_err(|e| fail(state, &e))?;
+    let (read, more_than_one) = match serde_json::from_str::<ai::RecipeExtract>(raw) {
+        Ok(read) => (read, false),
+        Err(_) => {
+            let pasted = ai::recipe::parse_pasted(raw).map_err(|e| fail(state, &e))?;
+            (pasted.value, pasted.more_than_one)
+        }
+    };
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let ingredients = recipes::ingredients::list(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
-    Ok((
-        proposal::propose(&to_extract(&read), &ingredients),
+    Ok(Proposed {
+        proposal: proposal::propose(&to_extract(&read), &ingredients),
         ingredients,
-    ))
+        more_than_one,
+    })
 }
 
 /// The review form as posted, or as proposed before the first post.
@@ -768,9 +930,21 @@ struct TaskPage<'a> {
 
 enum PageState {
     Reading,
+    /// A chat app reads: copy the prompt, attach the photos there, paste the answer here.
+    Paste {
+        prompt: String,
+        app_href: &'static str,
+        app_label: String,
+        action: String,
+        answer: String,
+        /// Why the last paste was refused, and the message to paste back into the chat.
+        refusal: String,
+        fix: String,
+    },
     Failed {
         reason: String,
         retry: String,
+        read_with: Vec<SelectOption>,
     },
     Made {
         text: String,
@@ -787,35 +961,83 @@ enum PageState {
     },
 }
 
+/// A refused paste, shown again with its reason.
+#[derive(Default)]
+struct PasteForm {
+    answer: String,
+    error: String,
+    fix: String,
+}
+
+const fn app_link(app: PastedSource) -> (&'static str, &'static str) {
+    match app {
+        PastedSource::ClaudeApp => ("https://claude.ai/new", "import-open-claude"),
+        PastedSource::GeminiApp => ("https://gemini.google.com/app", "import-open-gemini"),
+        PastedSource::Other => ("", ""),
+    }
+}
+
+fn paste_error(state: &AppState, error: &PasteError) -> String {
+    match error {
+        PasteError::TooLarge => t(state, "import-paste-too-large"),
+        PasteError::NoJson => t(state, "import-paste-no-json"),
+        PasteError::BadJson(detail) => t_with(
+            state,
+            "import-paste-bad-json",
+            &[("detail", detail.clone())],
+        ),
+        PasteError::Invalid(reason) => {
+            t_with(state, "import-paste-invalid", &[("reason", reason.clone())])
+        }
+    }
+}
+
+async fn failed(state: &AppState, task: &Task, path: &str, reason: String) -> Step<PageState> {
+    let chosen = match ai_reader::provider_of(task).map(ReadWith::Model) {
+        Some(ReadWith::Model(provider)) if ReadWith::parse(state, provider.slug()).is_some() => {
+            ReadWith::Model(provider)
+        }
+        _ => default_read_with(state).await?,
+    };
+    Ok(PageState::Failed {
+        reason: t_with(state, "import-failed-reason", &[("reason", reason)]),
+        retry: format!("{path}/retry"),
+        read_with: read_with_options(state, chosen),
+    })
+}
+
 async fn render_task(
     state: &AppState,
     session: &Session,
     status: StatusCode,
     task: &Task,
     review: Option<Review>,
+    paste: PasteForm,
     errors: Errors,
 ) -> Outcome {
     let path = task_path(task.id);
     let page_state = match task.status {
         _ if ai_reader::is_stale(state.ai.as_deref(), task, state.clock.now()) => {
-            PageState::Failed {
-                reason: t_with(
-                    state,
-                    "import-failed-reason",
-                    &[("reason", t(state, "import-interrupted"))],
-                ),
-                retry: format!("{path}/retry"),
-            }
+            failed(state, task, &path, t(state, "import-interrupted")).await?
         }
-        Status::Pending | Status::Running => PageState::Reading,
-        Status::Failed => PageState::Failed {
-            reason: t_with(
-                state,
-                "import-failed-reason",
-                &[("reason", task.error.clone().unwrap_or_default())],
-            ),
-            retry: format!("{path}/retry"),
+        Status::Pending | Status::Running => match ai_reader::chat_app(task) {
+            Some(app) => {
+                let (app_href, app_label) = app_link(app);
+                PageState::Paste {
+                    prompt: ai::recipe::chat_prompt(),
+                    app_href,
+                    app_label: t(state, app_label),
+                    action: format!("{path}/paste"),
+                    answer: paste.answer,
+                    refusal: paste.error,
+                    fix: paste.fix,
+                }
+            }
+            None => PageState::Reading,
         },
+        Status::Failed => {
+            failed(state, task, &path, task.error.clone().unwrap_or_default()).await?
+        }
         Status::Done => match task.recipe_id {
             Some(recipe_id) => {
                 let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
@@ -828,16 +1050,24 @@ async fn render_task(
                 }
             }
             None => {
-                let (proposal, ingredients) = proposal_for(state, task).await?;
+                let Proposed {
+                    proposal,
+                    ingredients,
+                    more_than_one,
+                } = proposal_for(state, task).await?;
                 let review = review.unwrap_or_else(|| Review::proposed(&proposal));
+                let mut warnings: Vec<String> = proposal
+                    .warnings
+                    .iter()
+                    .map(|w| warning(state, w))
+                    .collect();
+                if more_than_one {
+                    warnings.insert(0, t(state, "import-paste-more-than-one"));
+                }
                 PageState::Review {
                     action: format!("{path}/create"),
                     kinds: kind_options(state, &review.kind),
-                    warnings: proposal
-                        .warnings
-                        .iter()
-                        .map(|w| warning(state, w))
-                        .collect(),
+                    warnings,
                     lines: line_views(state, &proposal, &ingredients, &review),
                     recipe_name: review.name,
                     method_text: review.method,
@@ -866,6 +1096,60 @@ async fn render_task(
     ))
 }
 
+/// The answer pasted from a chat app. A refused paste comes back with its reason and a
+/// message to paste back into the chat; an accepted one finishes the task for review.
+pub async fn paste(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        let Some(app) = ai_reader::chat_app(&task).filter(|_| task.status == Status::Pending)
+        else {
+            return Ok(redirect(&headers, task_path(task.id)));
+        };
+        let answer = fields.raw("answer");
+        let refused = match ai::recipe::parse_pasted(answer) {
+            Ok(_) => {
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+                match tasks::finish_pasted(&mut conn, state.clock.as_ref(), task.id, app, answer)
+                    .await
+                {
+                    Ok(()) | Err(tasks::Error::Status(_)) => {
+                        return Ok(redirect(&headers, task_path(task.id)));
+                    }
+                    Err(tasks::Error::TooLarge) => PasteError::TooLarge,
+                    Err(other) => return Err(fail(&state, &other).into()),
+                }
+            }
+            Err(error) => error,
+        };
+        let mut errors = Errors::default();
+        errors.add("answer", paste_error(&state, &refused));
+        let form = PasteForm {
+            answer: answer.to_owned(),
+            error: paste_error(&state, &refused),
+            fix: refused.fix(),
+        };
+        render_task(
+            &state,
+            &session,
+            invalid_status(&headers),
+            &task,
+            None,
+            form,
+            errors,
+        )
+        .await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
 pub async fn task_page(
     State(state): State<AppState>,
     staff: Staff,
@@ -881,6 +1165,7 @@ pub async fn task_page(
             StatusCode::OK,
             &task,
             None,
+            PasteForm::default(),
             Errors::default(),
         )
         .await
@@ -1140,7 +1425,11 @@ pub async fn create(
         if task.status != Status::Done {
             return Ok(redirect(&headers, task_path(task.id)));
         }
-        let (proposal, ingredients) = proposal_for(&state, &task).await?;
+        let Proposed {
+            proposal,
+            ingredients,
+            ..
+        } = proposal_for(&state, &task).await?;
         let review = Review::posted(&fields, proposal.lines.len());
         let refused = match plan(&state, &proposal, &ingredients, &review) {
             Ok(plan) => match make(&state, &staff, &task, &plan).await? {
@@ -1163,6 +1452,7 @@ pub async fn create(
                     invalid_status(&headers),
                     &task,
                     Some(review),
+                    PasteForm::default(),
                     errors,
                 )
                 .await

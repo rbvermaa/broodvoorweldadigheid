@@ -6373,3 +6373,71 @@ async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
     assert_eq!(empty.status, StatusCode::OK);
     empty.lacks(&format!("href=\"/staff/ingredients/{ingredient}\""));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_owner_picks_who_reads_recipe_photos(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    assert_eq!(
+        baker
+            .post(
+                "/staff/settings/veld/import_provider",
+                &[("import_provider", "claude")]
+            )
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let settings = owner.get("/staff/settings").await;
+    settings.shows(&english("settings-import-provider"));
+    let not_set_up = english("settings-import-provider-not-set-up");
+    settings.shows(&format!(
+        "<option value=\"local\" selected>{} {not_set_up}</option>",
+        english("settings-import-provider-local")
+    ));
+    settings.shows(&format!(
+        "<option value=\"gemini\">{} {not_set_up}</option>",
+        english("settings-import-provider-gemini")
+    ));
+
+    owner
+        .post(
+            "/staff/settings/veld/import_provider",
+            &[("import_provider", "claude")],
+        )
+        .await
+        .redirects_to("/staff/settings");
+    let saved = owner
+        .htmx(
+            "/staff/settings/veld/import_provider",
+            &[("import_provider", " gemini ")],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<form class=\"autosave\" id=\"veld-import_provider\"");
+    saved.shows("<option value=\"gemini\" selected>");
+
+    for wrong in ["openai", ""] {
+        let refused = owner
+            .post(
+                "/staff/settings/veld/import_provider",
+                &[("import_provider", wrong)],
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{wrong:?}"
+        );
+        refused.shows(&english("settings-import-provider-error"));
+    }
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        catalog::company::import_provider(&mut conn)
+            .await
+            .expect("provider"),
+        domain::AiProvider::Gemini
+    );
+}

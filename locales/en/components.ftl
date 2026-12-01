@@ -4,6 +4,7 @@ field-error-label = Error:
 field-currency = in euros
 select-placeholder = Choose…
 button-loading = Working…
+button-copied = Copied
 alert-info = Info
 alert-success = Done
 alert-warning = Note

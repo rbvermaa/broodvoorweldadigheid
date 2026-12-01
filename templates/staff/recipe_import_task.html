@@ -13,11 +13,32 @@
 {%- when PageState::Reading %}
 <p class="import-reading" role="status">{{ layout.icon("loader-circle")? }}<span>{{ layout.t("import-reading")? }}</span></p>
 <p>{{ layout.t("import-reading-hint")? }}</p>
-{%- when PageState::Failed with { reason, retry } %}
+{%- when PageState::Paste with { prompt, app_href, app_label, action, answer, refusal, fix } %}
+<h2>{{ layout.t("import-paste-title")? }}</h2>
+<p>{{ layout.t("import-paste-step-prompt")? }}</p>
+{% call f::field("textarea", "import-prompt", layout.t("import-paste-prompt")?, value = prompt) %}{% endcall %}
+<p class="import-actions">
+{% call b::button(layout.t("import-copy-prompt")?, variant = "secondary", copies = "import-prompt") %}{% endcall %}
+<a class="button button-secondary" href="{{ app_href }}" target="_blank" rel="noopener noreferrer"><span class="button-label">{{ app_label }}</span></a>
+</p>
+<p>{{ layout.t("import-paste-step-app")? }}</p>
+<p>{{ layout.t("import-paste-step-answer")? }}</p>
+<form method="post" action="{{ action }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("textarea", "answer", layout.t("import-paste-answer")?, value = answer, error = refusal, required = true) %}{% endcall %}
+{%- if !fix.is_empty() %}
+<p>{{ layout.t("import-paste-fix")? }}</p>
+{% call f::field("textarea", "import-fix", layout.t("import-paste-fix-label")?, value = fix) %}{% endcall %}
+<p class="import-actions">{% call b::button(layout.t("import-copy-fix")?, variant = "secondary", copies = "import-fix") %}{% endcall %}</p>
+{%- endif %}
+{% call b::button(layout.t("import-paste-submit")?, kind = "submit") %}{% endcall %}
+</form>
+{%- when PageState::Failed with { reason, retry, read_with } %}
 {% call fb::alert("error", layout.t("import-failed")?) %}{% endcall %}
 <p>{{ reason }}</p>
 <form method="post" action="{{ retry }}">
 {% call s::csrf() %}{% endcall %}
+{% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), required = true) %}{% endcall %}
 {% call b::button(layout.t("import-try-again")?, kind = "submit") %}{% endcall %}
 </form>
 <p><a href="/staff/recipes/new">{{ layout.t("import-empty-recipe")? }}</a></p>

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use db::audit::{self, Actor};
 use db::time::from_seconds_of_day;
-use domain::{Allergen, Clock, StaffUserId};
+use domain::{AiProvider, Allergen, Clock, StaffUserId};
 use jiff::civil::Time;
 use sqlx::{Acquire, PgConnection};
 
@@ -300,6 +300,33 @@ pub async fn set_margin_threshold(
     )
     .execute(conn)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
+/// Who reads the photos of a recipe import unless the baker picks another (F20, ADR 0061).
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn import_provider(conn: &mut PgConnection) -> Result<AiProvider, Error> {
+    let slug = sqlx::query_scalar!("SELECT import_provider FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    AiProvider::from_slug(&slug).map_err(|e| Error::Corrupt(e.to_string()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_import_provider(
+    conn: &mut PgConnection,
+    provider: AiProvider,
+) -> Result<(), Error> {
+    let updated = sqlx::query!("UPDATE company SET import_provider = $1", provider.slug())
+        .execute(conn)
+        .await?;
     if updated.rows_affected() == 0 {
         return Err(Error::Corrupt("no company row".to_owned()));
     }

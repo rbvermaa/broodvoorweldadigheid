@@ -508,6 +508,16 @@ settings-public-donations-title = Giftenpagina
 settings-public-donations-intro = Op de giftenpagina ziet iedereen hoeveel er per Bread Drop en per goed doel is opgehaald, zonder namen of losse bedragen. Zet hem aan als je er klaar voor bent; dan komt er ook een link onderaan de site.
 settings-public-donations = Giftenpagina op de site tonen
 settings-public-donations-view = Bekijk de giftenpagina
+settings-import-provider-title = Recept importeren
+settings-import-provider-intro = Welk model receptfoto’s leest, tenzij je bij het importeren een ander kiest. Claude en Gemini zijn diensten buiten de deur; ze krijgen alleen de foto’s, nooit klantgegevens.
+settings-import-provider = Standaardmodel voor recept importeren
+settings-import-provider-hint = De importpagina toont alleen modellen die op de server zijn ingesteld.
+settings-import-provider-error = Kies een van de modellen.
+settings-import-provider-local = Lokaal model
+settings-import-provider-local2 = Tweede modelserver
+settings-import-provider-claude = Claude
+settings-import-provider-gemini = Gemini
+settings-import-provider-not-set-up = (niet ingesteld)
 # Search above a list (F24)
 search-label = Zoeken
 search-submit = Zoek

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod ai_provider;
 mod allergen;
 mod clock;
 mod ids;
@@ -9,6 +10,7 @@ mod pwyw;
 mod totals;
 mod vat;
 
+pub use ai_provider::{AiProvider, UnknownAiProvider};
 pub use allergen::{Allergen, UnknownAllergen};
 pub use clock::{Clock, bakery_time_zone, in_bakery_time};
 pub use ids::*;

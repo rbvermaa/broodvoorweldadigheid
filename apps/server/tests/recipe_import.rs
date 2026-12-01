@@ -104,15 +104,14 @@ struct App {
 }
 
 fn reader(url: &str) -> Reader {
-    let config = ai::Config::from_vars(|name| match name {
+    let providers = ai::Providers::from_vars(|name| match name {
         "AI_BASE_URL" => Some(url.to_owned()),
         "AI_MODEL" => Some("fake-vl".to_owned()),
         "AI_TIMEOUT_SECS" => Some("5".to_owned()),
         _ => None,
     })
-    .expect("config")
-    .expect("set up");
-    Reader::new(config).expect("reader")
+    .expect("providers");
+    Reader::new(providers)
 }
 
 fn app(pool: PgPool, model: Option<&FakeModel>) -> App {
@@ -211,9 +210,12 @@ fn encode(value: &str) -> String {
 
 const BOUNDARY: &str = "----bvw-test-boundary";
 
-/// A multipart body with one `photos` part per file.
-fn multipart(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut body = Vec::new();
+/// A multipart body with the "Read with" choice and one `photos` part per file.
+fn multipart(read_with: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"read_with\"\r\n\r\n{read_with}\r\n"
+    )
+    .into_bytes();
     for (name, bytes) in files {
         body.extend_from_slice(
             format!(
@@ -289,6 +291,10 @@ impl Client<'_> {
 
     /// The upload as htmx sends it: multipart, with the CSRF token in the header.
     async fn upload(&self, files: &[(&str, &[u8])]) -> Reply {
+        self.upload_with("local", files).await
+    }
+
+    async fn upload_with(&self, read_with: &str, files: &[(&str, &[u8])]) -> Reply {
         self.send(
             Request::post("/staff/recipes/import")
                 .header(COOKIE, &self.cookie)
@@ -298,7 +304,7 @@ impl Client<'_> {
                 )
                 .header("hx-request", "true")
                 .header("x-csrf-token", &self.token)
-                .body(Body::from(multipart(files)))
+                .body(Body::from(multipart(read_with, files)))
                 .expect("request"),
         )
         .await
@@ -365,21 +371,92 @@ async fn flour(pool: &PgPool, name: &str) -> recipes::Ingredient {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn without_a_model_the_page_says_so_and_offers_an_empty_recipe(pool: PgPool) {
+async fn without_a_model_the_chat_apps_read_and_an_empty_recipe_is_offered(pool: PgPool) {
     let app = app(pool, None);
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
 
     let page = baker.get("/staff/recipes/import").await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows_text(&english("import-not-set-up"));
+    page.shows_text(&english("import-no-model"));
     page.shows("href=\"/staff/recipes/new\"");
-    page.lacks("type=\"file\"");
-
-    let list = baker.get("/staff/recipes").await;
-    list.lacks("href=\"/staff/recipes/import\"");
+    page.shows("<option value=\"claude-app\" selected>");
+    page.shows("<option value=\"gemini-app\">");
+    page.lacks("<option value=\"local\"");
+    baker
+        .get("/staff/recipes")
+        .await
+        .shows("href=\"/staff/recipes/import\"");
 
     let refused = baker.upload(&[("a.png", PNG)]).await;
-    assert_eq!(refused.status, StatusCode::CONFLICT);
+    refused.shows_text(&english("import-error-read-with"));
+}
+
+/// What a chat app answers: prose around a fenced JSON block.
+fn chat_answer() -> String {
+    format!("Here is the recipe:\n\n```json\n{READ}\n```\n\nEnjoy baking!")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_chat_app_answer_is_pasted_back_and_reviewed(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let task = uploaded(
+        &baker
+            .upload_with("claude-app", &[("recept.png", PNG)])
+            .await,
+    );
+    let path = format!("/staff/recipes/import/{}", task.get());
+    let waiting = baker.get(&path).await;
+    waiting.lacks("hx-trigger=\"every 2s\"");
+    waiting.shows_text(&english("import-paste-title"));
+    waiting.shows("data-copy=\"import-prompt\"");
+    waiting.shows_text("Read the recipe in the attached photos.");
+    waiting.shows("href=\"https://claude.ai/new\"");
+    waiting.shows(&format!("action=\"{path}/paste\""));
+
+    let refused = baker
+        .post(
+            &format!("{path}/paste"),
+            &[("answer", "Sorry, I cannot read it.")],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows_text(&english("import-paste-no-json"));
+    refused.shows_text(&ai::recipe::PasteError::NoJson.fix());
+    refused.shows("data-copy=\"import-fix\"");
+    refused.shows_text("Sorry, I cannot read it.");
+
+    let pasted = baker
+        .post(&format!("{path}/paste"), &[("answer", &chat_answer())])
+        .await;
+    assert_eq!(pasted.status, StatusCode::SEE_OTHER, "{}", pasted.text());
+    assert_eq!(pasted.header(LOCATION.as_str()), path);
+    let review = baker.get(&path).await;
+    review.shows_text(&english("import-review"));
+    review.shows("value=\"Fotobrood\"");
+    let mut conn = app.pool.acquire().await.expect("conn");
+    let stored = ai::tasks::get(&mut conn, task).await.expect("task");
+    assert_eq!(stored.model, "claude-app (pasted)");
+    assert_eq!(stored.raw_output, Some(chat_answer()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn settings_mark_the_models_that_are_not_set_up(pool: PgPool) {
+    let model = fake_model(Vec::new()).await;
+    let app = app(pool, Some(&model));
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+
+    let page = owner.get("/staff/settings").await;
+    page.shows(&format!(
+        ">{}</option>",
+        english("settings-import-provider-local")
+    ));
+    page.shows_text(&format!(
+        "{} {}",
+        english("settings-import-provider-claude"),
+        english("settings-import-provider-not-set-up")
+    ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -466,7 +543,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
     let path = format!("/staff/recipes/import/{}", task.get());
     let read = wait_until_read(&pool, task).await;
     assert_eq!(read.status, ai::tasks::Status::Done, "{:?}", read.error);
-    assert_eq!(read.answered_model.as_deref(), Some("fake-vl"));
+    assert_eq!(read.answered_model.as_deref(), Some("local:fake-vl"));
 
     let review = baker.get(&path).await;
     assert_eq!(review.status, StatusCode::OK);
@@ -586,7 +663,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
         &[
             ("date", "4 Dec 2026"),
             ("who", "Bakker Bas"),
-            ("model", "fake-vl"),
+            ("model", "local:fake-vl"),
         ],
     ));
     page.shows(&format!("href=\"{path}/photos/0\""));
@@ -651,7 +728,9 @@ async fn a_failed_reading_can_be_tried_again_with_the_same_photos(pool: PgPool) 
     page.shows(&format!("action=\"{path}/retry\""));
     page.shows("href=\"/staff/recipes/new\"");
 
-    let retried = baker.post(&format!("{path}/retry"), &[]).await;
+    let retried = baker
+        .post(&format!("{path}/retry"), &[("read_with", "local")])
+        .await;
     assert_eq!(retried.status, StatusCode::SEE_OTHER);
     let second = AiTaskId::new(
         retried

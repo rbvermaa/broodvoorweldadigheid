@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
 use crate::client::Rejected;
+use crate::recipe::{MAX_PASTE_BYTES, PastedSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -63,6 +64,9 @@ pub enum Error {
     Db(#[from] sqlx::Error),
     #[error("stored data is invalid: {0}")]
     Corrupt(String),
+    /// A pasted answer longer than [`MAX_PASTE_BYTES`].
+    #[error("the pasted answer is too long")]
+    TooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +238,45 @@ pub async fn finish(
         raw_output,
         &outputs,
         &reasons,
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if finished == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
+/// Stores an answer pasted from a chat app and marks a pending or running task done. The
+/// model becomes [`PastedSource::model`], such as `claude-app (pasted)`, and `raw` is the
+/// whole paste as received.
+///
+/// # Errors
+/// [`Error::TooLarge`] past [`MAX_PASTE_BYTES`]; [`Error::Status`] when the task already
+/// finished, [`Error::NotFound`] or [`Error::Db`].
+pub async fn finish_pasted(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: AiTaskId,
+    source: PastedSource,
+    raw: &str,
+) -> Result<(), Error> {
+    if raw.len() > MAX_PASTE_BYTES {
+        return Err(Error::TooLarge);
+    }
+    let finished = sqlx::query!(
+        "UPDATE ai_task
+        SET status = 'done', model = $2, answered_model = $2, raw_output = $3,
+            started_at = coalesce(started_at,
+                timestamptz 'epoch' + $4::bigint * interval '1 microsecond'),
+            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status IN ('pending', 'running')",
+        id.get(),
+        source.model(),
+        raw,
         to_micros(clock.now()),
     )
     .execute(&mut *conn)

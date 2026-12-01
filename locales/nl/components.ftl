@@ -4,6 +4,7 @@ field-error-label = Fout:
 field-currency = in euro
 select-placeholder = Kies…
 button-loading = Bezig…
+button-copied = Gekopieerd
 alert-info = Info
 alert-success = Gelukt
 alert-warning = Let op

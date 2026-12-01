@@ -113,18 +113,18 @@ fn mail_sender() -> Result<Option<Arc<dyn EmailSender>>, SmtpConfigError> {
     }
 }
 
-/// The model that reads recipe photos, from `AI_*` (F20, ADR 0061). Without them recipe
-/// import says it is not set up.
+/// The models that read recipe photos, from `AI_*`, `AI2_*`, `ANTHROPIC_API_KEY` and
+/// `GEMINI_API_KEY` (F20, ADR 0061). Without any, import works only through a chat app.
 #[cfg(feature = "ai")]
 fn with_ai(state: AppState) -> Result<AppState, Box<dyn std::error::Error>> {
-    match ai::Config::from_env()? {
-        Some(config) => {
-            tracing::info!(model = %config.model, url = %config.base_url, "recipe import reads with this model");
-            Ok(state.with_ai(server::ai_reader::Reader::new(config)?))
-        }
-        None => {
-            tracing::info!("AI_BASE_URL and AI_MODEL are not set: recipe import is off");
-            Ok(state)
-        }
+    let providers = ai::Providers::from_env()?;
+    let configured = providers.configured();
+    if configured.is_empty() {
+        tracing::info!("no model is set up: recipe import works through a chat app only");
+        return Ok(state);
     }
+    for choice in &configured {
+        tracing::info!(provider = choice.provider.slug(), model = %choice.model, "recipe import can read with");
+    }
+    Ok(state.with_ai(server::ai_reader::Reader::new(providers)))
 }

@@ -121,12 +121,8 @@ fn import_routes() -> Router<AppState> {
 }
 
 #[cfg(feature = "ai")]
-fn import_href(state: &AppState) -> &'static str {
-    if state.ai.is_some() {
-        import::UPLOAD
-    } else {
-        ""
-    }
+fn import_href(_: &AppState) -> &'static str {
+    import::UPLOAD
 }
 
 #[cfg(not(feature = "ai"))]
@@ -198,7 +194,7 @@ pub struct ListFlash {
 struct ListPage<'a> {
     layout: Layout<'a>,
     search: SearchBox,
-    /// "Import from photos"; empty when reading photos is not set up.
+    /// "Import from photos"; empty without the `ai` feature.
     import_href: &'static str,
     table: Table,
     saved: SavedRow,
