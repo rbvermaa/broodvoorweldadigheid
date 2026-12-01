@@ -45,18 +45,39 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum StaffCommand {
-    #[command(about = "Let a person into the back office with a role; --sub is their Kanidm UUID")]
+    #[command(
+        about = "Let a person into the back office with a role. They sign in with an email link \
+                 (--email), or with Kanidm (--sub, their Kanidm UUID)"
+    )]
     Add {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
-        #[arg(long, env = "STAFF_SUB", value_parser = uuid_sub)]
-        sub: String,
+        #[arg(long, env = "STAFF_SUB", value_parser = uuid_sub, help = "optional; their Kanidm UUID")]
+        sub: Option<String>,
         #[arg(long, env = "STAFF_NAME", value_parser = trimmed)]
         name: String,
-        #[arg(long, env = "STAFF_EMAIL", help = "optional; empty means none")]
+        #[arg(
+            long,
+            env = "STAFF_EMAIL",
+            help = "where sign-in links go; empty means none"
+        )]
         email: Option<String>,
         #[arg(long, env = "STAFF_ROLE", help = "owner, baker or counter")]
         role: auth::Role,
+    },
+    #[command(about = "List the staff: id, role, active, name and email")]
+    List {
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+    },
+    #[command(about = "Set the address that sign-in links go to; empty clears it")]
+    SetEmail {
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+        #[arg(long, env = "STAFF_ID")]
+        id: i64,
+        #[arg(long, env = "STAFF_EMAIL")]
+        email: String,
     },
 }
 
@@ -201,6 +222,10 @@ pub enum Error {
     Kanidm(#[from] kanidm::Error),
     #[error(transparent)]
     Staff(#[from] auth::staff::Error),
+    #[error("staff add needs --email, --sub or both; without either the person cannot sign in")]
+    NoWayToSignIn,
+    #[error("there is no staff member with id {0}")]
+    NoSuchStaff(i64),
 }
 
 pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode, Error> {
@@ -213,22 +238,44 @@ pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode,
             println!("migrations applied");
         }
         Command::Kanidm(command) => print!("{}", kanidm::execute(command)?),
-        Command::Staff(StaffCommand::Add {
+        Command::Staff(command) => execute_staff(command).await?,
+        Command::DevSecrets { dir } => {
+            for path in dev_secrets::write(&dir, dev_secrets::random_password)? {
+                println!("wrote {}", path.display());
+            }
+        }
+        Command::Backup(command) => execute_backup(command, now).await?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn non_blank(email: Option<&str>) -> Option<String> {
+    email
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(str::to_string)
+}
+
+async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
+    match command {
+        StaffCommand::Add {
             database_url,
             sub,
             name,
             email,
             role,
-        }) => {
+        } => {
+            let email = non_blank(email.as_deref());
+            if sub.is_none() && email.is_none() {
+                return Err(Error::NoWayToSignIn);
+            }
             let pool = db::connect(&database_url).await?;
             let added = auth::staff::add(
                 &pool,
                 &auth::NewStaff {
-                    oidc_sub: sub,
+                    oidc_sub: sub.unwrap_or_else(auth::identity::random_sub),
                     name,
-                    email: email
-                        .map(|email| email.trim().to_string())
-                        .filter(|email| !email.is_empty()),
+                    email,
                     role,
                 },
             )
@@ -242,14 +289,49 @@ pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode,
                 added.id.get()
             );
         }
-        Command::DevSecrets { dir } => {
-            for path in dev_secrets::write(&dir, dev_secrets::random_password)? {
-                println!("wrote {}", path.display());
+        StaffCommand::List { database_url } => {
+            let pool = db::connect(&database_url).await?;
+            let staff = auth::staff::list(&pool).await;
+            pool.close().await;
+            print!("{}", staff_table(&staff?));
+        }
+        StaffCommand::SetEmail {
+            database_url,
+            id,
+            email,
+        } => {
+            let pool = db::connect(&database_url).await?;
+            let email = non_blank(Some(&email));
+            let set =
+                auth::staff::set_email(&pool, domain::StaffUserId::new(id), email.as_deref()).await;
+            pool.close().await;
+            if !set? {
+                return Err(Error::NoSuchStaff(id));
+            }
+            match email {
+                Some(email) => println!("sign-in links for staff member {id} now go to {email}"),
+                None => println!("staff member {id} has no email address now"),
             }
         }
-        Command::Backup(command) => execute_backup(command, now).await?,
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
+}
+
+/// One line per staff member, tab-separated.
+#[must_use]
+pub fn staff_table(staff: &[auth::StaffUser]) -> String {
+    let mut out = String::from("id\trole\tactive\tname\temail\n");
+    for person in staff {
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            person.id.get(),
+            person.role,
+            if person.active { "yes" } else { "no" },
+            person.name,
+            person.email.as_deref().unwrap_or("-"),
+        ));
+    }
+    out
 }
 
 fn rustic_repo(args: &RepoArgs) -> backup::Repo<'_> {
@@ -484,7 +566,7 @@ mod tests {
         else {
             panic!("expected staff add, got {cli:?}");
         };
-        assert_eq!(sub, "0d2f1f9e-1c2b-4e3a-9f00-123456789abc");
+        assert_eq!(sub.as_deref(), Some("0d2f1f9e-1c2b-4e3a-9f00-123456789abc"));
         assert_eq!(role, auth::Role::Baker);
         assert_eq!(email, None);
 
@@ -541,7 +623,7 @@ mod tests {
         let Command::Staff(StaffCommand::Add { sub, name, .. }) = cli.command else {
             panic!("expected staff add");
         };
-        assert_eq!(sub, "0d2f1f9e-1c2b-4e3a-9f00-123456789abc");
+        assert_eq!(sub.as_deref(), Some("0d2f1f9e-1c2b-4e3a-9f00-123456789abc"));
         assert_eq!(name, "Bas van 't Hof");
         let cli = Cli::try_parse_from([
             "cli",

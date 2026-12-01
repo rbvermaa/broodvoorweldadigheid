@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM staff_login_link l\n            LEFT JOIN staff_user s ON s.id = l.staff_id\n            WHERE l.token_hash = $1 AND l.used_at IS NULL\n              AND l.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n              AND (l.staff_id IS NULL\n                OR (s.active AND lower(btrim(s.email)) = l.email)))\n         AS \"valid!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "valid!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aed93825940d6240ca58bf403d16e3a4519e629fb3e9ab854a143d6a26730c93"
+}

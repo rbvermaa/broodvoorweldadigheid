@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO staff_login_link (token_hash, staff_id, email, created_at, expires_at)\n         VALUES ($1, $2, $3, timestamptz 'epoch' + $4::bigint * interval '1 microsecond',\n            timestamptz 'epoch' + $5::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0ae7383ff6d0bfadbdaac1338806b5035cf24f514c23adfc6a820cc704a91a7a"
+}

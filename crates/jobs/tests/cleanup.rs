@@ -1,4 +1,4 @@
-//! F12: the cleanup of expired customer login links and logins, and of account-deleted
+//! F12: the cleanup of expired customer and staff login links and logins, and of account-deleted
 //! emails once they went out (ADR 0031).
 #![forbid(unsafe_code)]
 
@@ -32,6 +32,18 @@ async fn the_cleanup_deletes_expired_logins_and_sent_account_deleted_emails(pool
     .await
     .unwrap();
     sqlx::query(
+        "WITH s AS (INSERT INTO staff_user (oidc_sub, name, email, role)
+            VALUES ('uuid-bas', 'Bas', 'bas@example.org', 'baker') RETURNING id)
+        INSERT INTO staff_login_link (token_hash, staff_id, email, created_at, expires_at)
+        SELECT sha256(v::bytea), s.id, 'bas@example.org', $1::timestamptz - interval '1 hour',
+            $1::timestamptz + e
+        FROM s, (VALUES ('a', interval '-1 minute'), ('b', interval '1 minute')) t(v, e)",
+    )
+    .bind(now.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO email_outbox (kind, to_address, subject, text_body, html_body, status,
             next_attempt_at, created_at, sent_at)
         VALUES
@@ -49,6 +61,7 @@ async fn the_cleanup_deletes_expired_logins_and_sent_account_deleted_emails(pool
         CleanupReport {
             login_links: 1,
             logins: 1,
+            staff_login_links: 1,
             emails: 1,
             old_emails: 0,
             votes: 0,
@@ -60,6 +73,10 @@ async fn the_cleanup_deletes_expired_logins_and_sent_account_deleted_emails(pool
         1
     );
     assert_eq!(count(&pool, "SELECT count(*) FROM customer_login").await, 1);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM staff_login_link").await,
+        1
+    );
     assert_eq!(count(&pool, "SELECT count(*) FROM email_outbox").await, 2);
     assert_eq!(
         tick(&mut conn, &clock).await.unwrap(),
