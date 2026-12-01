@@ -2,6 +2,8 @@
 	admin off
 	skip_install_trust
 	auto_https disable_redirects
+	# Clients send no SNI for an IP address, such as the LAN address in compose.lan.yaml.
+	default_sni {$BVW_LAN_IP:localhost}
 }
 
 # Caddy's own redirect would point at port 443 inside the container, not the published port.
@@ -14,6 +16,7 @@ localhost {
 	reverse_proxy server:8080
 }
 
+# Kanidm (compose profile "kanidm"); without it this site answers 502.
 idm.localhost {
 	tls internal
 	# Kanidm always serves TLS itself, with the self-signed cert from cert-generate.
@@ -30,3 +33,6 @@ mail.localhost {
 	tls internal
 	reverse_proxy mailpit:8025
 }
+
+# The LAN sites, mounted by compose.lan.yaml only; no file matches otherwise.
+import /etc/caddy/lan/*.caddy

@@ -9,12 +9,14 @@
 #   make ai-check               send a synthetic recipe image to it and print the JSON
 #   make logo                   remake design/logo.png, favicon.png and apple-touch-icon.png
 #   make up / make down         run the Compose stack in deploy/ (needs deploy/secrets, see deploy/README.md)
+#   make up KANIDM=1            the same with Kanidm for staff login (compose profile kanidm)
+#   make up LAN=1               also at https://<Mac LAN address>:8443 for a phone on the wifi (LAN_IP=... overrides en0)
 #   make backup                 back up the running stack to ~/Backups/bvw (BVW_BACKUP_DIR), then thin out old runs
 #   make backup-schedule        run `make backup` every hour through a LaunchAgent (macOS); backup-unschedule stops it
 #   make backup-list            list the backup runs
 #   make restore-local SNAPSHOT=<run> CONFIRM=yes   put a backup run back into the running stack (default: latest)
 #   make staff-add SUB=<uuid> NAME="Bas van 't Hof" ROLE=baker   let a person into the back office (stack must be up)
-#   make kanidm-setup           register the staff login client in the running stack (once)
+#   make kanidm-setup           register the staff login client in a stack started with KANIDM=1 (once)
 #   make kanidm-person NAME=bas DISPLAY_NAME="Bas" MAIL=bas@example.org   a person + passkey link
 #   make smoke                  throwaway stack: health, Kanidm, backup and restore test
 #   make smoke SMOKE_ARGS=--keep-on-failure   leave a failed stack running to inspect it
@@ -75,7 +77,28 @@ BVW_IMAGE_TAG ?= dev
 BVW_HTTP_PORT ?= 8080
 BVW_HTTPS_PORT ?= 8443
 export BVW_HTTP_PORT BVW_HTTPS_PORT BVW_IMAGE_TAG
-COMPOSE := docker compose --file deploy/compose.yaml --project-name $(COMPOSE_PROJECT) --profile mail
+# KANIDM=1: also run Kanidm (compose profile kanidm) and use it for staff login.
+# LAN=1: also serve the stack at the Mac's LAN address (LAN_IP, from en0) for a phone on
+# the same wifi; ports then bind on 0.0.0.0 and links in emails point at the LAN address.
+KANIDM ?=
+LAN ?=
+COMPOSE_FILES := --file deploy/compose.yaml
+ifneq ($(KANIDM),)
+export BVW_KANIDM := 1
+endif
+ifneq ($(LAN),)
+LAN_IP ?= $(shell ipconfig getifaddr en0 2>/dev/null)
+ifeq ($(LAN_IP),)
+$(error LAN=1: no address on en0; set LAN_IP=<the Mac's LAN address>)
+endif
+COMPOSE_FILES += --file deploy/compose.lan.yaml
+export BVW_LAN_IP := $(LAN_IP)
+export BVW_BIND_ADDRESS := 0.0.0.0
+export BVW_PUBLIC_URL := https://$(LAN_IP):$(BVW_HTTPS_PORT)
+endif
+COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail $(if $(KANIDM),--profile kanidm)
+# down, kanidm-setup and kanidm-person also reach a Kanidm started earlier with KANIDM=1.
+COMPOSE_KANIDM := $(COMPOSE) $(if $(KANIDM),,--profile kanidm)
 # Compose resolves a relative BVW_SECRETS_DIR against deploy/.
 SECRETS_DIR := $(if $(BVW_SECRETS_DIR),$(if $(filter /%,$(BVW_SECRETS_DIR)),$(BVW_SECRETS_DIR),deploy/$(BVW_SECRETS_DIR)),deploy/secrets)
 OIDC_DIR := $(SECRETS_DIR)/oidc
@@ -175,11 +198,11 @@ mollie-contract: ## Contract test against Mollie test mode (needs MOLLIE_TEST_AP
 server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
-up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443)
+up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); KANIDM=1 adds Kanidm, LAN=1 the LAN address
 	$(COMPOSE) up --detach --wait
 
-down: ## Stop the Compose stack; the data volumes stay (never add -v, see make help)
-	$(COMPOSE) down
+down: ## Stop the Compose stack, Kanidm included; the data volumes stay (never add -v, see make help)
+	$(COMPOSE_KANIDM) down
 
 backup: ## Back up the running stack (database, Kanidm) to BVW_BACKUP_DIR and thin out old runs; skips a stopped stack
 	@echo "== $$(date '+%F %T') make backup, stack $(COMPOSE_PROJECT)"
@@ -246,14 +269,14 @@ staff-add: ## Let a person into the back office: SUB (their Kanidm UUID), NAME, 
 
 kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/client-secret (stack must be up)
 	@mkdir -p $(OIDC_DIR) && chmod 755 $(OIDC_DIR)
-	$(COMPOSE) exec -T kanidm cli kanidm oauth2-client --url $(IDM_URL) \
+	$(COMPOSE_KANIDM) exec -T kanidm cli kanidm oauth2-client --url $(IDM_URL) \
 		--landing-url $(SHOP_URL)/staff --redirect-url $(SHOP_URL)/staff/oidc/callback \
 		> $(OIDC_DIR)/.client-secret && chmod 644 $(OIDC_DIR)/.client-secret && mv $(OIDC_DIR)/.client-secret $(OIDC_DIR)/client-secret
 	@echo "staff login is set up; next: make kanidm-person NAME=... DISPLAY_NAME=..."
 
 kanidm-person: ## Create a Kanidm person in bvw_staff and print their sub and passkey link: NAME, DISPLAY_NAME, MAIL
 	@test -n "$$NAME" -a -n "$$DISPLAY_NAME" || { echo "usage: make kanidm-person NAME=bas DISPLAY_NAME=\"Bas van 't Hof\" [MAIL=...]"; exit 2; }
-	$(COMPOSE) exec -T -e "PERSON_NAME=$$NAME" -e "PERSON_DISPLAY_NAME=$$DISPLAY_NAME" -e "PERSON_MAIL=$$MAIL" \
+	$(COMPOSE_KANIDM) exec -T -e "PERSON_NAME=$$NAME" -e "PERSON_DISPLAY_NAME=$$DISPLAY_NAME" -e "PERSON_MAIL=$$MAIL" \
 		kanidm cli kanidm person --url $(IDM_URL)
 
 smoke: ## Compose smoke test against the loaded images (Gate 1); runs beside `make up`

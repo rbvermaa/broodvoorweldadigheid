@@ -5,8 +5,11 @@
 # BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`),
 # BVW_KANIDM_BACKUP_SCHEDULE (every 15 minutes), BVW_AI_BASE_URL and BVW_AI_MODEL
 # (the model from `make ai-server`).
+# Kanidm is optional: it runs only with the compose profile `kanidm`, and the server uses it
+# for staff login only when BVW_KANIDM is not empty (`make up KANIDM=1` sets both).
 # Staff login: BVW_BOOTSTRAP_OWNER_EMAIL or BVW_BOOTSTRAP_OWNER_SUB names the first owner;
 # `make kanidm-setup` fills secrets/oidc/ (deploy/README.md).
+# compose.lan.yaml adds the Mac's LAN address for a phone (`make up LAN=1`).
 name: bvw
 
 services:
@@ -31,6 +34,7 @@ services:
 
   kanidm:
     image: bvw-kanidm:${BVW_IMAGE_TAG:-dev}
+    profiles: [kanidm]
     restart: unless-stopped
     environment:
       KANIDM_CONFIG: /etc/kanidm/server.toml
@@ -82,7 +86,8 @@ services:
       SMTP_TLS: ${BVW_SMTP_TLS:-none}
       MAIL_FROM: ${BVW_MAIL_FROM:-Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>}
       BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
-      OIDC_ISSUER: https://idm.localhost:${BVW_HTTPS_PORT:-8443}/oauth2/openid/bvw-staff
+      # Empty, and so no Kanidm login, unless BVW_KANIDM is set (`make up KANIDM=1`).
+      OIDC_ISSUER: ${BVW_KANIDM:+https://idm.localhost:${BVW_HTTPS_PORT:-8443}/oauth2/openid/bvw-staff}
       OIDC_CLIENT_ID: bvw-staff
       OIDC_REDIRECT_URL: https://localhost:${BVW_HTTPS_PORT:-8443}/staff/oidc/callback
       OIDC_CLIENT_SECRET_FILE: /run/oidc/client-secret
@@ -107,9 +112,11 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-      # Kanidm mounts kanidm_ca first, so the volume gets its app-owned /ca.
+      # With the kanidm profile, Kanidm mounts kanidm_ca first, so the volume gets its
+      # app-owned /ca. Without it the volume stays empty.
       kanidm:
         condition: service_started
+        required: false
     # For Docker on Linux, where the model must then listen on the bridge (AI_HOST).
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -136,6 +143,7 @@ services:
         condition: service_healthy
       kanidm:
         condition: service_started
+        required: false
     networks:
       internal:
         ipv4_address: ${BVW_CADDY_IP:-10.89.0.10}
