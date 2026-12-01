@@ -3031,3 +3031,100 @@ async fn vastzetten_in_gebruik_nemen_and_rebalancing_never_autosave(pool: PgPool
         Some(k.dough_v1)
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_recipe_pages_show_the_wholegrain_share(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let wholemeal = ingredient(&pool, "Whole wheat flour", IngredientRole::Flour).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let starter = ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: "Stiff starter".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(Pct::from_thousandths(50_000)),
+            supplier_name: String::new(),
+            allergens: BTreeSet::new(),
+        },
+    )
+    .await
+    .expect("starter")
+    .id;
+    let save = |version: RecipeVersionId, lines: Vec<LineInput>| {
+        let pool = pool.clone();
+        async move {
+            let mut conn = pool.acquire().await.expect("conn");
+            store::save_draft(
+                &mut conn,
+                version,
+                &DraftInput {
+                    lines,
+                    lead_time_hours: None,
+                    notes: String::new(),
+                },
+            )
+            .await
+            .expect("draft");
+        }
+    };
+    let i = LinePart::Ingredient;
+    // 60 white + 30 wholegrain, and the levain's 10 white: 30 of 100.
+    save(
+        k.dough_v1,
+        vec![
+            line(i(k.flour), 66_667),
+            line(i(wholemeal), 33_333),
+            line(i(k.water), 70_000),
+            line(LinePart::Sub(k.levain_v1), 22_222),
+        ],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let shown = english_with("recipe-wholegrain-value", &[("pct", "30")]);
+    for path in [
+        format!("/staff/recipes/{}", k.dough.get()),
+        version_path(k.dough, k.dough_v1),
+    ] {
+        let page = baker.get(&path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        page.shows(&english("recipe-wholegrain"));
+        page.shows(&shown);
+        page.shows(&english("recipe-wholegrain-note"));
+    }
+
+    // A starter whose name says nothing about its flour is left out.
+    let (loaf, loaf_v1) = recipe(&pool, "Landbrood", RecipeKind::Dough).await;
+    save(
+        loaf_v1,
+        vec![
+            line(i(k.flour), 75_000),
+            line(i(wholemeal), 25_000),
+            line(i(k.water), 70_000),
+            line(i(starter), 30_000),
+        ],
+    )
+    .await;
+    baker
+        .get(&version_path(loaf, loaf_v1))
+        .await
+        .shows(&english_with(
+            "recipe-wholegrain-value-partial",
+            &[("pct", "25")],
+        ));
+
+    // No flour: nothing to show.
+    let (filling, filling_v1) = recipe(&pool, "Vulling", RecipeKind::Filling).await;
+    save(
+        filling_v1,
+        vec![line(i(k.salt), 30_000), line(i(k.water), 50_000)],
+    )
+    .await;
+    for path in [
+        format!("/staff/recipes/{}", filling.get()),
+        version_path(filling, filling_v1),
+    ] {
+        baker.get(&path).await.lacks(&english("recipe-wholegrain"));
+    }
+}

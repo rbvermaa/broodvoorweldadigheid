@@ -107,13 +107,17 @@
 {% endmacro %}
 
 {# derived_card: values the app works out, read only, on a tinted card. The caller block
-   holds derived_row calls. `oob` marks it for an out-of-band swap after a save. #}
-{% macro derived_card(title, id, oob = false) %}
+   holds derived_row calls. `oob` marks it for an out-of-band swap after a save; `note`
+   is small text below the values. #}
+{% macro derived_card(title, id, oob = false, note = "") %}
 <section class="aside-card derived-card" id="{{ id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
 <h2 class="aside-card-title">{{ title }}</h2>
 <dl class="derived-list">
 {{ caller() }}
 </dl>
+{%- if !note.is_empty() %}
+<p class="field-hint">{{ note }}</p>
+{%- endif %}
 </section>
 {% endmacro %}
 

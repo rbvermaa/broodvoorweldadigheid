@@ -17,7 +17,7 @@ use domain::{ProductId, RecipeId, RecipeVersionId, in_bakery_time};
 use fields::FieldsView;
 use jiff::Timestamp;
 use recipes::recipes::{self as store, RecipeUsage};
-use recipes::{Recipe, RecipeInput, RecipeKind, Version};
+use recipes::{Formula, Recipe, RecipeInput, RecipeKind, Version, wholegrain};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -363,6 +363,8 @@ pub struct RecipeDetails {
     pub product_options: Vec<SelectOption>,
     /// What the ingredient list of a recipe using this one shows now.
     pub label_now: String,
+    /// The wholegrain share of the current version's flour, or the newest version's.
+    pub wholegrain: Option<String>,
 }
 
 const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
@@ -429,6 +431,17 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
     let all_products = catalog_products::list_all(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
+    let shown = recipe
+        .current_version_id
+        .or_else(|| versions.first().map(|v| v.id));
+    let formula = match shown {
+        Some(id) => Some(
+            store::formula(&mut conn, id)
+                .await
+                .map_err(|e| fail(state, &e))?,
+        ),
+        None => None,
+    };
     let path = recipe_path(recipe.id);
     Ok(RecipeDetails {
         versions: Table {
@@ -480,7 +493,19 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
             })
             .collect(),
         label_now: label_now(state, recipe),
+        wholegrain: formula.as_ref().and_then(|f| wholegrain_text(state, f)),
     })
+}
+
+/// "38% of flour", from the ingredient names; `None` without flour of a known kind.
+fn wholegrain_text(state: &AppState, formula: &Formula) -> Option<String> {
+    let share = wholegrain::share(formula)?;
+    let id = if share.excludes_starter {
+        "recipe-wholegrain-value-partial"
+    } else {
+        "recipe-wholegrain-value"
+    };
+    Some(t_with(state, id, &[("pct", share.percent.to_string())]))
 }
 
 fn status_text(state: &AppState, version: &Version) -> String {
