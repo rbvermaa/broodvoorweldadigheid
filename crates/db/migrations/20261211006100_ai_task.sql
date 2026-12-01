@@ -5,9 +5,15 @@ CREATE TABLE ai_task (
     kind text NOT NULL CHECK (kind IN ('recipe_import')),
     status text NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'running', 'done', 'failed')),
+    -- The model asked for, and the one the server says answered.
     model text NOT NULL CHECK (model <> ''),
+    answered_model text,
     prompt text NOT NULL,
+    -- The accepted output.
     raw_output text,
+    -- Outputs rejected as invalid and why, oldest first.
+    rejected_outputs text[] NOT NULL DEFAULT '{}',
+    rejected_reasons text[] NOT NULL DEFAULT '{}',
     error text,
     -- NULL once the staff user is deleted; the task stays.
     staff_user_id bigint REFERENCES staff_user (id) ON DELETE SET NULL,
@@ -18,7 +24,8 @@ CREATE TABLE ai_task (
     finished_at timestamptz,
     CHECK ((status IN ('done', 'failed')) = (finished_at IS NOT NULL)),
     CHECK (status <> 'done' OR raw_output IS NOT NULL),
-    CHECK (status <> 'failed' OR error IS NOT NULL)
+    CHECK (status <> 'failed' OR error IS NOT NULL),
+    CHECK (cardinality(rejected_outputs) = cardinality(rejected_reasons))
 );
 
 CREATE INDEX ai_task_recipe_idx ON ai_task (recipe_id) WHERE recipe_id IS NOT NULL;

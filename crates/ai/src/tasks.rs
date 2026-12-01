@@ -1,11 +1,13 @@
 //! `ai_task`: every model call with its prompt, output and model, and the photos it read
-//! (ADR 0061). Photos are kept exactly as uploaded and never removed, so a recipe always
-//! shows where it came from; this module has no way to change or remove them.
+//! (ADR 0061). Photos are kept exactly as uploaded; this module has no way to change or
+//! remove them.
 
 use db::time::{from_micros, to_micros};
 use domain::{AiTaskId, Clock, RecipeId, StaffUserId};
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
+
+use crate::client::Rejected;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -81,9 +83,13 @@ pub struct Task {
     pub id: AiTaskId,
     pub kind: Kind,
     pub status: Status,
+    /// The model asked for.
     pub model: String,
+    /// The model the server says answered.
+    pub answered_model: Option<String>,
     pub prompt: String,
     pub raw_output: Option<String>,
+    pub rejected: Vec<Rejected>,
     pub error: Option<String>,
     pub staff_user_id: Option<StaffUserId>,
     pub recipe_id: Option<RecipeId>,
@@ -193,8 +199,15 @@ pub async fn claim(conn: &mut PgConnection, clock: &dyn Clock, id: AiTaskId) -> 
     }
 }
 
-/// Stores the model's output and marks a running task done. `model` is the model that
-/// answered.
+fn split(rejected: &[Rejected]) -> (Vec<String>, Vec<String>) {
+    rejected
+        .iter()
+        .map(|r| (r.raw.clone(), r.reason.clone()))
+        .unzip()
+}
+
+/// Stores the accepted output, the outputs rejected before it and the model that answered,
+/// and marks a running task done.
 ///
 /// # Errors
 /// [`Error::Status`] unless the task is running, [`Error::NotFound`] or [`Error::Db`].
@@ -202,17 +215,22 @@ pub async fn finish(
     conn: &mut PgConnection,
     clock: &dyn Clock,
     id: AiTaskId,
-    model: &str,
+    answered_model: &str,
     raw_output: &str,
+    rejected: &[Rejected],
 ) -> Result<(), Error> {
+    let (outputs, reasons) = split(rejected);
     let finished = sqlx::query!(
         "UPDATE ai_task
-        SET status = 'done', model = $2, raw_output = $3,
-            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        SET status = 'done', answered_model = $2, raw_output = $3,
+            rejected_outputs = $4, rejected_reasons = $5,
+            finished_at = timestamptz 'epoch' + $6::bigint * interval '1 microsecond'
         WHERE id = $1 AND status = 'running'",
         id.get(),
-        model,
+        answered_model,
         raw_output,
+        &outputs,
+        &reasons,
         to_micros(clock.now()),
     )
     .execute(&mut *conn)
@@ -225,7 +243,7 @@ pub async fn finish(
     }
 }
 
-/// Marks a pending or running task failed, keeping any output that was invalid.
+/// Marks a pending or running task failed, with the outputs that were rejected.
 ///
 /// # Errors
 /// [`Error::Status`] when the task already finished, [`Error::NotFound`] or [`Error::Db`].
@@ -234,16 +252,18 @@ pub async fn fail(
     clock: &dyn Clock,
     id: AiTaskId,
     error: &str,
-    raw_output: Option<&str>,
+    rejected: &[Rejected],
 ) -> Result<(), Error> {
+    let (outputs, reasons) = split(rejected);
     let failed = sqlx::query!(
         "UPDATE ai_task
-        SET status = 'failed', error = $2, raw_output = coalesce($3, raw_output),
-            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        SET status = 'failed', error = $2, rejected_outputs = $3, rejected_reasons = $4,
+            finished_at = timestamptz 'epoch' + $5::bigint * interval '1 microsecond'
         WHERE id = $1 AND status IN ('pending', 'running')",
         id.get(),
         error,
-        raw_output,
+        &outputs,
+        &reasons,
         to_micros(clock.now()),
     )
     .execute(&mut *conn)
@@ -285,8 +305,11 @@ struct TaskRow {
     kind: String,
     status: String,
     model: String,
+    answered_model: Option<String>,
     prompt: String,
     raw_output: Option<String>,
+    rejected_outputs: Vec<String>,
+    rejected_reasons: Vec<String>,
     error: Option<String>,
     staff_user_id: Option<i64>,
     recipe_id: Option<i64>,
@@ -302,8 +325,15 @@ impl TaskRow {
             kind: Kind::parse(&self.kind)?,
             status: Status::parse(&self.status)?,
             model: self.model,
+            answered_model: self.answered_model,
             prompt: self.prompt,
             raw_output: self.raw_output,
+            rejected: self
+                .rejected_outputs
+                .into_iter()
+                .zip(self.rejected_reasons)
+                .map(|(raw, reason)| Rejected { raw, reason })
+                .collect(),
             error: self.error,
             staff_user_id: self.staff_user_id.map(StaffUserId::new),
             recipe_id: self.recipe_id.map(RecipeId::new),
@@ -320,7 +350,8 @@ impl TaskRow {
 pub async fn get(conn: &mut PgConnection, id: AiTaskId) -> Result<Task, Error> {
     sqlx::query_as!(
         TaskRow,
-        r#"SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,
+        r#"SELECT id, kind, status, model, answered_model, prompt, raw_output, rejected_outputs,
+            rejected_reasons, error, staff_user_id, recipe_id,
             (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
             (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
             (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at
@@ -377,7 +408,8 @@ pub async fn for_recipe(
 ) -> Result<Vec<TaskImages>, Error> {
     let rows = sqlx::query_as!(
         TaskRow,
-        r#"SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,
+        r#"SELECT id, kind, status, model, answered_model, prompt, raw_output, rejected_outputs,
+            rejected_reasons, error, staff_user_id, recipe_id,
             (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
             (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
             (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at

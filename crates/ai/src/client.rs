@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use crate::config::{Config, ConfigError};
 
 /// Invalid output is asked for again once; the second failure goes to a person.
-const ATTEMPTS: u8 = 2;
+const ATTEMPTS: usize = 2;
+const MAX_TOKENS: u32 = 8192;
 const MAX_ERROR_BODY_CHARS: usize = 1000;
 
 /// A reply shape the model must follow: a JSON schema for `response_format`, and checks
@@ -38,6 +39,13 @@ impl Image<'_> {
     }
 }
 
+/// An output the model gave that was not accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected {
+    pub raw: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply<T> {
     pub value: T,
@@ -45,8 +53,8 @@ pub struct Reply<T> {
     pub raw: String,
     /// The model the server says answered, or the configured one.
     pub model: String,
-    /// 1, or 2 when the first output was invalid.
-    pub attempts: u8,
+    /// Outputs rejected before this one, oldest first.
+    pub rejected: Vec<Rejected>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -59,9 +67,19 @@ pub enum Error {
     Timeout,
     #[error("model server answered {status}: {body}")]
     Status { status: u16, body: String },
-    /// The output stayed invalid after the retry. `raw` is the last output.
+    /// The output stayed invalid after the retry.
     #[error("model output is invalid: {reason}")]
-    InvalidOutput { raw: String, reason: String },
+    InvalidOutput { reason: String },
+}
+
+/// A failed [`Client::complete`], with the outputs rejected before it failed.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct Failure {
+    #[source]
+    pub error: Error,
+    /// Oldest first; also set when the retry failed for another reason.
+    pub rejected: Vec<Rejected>,
 }
 
 impl From<reqwest::Error> for Error {
@@ -137,22 +155,41 @@ impl Client {
         &self.model
     }
 
-    /// The JSON body sent for one attempt.
+    /// The JSON body for one attempt. After a rejected output the model sees that output
+    /// and the reason, so a retry at temperature 0 does not repeat it.
     #[must_use]
-    pub fn request_body<T: Output>(&self, system: &str, user: &str, images: &[Image<'_>]) -> Value {
+    pub fn request_body<T: Output>(
+        &self,
+        system: &str,
+        user: &str,
+        images: &[Image<'_>],
+        rejected: Option<&Rejected>,
+    ) -> Value {
         let mut content = vec![json!({ "type": "text", "text": user })];
         content.extend(
             images.iter().map(
                 |image| json!({ "type": "image_url", "image_url": { "url": image.data_url() } }),
             ),
         );
+        let mut messages = vec![
+            json!({ "role": "system", "content": system }),
+            json!({ "role": "user", "content": content }),
+        ];
+        if let Some(rejected) = rejected {
+            messages.push(json!({ "role": "assistant", "content": rejected.raw }));
+            messages.push(json!({
+                "role": "user",
+                "content": format!(
+                    "That answer was rejected: {}. Answer again with JSON that follows the schema.",
+                    rejected.reason
+                ),
+            }));
+        }
         json!({
             "model": self.model,
             "temperature": 0,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": content },
-            ],
+            "max_tokens": MAX_TOKENS,
+            "messages": messages,
             "response_format": {
                 "type": "json_schema",
                 "json_schema": { "name": T::SCHEMA_NAME, "strict": true, "schema": T::schema() },
@@ -163,40 +200,51 @@ impl Client {
     /// Asks the model for one `T`, retrying once when the output is invalid.
     ///
     /// # Errors
-    /// [`Error::Timeout`], [`Error::Http`] or [`Error::Status`] when the server fails;
-    /// [`Error::InvalidOutput`] when both outputs are invalid.
+    /// A [`Failure`] with [`Error::Timeout`], [`Error::Http`] or [`Error::Status`] when the
+    /// server fails, or [`Error::InvalidOutput`] when both outputs are invalid.
     pub async fn complete<T: Output>(
         &self,
         system: &str,
         user: &str,
         images: &[Image<'_>],
-    ) -> Result<Reply<T>, Error> {
-        let body = self.request_body::<T>(system, user, images).to_string();
-        let mut attempt = 1;
-        loop {
-            match self.attempt::<T>(&body).await? {
+    ) -> Result<Reply<T>, Failure> {
+        let mut rejected: Vec<Rejected> = Vec::new();
+        while rejected.len() < ATTEMPTS {
+            let body = self
+                .request_body::<T>(system, user, images, rejected.last())
+                .to_string();
+            let attempt = match self.attempt::<T>(body).await {
+                Ok(attempt) => attempt,
+                Err(error) => return Err(Failure { error, rejected }),
+            };
+            match attempt {
                 Attempt::Valid { value, raw, model } => {
                     return Ok(Reply {
                         value,
                         raw,
                         model,
-                        attempts: attempt,
+                        rejected,
                     });
                 }
-                Attempt::Invalid { raw, reason } if attempt >= ATTEMPTS => {
-                    return Err(Error::InvalidOutput { raw, reason });
-                }
-                Attempt::Invalid { .. } => attempt += 1,
+                Attempt::Invalid { raw, reason } => rejected.push(Rejected { raw, reason }),
             }
         }
+        let reason = rejected
+            .last()
+            .map(|r| r.reason.clone())
+            .unwrap_or_default();
+        Err(Failure {
+            error: Error::InvalidOutput { reason },
+            rejected,
+        })
     }
 
-    async fn attempt<T: Output>(&self, body: &str) -> Result<Attempt<T>, Error> {
+    async fn attempt<T: Output>(&self, body: String) -> Result<Attempt<T>, Error> {
         let response = self
             .http
             .post(self.endpoint.clone())
             .header(CONTENT_TYPE, "application/json")
-            .body(body.to_owned())
+            .body(body)
             .send()
             .await?;
         let status = response.status();

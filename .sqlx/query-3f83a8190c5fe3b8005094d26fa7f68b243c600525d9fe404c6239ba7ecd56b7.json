@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,\n            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,\n            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at\n        FROM ai_task WHERE recipe_id = $1 ORDER BY created_at, id",
+  "query": "SELECT id, kind, status, model, answered_model, prompt, raw_output, rejected_outputs,\n            rejected_reasons, error, staff_user_id, recipe_id,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,\n            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,\n            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at\n        FROM ai_task WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "answered_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "answered_model"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "prompt",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "raw_output",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,29 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
+        "name": "rejected_outputs",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "rejected_outputs"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "rejected_reasons",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "rejected_reasons"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "staff_user_id",
         "type_info": "Int8",
         "origin": {
@@ -92,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "recipe_id",
         "type_info": "Int8",
         "origin": {
@@ -103,19 +136,19 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 12,
         "name": "created_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 13,
         "name": "started_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 14,
         "name": "finished_at",
         "type_info": "Int8",
         "origin": "Expression"
@@ -131,8 +164,11 @@
       false,
       false,
       false,
+      true,
       false,
       true,
+      false,
+      false,
       true,
       true,
       true,
@@ -141,5 +177,5 @@
       null
     ]
   },
-  "hash": "7f64d6b4e6ccc34541628204640138e209d3170713e46c9c1b35c077bc437d85"
+  "hash": "3f83a8190c5fe3b8005094d26fa7f68b243c600525d9fe404c6239ba7ecd56b7"
 }

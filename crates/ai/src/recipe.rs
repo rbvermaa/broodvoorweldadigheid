@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::client::{Client, Error, Image, Output, Reply};
+use crate::client::{Client, Failure, Image, Output, Reply};
 
 pub const RECIPE_PROMPT: &str = "\
 You read bread and pastry recipes from photos and screenshots. The recipe is usually in \
@@ -112,8 +112,8 @@ impl Output for RecipeExtract {
                 "text": text,
                 "name": text,
                 "amount": decimal,
-                "unit": { "enum": ["g", "kg", "ml", "l", "%", "pcs", "el", "tl", "other"] },
-                "role_hint": { "enum": ["flour", "water", "starter", "other"] },
+                "unit": { "type": "string", "enum": ["g", "kg", "ml", "l", "%", "pcs", "el", "tl", "other"] },
+                "role_hint": { "type": "string", "enum": ["flour", "water", "starter", "other"] },
                 "section": optional_text,
             },
         });
@@ -155,7 +155,10 @@ impl Output for RecipeExtract {
 ///
 /// # Errors
 /// See [`Client::complete`].
-pub async fn extract(client: &Client, images: &[Image<'_>]) -> Result<Reply<RecipeExtract>, Error> {
+pub async fn extract(
+    client: &Client,
+    images: &[Image<'_>],
+) -> Result<Reply<RecipeExtract>, Failure> {
     client
         .complete::<RecipeExtract>(RECIPE_PROMPT, RECIPE_USER_TEXT, images)
         .await

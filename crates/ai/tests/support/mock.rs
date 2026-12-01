@@ -1,6 +1,6 @@
 //! A tiny HTTP/1.1 server on 127.0.0.1 that records request bodies and answers with
-//! canned replies, in order. Hand-written because only `server` and `e2e` may depend on
-//! HTTP crates; it follows the Mollie mock in `crates/payments/tests/support` (ADR 0013).
+//! canned replies, in order, like the Mollie mock in `crates/payments/tests/support`
+//! (ADR 0013).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};

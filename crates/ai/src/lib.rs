@@ -8,6 +8,6 @@ mod config;
 pub mod recipe;
 pub mod tasks;
 
-pub use client::{Client, Error, Image, Output, Reply};
+pub use client::{Client, Error, Failure, Image, Output, Rejected, Reply};
 pub use config::{Config, ConfigError, DEFAULT_TIMEOUT};
 pub use recipe::{ExtractLine, RecipeExtract, RoleHint, Unit};

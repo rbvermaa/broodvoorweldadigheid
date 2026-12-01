@@ -2,15 +2,14 @@ use std::time::Duration;
 
 use reqwest::Url;
 
-/// A local model reading a few photos takes 30–90 s on the owner's Mac.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
 const BASE_URL: &str = "AI_BASE_URL";
 const MODEL: &str = "AI_MODEL";
 const TIMEOUT_SECS: &str = "AI_TIMEOUT_SECS";
 
-/// Where the OpenAI-compatible model server is. `base_url` is the server root, without
-/// `/v1`.
+/// Where the OpenAI-compatible model server is. `base_url` is the server root; a trailing
+/// `/v1` is allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub base_url: Url,
@@ -72,6 +71,7 @@ impl Config {
 
     pub(crate) fn chat_completions_url(&self) -> Result<Url, ConfigError> {
         let root = self.base_url.as_str().trim_end_matches('/');
+        let root = root.strip_suffix("/v1").unwrap_or(root);
         Url::parse(&format!("{root}/v1/chat/completions"))
             .map_err(|_| ConfigError::BaseUrl(self.base_url.to_string()))
     }
@@ -122,6 +122,17 @@ mod tests {
         assert_eq!(
             config.chat_completions_url().unwrap().as_str(),
             "https://ai.lan/llm/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn a_trailing_v1_is_not_doubled() {
+        let config = vars(&[(BASE_URL, "http://127.0.0.1:8081/v1/"), (MODEL, "m")])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            config.chat_completions_url().unwrap().as_str(),
+            "http://127.0.0.1:8081/v1/chat/completions"
         );
     }
 

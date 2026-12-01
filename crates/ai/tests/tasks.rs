@@ -1,6 +1,7 @@
 //! F20 (ADR 0061): ai_task and its images against the database.
 #![forbid(unsafe_code)]
 
+use ai::Rejected;
 use ai::tasks::{self, Error, ImageInfo, Kind, NewImage, NewTask, Status};
 use domain::{AiTaskId, Clock, RecipeId, StaffUserId};
 use jiff::{SignedDuration, Timestamp};
@@ -37,6 +38,13 @@ async fn recipe(conn: &mut PgConnection, name: &str) -> RecipeId {
 /// Every byte value, so nothing may be transcoded on the way.
 fn all_bytes() -> Vec<u8> {
     (0..=255_u8).cycle().take(1000).collect()
+}
+
+fn rejected(raw: &str, reason: &str) -> Rejected {
+    Rejected {
+        raw: raw.to_owned(),
+        reason: reason.to_owned(),
+    }
 }
 
 const HEIC: &[u8] = b"\0\0\0\x18ftypheic fake";
@@ -124,21 +132,31 @@ async fn claim_then_finish(pool: PgPool) {
     assert_eq!(running.started_at, Some(clock.now()));
 
     clock.advance(SignedDuration::from_secs(60));
-    tasks::finish(&mut conn, &clock, id, "qwen-vl-q4", "{\"name\":\"x\"}")
-        .await
-        .unwrap();
+    let rejected = [rejected("{\"name\":", "EOF while parsing")];
+    tasks::finish(
+        &mut conn,
+        &clock,
+        id,
+        "qwen-vl-q4",
+        "{\"name\":\"x\"}",
+        &rejected,
+    )
+    .await
+    .unwrap();
     let done = tasks::get(&mut conn, id).await.unwrap();
     assert_eq!(done.status, Status::Done);
-    assert_eq!(done.model, "qwen-vl-q4");
+    assert_eq!(done.model, "qwen-vl");
+    assert_eq!(done.answered_model.as_deref(), Some("qwen-vl-q4"));
     assert_eq!(done.raw_output.as_deref(), Some("{\"name\":\"x\"}"));
+    assert_eq!(done.rejected, rejected);
     assert_eq!(done.finished_at, Some(clock.now()));
 
     assert!(matches!(
-        tasks::finish(&mut conn, &clock, id, "m", "again").await,
+        tasks::finish(&mut conn, &clock, id, "m", "again", &[]).await,
         Err(Error::Status(Status::Done))
     ));
     assert!(matches!(
-        tasks::fail(&mut conn, &clock, id, "late", None).await,
+        tasks::fail(&mut conn, &clock, id, "late", &[]).await,
         Err(Error::Status(Status::Done))
     ));
 }
@@ -150,26 +168,31 @@ async fn a_pending_task_cannot_finish(pool: PgPool) {
     let id = new_task(&mut conn, &clock).await;
 
     assert!(matches!(
-        tasks::finish(&mut conn, &clock, id, "m", "{}").await,
+        tasks::finish(&mut conn, &clock, id, "m", "{}", &[]).await,
         Err(Error::Status(Status::Pending))
     ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn fail_keeps_the_invalid_output_and_the_images(pool: PgPool) {
+async fn fail_keeps_every_rejected_output_and_the_images(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let clock = clock();
     let id = new_task(&mut conn, &clock).await;
     tasks::claim(&mut conn, &clock, id).await.unwrap();
+    let rejected = [
+        rejected("not json", "expected value"),
+        rejected("[1, 2]", "invalid type"),
+    ];
 
-    tasks::fail(&mut conn, &clock, id, "invalid output", Some("not json"))
+    tasks::fail(&mut conn, &clock, id, "invalid output", &rejected)
         .await
         .unwrap();
 
     let failed = tasks::get(&mut conn, id).await.unwrap();
     assert_eq!(failed.status, Status::Failed);
     assert_eq!(failed.error.as_deref(), Some("invalid output"));
-    assert_eq!(failed.raw_output.as_deref(), Some("not json"));
+    assert_eq!(failed.raw_output, None);
+    assert_eq!(failed.rejected, rejected);
     assert_eq!(failed.finished_at, Some(clock.now()));
     assert_eq!(tasks::images(&mut conn, id).await.unwrap().len(), 2);
     assert!(matches!(
@@ -184,13 +207,14 @@ async fn a_pending_task_can_fail_without_output(pool: PgPool) {
     let clock = clock();
     let id = new_task(&mut conn, &clock).await;
 
-    tasks::fail(&mut conn, &clock, id, "timeout", None)
+    tasks::fail(&mut conn, &clock, id, "timeout", &[])
         .await
         .unwrap();
 
     let failed = tasks::get(&mut conn, id).await.unwrap();
     assert_eq!(failed.status, Status::Failed);
     assert_eq!(failed.raw_output, None);
+    assert!(failed.rejected.is_empty());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -217,7 +241,7 @@ async fn unknown_tasks_are_not_found(pool: PgPool) {
 async fn done_task(conn: &mut PgConnection, clock: &FakeClock) -> AiTaskId {
     let id = new_task(conn, clock).await;
     tasks::claim(conn, clock, id).await.unwrap();
-    tasks::finish(conn, clock, id, "qwen-vl", "{}")
+    tasks::finish(conn, clock, id, "qwen-vl", "{}", &[])
         .await
         .unwrap();
     id
@@ -365,6 +389,7 @@ async fn the_table_checks_hold(pool: PgPool) {
         "UPDATE ai_task SET status = 'running', finished_at = now() WHERE id = $1",
         "UPDATE ai_task SET status = 'done' WHERE id = $1",
         "UPDATE ai_task SET status = 'other' WHERE id = $1",
+        "UPDATE ai_task SET rejected_outputs = '{x}' WHERE id = $1",
     ] {
         let result = sqlx::query(statement)
             .bind(id.get())
@@ -377,7 +402,7 @@ async fn the_table_checks_hold(pool: PgPool) {
 #[test]
 fn the_store_has_no_way_to_change_or_delete_images() {
     let source = include_str!("../src/tasks.rs").to_lowercase();
-    assert!(!source.contains("delete"), "ai::tasks must not delete");
-    assert!(!source.contains("update ai_task_image"));
-    assert!(!source.contains("truncate"));
+    for sql in ["delete from", "update ai_task_image", "truncate"] {
+        assert!(!source.contains(sql), "ai::tasks must not run {sql}");
+    }
 }

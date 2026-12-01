@@ -80,7 +80,7 @@ async fn a_good_answer_is_parsed() {
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
-    assert_eq!(reply.attempts, 1);
+    assert!(reply.rejected.is_empty());
     assert_eq!(reply.raw, GOOD);
     assert_eq!(reply.model, "fake-vl-q4");
     let extract: RecipeExtract = reply.value;
@@ -105,6 +105,9 @@ async fn the_request_carries_the_prompt_the_images_and_the_schema() {
 
     let request = &fake.requests()[0];
     assert_eq!(request["model"], "fake-vl");
+    assert_eq!(request["temperature"], 0);
+    assert!(request["max_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(request["messages"].as_array().unwrap().len(), 2);
     assert_eq!(request["messages"][0]["role"], "system");
     assert_eq!(request["messages"][0]["content"], RECIPE_PROMPT);
     let content = request["messages"][1]["content"].as_array().unwrap();
@@ -130,32 +133,80 @@ async fn the_request_carries_the_prompt_the_images_and_the_schema() {
 }
 
 #[tokio::test]
-async fn broken_json_is_retried_once() {
-    let (fake, config) = serve(vec![completion("{\"name\": \"Desem"), completion(GOOD)]).await;
+async fn broken_json_is_retried_once_with_the_reason() {
+    let broken = "{\"name\": \"Desem";
+    let (fake, config) = serve(vec![completion(broken), completion(GOOD)]).await;
     let client = Client::new(&config).unwrap();
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
-    assert_eq!(reply.attempts, 2);
     assert_eq!(reply.value.name, "Desembrood wit");
+    assert_eq!(reply.raw, GOOD);
+    assert_eq!(reply.rejected.len(), 1);
+    assert_eq!(reply.rejected[0].raw, broken);
     let requests = fake.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0], requests[1]);
+    let first = requests[0]["messages"].as_array().unwrap();
+    let retry = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(retry.len(), 4);
+    assert_eq!(retry[..2], first[..]);
+    assert_eq!(retry[2]["role"], "assistant");
+    assert_eq!(retry[2]["content"], broken);
+    assert_eq!(retry[3]["role"], "user");
+    let feedback = retry[3]["content"].as_str().unwrap();
+    assert!(feedback.contains(&reply.rejected[0].reason), "{feedback}");
+    assert_eq!(
+        requests[1]["response_format"],
+        requests[0]["response_format"]
+    );
 }
 
 #[tokio::test]
-async fn broken_json_twice_is_an_error_with_the_last_output() {
+async fn broken_json_twice_is_an_error_with_both_outputs() {
     let (fake, config) = serve(vec![completion("not json"), completion("[1, 2]")]).await;
     let client = Client::new(&config).unwrap();
 
-    let error = recipe::extract(&client, &images()).await.unwrap_err();
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
 
-    let Error::InvalidOutput { raw, reason } = error else {
-        panic!("expected invalid output, got {error:?}");
+    let Error::InvalidOutput { reason } = &failure.error else {
+        panic!("expected invalid output, got {failure:?}");
     };
-    assert_eq!(raw, "[1, 2]");
-    assert!(!reason.is_empty());
+    assert_eq!(*reason, failure.rejected[1].reason);
+    assert_eq!(
+        failure.to_string(),
+        format!("model output is invalid: {reason}")
+    );
+    let raws: Vec<&str> = failure.rejected.iter().map(|r| r.raw.as_str()).collect();
+    assert_eq!(raws, ["not json", "[1, 2]"]);
+    assert!(failure.rejected.iter().all(|r| !r.reason.is_empty()));
     assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_server_error_on_the_retry_keeps_the_rejected_output() {
+    let (_server, config) = serve(vec![
+        completion("not json"),
+        Reply::new(503, "loading model"),
+    ])
+    .await;
+    let client = Client::new(&config).unwrap();
+
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
+
+    assert!(
+        matches!(failure.error, Error::Status { status: 503, .. }),
+        "{failure:?}"
+    );
+    assert_eq!(failure.rejected.len(), 1);
+    assert_eq!(failure.rejected[0].raw, "not json");
+}
+
+fn last_reason(failure: &ai::Failure) -> &str {
+    assert_eq!(failure.rejected.len(), 2);
+    match &failure.error {
+        Error::InvalidOutput { reason } => reason,
+        other => panic!("expected invalid output, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -166,10 +217,7 @@ async fn output_that_breaks_the_checks_counts_as_invalid() {
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
-    assert!(
-        matches!(&error, Error::InvalidOutput { reason, .. } if reason.contains("not a decimal")),
-        "{error:?}"
-    );
+    assert!(last_reason(&error).contains("not a decimal"), "{error:?}");
 }
 
 #[tokio::test]
@@ -181,10 +229,7 @@ async fn a_body_that_is_not_a_completion_counts_as_invalid() {
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
-    assert!(
-        matches!(&error, Error::InvalidOutput { reason, .. } if reason.contains("no message")),
-        "{error:?}"
-    );
+    assert!(last_reason(&error).contains("no message"), "{error:?}");
 }
 
 #[tokio::test]
@@ -211,7 +256,8 @@ async fn a_slow_server_times_out() {
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
-    assert!(matches!(error, Error::Timeout), "{error:?}");
+    assert!(matches!(error.error, Error::Timeout), "{error:?}");
+    assert!(error.rejected.is_empty());
     assert_eq!(fake.requests().len(), 1);
 }
 
@@ -224,7 +270,7 @@ async fn an_error_status_is_not_retried() {
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
     assert!(
-        matches!(&error, Error::Status { status: 503, body } if body == "loading model"),
+        matches!(&error.error, Error::Status { status: 503, body } if body == "loading model"),
         "{error:?}"
     );
     assert_eq!(fake.requests().len(), 1);
@@ -244,5 +290,5 @@ async fn an_unreachable_server_is_an_http_error() {
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
-    assert!(matches!(error, Error::Http(_)), "{error:?}");
+    assert!(matches!(error.error, Error::Http(_)), "{error:?}");
 }

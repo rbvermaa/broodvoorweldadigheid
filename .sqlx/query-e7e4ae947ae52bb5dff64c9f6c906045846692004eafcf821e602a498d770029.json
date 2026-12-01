@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ai_task\n        SET status = 'failed', error = $2, rejected_outputs = $3, rejected_reasons = $4,\n            finished_at = timestamptz 'epoch' + $5::bigint * interval '1 microsecond'\n        WHERE id = $1 AND status IN ('pending', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e7e4ae947ae52bb5dff64c9f6c906045846692004eafcf821e602a498d770029"
+}
