@@ -2,7 +2,6 @@ app-name = Brood voor Weldadigheid
 saved = Saved
 saved-row = “{ $name }” saved
 added-row = “{ $name }” added
-archived-row = “{ $name }” archived
 customer-erased = erased
 tagline = #payitforward
 skip-to-content = Skip to content

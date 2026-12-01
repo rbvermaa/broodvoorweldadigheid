@@ -111,6 +111,16 @@ the rule stays simple.
 | Delete in place only for a location no Bread Drop uses; its pickup windows go with it | A Bread Drop's pickup slots keep their location |
 | The pickup windows keep their own form and go back to the location | A window is its own object with several fields that are checked together (start before end) |
 
+## Settings, label settings and ingredient prices (F11d, F16, F16a, F18, F18a)
+
+| Choice | Why |
+|---|---|
+| The settings page saves each field on its own at `/staff/settings/veld/{field}`: the public donation page switch, the address on labels and the margin threshold. It has no id: there is one company | Same pattern as the detail pages; the route table allows this one route without an id |
+| A product's label settings page (`/staff/products/{id}/etiket`) saves each field on its own and stays on the page. A field saves through `label_settings::change`, which reads the product row under a lock | The four settings were one form before; two fields saved at once must not undo each other |
+| The price of an ingredient is one field: the date it counts from, the price and the weight it is for. A save appends a price to the history and empties the field for the next one; the history updates out of band. Prices are never edited (ADR 0045) | They only make sense together. A correction is a new price; the newest one of a day counts, so the cost history (ADR 0059) stays right. The same price again for the same day adds nothing: Enter sends the field twice (change, then submit) |
+| While the price or the weight is still empty, a save answers 204 and changes nothing; the date comes first in the field | Tabbing from the price to the weight is not a mistake, so no error and no toast. The fields stay as typed, so leaving the page still asks first |
+| The kitchen may-contain list stays a form with a Save button | Its approval is on the same page and reads the stored list; approving stays a decision (above) |
+
 ## Recipes (F14, F17)
 
 | Choice | Why |

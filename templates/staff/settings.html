@@ -1,37 +1,19 @@
 {% extends "staff/layout.html" %}
-{% import "components/button.html" as b %}
-{% import "components/field.html" as f %}
-{% import "components/layout.html" as l %}
-{% import "staff/macros.html" as s %}
+{% import "components/feedback.html" as fb %}
+{% import "components/staff.html" as st %}
+{% import "staff/settings_fields.html" as sf %}
 {% block title %}{{ layout.t("settings-title")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("settings-title")? }}</h1>
-{% call s::status(saved) %}{% endcall %}
+{% call st::page_header(layout.t("settings-title")?, "") %}{% endcall %}
+{% call st::detail_main() %}
+{% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 <h2>{{ layout.t("settings-public-donations-title")? }}</h2>
 <p>{{ layout.t("settings-public-donations-intro")? }}</p>
-<form method="post" action="/staff/settings">
-{% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::checkbox("public_donations", layout.t("settings-public-donations")?, checked = public_donations) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-{% endcall %}
-</form>
-{% if public_donations %}<p><a href="/giften">{{ layout.t("settings-public-donations-view")? }}</a></p>{% endif %}
+{% call sf::public_donations() %}{% endcall %}
 <h2>{{ layout.t("settings-address-title")? }}</h2>
-<form method="post" action="{{ address_action }}">
-{% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::field("text", "address", layout.t("settings-address")?, value = address, hint = layout.t("settings-address-hint")?, error = address_error) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-{% endcall %}
-</form>
+{% call sf::address() %}{% endcall %}
 <h2>{{ layout.t("settings-margin-title")? }}</h2>
 <p>{{ layout.t("settings-margin-intro")? }}</p>
-<form method="post" action="{{ margin_action }}">
-{% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::field("whole", "margin_threshold", layout.t("settings-margin")?, value = margin, hint = layout.t("settings-margin-hint")?, error = margin_error) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
+{% call sf::margin_threshold() %}{% endcall %}
 {% endcall %}
-</form>
 {% endblock %}

@@ -1,0 +1,37 @@
+{#- The label settings of a product, each saving on its own (ADR 0056). They read
+   `v`: backoffice::product_labels::FieldsView. #}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+
+{% macro packaged() %}
+{% call st::autosave("packaged", v.action("packaged"), layout.t("product-labels-packaged")?) %}
+{% call f::checkbox("packaged", layout.t("product-labels-packaged")?, checked = v.values.packaged) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro shelf_life_days() %}
+{% call st::autosave("shelf_life_days", v.action("shelf_life_days"), layout.t("product-labels-shelf-life")?) %}
+{% call f::field("number", "shelf_life_days", layout.t("product-labels-shelf-life")?, value = v.values.shelf_life_days, hint = layout.t("product-labels-shelf-life-hint")?, error = v.errors.get("shelf_life_days")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro storage() %}
+{% call st::autosave("storage", v.action("storage"), layout.t("product-labels-storage")?) %}
+{% call f::field("text", "storage", layout.t("product-labels-storage")?, value = v.values.storage, hint = layout.t("product-labels-storage-hint")?, error = v.errors.get("storage")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro freezer_days() %}
+{% call st::autosave("freezer_days", v.action("freezer_days"), layout.t("product-labels-freezer-days")?) %}
+{% call f::field("number", "freezer_days", layout.t("product-labels-freezer-days")?, value = v.values.freezer_days, hint = layout.t("product-labels-freezer-days-hint")?, error = v.errors.get("freezer_days")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{# One field by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "packaged" %}{% call packaged() %}{% endcall %}
+{%- else if which == "shelf_life_days" %}{% call shelf_life_days() %}{% endcall %}
+{%- else if which == "storage" %}{% call storage() %}{% endcall %}
+{%- else if which == "freezer_days" %}{% call freezer_days() %}{% endcall %}
+{%- endif %}
+{% endmacro %}

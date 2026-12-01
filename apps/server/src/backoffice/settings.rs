@@ -1,222 +1,273 @@
 //! Company settings for the owner: the switch for the public donation page (F11d) and the
 //! address printed on labels (F18, F18a) and the margin that counts as healthy (F16a).
+//! Each field saves on its own (ADR 0056).
 
 use askama::Template;
 use auth::Permission;
 use axum::Router;
-use axum::extract::{Form, Query, State};
+use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use catalog::company::{self, MAX_ADDRESS_CHARS, MarginThreshold};
-use serde::Deserialize;
+use sqlx::PgConnection;
 use tower_sessions::Session;
 
-use super::{Flash, Outcome, Rejection, fail, invalid_status, layout, require, saved, t, t_with};
+use super::form::{Errors, Fields};
+use super::{
+    Outcome, Rejection, Step, fail, is_htmx, layout, not_found, redirect, require, t, t_with,
+};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route(PATH, get(page).post(save))
-        .route(ADDRESS_PATH, post(save_address))
-        .route(MARGIN_PATH, post(save_margin))
+        .route(PATH, get(page))
+        .route("/staff/settings/veld/{field}", post(save_field))
 }
 
 pub const PATH: &str = "/staff/settings";
-const ADDRESS_PATH: &str = "/staff/settings/address";
-const MARGIN_PATH: &str = "/staff/settings/margin";
+
+/// One field of the settings page, with its own form and route (ADR 0056).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    PublicDonations,
+    Address,
+    Margin,
+}
+
+impl Field {
+    const ALL: [Self; 3] = [Self::PublicDonations, Self::Address, Self::Margin];
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::PublicDonations => "public_donations",
+            Self::Address => "address",
+            Self::Margin => "margin_threshold",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.slug() == slug)
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::PublicDonations => "settings-public-donations",
+            Self::Address => "settings-address",
+            Self::Margin => "settings-margin",
+        }
+    }
+}
+
+/// What the field macros in templates/staff/settings_fields.html read: the settings as
+/// stored, or a field as typed.
+pub struct FieldsView {
+    path: &'static str,
+    pub public_donations: bool,
+    pub address: String,
+    pub margin: String,
+    pub errors: Errors,
+}
+
+impl FieldsView {
+    async fn stored(state: &AppState, conn: &mut PgConnection) -> Step<Self> {
+        Ok(Self {
+            path: PATH,
+            public_donations: company::public_donations(conn)
+                .await
+                .map_err(|e| fail(state, &e))?,
+            address: company::contact(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .address
+                .unwrap_or_default(),
+            margin: company::margin_threshold(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .percent()
+                .to_string(),
+            errors: Errors::default(),
+        })
+    }
+
+    pub fn action(&self, field: &str) -> String {
+        format!("{}/veld/{field}", self.path)
+    }
+}
 
 #[derive(Template)]
 #[template(path = "staff/settings.html")]
 struct SettingsPage<'a> {
     layout: Layout<'a>,
-    saved: bool,
-    public_donations: bool,
-    address_action: &'static str,
-    address: String,
-    address_error: String,
-    margin_action: &'static str,
-    margin: String,
-    margin_error: String,
+    v: FieldsView,
 }
 
-async fn render(
-    state: &AppState,
-    session: &Session,
-    status: StatusCode,
-    saved: bool,
-    address: Option<(String, String)>,
-    margin: Option<(String, String)>,
-) -> Outcome {
-    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
-    let public_donations = company::public_donations(&mut conn)
-        .await
-        .map_err(|e| fail(state, &e))?;
-    let (address, address_error) = match address {
-        Some(posted) => posted,
-        None => (
-            company::contact(&mut conn)
-                .await
-                .map_err(|e| fail(state, &e))?
-                .address
-                .unwrap_or_default(),
-            String::new(),
-        ),
-    };
-    let (margin, margin_error) = match margin {
-        Some(posted) => posted,
-        None => (
-            company::margin_threshold(&mut conn)
-                .await
-                .map_err(|e| fail(state, &e))?
-                .percent()
-                .to_string(),
-            String::new(),
-        ),
-    };
-    drop(conn);
+/// One field after a save: the field; after a refusal the field as typed with its error
+/// and a toast.
+#[derive(Template)]
+#[template(path = "staff/settings_field.html")]
+struct FieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: FieldsView,
+    toast: String,
+    toast_id: String,
+    toast_href: String,
+}
+
+async fn render(state: &AppState, session: &Session, status: StatusCode, v: FieldsView) -> Outcome {
     Ok(pages::render(
         state,
         status,
         &SettingsPage {
             layout: layout(state, session).await?,
-            saved,
-            public_donations,
-            address_action: ADDRESS_PATH,
-            address,
-            address_error,
-            margin_action: MARGIN_PATH,
-            margin,
-            margin_error,
+            v,
         },
     ))
 }
 
-pub async fn page(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    Query(flash): Query<Flash>,
-) -> Response {
+pub async fn page(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
     let run = async {
         require(&state, &staff, Permission::Settings)?;
-        render(&state, &session, StatusCode::OK, flash.saved(), None, None).await
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
-}
-
-/// An unticked checkbox sends nothing.
-#[derive(Debug, Default, Deserialize)]
-pub struct SettingsForm {
-    public_donations: Option<String>,
-}
-
-pub async fn save(
-    State(state): State<AppState>,
-    staff: Staff,
-    headers: HeaderMap,
-    Form(form): Form<SettingsForm>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Settings)?;
-        let on = form.public_donations.is_some();
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        company::set_public_donations(&mut conn, on)
-            .await
-            .map_err(|e| fail(&state, &e))?;
-        state.public_donations.remember(on);
-        tracing::info!(
-            staff = staff.0.id.get(),
-            on,
-            "public donation page switched"
-        );
-        Ok(saved(&headers, PATH))
+        let v = FieldsView::stored(&state, &mut conn).await?;
+        drop(conn);
+        render(&state, &session, StatusCode::OK, v).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct AddressForm {
-    #[serde(default)]
-    address: String,
-}
-
-pub async fn save_address(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    Form(form): Form<AddressForm>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Settings)?;
-        let address = form.address.trim().to_owned();
-        if address.chars().count() > MAX_ADDRESS_CHARS {
-            let error = t_with(
-                &state,
-                "settings-address-too-long",
-                &[("max", MAX_ADDRESS_CHARS.to_string())],
+/// Stores `field` from `fields` and puts what the field shows into `v`; a refusal goes
+/// into `v.errors`.
+async fn store(
+    state: &AppState,
+    staff: &Staff,
+    conn: &mut PgConnection,
+    field: Field,
+    fields: &Fields,
+    v: &mut FieldsView,
+) -> Step<()> {
+    match field {
+        Field::PublicDonations => {
+            let on = fields.checked("public_donations");
+            company::set_public_donations(conn, on)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            state.public_donations.remember(on);
+            tracing::info!(
+                staff = staff.0.id.get(),
+                on,
+                "public donation page switched"
             );
-            return render(
-                &state,
-                &session,
-                invalid_status(&headers),
-                false,
-                Some((address, error)),
-                None,
-            )
-            .await;
+            v.public_donations = on;
         }
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        company::set_address(&mut conn, &address)
-            .await
-            .map_err(|e| fail(&state, &e))?;
-        tracing::info!(staff = staff.0.id.get(), "company address saved");
-        Ok(saved(&headers, PATH))
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
+        Field::Address => {
+            let typed = fields.raw("address");
+            let address = typed.trim();
+            if address.chars().count() > MAX_ADDRESS_CHARS {
+                v.errors.add(
+                    "address",
+                    t_with(
+                        state,
+                        "settings-address-too-long",
+                        &[("max", MAX_ADDRESS_CHARS.to_string())],
+                    ),
+                );
+            } else {
+                company::set_address(conn, address)
+                    .await
+                    .map_err(|e| fail(state, &e))?;
+                tracing::info!(staff = staff.0.id.get(), "company address saved");
+            }
+            typed.clone_into(&mut v.address);
+        }
+        Field::Margin => {
+            let typed = fields.raw("margin_threshold");
+            match typed
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .and_then(MarginThreshold::new)
+            {
+                Some(threshold) => {
+                    company::set_margin_threshold(conn, threshold)
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        percent = threshold.percent(),
+                        "margin threshold saved"
+                    );
+                    v.margin = threshold.percent().to_string();
+                }
+                None => {
+                    v.errors
+                        .add("margin_threshold", t(state, "settings-margin-error"));
+                    typed.clone_into(&mut v.margin);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct MarginForm {
-    #[serde(default)]
-    margin_threshold: String,
-}
-
-pub async fn save_margin(
+/// One field of the settings page (ADR 0056), stored on its own. htmx gets the field back,
+/// 200 or 422 with a toast; a plain post goes back to the page, or shows it with the error.
+pub async fn save_field(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
-    Form(form): Form<MarginForm>,
+    Path(field): Path<String>,
+    Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Settings)?;
-        let typed = form.margin_threshold.trim().to_owned();
-        let Some(threshold) = typed.parse::<i64>().ok().and_then(MarginThreshold::new) else {
-            let error = t(&state, "settings-margin-error");
-            return render(
-                &state,
-                &session,
-                invalid_status(&headers),
-                false,
-                None,
-                Some((typed, error)),
-            )
-            .await;
-        };
+        let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        company::set_margin_threshold(&mut conn, threshold)
-            .await
-            .map_err(|e| fail(&state, &e))?;
-        tracing::info!(
-            staff = staff.0.id.get(),
-            percent = threshold.percent(),
-            "margin threshold saved"
-        );
-        Ok(saved(&headers, PATH))
+        let mut v = FieldsView::stored(&state, &mut conn).await?;
+        store(&state, &staff, &mut conn, field, &fields, &mut v).await?;
+        drop(conn);
+        let refused = !v.errors.is_empty();
+        match (refused, is_htmx(&headers)) {
+            (false, false) => Ok(redirect(&headers, PATH.to_owned())),
+            (true, false) => render(&state, &session, StatusCode::UNPROCESSABLE_ENTITY, v).await,
+            (false, true) => {
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    v,
+                    toast: String::new(),
+                    toast_id: String::new(),
+                    toast_href: String::new(),
+                };
+                Ok(pages::render(&state, StatusCode::OK, &page))
+            }
+            (true, true) => {
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    toast: t_with(
+                        &state,
+                        "toast-not-saved",
+                        &[
+                            ("field", t(&state, field.label())),
+                            ("error", v.errors.get(field.slug()).to_owned()),
+                        ],
+                    ),
+                    toast_id: format!("toast-veld-{}", field.slug()),
+                    toast_href: format!("#veld-{}", field.slug()),
+                    v,
+                };
+                Ok(pages::render(
+                    &state,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &page,
+                ))
+            }
+        }
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

@@ -1,0 +1,11 @@
+{#- The price field after a save (ADR 0056): emptied for the next price, the history out
+   of band; after a refusal an error toast. -#}
+{% import "components/staff.html" as st %}
+{% import "staff/costing_price_fields.html" as cp %}
+{% call cp::price() %}{% endcall %}
+{%- if let Some(history) = history.as_ref() %}
+{% call cp::history(history, true) %}{% endcall %}
+{%- endif %}
+{%- if !toast.is_empty() %}
+{% call st::toast("toast-veld-price", toast, "error", "#veld-price", layout.t("toast-to-field")?) %}{% endcall %}
+{%- endif %}

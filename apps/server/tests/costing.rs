@@ -161,6 +161,25 @@ impl Client<'_> {
         self.post_raw(path, &all).await
     }
 
+    /// As htmx sends it: the token in the header, `HX-Request` set.
+    async fn htmx(&self, path: &str, fields: &[(&str, &str)]) -> Reply {
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.send(
+            Request::post(path)
+                .header(COOKIE, &self.cookie)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("hx-request", "true")
+                .header("x-csrf-token", &self.token)
+                .body(Body::from(body))
+                .expect("request"),
+        )
+        .await
+    }
+
     async fn post_raw(&self, path: &str, fields: &[(&str, &str)]) -> Reply {
         let body = fields
             .iter()
@@ -341,7 +360,7 @@ async fn only_the_owner_sees_costs(pool: PgPool) {
         }
         let reply = staff
             .post(
-                &price,
+                &format!("{price}/veld/price"),
                 &[
                     ("price", "2"),
                     ("weight_g", "1000"),
@@ -377,7 +396,7 @@ async fn a_price_needs_the_csrf_token(pool: PgPool) {
     let path = format!("/staff/costing/ingredients/{}", k.flour.get());
     let reply = owner
         .post_raw(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "2"),
                 ("weight_g", "1000"),
@@ -417,7 +436,7 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
 
     let refused = owner
         .post(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "veel"),
                 ("weight_g", "zak"),
@@ -432,7 +451,7 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
 
     let reply = owner
         .post(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "1,25"),
                 ("weight_g", "1000"),
@@ -441,7 +460,7 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
-    assert_eq!(reply.location, format!("{path}?opgeslagen=1"));
+    assert_eq!(reply.location, path);
     let page = owner.get(&reply.location).await;
     page.shows("6 Dec 2026");
     page.shows("€1.25 per kg");
@@ -458,6 +477,127 @@ async fn the_owner_adds_a_price_and_keeps_the_history(pool: PgPool) {
 
     let missing = owner.get("/staff/costing/ingredients/999").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+async fn price_rows(pool: &PgPool, ingredient: IngredientId) -> Vec<prices::Price> {
+    let mut conn = pool.acquire().await.expect("conn");
+    prices::history(&mut conn, ingredient)
+        .await
+        .expect("history")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_price_saves_as_you_go_and_only_appends(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let path = format!("/staff/costing/ingredients/{}", k.flour.get());
+    let save = format!("{path}/veld/price");
+    let first = price_rows(&pool, k.flour).await;
+    assert_eq!(first.len(), 1);
+
+    let page = owner.get(&path).await;
+    page.shows("<form class=\"autosave\" id=\"veld-price\"");
+    page.shows(&format!("action=\"{save}\""));
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+
+    let half = owner
+        .htmx(
+            &save,
+            &[
+                ("price", "21,37"),
+                ("weight_g", ""),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    assert_eq!(half.status, StatusCode::NO_CONTENT, "nothing to save yet");
+    assert!(half.text.is_empty(), "{}", half.text);
+    assert_eq!(price_rows(&pool, k.flour).await, first);
+
+    let wrong = owner
+        .htmx(
+            &save,
+            &[
+                ("price", "veel"),
+                ("weight_g", "25000"),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english("costing-error-price"));
+    wrong.shows("<div class=\"toast toast-error\" id=\"toast-veld-price\" role=\"alert\">");
+    let other = owner
+        .htmx(&format!("{path}/veld/weight_g"), &[("weight_g", "1000")])
+        .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    assert_eq!(price_rows(&pool, k.flour).await, first);
+
+    let saved = owner
+        .htmx(
+            &save,
+            &[
+                ("price", "21,37"),
+                ("weight_g", "25000"),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<form class=\"autosave\" id=\"veld-price\"");
+    saved.shows("id=\"price\" name=\"price\" value=\"\"");
+    saved.shows("id=\"prijzen\" hx-swap-oob=\"true\"");
+    saved.shows("€21.37 per 25 kg");
+    saved.lacks("toast");
+    let after = price_rows(&pool, k.flour).await;
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], first[0], "the old price is kept as it was");
+    // Enter sends change and then submit: the same price twice is one row.
+    let again = owner
+        .htmx(
+            &save,
+            &[
+                ("price", "21,37"),
+                ("weight_g", "25000"),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    assert_eq!(price_rows(&pool, k.flour).await, after);
+
+    // A correction the same day is a new row too; the newest one of a day counts.
+    owner
+        .htmx(
+            &save,
+            &[
+                ("price", "20,00"),
+                ("weight_g", "25000"),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    let corrected = price_rows(&pool, k.flour).await;
+    assert_eq!(corrected.len(), 3);
+    assert_eq!(&corrected[1..], &after[..]);
+    assert_eq!(
+        corrected[0].price,
+        UnitPrice::new(Money::from_cents(2000), 25_000).expect("price")
+    );
+    let product = owner
+        .get(&format!("/staff/costing/products/{}", k.bread.get()))
+        .await;
+    product.shows("€20.00 per 25 kg");
+    product.shows(&english_with(
+        "margin-history-price",
+        &[
+            ("ingredient", "Tarwebloem"),
+            ("old", "€1.00"),
+            ("new", "€0.80"),
+        ],
+    ));
+    product.lacks("→ €0.85 per kg");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -503,7 +643,9 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
     let path = format!("/staff/costing/ingredients/{}", k.flour.get());
 
     let page = owner.get(&path).await;
-    page.shows(&format!("hx-post=\"{path}/preview\""));
+    page.shows(&format!(
+        "hx-post=\"{path}/preview\" hx-sync=\"this:replace\""
+    ));
     page.shows(&english("costing-conversion-empty"));
     // The price from before is per kilo.
     page.shows("€1.00 per kg");
@@ -511,7 +653,7 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
 
     let reply = owner
         .post(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "21,37"),
                 ("weight_g", "25000"),
@@ -545,7 +687,7 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
 
     let reply = owner
         .post(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "3,99"),
                 ("weight_g", "750"),
@@ -579,7 +721,7 @@ async fn a_price_and_weight_must_be_sensible(pool: PgPool) {
     ] {
         let reply = owner
             .post(
-                &path,
+                &format!("{path}/veld/price"),
                 &[
                     ("price", price),
                     ("weight_g", weight),
@@ -605,7 +747,7 @@ async fn a_price_and_weight_must_be_sensible(pool: PgPool) {
     ] {
         let reply = owner
             .post(
-                &path,
+                &format!("{path}/veld/price"),
                 &[
                     ("price", price),
                     ("weight_g", weight),
@@ -695,7 +837,7 @@ async fn a_refused_weight_says_why_once(pool: PgPool) {
     let path = format!("/staff/costing/ingredients/{}", k.flour.get());
     let reply = owner
         .post(
-            &path,
+            &format!("{path}/veld/price"),
             &[
                 ("price", "1000"),
                 ("weight_g", "1"),
@@ -1126,9 +1268,13 @@ async fn the_threshold_moves_a_product_between_healthy_and_thin(pool: PgPool) {
     let pill = |health: &str, tone: &str| format!("pill pill-{tone}\">{}</span>", english(health));
 
     let saved = owner
-        .post("/staff/settings/margin", &[("margin_threshold", "95")])
+        .post(
+            "/staff/settings/veld/margin_threshold",
+            &[("margin_threshold", "95")],
+        )
         .await;
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.text);
+    assert_eq!(saved.location, "/staff/settings");
     let costing = owner.get("/staff/costing").await;
     assert!(
         costing
@@ -1138,9 +1284,15 @@ async fn the_threshold_moves_a_product_between_healthy_and_thin(pool: PgPool) {
     );
     owner.get("/staff/settings").await.shows("value=\"95\"");
 
-    owner
-        .post("/staff/settings/margin", &[("margin_threshold", "91")])
+    let typed = owner
+        .htmx(
+            "/staff/settings/veld/margin_threshold",
+            &[("margin_threshold", " 91 ")],
+        )
         .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text);
+    typed.shows("<form class=\"autosave\" id=\"veld-margin_threshold\"");
+    typed.shows("value=\"91\"");
     let costing = owner.get("/staff/costing").await;
     assert!(
         costing
@@ -1151,7 +1303,10 @@ async fn the_threshold_moves_a_product_between_healthy_and_thin(pool: PgPool) {
 
     for wrong in ["101", "-1", "veel", ""] {
         let refused = owner
-            .post("/staff/settings/margin", &[("margin_threshold", wrong)])
+            .post(
+                "/staff/settings/veld/margin_threshold",
+                &[("margin_threshold", wrong)],
+            )
             .await;
         assert_eq!(
             refused.status,
@@ -1160,6 +1315,17 @@ async fn the_threshold_moves_a_product_between_healthy_and_thin(pool: PgPool) {
         );
         refused.shows(&english("settings-margin-error"));
     }
+    let toast = owner
+        .htmx(
+            "/staff/settings/veld/margin_threshold",
+            &[("margin_threshold", "101")],
+        )
+        .await;
+    assert_eq!(toast.status, StatusCode::UNPROCESSABLE_ENTITY);
+    toast.shows("value=\"101\"");
+    toast.shows(
+        "<div class=\"toast toast-error\" id=\"toast-veld-margin_threshold\" role=\"alert\">",
+    );
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
         catalog::company::margin_threshold(&mut conn)
@@ -1176,12 +1342,18 @@ async fn only_the_owner_sets_the_threshold_and_needs_the_csrf_token(pool: PgPool
     kitchen(&pool).await;
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let refused = baker
-        .post("/staff/settings/margin", &[("margin_threshold", "10")])
+        .post(
+            "/staff/settings/veld/margin_threshold",
+            &[("margin_threshold", "10")],
+        )
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let forged = owner
-        .post_raw("/staff/settings/margin", &[("margin_threshold", "10")])
+        .post_raw(
+            "/staff/settings/veld/margin_threshold",
+            &[("margin_threshold", "10")],
+        )
         .await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     let mut conn = pool.acquire().await.expect("conn");

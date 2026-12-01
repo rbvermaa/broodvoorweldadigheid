@@ -140,3 +140,41 @@ async fn the_company_address_is_set_and_cleared(mut conn: PoolConnection<Postgre
         Err(Error::Invalid("address"))
     ));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_change_keeps_the_other_settings(mut conn: PoolConnection<Postgres>) {
+    let id = products::create(&mut conn, &cookies()).await.unwrap().id;
+    let start = LabelSettings {
+        packaged: true,
+        shelf_life_days: Some(4),
+        freezer_days: Some(90),
+        storage: "Koel bewaren.".to_owned(),
+    };
+    label_settings::set(&mut conn, id, &start).await.unwrap();
+    let changed = label_settings::change(&mut conn, id, |current| LabelSettings {
+        storage: " Droog bewaren. ".to_owned(),
+        ..current
+    })
+    .await
+    .unwrap();
+    let expected = LabelSettings {
+        storage: "Droog bewaren.".to_owned(),
+        ..start
+    };
+    assert_eq!(changed, expected);
+    assert_eq!(label_settings::get(&mut conn, id).await.unwrap(), expected);
+
+    assert!(matches!(
+        label_settings::change(&mut conn, id, |current| LabelSettings {
+            shelf_life_days: Some(0),
+            ..current
+        })
+        .await,
+        Err(Error::Invalid("shelf life"))
+    ));
+    assert_eq!(label_settings::get(&mut conn, id).await.unwrap(), expected);
+    assert!(matches!(
+        label_settings::change(&mut conn, ProductId::new(999_999), |current| current).await,
+        Err(Error::NotFound)
+    ));
+}

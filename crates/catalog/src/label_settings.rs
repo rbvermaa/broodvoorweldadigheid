@@ -1,7 +1,7 @@
 //! What a product's labels need beyond its allergen data (F18, F18a, ADR 0047).
 
 use domain::ProductId;
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 
 use crate::Error;
 
@@ -95,4 +95,31 @@ pub async fn set(
         return Err(Error::NotFound);
     }
     Ok(())
+}
+
+/// Reads the settings under a row lock and stores what `edit` makes of them, so two fields
+/// saved at once never undo each other (ADR 0056). Returns them as stored.
+///
+/// # Errors
+/// As [`set`].
+pub async fn change(
+    conn: &mut PgConnection,
+    product: ProductId,
+    edit: impl FnOnce(LabelSettings) -> LabelSettings + Send,
+) -> Result<LabelSettings, Error> {
+    let mut tx = conn.begin().await?;
+    sqlx::query_scalar!(
+        "SELECT id FROM product WHERE id = $1 FOR UPDATE",
+        product.get()
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let changed = edit(get(&mut tx, product).await?);
+    set(&mut tx, product, &changed).await?;
+    tx.commit().await?;
+    Ok(LabelSettings {
+        storage: changed.storage.trim().to_owned(),
+        ..changed
+    })
 }

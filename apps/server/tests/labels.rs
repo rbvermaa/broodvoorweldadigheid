@@ -203,6 +203,25 @@ impl Client<'_> {
         )
         .await
     }
+
+    /// As htmx sends it: the token in the header, `HX-Request` set.
+    async fn htmx(&self, path: &str, fields: &[(&str, &str)]) -> Reply {
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.send(
+            Request::post(path)
+                .header(COOKIE, &self.cookie)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("hx-request", "true")
+                .header("x-csrf-token", &self.token)
+                .body(Body::from(body))
+                .expect("request"),
+        )
+        .await
+    }
 }
 
 async fn client<'a>(app: &'a App, name: &str, role: Role) -> Client<'a> {
@@ -587,12 +606,20 @@ async fn an_unbaked_batch_has_no_freezer_form(pool: PgPool) {
     post.shows(&english("batch-labels-gap-not-baked"));
 }
 
+async fn stored_label_settings(app: &App, product: ProductId) -> LabelSettings {
+    let mut conn = app.pool.acquire().await.expect("conn");
+    label_settings::get(&mut conn, product)
+        .await
+        .expect("settings")
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
+async fn each_label_setting_of_a_product_saves_on_its_own(pool: PgPool) {
     let app = app(pool);
     let b = bakery(&app).await;
     let baker = client(&app, "Bakker", Role::Baker).await;
     let path = format!("/staff/products/{}/etiket", b.bread.get());
+    let field = |name: &str| format!("{path}/veld/{name}");
 
     let product = baker
         .get(&format!("/staff/products/{}", b.bread.get()))
@@ -606,58 +633,86 @@ async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
         &[("product", "Desem wit")],
     ));
     page.shows("value=\"Koel en droog bewaren.\"");
+    for name in ["packaged", "shelf_life_days", "storage", "freezer_days"] {
+        page.shows(&format!("<form class=\"autosave\" id=\"veld-{name}\""));
+        page.shows(&format!("action=\"{}\"", field(name)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
 
-    let wrong = baker
-        .post(
-            &path,
-            &[
-                ("shelf_life_days", "0"),
-                ("freezer_days", "veel"),
-                ("storage", &"x".repeat(201)),
-            ],
-        )
+    let typing = baker
+        .htmx(&field("storage"), &[("storage", "Droog bewaren. ")])
         .await;
-    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&english_with(
-        "product-labels-days-invalid",
-        &[("max", "3650")],
-    ));
-    wrong.shows(&english_with(
-        "product-labels-storage-too-long",
-        &[("max", "200")],
-    ));
+    assert_eq!(typing.status, StatusCode::OK, "{}", typing.text);
+    typing.shows("<form class=\"autosave\" id=\"veld-storage\"");
+    typing.shows("value=\"Droog bewaren. \"");
+    typing.lacks("<html");
+    typing.lacks("toast");
+    let unpacked = baker.htmx(&field("packaged"), &[]).await;
+    assert_eq!(unpacked.status, StatusCode::OK, "{}", unpacked.text);
+    unpacked.lacks(" checked");
+    baker
+        .htmx(&field("shelf_life_days"), &[("shelf_life_days", "14")])
+        .await;
+    baker
+        .htmx(&field("freezer_days"), &[("freezer_days", "")])
+        .await;
+    let saved = LabelSettings {
+        packaged: false,
+        shelf_life_days: Some(14),
+        freezer_days: None,
+        storage: "Droog bewaren.".to_owned(),
+    };
+    assert_eq!(stored_label_settings(&app, b.bread).await, saved);
+
+    for (name, value, message) in [
+        ("shelf_life_days", "0", "product-labels-days-invalid"),
+        ("freezer_days", "veel", "product-labels-days-invalid"),
+        (
+            "storage",
+            &"x".repeat(201),
+            "product-labels-storage-too-long",
+        ),
+    ] {
+        let reply = baker.htmx(&field(name), &[(name, value)]).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        let max = if name == "storage" { "200" } else { "3650" };
+        reply.shows(&english_with(message, &[("max", max)]));
+        reply.shows(&format!("value=\"{value}\""));
+        reply.shows(&format!(
+            "<div class=\"toast toast-error\" id=\"toast-veld-{name}\" role=\"alert\">"
+        ));
+    }
+    let plain = baker
+        .post(&field("shelf_life_days"), &[("shelf_life_days", "0")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows("id=\"veld-storage\"");
+    assert_eq!(stored_label_settings(&app, b.bread).await, saved);
 
     baker
-        .post(
-            &path,
-            &[
-                ("packaged", "on"),
-                ("shelf_life_days", "14"),
-                ("freezer_days", ""),
-                ("storage", "Droog bewaren."),
-            ],
-        )
+        .post(&field("packaged"), &[("packaged", "ja")])
         .await
-        .redirects_to(&format!("/staff/products?opgeslagen={}", b.bread.get()));
-    let list = baker
-        .get(&format!("/staff/products?opgeslagen={}", b.bread.get()))
-        .await;
-    list.shows(&english_with("saved-row", &[("name", "Desem wit")]));
-    list.shows(&format!(
-        "<tr class=\"table-row-saved\"><td><a href=\"/staff/products/{}\">",
-        b.bread.get()
-    ));
-    let mut conn = app.pool.acquire().await.expect("conn");
+        .redirects_to(&path);
+    assert!(stored_label_settings(&app, b.bread).await.packaged);
+
+    for wrong in [
+        "/staff/products/999999/etiket/veld/storage".to_owned(),
+        "/staff/products/x/etiket/veld/storage".to_owned(),
+        field("name"),
+    ] {
+        assert_eq!(
+            baker.htmx(&wrong, &[("storage", "Gestolen")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{wrong}"
+        );
+    }
+    let counter = client(&app, "Balie", Role::Counter).await;
     assert_eq!(
-        label_settings::get(&mut conn, b.bread)
+        counter
+            .htmx(&field("storage"), &[("storage", "Gestolen")])
             .await
-            .expect("settings"),
-        LabelSettings {
-            packaged: true,
-            shelf_life_days: Some(14),
-            freezer_days: None,
-            storage: "Droog bewaren.".to_owned(),
-        }
+            .status,
+        StatusCode::FORBIDDEN
     );
     let missing = baker.get("/staff/products/999999/etiket").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
@@ -667,30 +722,55 @@ async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
 async fn the_owner_sets_the_address_for_labels(pool: PgPool) {
     let app = app(pool);
     let owner = client(&app, "Eigenaar", Role::Owner).await;
-    owner
-        .post(
-            "/staff/settings/address",
-            &[("address", " Dorpsweg 2, Ergens ")],
-        )
-        .await
-        .redirects_to("/staff/settings?opgeslagen=1");
+    let address = "/staff/settings/veld/address";
+    let page = owner.get("/staff/settings").await;
+    for name in ["public_donations", "address", "margin_threshold"] {
+        page.shows(&format!("<form class=\"autosave\" id=\"veld-{name}\""));
+        page.shows(&format!("action=\"/staff/settings/veld/{name}\""));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+
+    let typed = owner
+        .htmx(address, &[("address", " Dorpsweg 2, Ergens ")])
+        .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text);
+    typed.shows("value=\" Dorpsweg 2, Ergens \"");
+    typed.lacks("<html");
+    let mut conn = app.pool.acquire().await.expect("conn");
+    assert_eq!(
+        company::contact(&mut conn).await.expect("contact").address,
+        Some("Dorpsweg 2, Ergens".to_owned())
+    );
+    drop(conn);
     owner
         .get("/staff/settings")
         .await
         .shows("value=\"Dorpsweg 2, Ergens\"");
-    let long = owner
-        .post("/staff/settings/address", &[("address", &"x".repeat(201))])
-        .await;
+
+    owner
+        .post(address, &[("address", "Dorpsweg 3")])
+        .await
+        .redirects_to("/staff/settings");
+    let long = owner.htmx(address, &[("address", &"x".repeat(201))]).await;
     assert_eq!(long.status, StatusCode::UNPROCESSABLE_ENTITY);
     long.shows(&english_with(
         "settings-address-too-long",
         &[("max", "200")],
     ));
+    long.shows("<div class=\"toast toast-error\" id=\"toast-veld-address\" role=\"alert\">");
+    let plain = owner.post(address, &[("address", &"x".repeat(201))]).await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows("id=\"veld-margin_threshold\"");
     let baker = client(&app, "Bakker", Role::Baker).await;
-    let refused = baker
-        .post("/staff/settings/address", &[("address", "Elders")])
-        .await;
+    let refused = baker.htmx(address, &[("address", "Elders")]).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let unknown = owner.htmx("/staff/settings/veld/name", &[]).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let mut conn = app.pool.acquire().await.expect("conn");
+    assert_eq!(
+        company::contact(&mut conn).await.expect("contact").address,
+        Some("Dorpsweg 3".to_owned())
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

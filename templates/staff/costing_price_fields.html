@@ -1,0 +1,28 @@
+{#- An ingredient's price history and the field that adds a price to it (ADR 0056). The
+   field reads `v`: backoffice::costing::PriceView. #}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "components/table.html" as tb %}
+
+{# The price, the weight it is for and the date it counts from save together. The preview
+   has its own hx-sync: queued behind it, a save would read a weight still being typed. #}
+{% macro price() %}
+{% call st::autosave("price", v.action, layout.t("costing-new-price")?) %}
+{% call f::field("date", "valid_from", layout.t("costing-valid-from")?, value = v.form.valid_from, hint = layout.t("costing-valid-from-hint")?, error = v.errors.get("valid_from"), required = true) %}{% endcall %}
+<div hx-post="{{ v.preview }}" hx-sync="this:replace" hx-trigger="input delay:300ms" hx-include="closest form" hx-target="#omrekening" hx-select="#omrekening > p" hx-swap="innerHTML">
+{% call f::field("money", "price", layout.t("costing-price")?, value = v.form.price, hint = layout.t("costing-price-hint")?, error = v.errors.get("price"), required = true) %}{% endcall %}
+{% call f::field("whole", "weight_g", layout.t("costing-weight")?, value = v.form.weight_g, hint = layout.t("costing-weight-hint")?, error = v.errors.get("weight_g"), required = true) %}{% endcall %}
+</div>
+<div class="field" id="omrekening" aria-live="polite"><p class="field-hint">{{ v.conversion }}</p></div>
+{% endcall %}
+{% endmacro %}
+
+{% macro history(table, oob = false) %}
+<div id="prijzen"{% if oob %} hx-swap-oob="true"{% endif %}>
+{%- if table.rows.is_empty() %}
+<p>{{ layout.t("costing-history-empty")? }}</p>
+{%- else %}
+{% call tb::table(table) %}{% endcall %}
+{%- endif %}
+</div>
+{% endmacro %}
