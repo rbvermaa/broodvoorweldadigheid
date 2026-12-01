@@ -78,7 +78,7 @@ the rule stays simple.
 | Choice | Why |
 |---|---|
 | Nieuw asks the company, the contact (email and name), the KvK number, the invoice address and the invoice email | The contact is the customer the account belongs to and never changes after. The store needs the other three and has no safe default for them. The VAT ID and "May order on account" (on, as before) are set on the page, which focuses the VAT ID |
-| A field saves through `invoices::change_account`, which reads the account under a row lock and writes an audit entry per save | Two fields saved at once never undo each other; the audit trail of ADR 0036 stays complete |
+| A field saves through `invoices::change_account`, which reads the account under a row lock and writes an audit entry per save | Two fields saved at once never undo each other; the audit trail of ADR 0032 stays complete |
 | The invoice address saves while you type, answers as typed and is stored trimmed | Same as the long texts of a product |
 | Recording an invoice and ordering on account stay buttons on their own pages; the aside links to them | They are decisions, not edits |
 | Delete in place only for an account whose customer has no orders on account and no invoices; otherwise the page says to untick "May order on account". The customer stays | Invoices must stay traceable for 7 years. Checkout holds a share lock on the account while it places an order on account, so a delete never slips in between |
