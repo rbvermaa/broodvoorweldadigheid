@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2e4589d01c63f3246a4d03894653779553679f82ba3aec02f6ebb842c2207a4c # shrinks to flour = [2339, 1938, 2417], rest = [(315, Water), (383, Water)]
+cc eaa50db7c14d4edac9e83b086ad5bed30c23ec018bb86783a9de99414e5f0cf6 # shrinks to lines = [(ExtractLine { text: "3170 kg water", name: "water", amount: Some("3170"), unit: Kg, pct: None, role_hint: Water, section: None, refers_to: None, hydration_pct: None }, 3170000), (ExtractLine { text: "0,1 g tarwebloem", name: "tarwebloem", amount: Some("0,1"), unit: G, pct: None, role_hint: Flour, section: None, refers_to: None, hydration_pct: None }, 100)]

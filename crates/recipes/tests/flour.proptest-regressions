@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 030801f17d998c71121fc1102e214b9e4093d5d83155d14ef6265194f0a91e86 # shrinks to lines = [Share { pct: Pct(22600), flour: true }, Share { pct: Pct(77400), flour: true }], index = 0, dough = 8290, typed = 4246

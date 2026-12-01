@@ -25,7 +25,7 @@ use recipes::{
 };
 use tower_sessions::Session;
 
-use super::super::form::{Fields, parse_pct, pct_value};
+use super::super::form::{Fields, bakers_pct_value, parse_pct, pct_value};
 use super::super::ingredients::{parse_hydration, role_label};
 use super::super::products::AllergenBox;
 use super::super::{
@@ -521,7 +521,7 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                 grams: scaled_line.map_or_else(|| t(state, "recipe-none"), |s| grams_text(s.grams)),
                 grams_value: scaled_line.map(|s| s.grams.to_string()).unwrap_or_default(),
                 pct: pct_text(line.pct),
-                pct_value: pct_value(line.pct),
+                pct_value: bakers_pct_value(line.pct),
                 warning,
                 open: scale.open.contains(&index),
                 children: kids,
@@ -1888,6 +1888,21 @@ fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, new_flour: boo
     Scale::weight(grams, open)
 }
 
+/// A percentage posted as the input showed it: the stored value rounded to 0.1%. Enter
+/// submits a field that was not changed, and saving the shown value would round a value
+/// stored in thousandths, and with a flour line every other flour line (ADR 0053,
+/// "Rounding").
+fn untouched(loaded: &Loaded, change: Change, fields: &Fields) -> bool {
+    let Change::Set(position) = change else {
+        return false;
+    };
+    loaded.formula.lines.get(position).is_some_and(|line| {
+        fields.text("gram").is_empty()
+            && parse_part(fields.text("part")) == Some(line_part(line))
+            && parse_pct(fields.text("pct")) == Some(flour::step(line.pct))
+    })
+}
+
 /// The route parameters and form of a line change.
 struct Posted {
     id: String,
@@ -1939,9 +1954,11 @@ async fn change_line(
             };
             Some(request.plan(change, &mut add)?)
         };
+        let unchanged = untouched(&loaded, change, &fields);
         let mut new_flour = false;
         let outcome = match planned {
             None => Err(recipes::Error::Frozen),
+            Some(Ok((edit, _))) if unchanged => Ok(edit),
             Some(Ok((edit, new))) => {
                 new_flour = match (&edit, &new) {
                     (_, Some(input)) => input.role == IngredientRole::Flour,
@@ -1995,7 +2012,11 @@ async fn change_line(
                 return render_edit(&reply, &current, view).await;
             }
         };
-        let after = scale_after(&loaded.formula, &scale, &edit, new_flour);
+        let after = if unchanged {
+            Scale::weight(scale.grams, scale.open.clone())
+        } else {
+            scale_after(&loaded.formula, &scale, &edit, new_flour)
+        };
         let path = version_path(loaded.recipe.id, loaded.version.id);
         let url = format!("{path}/edit?{}", after.query());
         if !is_htmx(&headers) {

@@ -816,8 +816,9 @@ async fn weights_in_sync(driver: &WebDriver, grams: &str) -> Result<(), Error> {
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
-/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye at
-/// 24.706% leaves the wheat at 75.294%, and the inputs fit such values on a laptop and a phone.
+/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye typed
+/// as 24.75% is saved as 24.8% and leaves the wheat at 75.2%; the inputs fit such values
+/// on a laptop and a phone.
 async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let recipe = seed::flour_recipe(&ctx.pool).await?;
     staff_sign_in(ctx, driver, recipe.owner).await?;
@@ -856,15 +857,15 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     }
     axe(ctx, driver, "recipe after a flour edit").await?;
 
-    set_value(driver, "#pct-1", "24.706").await?;
+    set_value(driver, "#pct-1", "24.75").await?;
     driver
         .find(By::Css("#pct-1"))
         .await?
         .send_keys(Key::Enter)
         .await?;
-    wait_for("the wheat at 75.294%", || async {
+    wait_for("the wheat at 75.2%", || async {
         let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
-        Ok((value.as_deref() == Some("75.294")).then_some(()))
+        Ok((value.as_deref() == Some("75.2")).then_some(()))
     })
     .await?;
     inputs_fit(driver, "on a laptop").await?;

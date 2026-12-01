@@ -1,8 +1,8 @@
 //! Turns what was read from a recipe photo into a draft proposal the baker checks (F20).
 //! Pure: no I/O. Every number in a proposal is a number that was read, or integer
 //! arithmetic on those numbers: grams from the amount and its unit, baker's percentages
-//! against the main-dough flour (ADR 0053), and the flour brought to exactly 100%
-//! ([`flour::to_hundred`]). A recipe with sections, such as a starter, a dough and a
+//! against the main-dough flour (ADR 0053), rounded to 0.1% with the flour at exactly 100%
+//! ([`flour::round_tenths`]). A recipe with sections, such as a starter, a dough and a
 //! filling, becomes one draft per section ([`propose_recipes`]).
 
 use domain::IngredientId;
@@ -607,20 +607,18 @@ fn percentages(
             flour: main[i],
         })
         .collect();
-    if !flour::is_hundred(&shares) {
-        if base.is_none() {
-            let from: u64 = shares
-                .iter()
-                .filter(|share| share.flour)
-                .map(|share| u64::from(share.pct.thousandths()))
-                .sum();
-            warnings.push(Warning::FlourRescaled {
-                from: Pct::from_thousandths(u32::try_from(from).unwrap_or(u32::MAX)),
-            });
-        }
-        for (&i, pct) in counted.iter().zip(flour::to_hundred(&shares)) {
-            lines[i].pct = Some(pct);
-        }
+    if !flour::is_hundred(&shares) && base.is_none() {
+        let from: u64 = shares
+            .iter()
+            .filter(|share| share.flour)
+            .map(|share| u64::from(share.pct.thousandths()))
+            .sum();
+        warnings.push(Warning::FlourRescaled {
+            from: Pct::from_thousandths(u32::try_from(from).unwrap_or(u32::MAX)),
+        });
+    }
+    for (&i, pct) in counted.iter().zip(flour::round_tenths(&shares)) {
+        lines[i].pct = Some(pct);
     }
     for line in lines.iter_mut() {
         if line

@@ -1447,7 +1447,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     edit_now(&mut conn, v1.id, &remove_wheat).await.unwrap();
     let lines = store::lines(&mut conn, v1.id).await.unwrap();
-    assert_eq!(thousandths(&lines), vec![72_973, 70_000, 27_027]);
+    assert_eq!(thousandths(&lines), vec![73_000, 70_000, 27_000]);
 
     // 1000 g of flour at a dough of 1700 g; spelt 270 g → 400 g makes 1130 g of flour.
     let spelt_grams = store::LineEdit::Set {
@@ -1460,7 +1460,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     edit_now(&mut conn, v1.id, &spelt_grams).await.unwrap();
     let lines = store::lines(&mut conn, v1.id).await.unwrap();
-    assert_eq!(thousandths(&lines), vec![64_593, 70_000, 35_407]);
+    assert_eq!(thousandths(&lines), vec![64_600, 70_000, 35_400]);
 
     let too_high = store::LineEdit::Set {
         position: 0,
@@ -1469,7 +1469,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     let refused = edit_now(&mut conn, v1.id, &too_high).await;
     assert!(
-        matches!(refused, Err(Error::FlourTooHigh(max)) if max.thousandths() == 99_999),
+        matches!(refused, Err(Error::FlourTooHigh(max)) if max.thousandths() == 99_900),
         "{refused:?}"
     );
     let remove_spelt = store::LineEdit::Remove {

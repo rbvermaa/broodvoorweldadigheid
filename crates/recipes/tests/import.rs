@@ -162,7 +162,7 @@ fn rounding_in_grams_ends_at_exactly_hundred_without_a_warning() {
     );
     assert_eq!(
         pcts(&proposal),
-        vec![Some(33_334), Some(33_333), Some(33_333)]
+        vec![Some(33_400), Some(33_300), Some(33_300)]
     );
     assert!(proposal.warnings.is_empty());
 }
@@ -177,7 +177,7 @@ fn kilograms_and_litres_become_grams() {
         &pantry(),
     );
     assert_eq!(grams(&proposal), vec![Some(1_500_000), Some(1_000_000)]);
-    assert_eq!(pcts(&proposal), vec![Some(100_000), Some(66_667)]);
+    assert_eq!(pcts(&proposal), vec![Some(100_000), Some(66_700)]);
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn read_flour_percentages_off_hundred_are_rescaled_with_a_warning() {
     );
     assert_eq!(
         pcts(&proposal),
-        vec![Some(72_727), Some(27_273), Some(70_000)]
+        vec![Some(72_700), Some(27_300), Some(70_000)]
     );
     assert_eq!(
         proposal.warnings,
@@ -400,7 +400,7 @@ fn a_starter_heading_becomes_its_own_recipe_linked_into_the_dough() {
     let dough = proposal.main();
     assert_eq!(proposal.main, 1);
     assert_eq!(dough.kind, RecipeKind::Dough);
-    assert_eq!(pcts(&dough.draft), vec![Some(100_000), Some(22_222)]);
+    assert_eq!(pcts(&dough.draft), vec![Some(100_000), Some(22_200)]);
     assert_eq!(dough.draft.lines[1].matched, Match::Section(0));
     assert_eq!(dough.draft.lines[1].grams_x1000, Some(200_000));
     assert!(dough.draft.lines[0].warnings.is_empty());
@@ -923,6 +923,9 @@ proptest! {
             .filter_map(|line| line.pct.map(Pct::thousandths))
             .collect();
         prop_assert!(flour.is_empty() || flour.iter().sum::<u32>() == 100_000);
+        for pct in proposal.lines.iter().filter_map(|line| line.pct).filter(|p| p.thousandths() <= 1_000_000) {
+            prop_assert_eq!(pct.thousandths() % 100, 0, "{:?}", pct);
+        }
     }
 
     #[test]
@@ -1003,8 +1006,8 @@ proptest! {
         let total: u64 = typed.iter().sum();
         let flour_total: u64 = flour.iter().sum();
         let lines = u64::try_from(typed.len()).unwrap();
-        // ADR 0053: within (n + 1) times the grams of 0.001% of the flour, plus 2 g.
-        let bound = ((lines + 1) * flour_total).div_ceil(100_000) + 2;
+        // ADR 0053, "Rounding": within (n + 1) times the grams of 0.1% of the flour, plus 2 g.
+        let bound = ((lines + 1) * flour_total).div_ceil(1_000) + 2;
         let scaled = formula.scale(total).unwrap();
         for (back, grams) in scaled.iter().zip(&typed) {
             prop_assert!(
@@ -1653,7 +1656,7 @@ fn without_flour_a_section_is_relative_to_its_line_printed_as_100() {
     let proposal = propose_recipes(&read, &pantry());
     assert_eq!(
         pcts(&proposal.main().draft),
-        vec![Some(50_000), Some(100_000), Some(5_833)]
+        vec![Some(50_000), Some(100_000), Some(5_800)]
     );
     assert!(proposal.main().draft.warnings.is_empty());
 
@@ -1663,7 +1666,7 @@ fn without_flour_a_section_is_relative_to_its_line_printed_as_100() {
     let proposal = propose_recipes(&read, &pantry());
     assert_eq!(
         pcts(&proposal.main().draft),
-        vec![Some(32_086), Some(64_171), Some(3_743)],
+        vec![Some(32_100), Some(64_200), Some(3_700)],
         "shares of the weight"
     );
 }
