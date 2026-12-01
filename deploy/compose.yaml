@@ -91,7 +91,7 @@ services:
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
       # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
       # Desktop sends host.docker.internal to the Mac's 127.0.0.1. Set both BVW_AI_ variables
-      # to empty to turn import off.
+      # to empty to leave the local model out.
       AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
       AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
     volumes:

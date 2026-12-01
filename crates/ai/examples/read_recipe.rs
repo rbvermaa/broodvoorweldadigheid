@@ -7,7 +7,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use ai::{Client, Config, Image};
+use ai::{Client, Config, Image, Provider};
 
 fn mime(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -49,9 +49,9 @@ async fn run() -> Result<(), String> {
         .iter()
         .map(|(mime, bytes)| Image { mime, bytes })
         .collect();
-    let client = Client::new(&config).map_err(|error| error.to_string())?;
+    let provider = Provider::Local(Client::new(&config).map_err(|error| error.to_string())?);
     let started = Instant::now();
-    let reply = ai::recipe::extract(&client, &images)
+    let reply = ai::recipe::extract(&provider, &images)
         .await
         .map_err(|failure| failure.to_string())?;
     let json = serde_json::to_string_pretty(&reply.value).map_err(|error| error.to_string())?;
