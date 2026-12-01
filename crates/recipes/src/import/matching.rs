@@ -1,0 +1,383 @@
+//! Matches a name read from a photo to an existing ingredient (F20, ADR 0061 "Matching").
+//! The word lists in this file are the whole vocabulary: synonyms, grains, Dutch compound
+//! prefixes and filler words. Add words here, nowhere else.
+
+use std::collections::BTreeSet;
+
+use i18n::search_key;
+
+use crate::ingredients::Ingredient;
+use crate::wholegrain::is_wholegrain;
+
+/// Every spelling, after `search_key`, and the canonical tokens it stands for. "meel"
+/// gets its wholegrain meaning from [`is_wholegrain`].
+const SYNONYMS: [(&str, &[&str]); 42] = [
+    ("whole", &["whole"]),
+    ("wholemeal", &["whole"]),
+    ("wholegrain", &["whole"]),
+    ("wholewheat", &["whole", "wheat"]),
+    ("volkoren", &["whole"]),
+    ("integraal", &["whole"]),
+    ("flour", &["flour"]),
+    ("bloem", &["flour"]),
+    ("meel", &["flour"]),
+    ("rye", &["rye"]),
+    ("rogge", &["rye"]),
+    ("wheat", &["wheat"]),
+    ("tarwe", &["wheat"]),
+    ("spelt", &["spelt"]),
+    ("emmer", &["emmer"]),
+    ("einkorn", &["einkorn"]),
+    ("eenkoorn", &["einkorn"]),
+    ("khorasan", &["khorasan"]),
+    ("kamut", &["khorasan"]),
+    ("barley", &["barley"]),
+    ("gerst", &["barley"]),
+    ("oat", &["oat"]),
+    ("oats", &["oat"]),
+    ("haver", &["oat"]),
+    ("buckwheat", &["buckwheat"]),
+    ("boekweit", &["buckwheat"]),
+    ("water", &["water"]),
+    ("salt", &["salt"]),
+    ("zout", &["salt"]),
+    ("yeast", &["yeast"]),
+    ("gist", &["yeast"]),
+    ("sourdough", &["starter"]),
+    ("starter", &["starter"]),
+    ("levain", &["starter"]),
+    ("desem", &["starter"]),
+    ("zuurdesem", &["starter"]),
+    ("honey", &["honey"]),
+    ("honing", &["honey"]),
+    ("seeds", &["seeds"]),
+    ("zaden", &["seeds"]),
+    ("malt", &["malt"]),
+    ("mout", &["malt"]),
+];
+
+/// Canonical grain tokens. Two names with different grains never match.
+const GRAINS: [&str; 9] = [
+    "rye",
+    "wheat",
+    "spelt",
+    "emmer",
+    "einkorn",
+    "khorasan",
+    "barley",
+    "oat",
+    "buckwheat",
+];
+
+/// A word that starts with one of these and ends in a known word is split: "roggebloem" is
+/// "rogge" and "bloem".
+const PREFIXES: [&str; 10] = [
+    "rogge", "tarwe", "spelt", "volkoren", "emmer", "einkorn", "eenkoorn", "gerst", "haver",
+    "boekweit",
+];
+
+/// Left out, as are type numbers such as "550" and "T65".
+const FILLER: [&str; 12] = [
+    "of",
+    "the",
+    "de",
+    "het",
+    "fine",
+    "fijn",
+    "fijne",
+    "biologisch",
+    "biologische",
+    "organic",
+    "bio",
+    "type",
+];
+
+const WHOLE: &str = "whole";
+
+/// Shorter tokens must be spelled exactly in a fuzzy match.
+const FUZZY_MIN_CHARS: usize = 5;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Found<'a> {
+    None,
+    /// `similar` when the names differ in more than case, accents, spacing and word order.
+    One {
+        ingredient: &'a Ingredient,
+        similar: bool,
+    },
+    Many,
+}
+
+/// The existing ingredient for `name`. In order, the first step with a hit decides; more
+/// than one hit is [`Found::Many`]:
+/// 1. the same `search_key`, then the same words in any order;
+/// 2. the same canonical tokens;
+/// 3. the tokens of one name all in the other, with the same wholegrain token;
+/// 4. every token paired with one of the other name's, allowing one edit in tokens of
+///    [`FUZZY_MIN_CHARS`] or more.
+///
+/// Steps 2 to 4 only join names with the same grains, spelled exactly.
+pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
+    let words = |text: &str| -> Vec<String> {
+        search_key(text)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+    let read = words(name);
+    if read.is_empty() {
+        return Found::None;
+    }
+    let mut sorted = read.clone();
+    sorted.sort_unstable();
+    let exact = pick(ingredients.iter(), false, |i| words(&i.name) == read);
+    if exact != Found::None {
+        return exact;
+    }
+    let same_words = pick(ingredients.iter(), false, |i| {
+        let mut candidate = words(&i.name);
+        candidate.sort_unstable();
+        candidate == sorted
+    });
+    if same_words != Found::None {
+        return same_words;
+    }
+
+    let read = Name::new(name);
+    if read.tokens.is_empty() {
+        return Found::None;
+    }
+    let names: Vec<(&Ingredient, Name)> = ingredients
+        .iter()
+        .map(|ingredient| (ingredient, Name::new(&ingredient.name)))
+        .filter(|(_, candidate)| !candidate.tokens.is_empty() && candidate.grains == read.grains)
+        .collect();
+    let steps: [&dyn Fn(&Name) -> bool; 3] = [
+        &|candidate| candidate.tokens == read.tokens,
+        &|candidate| {
+            candidate.tokens.contains(WHOLE) == read.tokens.contains(WHOLE)
+                && (candidate.tokens.is_subset(&read.tokens)
+                    || read.tokens.is_subset(&candidate.tokens))
+        },
+        &|candidate| pair_up(&read.tokens, &candidate.tokens),
+    ];
+    for step in steps {
+        let found = pick(
+            names.iter().filter(|(_, n)| step(n)).map(|(i, _)| *i),
+            true,
+            |_| true,
+        );
+        if found != Found::None {
+            return found;
+        }
+    }
+    Found::None
+}
+
+fn pick<'a>(
+    ingredients: impl Iterator<Item = &'a Ingredient>,
+    similar: bool,
+    same: impl Fn(&Ingredient) -> bool,
+) -> Found<'a> {
+    let mut hits = ingredients.filter(|ingredient| same(ingredient));
+    match (hits.next(), hits.next()) {
+        (None, _) => Found::None,
+        (Some(ingredient), None) => Found::One {
+            ingredient,
+            similar,
+        },
+        (Some(_), Some(_)) => Found::Many,
+    }
+}
+
+#[derive(Debug)]
+struct Name {
+    tokens: BTreeSet<String>,
+    /// The grain tokens, and `~word` for a word one edit from a grain's spelling, so a
+    /// misspelled grain matches nothing.
+    grains: BTreeSet<String>,
+}
+
+impl Name {
+    fn new(name: &str) -> Self {
+        let key = search_key(name)
+            .replace("whole-grain", "wholegrain")
+            .replace("whole grain", "wholegrain");
+        let mut tokens = BTreeSet::new();
+        for word in key
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty() && !is_filler(word))
+        {
+            match known(word) {
+                Some(canonical) => tokens.extend(canonical.into_iter().map(str::to_owned)),
+                None => {
+                    tokens.insert(word.to_owned());
+                }
+            }
+        }
+        if is_wholegrain(name) {
+            tokens.insert(WHOLE.to_owned());
+        }
+        let grains = tokens
+            .iter()
+            .filter_map(|token| {
+                if GRAINS.contains(&token.as_str()) {
+                    Some(token.clone())
+                } else {
+                    near_grain(token).then(|| format!("~{token}"))
+                }
+            })
+            .collect();
+        Self { tokens, grains }
+    }
+}
+
+fn is_filler(word: &str) -> bool {
+    let digits = word.strip_prefix('t').unwrap_or(word);
+    FILLER.contains(&word) || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn synonym(word: &str) -> Option<&'static [&'static str]> {
+    SYNONYMS
+        .iter()
+        .find(|(spelling, _)| *spelling == word)
+        .map(|(_, canonical)| *canonical)
+}
+
+/// The canonical tokens of a known word or compound.
+fn known(word: &str) -> Option<Vec<&'static str>> {
+    if let Some(canonical) = synonym(word) {
+        return Some(canonical.to_vec());
+    }
+    PREFIXES.iter().find_map(|prefix| {
+        let rest = word.strip_prefix(prefix)?;
+        let mut canonical = synonym(prefix)?.to_vec();
+        canonical.extend(synonym(rest)?);
+        Some(canonical)
+    })
+}
+
+/// The spellings of a canonical token: itself and every synonym of it alone.
+fn spellings(token: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(token).chain(
+        SYNONYMS
+            .iter()
+            .filter(move |(_, canonical)| *canonical == [token])
+            .map(|(spelling, _)| *spelling),
+    )
+}
+
+fn near_grain(token: &str) -> bool {
+    token.chars().count() >= 3
+        && GRAINS
+            .iter()
+            .flat_map(|grain| spellings(grain))
+            .any(|spelling| distance(token, spelling) <= 1)
+}
+
+fn pairs(read: &str, token: &str) -> bool {
+    read == token
+        || (read.chars().count() >= FUZZY_MIN_CHARS
+            && spellings(token).any(|spelling| {
+                spelling.chars().count() >= FUZZY_MIN_CHARS && distance(read, spelling) <= 1
+            }))
+}
+
+/// Whether every read token pairs with its own candidate token and none is left over.
+fn pair_up(read: &BTreeSet<String>, candidate: &BTreeSet<String>) -> bool {
+    if read.len() != candidate.len() {
+        return false;
+    }
+    let read: Vec<&str> = read.iter().map(String::as_str).collect();
+    let candidate: Vec<&str> = candidate.iter().map(String::as_str).collect();
+    let mut owner = vec![None; candidate.len()];
+    (0..read.len()).all(|r| {
+        augment(
+            r,
+            &read,
+            &candidate,
+            &mut owner,
+            &mut vec![false; candidate.len()],
+        )
+    })
+}
+
+/// Kuhn's augmenting path: pairs read token `r`, moving earlier pairs when needed.
+fn augment(
+    r: usize,
+    read: &[&str],
+    candidate: &[&str],
+    owner: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for c in 0..candidate.len() {
+        if seen[c] || !pairs(read[r], candidate[c]) {
+            continue;
+        }
+        seen[c] = true;
+        let free = match owner[c] {
+            None => true,
+            Some(other) => augment(other, read, candidate, owner, seen),
+        };
+        if free {
+            owner[c] = Some(r);
+            return true;
+        }
+    }
+    false
+}
+
+/// Edits from `a` to `b`: insert, delete, replace, or swap two neighbouring letters.
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distance_counts_one_edit_each() {
+        assert_eq!(distance("flour", "flour"), 0);
+        assert_eq!(distance("flour", "fluor"), 1);
+        assert_eq!(distance("wholemeal", "wholemael"), 1);
+        assert_eq!(distance("rye", "wheat"), 4);
+        assert_eq!(distance("", "rye"), 3);
+    }
+
+    #[test]
+    fn names_become_canonical_tokens() {
+        let tokens = |name: &str| -> Vec<String> { Name::new(name).tokens.into_iter().collect() };
+        assert_eq!(tokens("Rye Wholemeal Flour"), ["flour", "rye", "whole"]);
+        assert_eq!(tokens("roggemeel"), ["flour", "rye", "whole"]);
+        assert_eq!(tokens("Tarwebloem type 550"), ["flour", "wheat"]);
+        assert_eq!(tokens("Biologische T65 de bloem"), ["flour"]);
+        assert_eq!(tokens("whole-grain spelt"), ["spelt", "whole"]);
+        assert_eq!(tokens("maismeel"), ["maismeel"]);
+        assert_eq!(
+            Name::new("Rey").grains.into_iter().collect::<Vec<_>>(),
+            ["~rey"]
+        );
+    }
+}

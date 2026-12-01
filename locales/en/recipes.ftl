@@ -248,6 +248,7 @@ import-warn-pct-differs = The photo says { $read }, the grams give { $computed }
 import-warn-pct-out-of-range = The percentage is 0 or above 1000%.
 import-warn-no-match = No ingredient has this name, so a new one is proposed.
 import-warn-ambiguous-match = More than one ingredient matches. Choose the right one.
+import-warn-similar-name = Matched by a similar name: { $name }. Check it.
 import-warn-role-differs = Read as { $read }, but the ingredient counts as { $ingredient }.
 import-warn-starter-no-hydration = The hydration of this starter was not in the photos.
 import-warn-hydration-unreadable = The hydration could not be read.
