@@ -1,0 +1,15 @@
+# LAN mode (compose.lan.yaml, `make up LAN=1`): the shop and Mailpit at the Mac's LAN
+# address, for a phone on the same wifi.
+http://{$BVW_LAN_IP} {
+	redir https://{host}:{$BVW_HTTPS_PORT:8443}{uri}
+}
+
+{$BVW_LAN_IP} {
+	tls internal
+	reverse_proxy server:8080
+}
+
+https://{$BVW_LAN_IP}:8025 {
+	tls internal
+	reverse_proxy mailpit:8025
+}

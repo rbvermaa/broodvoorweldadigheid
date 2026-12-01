@@ -1,0 +1,12 @@
+# LAN mode, added by `make up LAN=1` (deploy/README.md): the shop at
+# https://$BVW_LAN_IP:$BVW_HTTPS_PORT/ and Mailpit at https://$BVW_LAN_IP:$BVW_MAIL_PORT/,
+# for a phone on the same wifi. The Makefile also binds the ports on 0.0.0.0 and points
+# BVW_PUBLIC_URL at the LAN address.
+services:
+  caddy:
+    environment:
+      BVW_LAN_IP: ${BVW_LAN_IP:?set BVW_LAN_IP to the Mac's LAN address}
+    ports:
+      - "${BVW_BIND_ADDRESS:-127.0.0.1}:${BVW_MAIL_PORT:-8025}:8025"
+    volumes:
+      - ./lan.caddy:/etc/caddy/lan/lan.caddy:ro
