@@ -1652,7 +1652,7 @@
 }
 
 /* Recipe import from photos (F20, ADR 0061): thumbnails that link to the original photos,
-   and one block per line that was read. */
+   and the table of the lines that were read. */
 .staff-shell .photo-source {
   margin: 0 0 var(--space-2);
 }
@@ -1682,36 +1682,224 @@
   font-weight: var(--font-weight-medium);
 }
 
-.staff-shell .import-line {
+.staff-shell .import-review .field {
+  margin-bottom: var(--space-3);
+}
+
+.staff-shell .import-review h3 {
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.staff-shell .import-table-wrap {
+  position: relative;
+  max-width: 100%;
   margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  border: var(--border-thin) solid var(--color-staff-line);
-  border-radius: var(--radius-md);
+  overflow-x: auto;
 }
 
-.staff-shell .import-line legend {
-  padding: 0 var(--space-1);
-  font-weight: var(--font-weight-medium);
+.staff-shell .import-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
-.staff-shell .import-line-meta {
-  margin: 0 0 var(--space-2);
+.staff-shell .import-table th {
+  padding: var(--space-2);
+  border-bottom: var(--border-thin) solid var(--color-staff-line);
+  background: var(--color-staff-muted);
   color: var(--color-staff-text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.staff-shell .import-table td {
+  padding: var(--space-1) var(--space-2);
+  vertical-align: middle;
+}
+
+.staff-shell .import-line {
+  border-bottom: var(--border-thin) solid var(--color-staff-line);
+}
+
+.staff-shell .import-row td {
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.staff-shell .import-line:has(.import-notes) .import-row td {
+  padding-bottom: var(--space-1);
+}
+
+.staff-shell .import-read {
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.staff-shell .import-section {
+  display: block;
+}
+
+.staff-shell .import-cell-label {
+  display: none;
+}
+
+.staff-shell .import-table .field-input {
+  min-height: var(--size-control);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.staff-shell .import-choice .field-input {
+  width: 100%;
+  min-width: calc(var(--size-thumb) + var(--size-thumb));
+}
+
+.staff-shell .import-hydration-input {
+  width: calc(var(--size-digits) + var(--space-4) + var(--border-thin) + var(--border-thin));
+  text-align: right;
+}
+
+.staff-shell .import-table .import-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.staff-shell .import-flag {
+  width: 0;
+  color: var(--color-status-warn);
+  text-align: center;
+}
+
+.staff-shell .import-notes td {
+  padding: 0 var(--space-2) var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+.staff-shell .import-notes :is(p, ul) {
+  margin: 0;
 }
 
 .staff-shell .import-warnings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0 0 var(--space-3);
   padding: 0;
+  color: var(--color-status-warn);
   list-style: none;
 }
 
-.staff-shell .import-warnings li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+.staff-shell .import-left-out {
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .import-line-out {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .import-line-out :is(td, .import-warnings, .import-flag) {
+  color: var(--color-staff-text-muted);
+}
+
+/* Where the main column is narrow, a phone or beside the photos up to xl, each line takes
+   two rows: what was read with its warning, then the ingredient with its grams and
+   percentage. The role and hydration of a new ingredient get a third. */
+@media (width < 36rem), (64rem <= width < 80rem) {
+  .staff-shell .import-table,
+  .staff-shell .import-table tbody,
+  .staff-shell .import-notes,
+  .staff-shell .import-notes td {
+    display: block;
+  }
+
+  .staff-shell .import-table thead {
+    display: none;
+  }
+
+  .staff-shell .import-row {
+    display: grid;
+    grid-template-rows: [read] auto [pick] auto [extra];
+    grid-template-columns: [main] minmax(0, auto) [grams] minmax(calc(var(--size-target) + var(--space-1)), max-content) [pct] minmax(var(--size-target), max-content) [end];
+    column-gap: var(--space-1);
+    row-gap: var(--space-1);
+    align-items: center;
+  }
+
+  .staff-shell .import-row td,
+  .staff-shell .import-line:has(.import-notes) .import-row td {
+    padding: 0;
+  }
+
+  .staff-shell .import-row {
+    padding: var(--space-2);
+  }
+
+  .staff-shell .import-line:has(.import-notes) .import-row {
+    padding-bottom: var(--space-1);
+  }
+
+  .staff-shell .import-read {
+    grid-row: read;
+    grid-column: main / pct;
+  }
+
+  .staff-shell .import-flag {
+    grid-row: read;
+    grid-column: pct;
+    justify-self: end;
+    width: auto;
+  }
+
+  .staff-shell .import-choice {
+    grid-row: pick;
+    grid-column: main;
+  }
+
+  .staff-shell .import-choice .field-input {
+    min-width: 0;
+  }
+
+  .staff-shell .import-grams {
+    grid-row: pick;
+    grid-column: grams;
+  }
+
+  .staff-shell .import-pct {
+    grid-row: pick;
+    grid-column: pct;
+  }
+
+  .staff-shell .import-role {
+    grid-row: extra;
+    grid-column: main;
+  }
+
+  .staff-shell .import-hydration {
+    grid-row: extra;
+    grid-column: grams / end;
+    text-align: right;
+  }
+
+  .staff-shell .import-role:not(:has(select:not([hidden]))),
+  .staff-shell .import-hydration:not(:has(input:not([hidden]))) {
+    display: none;
+  }
+
+  .staff-shell .import-table .import-notes td {
+    padding: 0 var(--space-2) var(--space-2);
+  }
+
+  .staff-shell .import-cell-label:not([hidden]) {
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--color-staff-text-muted);
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-medium);
+    letter-spacing: var(--letter-spacing-label);
+    text-transform: uppercase;
+  }
 }
 
 .staff-shell .import-actions {

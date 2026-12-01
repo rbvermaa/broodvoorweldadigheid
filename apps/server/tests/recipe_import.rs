@@ -552,7 +552,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
     review.shows("value=\"Fotobrood\"");
     review.shows_text("400 g tarwebloem");
     review.shows(&format!(
-        "<option value=\"{}\" selected>Tarwebloem</option>",
+        "<option value=\"{}\" data-role=\"Flour\" selected>Tarwebloem</option>",
         tarwe.id.get()
     ));
     review.shows_text(&english_with("import-line-new", &[("name", "roggebloem")]));
@@ -671,6 +671,117 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
         .get(&path)
         .await
         .shows_text(&english_with("import-made", &[("recipe", "Fotobrood")]));
+}
+
+/// The opening tag of the element with this id.
+fn tag_of<'a>(html: &'a str, id: &str) -> &'a str {
+    let at = html
+        .find(&format!("id=\"{id}\""))
+        .unwrap_or_else(|| panic!("no #{id}"));
+    let start = html[..at].rfind('<').expect("tag start");
+    let end = at + html[at..].find('>').expect("tag end");
+    &html[start..=end]
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_review_is_a_table_with_a_row_group_per_line(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    flour(&pool, "Tarwebloem").await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let page = baker.get(&path).await.text();
+    let table = &page[page
+        .find("<table class=\"import-table\"")
+        .expect("the table")..];
+    let table = &table[..table.find("</table>").expect("its end")];
+    let lines: Vec<&str> = table.split("<tbody").skip(1).collect();
+    assert_eq!(lines.len(), 4, "one row group per line read");
+    for (i, read) in [
+        "400 g tarwebloem",
+        "100 g roggebloem",
+        "350 g water",
+        "1 el honing",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(lines[i].contains(&escaped(read)), "line {i}: {}", lines[i]);
+    }
+    assert!(
+        !table.contains("field-required"),
+        "no per-row required labels"
+    );
+
+    let existing = tag_of(table, "role-0");
+    assert!(existing.contains(" hidden"), "{existing}");
+    assert!(lines[0].contains(&format!(
+        "data-import-role-text>{}</span>",
+        english("ingredient-role-flour")
+    )));
+    assert!(tag_of(table, "hydration-0").contains(" hidden"));
+    let new = tag_of(table, "role-1");
+    assert!(!new.contains(" hidden"), "{new}");
+    assert!(lines[1].contains("data-import-role-text></span>"));
+    assert!(
+        tag_of(table, "line-1").contains("aria-labelledby=\"import-col-ingredient import-read-1\"")
+    );
+    assert!(lines[0].contains(&escaped(&english_with(
+        "import-line-grams",
+        &[("grams", "400")]
+    ))));
+    assert!(lines[0].contains("80%"));
+
+    let notes = |line: &str| {
+        line.split("<tr class=\"import-notes\">")
+            .nth(1)
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    assert_eq!(notes(lines[0]), "", "a clean line has no warnings row");
+    assert!(notes(lines[1]).contains(&escaped(&english("import-warn-no-match"))));
+    assert!(lines[1].contains("class=\"import-flag\"><svg"));
+    let honing = notes(lines[3]);
+    assert!(lines[3].starts_with(" class=\"import-line import-line-out\""));
+    assert!(
+        !lines[3].contains("<select"),
+        "a line left out has no fields"
+    );
+    assert!(honing.contains(&escaped(&english("import-line-left-out"))));
+    assert!(honing.contains(&escaped(&english_with(
+        "import-warn-not-a-weight",
+        &[("unit", "el")]
+    ))));
+    assert!(
+        tag_of(table, "line-1").contains("aria-describedby=\"import-warnings-1\""),
+        "the select names its warnings"
+    );
+
+    let refused = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "starter"),
+                ("line-2", "new"),
+                ("role-2", "water"),
+            ],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let page = refused.text();
+    let hydration = tag_of(&page, "hydration-1");
+    assert!(!hydration.contains(" hidden"), "{hydration}");
+    assert!(hydration.contains("aria-describedby=\"hydration-1-error\""));
+    assert!(!tag_of(&page, "role-0").contains(" hidden"));
+    assert!(tag_of(&page, "hydration-0").contains(" hidden"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
