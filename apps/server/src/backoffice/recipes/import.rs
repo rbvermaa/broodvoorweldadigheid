@@ -1009,13 +1009,17 @@ fn line_view(
     LineView {
         index: i,
         text: line.text.clone(),
-        section: line.section.as_deref().map_or_else(String::new, |section| {
-            t_with(
-                state,
-                "import-line-section",
-                &[("section", section.to_owned())],
-            )
-        }),
+        section: line
+            .section
+            .as_deref()
+            .filter(|_| review.sections.len() == 1)
+            .map_or_else(String::new, |section| {
+                t_with(
+                    state,
+                    "import-line-section",
+                    &[("section", section.to_owned())],
+                )
+            }),
         grams: line
             .grams_x1000
             .filter(|_| line.pct.is_some())

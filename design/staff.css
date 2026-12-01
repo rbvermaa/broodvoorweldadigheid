@@ -1918,3 +1918,7 @@
 .staff-shell .import-sub {
   font-style: italic;
 }
+
+.staff-shell .import-used-in {
+  margin: 0 0 var(--space-3);
+}

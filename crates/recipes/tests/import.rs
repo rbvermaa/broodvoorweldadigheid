@@ -1806,3 +1806,27 @@ fn a_heading_left_out_of_the_sections_is_a_section_too() {
     assert_eq!(proposal.sections[3].kind, RecipeKind::Preferment);
     assert_eq!(proposal.main().draft.lines[6].matched, Match::Section(3));
 }
+
+#[test]
+fn a_heading_titled_as_a_note_stays_out_of_the_recipes() {
+    let mut read = kaneelbroodjes();
+    for section in &mut read.sections {
+        section.hint = SectionHint::Other;
+    }
+    read.sections[4].text = None;
+    let mut tin = line("50", Unit::G, "zachte boter (voor de vorm)", Other);
+    tin.section = Some("EXTRA".to_owned());
+    read.lines.push(tin);
+    let mut gear = line("1", Unit::Pcs, "bakvorm", Other);
+    gear.section = Some("Equipment".to_owned());
+    read.lines.push(gear);
+    let proposal = propose_recipes(&read, &pantry());
+    let titles: Vec<&str> = proposal.sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["DESEM", "DEEG", "KANEELSUIKER", "KANEELBOTER"]);
+    let notes = proposal.main().draft.notes.clone().unwrap();
+    assert!(
+        notes.contains("Extra\n50 g zachte boter (voor de vorm)"),
+        "{notes}"
+    );
+    assert!(notes.contains("Equipment\n1 st bakvorm"), "{notes}");
+}

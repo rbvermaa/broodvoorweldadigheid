@@ -40,6 +40,21 @@ const KIND_WORDS: &[(&str, RecipeKind)] = &[
     ("deeg", RecipeKind::Dough),
 ];
 
+/// Title words of a section that is text only, whatever the model took it for: timing,
+/// equipment, or an ingredient used outside the recipe such as butter for the tin.
+const NOTE_WORDS: [&str; 10] = [
+    "additional",
+    "extra",
+    "timing",
+    "planning",
+    "tijdschema",
+    "equipment",
+    "benodigdheden",
+    "gereedschap",
+    "tip",
+    "tips",
+];
+
 /// Words that say a line uses a section printed elsewhere on the page.
 const ABOVE_WORDS: [&str; 3] = ["above", "hierboven", "boven"];
 
@@ -126,9 +141,14 @@ struct Part {
 }
 
 impl Part {
-    /// Text only: a note, or a heading without ingredient lines such as "Dag 1".
+    /// Text only: a note, a heading whose title says so, or a heading without ingredient
+    /// lines such as "Dag 1".
     fn is_note(&self) -> bool {
-        self.hint == SectionHint::Note || self.lines.is_empty()
+        self.hint == SectionHint::Note
+            || self.lines.is_empty()
+            || words(&self.title)
+                .iter()
+                .any(|word| NOTE_WORDS.contains(&word.as_str()))
     }
 }
 
