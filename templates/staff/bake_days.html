@@ -2,14 +2,14 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-nav-bake-days")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-bake-days")? }}</h1>
+{% call st::page_header(layout.t("staff-nav-bake-days")?, layout.t("days-description")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
 {% if !repeated.is_empty() %}{% call fb::alert("success", repeated) %}{% endcall %}{% endif %}
-<p><a href="/staff/bake-days/new">{{ layout.t("day-new")? }}</a></p>
-{% call se::search(search) %}{% endcall %}
+{% call st::list_toolbar(search, "/staff/bake-days/new", layout.t("day-new")?) %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("days-empty-title")?, layout.t("days-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}
