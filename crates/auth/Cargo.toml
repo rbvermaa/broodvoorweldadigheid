@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 base64.workspace = true
+ciborium.workspace = true
 db = { path = "../db" }
 domain = { path = "../domain" }
 jiff.workspace = true
@@ -21,6 +22,7 @@ sqlx.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true
 testkit = { path = "../testkit" }
 tokio.workspace = true

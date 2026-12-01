@@ -276,9 +276,11 @@ name = "auth"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "ciborium",
  "db",
  "domain",
  "jiff",
+ "proptest",
  "rand 0.9.5",
  "ring",
  "serde",
