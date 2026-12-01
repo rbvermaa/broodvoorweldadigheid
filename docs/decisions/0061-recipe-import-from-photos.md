@@ -43,7 +43,11 @@ Test on 2026-12-01, M4 Pro 48 GB, llama.cpp build 12359, with `RECIPE_PROMPT` an
 screenshot (6 ingredient lines), a list in grams with a levain section (11), and the same
 list as a turned, blurred, unevenly lit photo (11). A line is correct when name, amount,
 unit and role are right. Extra lines are method steps or headings put in `lines`. Memory is
-the process footprint with the weights loaded (not memory-mapped) after one image.
+what the process holds after one image with mmap off: weights, mmproj and the cache for
+32768 tokens. The images come from
+`typst compile --ignore-system-fonts --font-path "$FONTS_DIR" --ppi 144 <file>.typ` in the
+dev shell; the photo renders `levain.typ` at `--ppi 60` first and passes that PNG to
+`photo.typ` with `--input src=<png>` (and `--root /`).
 
 | Model (Q4_K_M) | Correct lines (table, list, photo) | Extra lines | Numbers copied exactly | Seconds per image | Memory |
 |---|---|---|---|---|---|
@@ -56,7 +60,7 @@ Qwen3-VL-8B at Q8_0 read the same as Q4_K_M, with more extra lines, at 40–55 s
 
 Qwen3-VL-8B is the default: the only model that kept `lines` to the ingredients on every
 image, the fastest on the lists, and it never calculated a number. Qwen3.5-9B misread one
-line less but put every method step into `lines` and took twice as long. The bigger MoE
+or two lines fewer but put every method step into `lines` and took twice as long. The MoE
 model fits in memory but did not follow the schema's intent. The memory difference does
 not matter on 48 GB.
 

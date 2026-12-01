@@ -89,10 +89,11 @@ services:
       OIDC_CA_FILE: /run/kanidm-ca/ca.pem
       BVW_BOOTSTRAP_OWNER_SUB: ${BVW_BOOTSTRAP_OWNER_SUB:-}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
-      # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). The
-      # server runs normally while it is not running.
-      AI_BASE_URL: ${BVW_AI_BASE_URL:-http://host.docker.internal:8081}
-      AI_MODEL: ${BVW_AI_MODEL:-qwen3-vl-8b}
+      # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
+      # Desktop sends host.docker.internal to the Mac's 127.0.0.1. Set both BVW_AI_ variables
+      # to empty to turn import off.
+      AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
+      AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
     volumes:
       - ${BVW_SECRETS_DIR:-./secrets}/oidc:/run/oidc:ro
       - kanidm_ca:/run/kanidm-ca:ro
@@ -106,7 +107,7 @@ services:
       # Kanidm mounts kanidm_ca first, so the volume gets its app-owned /ca.
       kanidm:
         condition: service_started
-    # Docker Desktop knows host.docker.internal already; Docker on Linux needs this line.
+    # For Docker on Linux, where the model must then listen on the bridge (AI_HOST).
     extra_hosts:
       - host.docker.internal:host-gateway
     networks: [internal]

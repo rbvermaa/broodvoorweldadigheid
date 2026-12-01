@@ -102,5 +102,5 @@ Recipe import reads photos with a vision model that runs on the Mac, not in Dock
 
 The first start downloads the model, about 6 GB, into `~/.cache/huggingface`; later starts
 take a few seconds. The server in the stack finds the model at
-`http://host.docker.internal:8081` (`BVW_AI_BASE_URL`). Without it the stack runs as usual
-and only recipe import fails.
+`http://host.docker.internal:8081` (`BVW_AI_BASE_URL`). The stack starts without it; set
+`BVW_AI_BASE_URL=` and `BVW_AI_MODEL=` (both empty) to turn import off.

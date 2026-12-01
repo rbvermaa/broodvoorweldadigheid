@@ -282,12 +282,14 @@ ai-server: ## Run the recipe-import model on AI_HOST:AI_PORT (127.0.0.1:8081); t
 	$(LLAMA_SERVER) --hf-repo $(AI_HF_REPO) --alias $(AI_MODEL) --host $(AI_HOST) --port $(AI_PORT) \
 		--ctx-size 32768 --parallel 1
 
+ai-check: export AI_CHECK_IMAGE = $(IMAGE)
+ai-check: export AI_BASE_URL = http://$(if $(filter 0.0.0.0,$(AI_HOST)),127.0.0.1,$(AI_HOST)):$(AI_PORT)
+ai-check: export AI_MODEL := $(AI_MODEL)
 ai-check: ## Send a synthetic recipe (or IMAGE=path) to make ai-server and print the JSON it read
-	$(NIX_DEV) bash -c 'set -e; image="$(IMAGE)"; \
-		if [ -z "$$image" ]; then image=$$(mktemp -d)/table.png; \
+	$(NIX_DEV) bash -c 'set -e; image=$$AI_CHECK_IMAGE; \
+		if [ -z "$$image" ]; then image=$${CARGO_TARGET_DIR:-target}/ai-check.png; \
 			typst compile --ignore-system-fonts --font-path "$$FONTS_DIR" --ppi 144 crates/ai/testdata/table.typ "$$image"; fi; \
-		AI_BASE_URL=http://127.0.0.1:$(AI_PORT) AI_MODEL=$(AI_MODEL) \
-			cargo run --quiet --package ai --example read_recipe -- "$$image"'
+		cargo run --quiet --package ai --example read_recipe -- "$$image"'
 
 images: $(addprefix image-,$(IMAGES)) ## Build every image for ARCH, docker load it, tag it BVW_IMAGE_TAG
 
