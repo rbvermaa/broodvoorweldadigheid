@@ -197,3 +197,6 @@ Questions about the spec. The spec is only changed when the owner asks.
 - [ ] **Find an order without knowing its Bread Drop** (F24, ADR 0051). The search is on
   each Bread Drop's order list; `/staff/orders` only filters its Bread Drops by date. A
   search across all orders by number, name or email needs its own query. Wanted?
+- [ ] **An amount on a line without a number** (F20, ADR 0061). The models tested read
+  "een snufje gist" as amount 1. `recipes::import` could flag an amount when the line's
+  `text` has no digit, so the baker checks it. Add that warning?

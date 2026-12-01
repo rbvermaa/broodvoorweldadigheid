@@ -335,7 +335,7 @@
             // {
               inherit cargoArtifacts;
               pname = "server";
-              cargoExtraArgs = "--locked --package server";
+              cargoExtraArgs = "--locked --package server --features ai";
               doCheck = false;
               meta.mainProgram = "server";
             }

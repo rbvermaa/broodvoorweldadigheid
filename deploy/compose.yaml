@@ -2,8 +2,9 @@
 # Overrides for local runs, with defaults: BVW_IMAGE_TAG (dev), BVW_SECRETS_DIR (./secrets),
 # BVW_BIND_ADDRESS (127.0.0.1), BVW_HTTP_PORT (8080), BVW_HTTPS_PORT (8443),
 # BVW_SUBNET (10.89.0.0/24), BVW_CADDY_IP (10.89.0.10, must be inside BVW_SUBNET),
-# BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`) and
-# BVW_KANIDM_BACKUP_SCHEDULE (every 15 minutes).
+# BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`),
+# BVW_KANIDM_BACKUP_SCHEDULE (every 15 minutes), BVW_AI_BASE_URL and BVW_AI_MODEL
+# (the model from `make ai-server`).
 # Staff login: BVW_BOOTSTRAP_OWNER_EMAIL or BVW_BOOTSTRAP_OWNER_SUB names the first owner;
 # `make kanidm-setup` fills secrets/oidc/ (deploy/README.md).
 name: bvw
@@ -88,6 +89,11 @@ services:
       OIDC_CA_FILE: /run/kanidm-ca/ca.pem
       BVW_BOOTSTRAP_OWNER_SUB: ${BVW_BOOTSTRAP_OWNER_SUB:-}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
+      # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
+      # Desktop sends host.docker.internal to the Mac's 127.0.0.1. Set both BVW_AI_ variables
+      # to empty to leave the local model out.
+      AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
+      AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
     volumes:
       - ${BVW_SECRETS_DIR:-./secrets}/oidc:/run/oidc:ro
       - kanidm_ca:/run/kanidm-ca:ro
@@ -104,6 +110,9 @@ services:
       # Kanidm mounts kanidm_ca first, so the volume gets its app-owned /ca.
       kanidm:
         condition: service_started
+    # For Docker on Linux, where the model must then listen on the bridge (AI_HOST).
+    extra_hosts:
+      - host.docker.internal:host-gateway
     networks: [internal]
     healthcheck:
       test: ["CMD", "server", "healthcheck", "--url", "http://127.0.0.1:8080/health"]

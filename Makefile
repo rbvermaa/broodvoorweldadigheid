@@ -5,6 +5,8 @@
 #   make db-up && make sqlx-prepare   regenerate .sqlx/ after changing a query or migration
 #   PG_PORT=54332 make db-up    use another port when one is taken
 #   make migrations-lock        record new migrations; a db test refuses edited or unlisted ones
+#   make ai-server              run the recipe-import model on 127.0.0.1:8081 (first start downloads ~6 GB)
+#   make ai-check               send a synthetic recipe image to it and print the JSON
 #   make logo                   remake design/logo.png, favicon.png and apple-touch-icon.png
 #   make up / make down         run the Compose stack in deploy/ (needs deploy/secrets, see deploy/README.md)
 #   make backup                 back up the running stack to ~/Backups/bvw (BVW_BACKUP_DIR), then thin out old runs
@@ -95,7 +97,7 @@ STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
 	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
 	kanidm-setup kanidm-person backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
-	backup-unschedule
+	backup-unschedule ai-server ai-check
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -267,6 +269,27 @@ logo: ## Remake the logo PNGs in design/ from docs/media/image1.png
 	$(LOGO_TOOLS) magick $(LOGO_SRC) -colorspace Gray -crop 600x600+213+206 +repage $(LOGO_DISC) -resize 64x64 -strip design/favicon.png
 	$(LOGO_TOOLS) magick $(LOGO_SRC) -colorspace Gray -crop 600x600+213+206 +repage $(LOGO_DISC) -resize 180x180 -strip design/apple-touch-icon.png
 	$(LOGO_TOOLS) oxipng --opt max --strip all design/logo.png design/favicon.png design/apple-touch-icon.png
+
+# Recipe import (F20, ADR 0061): a vision model on this Mac through llama.cpp (Metal). The
+# first start downloads AI_HF_REPO into the Hugging Face cache (~/.cache/huggingface),
+# outside the checkout. Docker Desktop's host.docker.internal reaches 127.0.0.1 on the Mac.
+AI_HF_REPO ?= Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M
+AI_MODEL ?= qwen3-vl-8b
+AI_HOST ?= 127.0.0.1
+AI_PORT ?= 8081
+LLAMA_SERVER := nix shell --inputs-from . nixpkgs\#llama-cpp --command llama-server
+ai-server: ## Run the recipe-import model on AI_HOST:AI_PORT (127.0.0.1:8081); the first start downloads it
+	$(LLAMA_SERVER) --hf-repo $(AI_HF_REPO) --alias $(AI_MODEL) --host $(AI_HOST) --port $(AI_PORT) \
+		--ctx-size 32768 --parallel 1
+
+ai-check: export AI_CHECK_IMAGE = $(IMAGE)
+ai-check: export AI_BASE_URL = http://$(if $(filter 0.0.0.0,$(AI_HOST)),127.0.0.1,$(AI_HOST)):$(AI_PORT)
+ai-check: export AI_MODEL := $(AI_MODEL)
+ai-check: ## Send a synthetic recipe (or IMAGE=path) to make ai-server and print the JSON it read
+	$(NIX_DEV) bash -c 'set -e; image=$$AI_CHECK_IMAGE; \
+		if [ -z "$$image" ]; then image=$${CARGO_TARGET_DIR:-target}/ai-check.png; \
+			typst compile --ignore-system-fonts --font-path "$$FONTS_DIR" --ppi 144 crates/ai/testdata/table.typ "$$image"; fi; \
+		cargo run --quiet --package ai --example read_recipe -- "$$image"'
 
 images: $(addprefix image-,$(IMAGES)) ## Build every image for ARCH, docker load it, tag it BVW_IMAGE_TAG
 

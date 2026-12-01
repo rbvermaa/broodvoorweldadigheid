@@ -93,6 +93,19 @@ go through without an email and the server logs why. For the local stack:
     docker compose --file deploy/compose.yaml --project-name bvw exec postgres \
       psql -U postgres -c "UPDATE company SET address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678'"
 
+## Recipe import (F20)
+
+Recipe import reads photos with a vision model that runs on the Mac, not in Docker
+(ADR 0061). Start it in its own terminal before you import:
+
+    make ai-server    # llama.cpp with Metal on 127.0.0.1:8081; Ctrl-C stops it
+    make ai-check     # reads a synthetic recipe and prints the JSON
+
+The first start downloads the model, about 6 GB, into `~/.cache/huggingface`; later starts
+take a few seconds. The server in the stack finds the model at
+`http://host.docker.internal:8081` (`BVW_AI_BASE_URL`). The stack starts without it; set
+`BVW_AI_BASE_URL=` and `BVW_AI_MODEL=` (both empty) to leave the local model out.
+
 ## Recipe photos: Claude, Gemini or a hosted model (F20)
 
 The local model needs no key. To also offer Claude, Gemini or a hosted OpenAI-compatible
