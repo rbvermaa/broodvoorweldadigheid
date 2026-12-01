@@ -28,6 +28,30 @@ const PCT_TOLERANCE: u32 = 1_000;
 const STARTER_WORDS: [&str; 4] = ["levain", "desem", "starter", "poolish"];
 const WATER_WORDS: [&str; 3] = ["water", "melk", "milk"];
 
+/// Words and phrases for an amount that cannot be measured, after `search_key`.
+const VAGUE_AMOUNTS: [&str; 20] = [
+    "snufje",
+    "snufjes",
+    "snuf",
+    "mespunt",
+    "mespuntje",
+    "beetje",
+    "scheutje",
+    "scheut",
+    "handje",
+    "handjevol",
+    "naar smaak",
+    "naar behoefte",
+    "naar wens",
+    "pinch",
+    "dash",
+    "splash",
+    "handful",
+    "to taste",
+    "as needed",
+    "as required",
+];
+
 /// A recipe as read from photos, before any arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extract {
@@ -171,6 +195,9 @@ pub enum LineWarning {
     HydrationDiffers { read: Pct, ingredient: Pct },
     /// The line uses another section, but none fits: it stays an ingredient line.
     UnresolvedReference { to: String },
+    /// An amount was read, but the line has no number or says "a pinch", "to taste" and
+    /// the like: the amount is most likely made up.
+    AmountNotMeasurable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +353,9 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
         None
     };
     let grams_x1000 = grams(line, role, &mut warnings);
+    if not_measurable(line) {
+        warnings.push(LineWarning::AmountNotMeasurable);
+    }
     let read_pct = read_pct(line, &mut warnings);
     let proposed = ProposedLine {
         text: line.text.clone(),
@@ -567,6 +597,28 @@ fn percentages(
         }
     }
     warnings
+}
+
+/// An amount was read for a line that prints no number, or one such as "een snufje" or
+/// "to taste".
+fn not_measurable(line: &ExtractLine) -> bool {
+    if line.amount.is_none() {
+        return false;
+    }
+    if !line.text.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    [&line.text, &line.name].iter().any(|text| {
+        let key = search_key(text);
+        let words: Vec<&str> = key
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let padded = format!(" {} ", words.join(" "));
+        VAGUE_AMOUNTS
+            .iter()
+            .any(|vague| padded.contains(&format!(" {vague} ")))
+    })
 }
 
 fn is_starter_name(name: &str) -> bool {

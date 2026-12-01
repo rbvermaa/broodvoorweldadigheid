@@ -66,9 +66,9 @@ not matter on 48 GB.
 
 Two misreads are shared by most models, so Rust must catch them, not the model choice.
 "1.000 g" (a thousands separator) comes back as `1.000`; `recipes::import` already flags it
-as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount 1; nothing
-flags that yet (docs/open-questions.md). `AI_HF_REPO` and `AI_MODEL` change the model
-without code changes.
+as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount 1; it is
+flagged as `AmountNotMeasurable`, and so is a line with words such as "snufje", "naar smaak",
+"pinch" or "to taste". `AI_HF_REPO` and `AI_MODEL` change the model without code changes.
 
 ## Providers
 

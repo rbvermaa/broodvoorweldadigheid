@@ -720,6 +720,7 @@ fn line_warning(state: &AppState, warning: &LineWarning) -> String {
             "import-warn-unresolved-reference",
             &[("section", to.clone())],
         ),
+        LineWarning::AmountNotMeasurable => t(state, "import-warn-amount-not-measurable"),
     }
 }
 

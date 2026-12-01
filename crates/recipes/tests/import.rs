@@ -221,6 +221,49 @@ fn spoons_pieces_and_other_units_are_flagged_not_guessed() {
 }
 
 #[test]
+fn an_amount_that_cannot_be_measured_is_flagged() {
+    let read = |text: &str, name: &str, amount: Option<&str>, unit: Unit| {
+        let mut read = line("1", unit, name, Other);
+        read.text = text.to_owned();
+        read.amount = amount.map(str::to_owned);
+        propose(&extract(vec![read]), &pantry()).lines.remove(0)
+    };
+    let vague = [
+        ("een snufje gist", "gist", Unit::Other),
+        ("1 snufje zout", "zout", Unit::Other),
+        ("zout naar smaak", "zout", Unit::G),
+        ("a pinch of salt", "salt", Unit::G),
+        ("salt, to taste", "salt", Unit::G),
+        ("1 mespuntje kaneel", "kaneel", Unit::Other),
+        ("scheutje olie", "olie", Unit::Ml),
+        ("1 handful of seeds", "seeds", Unit::Pcs),
+        ("peper", "peper", Unit::G),
+    ];
+    for (text, name, unit) in vague {
+        let line = read(text, name, Some("1"), unit);
+        assert!(
+            line.warnings.contains(&LineWarning::AmountNotMeasurable),
+            "{text:?}: {:?}",
+            line.warnings
+        );
+    }
+    for (text, name) in [
+        ("10 g zout", "zout"),
+        ("1 snufje", "zout"),
+        ("2 g tasty salt", "tasty salt"),
+    ] {
+        let line = read(text, name, Some("10"), Unit::G);
+        assert_eq!(
+            line.warnings.contains(&LineWarning::AmountNotMeasurable),
+            text == "1 snufje",
+            "{text:?}"
+        );
+    }
+    let unread = read("een snufje gist", "gist", None, Unit::Other);
+    assert!(!unread.warnings.contains(&LineWarning::AmountNotMeasurable));
+}
+
+#[test]
 fn percentages_only_are_taken_as_given() {
     let mut desem = line("20", Unit::Pct, "desem", Starter);
     desem.hydration_pct = Some("100".to_owned());
