@@ -200,7 +200,9 @@ async fn a_refusal_is_a_typed_failure_without_a_retry() {
         "{failure:?}"
     );
     assert_eq!(failure.to_string(), "the model refused to answer (cyber)");
-    assert!(failure.rejected.is_empty());
+    assert_eq!(failure.rejected.len(), 1, "the refusal is kept for audit");
+    assert!(failure.rejected[0].raw.contains("\"refusal\""));
+    assert_eq!(failure.rejected[0].reason, failure.to_string());
     assert_eq!(fake.requests().len(), 1);
 }
 
@@ -215,7 +217,12 @@ async fn hitting_max_tokens_is_a_typed_failure_without_a_parse() {
     let failure = recipe::extract(&provider, &images()).await.unwrap_err();
 
     assert!(matches!(failure.error, Error::CutOff), "{failure:?}");
-    assert!(failure.rejected.is_empty());
+    assert_eq!(
+        failure.rejected.len(),
+        1,
+        "the cut-off answer is kept for audit"
+    );
+    assert!(failure.rejected[0].raw.contains("Desem"));
     assert_eq!(fake.requests().len(), 1);
 }
 

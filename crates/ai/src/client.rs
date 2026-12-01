@@ -97,7 +97,8 @@ pub enum Error {
 pub struct Failure {
     #[source]
     pub error: Error,
-    /// Oldest first; also set when the retry failed for another reason.
+    /// Oldest first; also set when the retry failed for another reason. A refused or
+    /// cut-off answer is the last one, with the error as its reason.
     pub rejected: Vec<Rejected>,
 }
 
@@ -112,6 +113,8 @@ impl From<reqwest::Error> for Error {
 }
 
 pub(crate) enum Attempt<T> {
+    /// An answer that ends the call without a retry, such as a refusal; kept for audit.
+    Final { raw: String, error: Error },
     Valid {
         value: T,
         raw: String,
@@ -186,6 +189,13 @@ where
         });
         match attempt(retry).await {
             Err(error) => return Err(Failure { error, rejected }),
+            Ok(Attempt::Final { raw, error }) => {
+                rejected.push(Rejected {
+                    raw,
+                    reason: error.to_string(),
+                });
+                return Err(Failure { error, rejected });
+            }
             Ok(Attempt::Valid { value, raw, model }) => {
                 return Ok(Reply {
                     value,

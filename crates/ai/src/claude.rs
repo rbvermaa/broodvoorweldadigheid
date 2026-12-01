@@ -179,11 +179,18 @@ impl ClaudeClient {
         };
         match message.stop_reason.as_deref() {
             Some("refusal") => {
-                return Err(Error::Refused {
-                    category: message.stop_details.and_then(|details| details.category),
+                let category = message.stop_details.and_then(|details| details.category);
+                return Ok(Attempt::Final {
+                    raw: text,
+                    error: Error::Refused { category },
                 });
             }
-            Some("max_tokens" | "model_context_window_exceeded") => return Err(Error::CutOff),
+            Some("max_tokens" | "model_context_window_exceeded") => {
+                return Ok(Attempt::Final {
+                    raw: text,
+                    error: Error::CutOff,
+                });
+            }
             Some("end_turn" | "stop_sequence") => {}
             other => {
                 return Ok(Attempt::invalid(
