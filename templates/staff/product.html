@@ -10,16 +10,16 @@
 {% call s::status(saved) %}{% endcall %}
 {% if recheck %}{% call fb::alert("warning", layout.t("product-recheck")?) %}{% endcall %}{% endif %}
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-{% call pf::field("name") %}{% endcall %}
-{% call pf::field("description") %}{% endcall %}
-{% call pf::field("price") %}{% endcall %}
-{% call pf::field("vat_rate") %}{% endcall %}
-{% call pf::field("unit_weight") %}{% endcall %}
-{% call pf::field("dough_weight") %}{% endcall %}
-{% call pf::field("sold_online") %}{% endcall %}
-{% call pf::field("active") %}{% endcall %}
-{% call pf::field("allergens") %}{% endcall %}
-{% call pf::field("ingredient_text") %}{% endcall %}
+{% call pf::name() %}{% endcall %}
+{% call pf::description() %}{% endcall %}
+{% call pf::price() %}{% endcall %}
+{% call pf::vat_rate() %}{% endcall %}
+{% call pf::unit_weight() %}{% endcall %}
+{% call pf::dough_weight() %}{% endcall %}
+{% call pf::sold_online() %}{% endcall %}
+{% call pf::active() %}{% endcall %}
+{% call pf::allergens() %}{% endcall %}
+{% call pf::ingredient_text() %}{% endcall %}
 <div class="detail-quiet">
 <a class="detail-quiet-link" href="{{ labels_href }}">{{ layout.t("product-labels-link")? }}</a>
 {%- if !costing_href.is_empty() %}
