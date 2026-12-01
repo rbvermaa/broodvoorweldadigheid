@@ -20,6 +20,7 @@ macro_rules! id_type {
 
 // One line per id, sorted by name (ADR 0044).
 id_type!(
+    AiTaskId,
     BakeDayId,
     BatchId,
     BatchLineId,

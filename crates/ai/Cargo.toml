@@ -6,3 +6,18 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+base64.workspace = true
+db = { path = "../db" }
+domain = { path = "../domain" }
+jiff.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+tokio.workspace = true
