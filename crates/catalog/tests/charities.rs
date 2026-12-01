@@ -282,6 +282,10 @@ async fn input_round_trips_through_update(mut conn: PoolConnection<Postgres>) {
     };
     let created = charities::create(&mut conn, &input).await.unwrap();
     assert_eq!(created.input(), input);
+    let updated = charities::update(&mut conn, created.id, &created.input())
+        .await
+        .unwrap();
+    assert_eq!(updated, created);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

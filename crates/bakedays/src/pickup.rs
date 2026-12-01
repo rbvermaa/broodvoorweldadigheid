@@ -242,16 +242,20 @@ pub async fn delete_location(conn: &mut PgConnection, id: PickupLocationId) -> R
         _ => Error::Db(err),
     };
     let mut tx = conn.begin().await?;
+    sqlx::query_scalar!(
+        "SELECT id FROM pickup_location WHERE id = $1 FOR UPDATE",
+        id.get()
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
     sqlx::query!("DELETE FROM pickup_window WHERE location_id = $1", id.get())
         .execute(&mut *tx)
         .await?;
-    let deleted = sqlx::query!("DELETE FROM pickup_location WHERE id = $1", id.get())
+    sqlx::query!("DELETE FROM pickup_location WHERE id = $1", id.get())
         .execute(&mut *tx)
         .await
         .map_err(in_use)?;
-    if deleted.rows_affected() == 0 {
-        return Err(Error::NotFound);
-    }
     tx.commit().await?;
     Ok(())
 }
