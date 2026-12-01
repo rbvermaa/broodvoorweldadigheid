@@ -1,0 +1,7 @@
+{% extends "staff/layout.html" %}
+{% block title %}{{ layout.t(title)? }}{% endblock %}
+{% block page %}
+<h1>{{ layout.t(title)? }}</h1>
+<p>{{ layout.t(text)? }}</p>
+<p><a href="/staff">{{ layout.t("error-back-today")? }}</a></p>
+{% endblock %}

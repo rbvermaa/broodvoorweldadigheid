@@ -1056,3 +1056,38 @@ fn the_skip_link_stacks_above_the_staff_rail() {
             > z_index("design/staff.css", ".staff-app .staff-rail")
     );
 }
+
+/// A visually hidden label is absolutely positioned. Inside a scroll container that is not
+/// positioned it anchors to the page instead, sticks out of the container and makes the
+/// whole page scroll sideways on a phone.
+#[test]
+fn scroll_containers_anchor_what_they_hide() {
+    let declared = |declaration: &str, wanted: &[&str]| -> Option<String> {
+        let (property, value) = declaration.split_once(':')?;
+        wanted
+            .contains(&property.trim())
+            .then(|| value.trim().to_owned())
+    };
+    let mut containers = 0;
+    for (file, css) in stylesheets() {
+        let rules = css_rules(&css);
+        for (selector, declarations) in &rules {
+            let scrolls = declarations.iter().any(|d| {
+                declared(d, &["overflow", "overflow-x", "overflow-y"])
+                    .is_some_and(|value| value.contains("auto") || value.contains("scroll"))
+            });
+            if !scrolls {
+                continue;
+            }
+            containers += 1;
+            let positioned = rules.iter().any(|(other, declarations)| {
+                other == selector
+                    && declarations
+                        .iter()
+                        .any(|d| declared(d, &["position"]).is_some_and(|value| value != "static"))
+            });
+            assert!(positioned, "{file}: {selector} scrolls but has no position");
+        }
+    }
+    assert!(containers >= 2, "found only {containers} scroll containers");
+}

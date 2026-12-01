@@ -176,6 +176,11 @@ impl Table {
             .find(|cell| cell.href.as_deref() == Some(href))
             .map(|cell| cell.text.as_str())
     }
+
+    /// Whether the column at `index` hides on a phone: its head cell is secondary.
+    pub fn secondary(&self, index: &usize) -> bool {
+        self.head.get(*index).is_some_and(|cell| cell.secondary)
+    }
 }
 
 pub struct Cell {
@@ -192,6 +197,10 @@ pub struct Cell {
     /// Shown as a pill in this tone; `None`: neutral. Only with `pill`.
     pub tone: Option<Tone>,
     pub pill: bool,
+    /// Kept on one line, for dates.
+    pub nowrap: bool,
+    /// On a head cell: the column hides on a phone, so the key columns fit.
+    pub secondary: bool,
 }
 
 /// The status colours of the back office: pills, table row edges and alerts (ADR 0055).
@@ -222,6 +231,8 @@ impl Cell {
             edge: None,
             tone: None,
             pill: false,
+            nowrap: false,
+            secondary: false,
         }
     }
 
@@ -234,6 +245,8 @@ impl Cell {
             edge: None,
             tone: None,
             pill: false,
+            nowrap: false,
+            secondary: false,
         }
     }
 
@@ -246,6 +259,8 @@ impl Cell {
             edge: None,
             tone: None,
             pill: false,
+            nowrap: false,
+            secondary: false,
         }
     }
 
@@ -253,6 +268,23 @@ impl Cell {
         Self {
             muted: true,
             ..Self::text(text)
+        }
+    }
+
+    /// A date in a table cell, such as `5 Dec 2026` (ADR 0060); it does not wrap.
+    pub fn date(text: impl Into<String>) -> Self {
+        Self {
+            nowrap: true,
+            ..Self::text(text)
+        }
+    }
+
+    /// For a head cell: the column hides on a phone.
+    #[must_use]
+    pub fn secondary(self) -> Self {
+        Self {
+            secondary: true,
+            ..self
         }
     }
 

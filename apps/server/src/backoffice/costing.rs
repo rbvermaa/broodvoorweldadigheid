@@ -99,8 +99,11 @@ fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
     price.map_or_else(
         || {
             [
-                Cell::muted(t(state, "costing-no-price")),
                 Cell::text(String::new()),
+                Cell {
+                    numeric: true,
+                    ..Cell::muted(t(state, "costing-no-price"))
+                },
                 Cell::text(String::new()),
             ]
         },
@@ -116,7 +119,7 @@ fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
 
 fn price_heads(state: &AppState) -> [Cell; 3] {
     [
-        Cell::text(t(state, "costing-col-price")),
+        Cell::text(t(state, "costing-col-price")).secondary(),
         Cell::number(t(state, "costing-col-per-kg")),
         Cell::number(t(state, "costing-col-per-gram")),
     ]
@@ -177,8 +180,14 @@ fn recipe_text(state: &AppState, cost: &StandardCost) -> String {
 fn per_piece_cell(state: &AppState, cost: &StandardCost) -> Cell {
     match (&cost.cost, cost.per_piece()) {
         (_, Some(amount)) => Cell::number(money(amount)),
-        (Err(why), None) => Cell::muted(t(state, no_cost_message(*why))),
-        (Ok(_), None) => Cell::muted(t(state, "costing-why-no-price")),
+        (Err(why), None) => Cell {
+            numeric: true,
+            ..Cell::muted(t(state, no_cost_message(*why)))
+        },
+        (Ok(_), None) => Cell {
+            numeric: true,
+            ..Cell::muted(t(state, "costing-why-no-price"))
+        },
     }
 }
 
@@ -365,7 +374,7 @@ async fn overview(
             head: [Cell::text(t(&state, "costing-col-ingredient"))]
                 .into_iter()
                 .chain(price_heads(&state))
-                .chain([Cell::text(t(&state, "costing-col-valid-from"))])
+                .chain([Cell::text(t(&state, "costing-col-valid-from")).secondary()])
                 .collect(),
             rows: all
                 .iter()
@@ -374,7 +383,7 @@ async fn overview(
                     [Cell::link(i.name.clone(), ingredient_path(i.id))]
                         .into_iter()
                         .chain(price_cells(&state, price.map(|p| p.price)))
-                        .chain([Cell::text(price.map_or_else(String::new, |p| {
+                        .chain([Cell::date(price.map_or_else(String::new, |p| {
                             state.staff_i18n.compact_date(p.valid_from)
                         }))])
                         .collect()
@@ -386,10 +395,10 @@ async fn overview(
             caption: t(&state, "costing-products-caption"),
             head: vec![
                 Cell::text(t(&state, "costing-col-product")),
-                Cell::text(t(&state, "costing-col-recipe")),
-                Cell::number(t(&state, "costing-col-dough")),
+                Cell::text(t(&state, "costing-col-recipe")).secondary(),
+                Cell::number(t(&state, "costing-col-dough")).secondary(),
                 Cell::number(t(&state, "costing-col-per-piece")),
-                Cell::number(t(&state, "costing-col-sale-price")),
+                Cell::number(t(&state, "costing-col-sale-price")).secondary(),
             ]
             .into_iter()
             .chain(margin_heads(&state))
@@ -436,7 +445,7 @@ async fn overview(
                 .map(|b| {
                     vec![
                         Cell::link(b.code.to_string(), batch_path(b.id)),
-                        Cell::text(state.staff_i18n.compact_date(b.bake_date)),
+                        Cell::date(state.staff_i18n.compact_date(b.bake_date)),
                         Cell::text(t_with(
                             &state,
                             "costing-recipe-version",
@@ -601,7 +610,7 @@ async fn price_history(state: &AppState, ingredient: IngredientId) -> Step<Table
         rows: history
             .iter()
             .map(|p| {
-                [Cell::text(state.staff_i18n.compact_date(p.valid_from))]
+                [Cell::date(state.staff_i18n.compact_date(p.valid_from))]
                     .into_iter()
                     .chain(price_cells(state, Some(p.price)))
                     .chain([Cell::text(
@@ -1076,7 +1085,7 @@ fn history_table(state: &AppState, events: &[CostEvent]) -> Table {
             .rev()
             .map(|event| {
                 vec![
-                    Cell::text(state.staff_i18n.compact_date(event.date)),
+                    Cell::date(state.staff_i18n.compact_date(event.date)),
                     Cell::text(
                         event
                             .changes

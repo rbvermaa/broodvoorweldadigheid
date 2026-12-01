@@ -300,10 +300,10 @@ pub async fn list(
             caption: t(&state, "days-caption"),
             head: vec![
                 Cell::text(t(&state, "day-date")),
-                Cell::text(t(&state, "day-location")),
+                Cell::text(t(&state, "day-location")).secondary(),
                 Cell::text(t(&state, "day-status")),
-                Cell::text(t(&state, "day-kind")),
-                Cell::text(t(&state, "day-charity")),
+                Cell::text(t(&state, "day-kind")).secondary(),
+                Cell::text(t(&state, "day-charity")).secondary(),
             ],
             rows,
         };

@@ -1516,3 +1516,131 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+/* Rhythm: a form's last button keeps room below it, and a section heading keeps room
+   above whatever comes before it. */
+.staff-shell .form-grid > .button:last-child,
+.staff-shell .recipe-switch {
+  margin-bottom: var(--space-4);
+}
+
+.staff-shell :is(.staff-main, .detail-main, .split > *) > h2:not(:first-child, .visually-hidden) {
+  margin-top: var(--space-5);
+}
+
+/* Money and number fields are as wide as the other fields of a form. */
+.staff-shell .field > :is(.field-money, .field-input-number) {
+  max-width: none;
+}
+
+/* Tables: dates stay on one line, secondary columns hide on a phone. */
+.staff-shell .table-nowrap {
+  white-space: nowrap;
+}
+
+/* Recipe names break between words only. */
+.staff-shell .recipe-name {
+  overflow-wrap: break-word;
+  hyphens: manual;
+}
+
+@media (width < 48rem) {
+  .staff-shell .table-col-secondary {
+    display: none;
+  }
+
+  /* Toasts: one compact band along the bottom, with room below the page to scroll the
+     field it names into view. */
+  .staff-shell .toast-region {
+    right: 0;
+    bottom: 0;
+    left: var(--size-rail);
+    gap: 0;
+    max-height: calc(var(--space-8) + var(--space-7));
+    overflow-y: auto;
+  }
+
+  .staff-shell .toast {
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+    border-width: var(--border-thin) 0 0;
+    border-radius: 0;
+    box-shadow: none;
+    font-size: var(--font-size-xs);
+  }
+
+  .staff-app:has(.toast-region .toast) .staff-main {
+    padding-bottom: calc(var(--space-8) + var(--space-7));
+  }
+}
+
+/* The recipe editor on a phone: each line shows its name on a row of its own, with its
+   grams, percentage and delete button below, so nothing needs sideways scrolling. */
+@media (width < 36rem) {
+  .staff-shell .recipe-table-edit,
+  .staff-shell .recipe-table-edit :is(caption, thead, tbody, tfoot) {
+    display: block;
+  }
+
+  .staff-shell .recipe-table-edit tr {
+    display: grid;
+    grid-template-columns:
+      [grams] calc(var(--size-digits) + var(--space-4) + var(--space-2) + var(--border-thick))
+      [name] minmax(0, auto)
+      [pct] calc(var(--size-digits) + var(--space-4) + var(--space-2) + var(--border-thick))
+      [actions] var(--size-target) [row-end];
+    align-items: center;
+    border-bottom: var(--border-thin) solid var(--color-staff-line);
+  }
+
+  .staff-shell .recipe-table-edit tbody tr:not(.recipe-sub-row) > :is(.recipe-grams, .recipe-pct, .recipe-actions) {
+    order: 1;
+  }
+
+  .staff-shell .recipe-table-edit tbody tr:not(.recipe-sub-row) > .recipe-name {
+    grid-column: grams / row-end;
+  }
+
+  .staff-shell .recipe-table-edit thead tr {
+    background: var(--color-staff-muted);
+  }
+
+  .staff-shell .recipe-table-edit tfoot tr {
+    border-bottom: 0;
+  }
+
+  .staff-shell .recipe-table-edit tfoot tr:first-child {
+    border-top: var(--border-thin) solid var(--color-staff-control);
+  }
+
+  .staff-shell .recipe-table-edit tfoot tr:first-child :is(th, td) {
+    border-top: 0;
+  }
+
+  .staff-shell .recipe-table-edit :is(th, td) {
+    padding: var(--space-1);
+    border-bottom: 0;
+  }
+
+  .staff-shell .recipe-table-edit :is(.recipe-grams, .recipe-pct, .recipe-actions) {
+    width: auto;
+  }
+
+  .staff-shell .recipe-table-edit .recipe-grams {
+    grid-column: grams;
+  }
+
+  .staff-shell .recipe-table-edit .recipe-name {
+    grid-column: name;
+  }
+
+  .staff-shell .recipe-table-edit .recipe-pct {
+    grid-column: pct;
+  }
+
+  .staff-shell .recipe-table-edit .recipe-actions {
+    grid-column: actions;
+    padding: 0;
+  }
+}
