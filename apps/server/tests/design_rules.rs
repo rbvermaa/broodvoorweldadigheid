@@ -734,6 +734,116 @@ fn every_fluent_message_is_used() {
     }
 }
 
+/// Where the back office's texts come from (ADR 0060): staff templates and code, the shared
+/// components and page frame, and the staff PDFs and CSVs of the production crate.
+const STAFF_SOURCES: &[&str] = &[
+    "templates/staff",
+    "templates/components",
+    "templates/base.html",
+    "templates/error.html",
+    "apps/server/src/backoffice",
+    "apps/server/src/components.rs",
+    "apps/server/src/pages.rs",
+    "apps/server/src/staff.rs",
+    "apps/server/src/staff_login.rs",
+    "apps/server/src/staff_session.rs",
+    "crates/production/src",
+];
+/// Shop-only components, and the label files, which stay Dutch.
+const NOT_STAFF: &[&str] = &[
+    "templates/components/cart.html",
+    "templates/components/drop.html",
+    "crates/production/src/label_files.rs",
+    "crates/production/src/tests.rs",
+];
+/// Texts that staff code sends to customers, so they are only in Dutch.
+const DUTCH_FROM_STAFF: &[&str] = &["refund-description"];
+
+fn staff_sources() -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    for source in STAFF_SOURCES {
+        let path = repo().join(source);
+        if path.is_dir() {
+            files_under(&path, "html", &mut files);
+            files_under(&path, "rs", &mut files);
+        } else {
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{source}: {e}"));
+            files.push(((*source).to_owned(), text));
+        }
+    }
+    files.retain(|(name, _)| !NOT_STAFF.contains(&name.as_str()));
+    assert!(
+        files.len() > 100,
+        "found only {} staff sources",
+        files.len()
+    );
+    files
+}
+
+/// Every Dutch id that a staff page, staff PDF or staff CSV names has an English text.
+#[test]
+fn every_back_office_text_exists_in_english() {
+    let dutch = Translator::dutch().expect("Dutch texts");
+    let english = Translator::english().expect("English texts");
+    let known = english.message_ids();
+    let mut missing = Vec::new();
+    for (name, source) in staff_sources() {
+        for literal in string_literals(&source) {
+            let is_text = dutch.message_ids().iter().any(|id| id == literal);
+            if is_text
+                && !DUTCH_FROM_STAFF.contains(&literal)
+                && !known.iter().any(|id| id == literal)
+            {
+                missing.push(format!("{name}: {literal}"));
+            }
+        }
+    }
+    for (code, _) in ALLERGEN_ICONS {
+        let id = format!("allergen-{code}");
+        if !known.contains(&id) {
+            missing.push(id);
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(
+        missing.is_empty(),
+        "missing in locales/en:\n{}",
+        missing.join("\n")
+    );
+}
+
+/// locales/en holds the back office's texts only: the rest stays Dutch (ADR 0060).
+#[test]
+fn english_texts_are_only_back_office_texts() {
+    let english = Translator::english().expect("English texts");
+    let sources = staff_sources();
+    let literals: BTreeSet<&str> = sources
+        .iter()
+        .flat_map(|(_, source)| string_literals(source))
+        .collect();
+    let dates = [
+        "weekday",
+        "weekday-short",
+        "month",
+        "month-short",
+        "date-long",
+        "date-short",
+        "date-short-year",
+    ];
+    for id in english.message_ids() {
+        let dynamic = DYNAMIC_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
+        assert!(
+            dynamic || dates.contains(&id.as_str()) || literals.contains(id.as_str()),
+            "{id} is in locales/en but no back office page uses it"
+        );
+        assert!(
+            !DUTCH_FROM_STAFF.contains(&id.as_str()),
+            "{id} goes to customers"
+        );
+    }
+}
+
 #[test]
 fn template_checker_catches_planted_violations() {
     for bad in [

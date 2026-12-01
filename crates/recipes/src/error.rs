@@ -23,6 +23,16 @@ pub enum Error {
     /// Sub-recipes nest deeper than [`crate::MAX_NESTING`], or a recipe uses itself.
     #[error("sub-recipes nest too deep or use the recipe itself")]
     Nesting,
+    /// A percentage other than 100% on the only flour line of a version (ADR 0053).
+    #[error("the only flour line is 100%")]
+    FlourOnly,
+    /// A flour line set so high that the other flour lines would not keep 0.001% each;
+    /// the highest it can be.
+    #[error("a flour line can be at most {0:?}")]
+    FlourTooHigh(crate::formula::Pct),
+    /// The version's own flour lines add up to this instead of 100%.
+    #[error("the flour lines add up to {0:?}, not 100%")]
+    FlourNotHundred(crate::formula::Pct),
     /// A formula or one of its sub-recipes has no lines, so nothing can be weighed.
     #[error("recipe has no lines to weigh")]
     Unweighable,
@@ -77,6 +87,15 @@ mod tests {
             (
                 Error::Nesting,
                 "sub-recipes nest too deep or use the recipe itself",
+            ),
+            (Error::FlourOnly, "the only flour line is 100%"),
+            (
+                Error::FlourTooHigh(crate::formula::Pct::from_thousandths(99_999)),
+                "a flour line can be at most",
+            ),
+            (
+                Error::FlourNotHundred(crate::formula::Pct::from_thousandths(1)),
+                "the flour lines add up to",
             ),
             (Error::Unweighable, "recipe has no lines to weigh"),
             (

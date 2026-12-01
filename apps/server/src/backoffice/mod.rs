@@ -38,7 +38,7 @@ use axum::Router;
 use axum::http::header::HeaderName;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use i18n::FluentArgs;
+use i18n::{FluentArgs, Locale};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -293,7 +293,7 @@ pub fn invalid_status(headers: &HeaderMap) -> StatusCode {
     }
 }
 
-/// A Dutch text; a missing id is logged and shown as the id, so a page still renders.
+/// An English text (ADR 0060); a missing id is logged and shown as the id, so a page still renders.
 pub fn t(state: &AppState, id: &str) -> String {
     t_with(state, id, &[])
 }
@@ -304,7 +304,7 @@ pub fn t_with(state: &AppState, id: &str, args: &[(&str, String)]) -> String {
         fluent.set(*name, value.clone());
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    state.i18n.t(id, args).unwrap_or_else(|error| {
+    state.staff_i18n.t(id, args).unwrap_or_else(|error| {
         tracing::error!(%error, "missing text");
         id.to_owned()
     })
@@ -313,13 +313,26 @@ pub fn t_with(state: &AppState, id: &str, args: &[(&str, String)]) -> String {
 pub fn t_count(state: &AppState, id: &str, n: u32) -> String {
     let mut fluent = FluentArgs::new();
     fluent.set("n", i64::from(n));
-    state.i18n.t(id, Some(&fluent)).unwrap_or_else(|error| {
-        tracing::error!(%error, "missing text");
-        id.to_owned()
-    })
+    state
+        .staff_i18n
+        .t(id, Some(&fluent))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "missing text");
+            id.to_owned()
+        })
 }
 
 /// Parses a numeric path id; anything else is a 404.
 pub fn path_id(state: &AppState, raw: &str) -> Step<i64> {
     raw.parse().map_err(|_| not_found(state).into())
+}
+
+/// `1,234.56`: the back office's number format (ADR 0060).
+pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
+    Locale::English.decimal(scaled, fraction_digits)
+}
+
+/// `€1,234.50`
+pub fn money(cents: i64) -> String {
+    Locale::English.money(cents)
 }

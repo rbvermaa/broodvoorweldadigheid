@@ -49,7 +49,7 @@ fn app(pool: PgPool) -> App {
     let clock = Arc::new(FakeClock::new(NOW.parse().expect("now")));
     let state = AppState::new(
         pool.clone(),
-        Translator::dutch().expect("Dutch texts"),
+        Translator::english().expect("English texts"),
         config,
     )
     .with_clock(clock.clone());
@@ -60,27 +60,27 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
 
-fn dutch_count(id: &str, n: i64) -> String {
+fn english_count(id: &str, n: i64) -> String {
     let mut fluent = FluentArgs::new();
     fluent.set("n", n);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, Some(&fluent))
         .expect("message")
 }
@@ -420,9 +420,9 @@ fn at(reply: &Reply, text: &str) -> usize {
 }
 
 fn month(n: i64, year: &str) -> String {
-    dutch_with(
+    english_with(
         "logboek-month",
-        &[("month", &dutch_count("month", n)), ("year", year)],
+        &[("month", &english_count("month", n)), ("year", year)],
     )
 }
 
@@ -471,17 +471,20 @@ async fn months_are_listed_newest_first_and_page_to_older_ones(pool: PgPool) {
     assert!(december < november && november < october);
     first.lacks(&month(9, "2026"));
     first.shows("href=\"/staff/logboek/2026-11-14\"");
-    first.shows(&dutch_count("logboek-day-notes", 2));
+    first.shows(&english_count("logboek-day-notes", 2));
     first.shows("Deeg plakte");
     first.lacks("meer bloem");
-    first.shows(&dutch_with("vandaag-note-temp-value", &[("temp", "21,5")]));
-    first.shows(&dutch_with(
+    first.shows(&english_with(
+        "vandaag-note-temp-value",
+        &[("temp", "21.5")],
+    ));
+    first.shows(&english_with(
         "vandaag-note-humidity-value",
         &[("humidity", "64")],
     ));
     first.shows(&format!(
         "href=\"/staff/logboek?voor=2026-10-01\">{}",
-        dutch("logboek-older")
+        english("logboek-older")
     ));
     first.shows("href=\"/staff/logboek/2026-12-01\"");
 
@@ -489,8 +492,8 @@ async fn months_are_listed_newest_first_and_page_to_older_ones(pool: PgPool) {
     assert_eq!(older.status, StatusCode::OK);
     assert!(at(&older, &month(9, "2026")) < at(&older, &month(8, "2026")));
     older.lacks(&month(10, "2026"));
-    older.lacks(&dutch("logboek-older"));
-    older.shows(&dutch("logboek-newest"));
+    older.lacks(&english("logboek-older"));
+    older.shows(&english("logboek-newest"));
 
     assert_eq!(
         baker
@@ -507,8 +510,8 @@ async fn an_empty_logboek_says_what_will_come(pool: PgPool) {
     let app = app(pool);
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let reply = baker.client.get("/staff/logboek").await;
-    reply.shows(&dutch("logboek-empty-title"));
-    reply.lacks(&dutch("logboek-older"));
+    reply.shows(&english("logboek-empty-title"));
+    reply.lacks(&english("logboek-older"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -537,18 +540,18 @@ async fn the_day_merges_activity_and_notes_in_time_order_with_links(pool: PgPool
             .code
             .to_string()
     };
-    let start_text = dutch_with(
+    let start_text = english_with(
         "logboek-event-batch-started",
         &[
             ("code", &code),
             ("recipe", "Desembrood"),
             (
                 "pieces",
-                &dutch_with("logboek-pieces", &[("n", "12"), ("product", "Desem wit")]),
+                &english_with("logboek-pieces", &[("n", "12"), ("product", "Desem wit")]),
             ),
         ],
     );
-    let mixed_text = dutch_with(
+    let mixed_text = english_with(
         "logboek-event-batch-mixed",
         &[("code", &code), ("recipe", "Desembrood")],
     );
@@ -564,27 +567,27 @@ async fn the_day_merges_activity_and_notes_in_time_order_with_links(pool: PgPool
     reply.shows("06:00");
     reply.shows("07:00");
     reply.shows("08:00");
-    reply.shows("href=\"/staff/recipes/1/versions/1\">Desembrood versie 1 vastgezet");
-    reply.shows(&dutch_count("logboek-day-events", 3));
+    reply.shows("href=\"/staff/recipes/1/versions/1\">Desembrood version 1 frozen");
+    reply.shows(&english_count("logboek-day-events", 3));
     reply.shows("href=\"/staff/logboek/2026-11-27\"");
     reply.shows("href=\"/staff/logboek/2026-11-29\"");
     reply.shows(&format!(
         "href=\"/staff/logboek/2026-12-01\">{}",
-        dutch("logboek-today")
+        english("logboek-today")
     ));
-    reply.shows(&dutch("vandaag-note-hint"));
+    reply.shows(&english("vandaag-note-hint"));
 
     let today = baker.client.get("/staff/logboek/2026-12-01").await;
-    today.shows(&format!("pill-ok\">{}", dutch("logboek-today")));
+    today.shows(&format!("pill-ok\">{}", english("logboek-today")));
     today.shows("href=\"/staff/logboek/2026-11-30\"");
-    today.lacks(&dutch("logboek-next-day"));
+    today.lacks(&english("logboek-next-day"));
 
     let yesterday = baker.client.get("/staff/logboek/2026-11-30").await;
-    yesterday.shows(&dutch("logboek-yesterday"));
-    yesterday.shows(&dutch("logboek-day-quiet"));
+    yesterday.shows(&english("logboek-yesterday"));
+    yesterday.shows(&english("logboek-day-quiet"));
     yesterday.shows(&format!(
         "href=\"/staff/logboek/2026-12-01\"><span>{}",
-        dutch("logboek-next-day")
+        english("logboek-next-day")
     ));
 
     for bad in [
@@ -612,8 +615,8 @@ async fn scheduled_drop_lines_are_marked_as_planned(pool: PgPool) {
     .execute(&pool)
     .await
     .expect("closed");
-    let drop_date = Translator::dutch()
-        .expect("nl")
+    let drop_date = Translator::english()
+        .expect("en")
         .short_date(date(2026, 11, 28));
     let link = format!("href=\"/staff/bake-days/{}\"", b.day.get());
 
@@ -622,14 +625,14 @@ async fn scheduled_drop_lines_are_marked_as_planned(pool: PgPool) {
         ("/staff/logboek/2026-11-26", "logboek-event-drop-closed"),
     ] {
         let reply = baker.client.get(path).await;
-        let text = dutch_with(id, &[("date", &drop_date)]);
+        let text = english_with(id, &[("date", &drop_date)]);
         reply.shows(&format!("{link}>{text}</a> "));
         let line = &reply.text[at(&reply, &text)..];
         let line = &line[..line.find("</li>").expect("line end")];
-        assert!(line.contains(&dutch("logboek-scheduled")), "{line}");
+        assert!(line.contains(&english("logboek-scheduled")), "{line}");
     }
     let unplanned = baker.client.get("/staff/logboek/2026-11-28").await;
-    unplanned.lacks(&dutch("logboek-scheduled"));
+    unplanned.lacks(&english("logboek-scheduled"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -658,7 +661,7 @@ async fn a_note_is_added_to_the_day_of_the_page(pool: PgPool) {
         .client
         .get("/staff/logboek/2026-11-28?opgeslagen=1")
         .await;
-    page.shows(&dutch("saved"));
+    page.shows(&english("saved"));
     page.shows("Oven 2 liep heet");
     page.shows("Bakker Bas");
 }
@@ -693,8 +696,8 @@ async fn a_wrong_note_comes_back_with_the_input_and_the_reason(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     reply.shows(">Deeg plakt</textarea>");
     reply.shows("value=\"warm\"");
-    reply.shows(&dutch("vandaag-note-temp-invalid"));
-    reply.shows(&dutch("vandaag-note-humidity-invalid"));
+    reply.shows(&english("vandaag-note-temp-invalid"));
+    reply.shows(&english("vandaag-note-humidity-invalid"));
     assert!(entries(&pool, date(2026, 11, 28)).await.is_empty());
 }
 
@@ -704,16 +707,16 @@ async fn a_note_for_a_day_still_to_come_is_refused(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let page = baker.client.get("/staff/logboek/2026-12-02").await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("logboek-day-future"));
+    page.shows(&english("logboek-day-future"));
     page.lacks("<textarea");
-    page.lacks(&dutch("logboek-next-day"));
+    page.lacks(&english("logboek-next-day"));
 
     let reply = baker
         .client
         .post("/staff/logboek/2026-12-02", &[("note", "Morgen")])
         .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    reply.shows(&dutch("logboek-future-refused"));
+    reply.shows(&english("logboek-future-refused"));
     assert!(entries(&pool, date(2026, 12, 2)).await.is_empty());
 }
 
@@ -761,7 +764,7 @@ async fn only_the_author_edits_a_note(pool: PgPool) {
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
     wrong.shows("value=\"99\"");
-    wrong.shows(&dutch("vandaag-note-temp-invalid"));
+    wrong.shows(&english("vandaag-note-temp-invalid"));
     assert_eq!(
         entries(&pool, date(2026, 11, 30)).await[0].note,
         "Desem traag"
@@ -783,7 +786,7 @@ async fn only_the_author_edits_a_note(pool: PgPool) {
     assert_eq!(stored.day, date(2026, 11, 30));
     let page = bas.client.get("/staff/logboek/2026-11-30").await;
     page.shows("Desem traag, 2 uur extra");
-    page.shows(&dutch("logboek-note-edited"));
+    page.shows(&english("logboek-note-edited"));
 
     assert_eq!(
         anna.client
@@ -813,7 +816,7 @@ async fn a_removed_author_is_shown_without_a_name(pool: PgPool) {
 
     let page = bas.client.get("/staff/logboek/2026-11-30").await;
     page.shows("Nieuwe oven");
-    page.shows(&dutch("vandaag-note-removed-author"));
+    page.shows(&english("vandaag-note-removed-author"));
     page.lacks("Olaf");
 }
 
@@ -895,7 +898,7 @@ async fn vandaag_and_the_batch_page_link_to_the_logboek(pool: PgPool) {
     let home = baker.client.get("/staff").await;
     home.shows(&format!(
         "href=\"/staff/logboek/2026-12-01\">{}",
-        dutch("vandaag-notes-title")
+        english("vandaag-notes-title")
     ));
     home.shows(&format!(
         "href=\"/staff/logboek/2026-12-01#notitie-{entry}\""
@@ -911,7 +914,7 @@ async fn vandaag_and_the_batch_page_link_to_the_logboek(pool: PgPool) {
         .await;
     page.shows(&format!(
         "href=\"/staff/logboek/2026-11-28\">{}",
-        dutch("logboek-batch-link")
+        english("logboek-batch-link")
     ));
 }
 
@@ -930,23 +933,23 @@ async fn only_roles_that_see_costs_see_the_price_in_a_price_line(pool: PgPool) {
     .execute(&pool)
     .await
     .expect("price");
-    let date = Translator::dutch()
-        .expect("nl")
+    let date = Translator::english()
+        .expect("en")
         .short_date(date(2026, 11, 30));
-    let hidden = dutch_with(
+    let hidden = english_with(
         "logboek-event-ingredient-price-changed",
         &[("ingredient", "Tarwebloem"), ("date", &date)],
     );
 
     let seen = owner.client.get("/staff/logboek/2026-11-30").await;
-    seen.shows("Nieuwe prijs voor Tarwebloem: ");
-    seen.shows("23,00 per 25 kg");
+    seen.shows("New price for Tarwebloem: ");
+    seen.shows("€23.00 per 25 kg");
     let kept = baker.client.get("/staff/logboek/2026-11-30").await;
     kept.shows(&format!(
         "href=\"/staff/ingredients/{}\">{hidden}<",
         flour.get()
     ));
-    kept.lacks("23,00");
+    kept.lacks("23.00");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -963,8 +966,8 @@ async fn an_older_page_without_months_is_not_called_empty(pool: PgPool) {
     .await;
     let old = baker.client.get("/staff/logboek?voor=2000-01-01").await;
     assert_eq!(old.status, StatusCode::OK);
-    old.lacks(&dutch("logboek-empty-title"));
-    old.shows(&dutch("logboek-newest"));
+    old.lacks(&english("logboek-empty-title"));
+    old.shows(&english("logboek-newest"));
     let blank = baker.client.get("/staff/logboek?voor=").await;
     assert_eq!(blank.status, StatusCode::OK);
     blank.shows("Iets");
@@ -992,12 +995,12 @@ async fn drop_lines_made_by_a_job_are_marked_automatic(pool: PgPool) {
     .execute(&pool)
     .await
     .expect("audit");
-    let drop_date = Translator::dutch()
-        .expect("nl")
+    let drop_date = Translator::english()
+        .expect("en")
         .short_date(date(2026, 11, 28));
 
     let line_of = |reply: &Reply, id: &str| {
-        let text = dutch_with(id, &[("date", &drop_date)]);
+        let text = english_with(id, &[("date", &drop_date)]);
         let line = &reply.text[at(reply, &text)..];
         line[..line.find("</li>").expect("line end")].to_owned()
     };
@@ -1005,11 +1008,11 @@ async fn drop_lines_made_by_a_job_are_marked_automatic(pool: PgPool) {
         &baker.client.get("/staff/logboek/2026-11-26").await,
         "logboek-event-drop-closed",
     );
-    assert!(closed.contains(&dutch("logboek-automatic")), "{closed}");
-    assert!(!closed.contains(&dutch("logboek-scheduled")), "{closed}");
+    assert!(closed.contains(&english("logboek-automatic")), "{closed}");
+    assert!(!closed.contains(&english("logboek-scheduled")), "{closed}");
     let opened = line_of(
         &baker.client.get("/staff/logboek/2026-11-23").await,
         "logboek-event-drop-opened",
     );
-    assert!(!opened.contains(&dutch("logboek-automatic")), "{opened}");
+    assert!(!opened.contains(&english("logboek-automatic")), "{opened}");
 }

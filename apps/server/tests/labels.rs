@@ -63,18 +63,18 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
@@ -434,18 +434,18 @@ async fn a_baker_downloads_the_product_label_as_png_and_csv(pool: PgPool) {
         ))
         .await;
     batch_page.shows(&labels_path(&b, batch));
-    batch_page.shows(&dutch("batch-labels-link"));
+    batch_page.shows(&english("batch-labels-link"));
 
     let page = baker.get(&labels_path(&b, batch)).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch_with("batch-labels-title", &[("code", "261205-1")]));
-    page.shows(&dutch_with("batch-labels-copies", &[("n", "8")]));
-    page.shows(&dutch_with(
+    page.shows(&english_with("batch-labels-title", &[("code", "261205-1")]));
+    page.shows(&english_with("batch-labels-copies", &[("n", "8")]));
+    page.shows(&english_with(
         "batch-labels-file-whole",
         &[("width", "50"), ("length", "30")],
     ));
     page.shows(&file_path(&b, batch, "product", "1.png"));
-    page.shows(&dutch("batch-labels-gap-no-frozen"));
+    page.shows(&english("batch-labels-gap-no-frozen"));
 
     let png = baker.get(&file_path(&b, batch, "product", "1.png")).await;
     assert_eq!(png.status, StatusCode::OK);
@@ -508,14 +508,14 @@ async fn a_blocked_batch_shows_why_and_gives_no_file(pool: PgPool) {
 
     let page = baker.get(&labels_path(&b, batch)).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("label-check-differs"));
+    page.shows(&english("label-check-differs"));
     page.lacks(&file_path(&b, batch, "product", "1.png"));
 
     for file in ["1.png", "etiketten.csv"] {
         let reply = baker.get(&file_path(&b, batch, "product", file)).await;
         assert_eq!(reply.status, StatusCode::CONFLICT, "{file}");
         assert_eq!(reply.header(CONTENT_TYPE), "text/html; charset=utf-8");
-        reply.shows(&dutch("label-check-differs"));
+        reply.shows(&english("label-check-differs"));
     }
 }
 
@@ -529,7 +529,7 @@ async fn pieces_go_into_the_freezer_and_get_freezer_labels(pool: PgPool) {
 
     let too_many = baker.post(&action, &[("frozen", "9")]).await;
     assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_many.shows(&dutch("batch-labels-error-frozen"));
+    too_many.shows(&english("batch-labels-error-frozen"));
     let not_a_number = baker.post(&action, &[("frozen", "veel")]).await;
     assert_eq!(not_a_number.status, StatusCode::UNPROCESSABLE_ENTITY);
 
@@ -538,7 +538,7 @@ async fn pieces_go_into_the_freezer_and_get_freezer_labels(pool: PgPool) {
         .await
         .redirects_to(&format!("{}?opgeslagen=1", labels_path(&b, batch)));
     let page = baker.get(&labels_path(&b, batch)).await;
-    page.shows(&dutch_with("batch-labels-copies", &[("n", "3")]));
+    page.shows(&english_with("batch-labels-copies", &[("n", "3")]));
     page.shows(&file_path(&b, batch, "vriezer", "1.png"));
 
     let csv = baker
@@ -561,7 +561,7 @@ async fn pieces_go_into_the_freezer_and_get_freezer_labels(pool: PgPool) {
         )
         .await;
     assert_eq!(fewer.status, StatusCode::UNPROCESSABLE_ENTITY);
-    fewer.shows(&dutch("batch-labels-error-fewer-than-frozen"));
+    fewer.shows(&english("batch-labels-error-fewer-than-frozen"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -575,7 +575,7 @@ async fn an_unbaked_batch_has_no_freezer_form(pool: PgPool) {
     drop(conn);
     let baker = client(&app, "Bakker", Role::Baker).await;
     let page = baker.get(&labels_path(&b, batch)).await;
-    page.shows(&dutch("batch-labels-gap-not-baked"));
+    page.shows(&english("batch-labels-gap-not-baked"));
     page.lacks("name=\"frozen\"");
     let post = baker
         .post(
@@ -584,7 +584,7 @@ async fn an_unbaked_batch_has_no_freezer_form(pool: PgPool) {
         )
         .await;
     assert_eq!(post.status, StatusCode::UNPROCESSABLE_ENTITY);
-    post.shows(&dutch("batch-labels-gap-not-baked"));
+    post.shows(&english("batch-labels-gap-not-baked"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -601,7 +601,7 @@ async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
 
     let page = baker.get(&path).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch_with(
+    page.shows(&english_with(
         "product-labels-title",
         &[("product", "Desem wit")],
     ));
@@ -618,11 +618,11 @@ async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch_with(
+    wrong.shows(&english_with(
         "product-labels-days-invalid",
         &[("max", "3650")],
     ));
-    wrong.shows(&dutch_with(
+    wrong.shows(&english_with(
         "product-labels-storage-too-long",
         &[("max", "200")],
     ));
@@ -642,7 +642,7 @@ async fn the_label_settings_of_a_product_are_edited(pool: PgPool) {
     let list = baker
         .get(&format!("/staff/products?opgeslagen={}", b.bread.get()))
         .await;
-    list.shows(&dutch_with("saved-row", &[("name", "Desem wit")]));
+    list.shows(&english_with("saved-row", &[("name", "Desem wit")]));
     list.shows(&format!(
         "<tr class=\"table-row-saved\"><td><a href=\"/staff/products/{}\">",
         b.bread.get()
@@ -682,7 +682,10 @@ async fn the_owner_sets_the_address_for_labels(pool: PgPool) {
         .post("/staff/settings/address", &[("address", &"x".repeat(201))])
         .await;
     assert_eq!(long.status, StatusCode::UNPROCESSABLE_ENTITY);
-    long.shows(&dutch_with("settings-address-too-long", &[("max", "200")]));
+    long.shows(&english_with(
+        "settings-address-too-long",
+        &[("max", "200")],
+    ));
     let baker = client(&app, "Bakker", Role::Baker).await;
     let refused = baker
         .post("/staff/settings/address", &[("address", "Elders")])
@@ -712,7 +715,7 @@ async fn an_unprintable_character_refuses_only_that_label(pool: PgPool) {
     let baker = client(&app, "Bakker", Role::Baker).await;
     let page = baker.get(&labels_path(&b, batch)).await;
     assert_eq!(page.status, StatusCode::OK);
-    page.shows(&dutch("batch-labels-unprintable"));
+    page.shows(&english("batch-labels-unprintable"));
     page.shows("name=\"frozen\"");
     let png = baker.get(&file_path(&b, batch, "product", "1.png")).await;
     assert_eq!(png.status, StatusCode::CONFLICT);

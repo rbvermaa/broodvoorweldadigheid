@@ -3,18 +3,19 @@ source: crates/production/src/tests.rs
 expression: "serde_json::to_string_pretty(&data).unwrap()"
 ---
 {
-  "date": "zaterdag 31 oktober 2026",
+  "date": "Saturday 31 October 2026",
   "labels": {
-    "customer": "Naam",
-    "done": "Opgehaald",
-    "empty": "Geen bestellingen.",
-    "items": "Producten",
-    "number": "Bestelling",
+    "customer": "Name",
+    "done": "Picked up",
+    "empty": "No orders.",
+    "items": "Products",
+    "number": "Order",
     "status": "Status"
   },
+  "lang": "en",
   "slots": [
     {
-      "heading": "za 31 okt, 11:00–12:00 · De Proef",
+      "heading": "Sat 31 Oct, 11:00–12:00 · De Proef",
       "orders": [
         {
           "erased": false,
@@ -26,7 +27,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
           "number": "2026-0003",
           "phone": "0600000000",
           "picked_up": false,
-          "status": "Betaald"
+          "status": "Paid"
         },
         {
           "erased": false,
@@ -37,7 +38,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
           "number": "2026-0009",
           "phone": "",
           "picked_up": false,
-          "status": "Op rekening"
+          "status": "On account"
         },
         {
           "erased": false,
@@ -48,7 +49,7 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
           "number": "2026-0001",
           "phone": "",
           "picked_up": true,
-          "status": "Opgehaald"
+          "status": "Picked up"
         },
         {
           "erased": false,
@@ -59,14 +60,14 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
           "number": "2026-0002",
           "phone": "",
           "picked_up": false,
-          "status": "Bevestigd"
+          "status": "Confirmed"
         }
       ]
     },
     {
-      "heading": "za 31 okt, 12:00–13:00 · De Proef",
+      "heading": "Sat 31 Oct, 12:00–13:00 · De Proef",
       "orders": []
     }
   ],
-  "title": "Ophaallijst"
+  "title": "Pickup list"
 }

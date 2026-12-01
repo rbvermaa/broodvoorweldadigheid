@@ -59,7 +59,7 @@ impl NoteForm {
             note: entry.note.clone(),
             temp: entry
                 .kitchen_temp_tenths_c
-                .map(|tenths| i18n::decimal(i64::from(tenths), 1))
+                .map(|tenths| crate::backoffice::decimal(i64::from(tenths), 1))
                 .unwrap_or_default(),
             humidity: entry
                 .humidity_pct
@@ -147,13 +147,13 @@ pub fn read_note(
     })
 }
 
-/// `21,5 °C · 68%`, or what of it was measured.
+/// `21.5 °C · 68%`, or what of it was measured.
 pub fn measured(state: &AppState, temp_tenths: Option<i32>, humidity: Option<u8>) -> String {
     let temp = temp_tenths.map(|tenths| {
         t_with(
             state,
             "vandaag-note-temp-value",
-            &[("temp", i18n::decimal(i64::from(tenths), 1))],
+            &[("temp", crate::backoffice::decimal(i64::from(tenths), 1))],
         )
     });
     let humidity = humidity.map(|pct| {
@@ -287,7 +287,7 @@ async fn list(
                             entries.iter().filter(|e| e.day == summary.day).collect();
                         DayRow {
                             href: day_path(summary.day),
-                            date: state.i18n.short_date(summary.day),
+                            date: state.staff_i18n.short_date(summary.day),
                             counts: counts(&state, summary.events, summary.entries),
                             first_line: of_day
                                 .iter()
@@ -427,7 +427,7 @@ const fn message(kind: Kind) -> &'static str {
 /// Prices show only to roles with `Costing`; others see that a price changed.
 fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
     let args: Vec<(&str, String)> = match &event.subject {
-        Subject::Drop { date, .. } => vec![("date", state.i18n.short_date(*date))],
+        Subject::Drop { date, .. } => vec![("date", state.staff_i18n.short_date(*date))],
         Subject::Batch {
             code,
             recipe,
@@ -467,7 +467,7 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
                 "logboek-event-ingredient-price-changed",
                 &[
                     ("ingredient", ingredient.clone()),
-                    ("date", state.i18n.short_date(*valid_from)),
+                    ("date", state.staff_i18n.short_date(*valid_from)),
                 ],
             );
         }
@@ -479,7 +479,7 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
         } => vec![
             ("ingredient", ingredient.clone()),
             ("price", super::costing::as_entered(state, *price)),
-            ("date", state.i18n.short_date(*valid_from)),
+            ("date", state.staff_i18n.short_date(*valid_from)),
         ],
         Subject::Product { product, .. } => vec![("product", product.clone())],
         Subject::KitchenMayContain => Vec::new(),
@@ -627,7 +627,7 @@ async fn render_day(
         status,
         &DayPage {
             layout: layout(state, session).await?,
-            date: state.i18n.long_date(day),
+            date: state.staff_i18n.long_date(day),
             relative,
             summary,
             lines,
@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_text_and_an_icon() {
-        let dutch = i18n::Translator::dutch().expect("Dutch texts");
+        let english = i18n::Translator::english().expect("English texts");
         for kind in [
             Kind::DropOpened,
             Kind::DropClosed,
@@ -818,7 +818,7 @@ mod tests {
         ] {
             assert_eq!(message(kind), format!("logboek-event-{}", kind.code()));
             assert!(
-                dutch.message_ids().iter().any(|id| id == message(kind)),
+                english.message_ids().iter().any(|id| id == message(kind)),
                 "{kind:?}"
             );
             assert!(crate::icons::Icon::named(icon(kind)).is_ok(), "{kind:?}");

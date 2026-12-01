@@ -443,7 +443,13 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     (
         "recipes.rs",
         "/staff/recipes/{id}/versions/{version}/freeze",
-        "freeze",
+        "editor::freeze",
+        Hub,
+    ),
+    (
+        "recipes.rs",
+        "/staff/recipes/{id}/versions/{version}/flour",
+        "editor::rebalance_flour",
         Hub,
     ),
     (

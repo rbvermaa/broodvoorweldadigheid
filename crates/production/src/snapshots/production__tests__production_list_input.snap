@@ -3,29 +3,30 @@ source: crates/production/src/tests.rs
 expression: "serde_json::to_string_pretty(&data).unwrap()"
 ---
 {
-  "date": "zaterdag 31 oktober 2026",
+  "date": "Saturday 31 October 2026",
   "labels": {
     "columns": [
-      "Besteld",
-      "Vriezer",
+      "Ordered",
+      "Freezer",
       "SumUp",
-      "Proeverij",
-      "Overig",
-      "Bakken"
+      "Tasting",
+      "Other",
+      "To bake"
     ],
-    "empty": "Nog niets te bakken.",
+    "empty": "Nothing to bake yet.",
     "product": "Product",
-    "sum": "Totaal"
+    "sum": "Total"
   },
+  "lang": "en",
   "products": [
     {
       "cells": [
-        "1.204",
+        "1,204",
         "6",
         "0",
         "2",
         "0",
-        "1.212"
+        "1,212"
       ],
       "name": "Desem"
     },
@@ -42,12 +43,12 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
     }
   ],
   "sum": [
-    "1.204",
+    "1,204",
     "6",
     "12",
     "2",
     "1",
-    "1.225"
+    "1,225"
   ],
-  "title": "Productielijst"
+  "title": "Production list"
 }

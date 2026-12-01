@@ -93,7 +93,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/freeze",
-            post(freeze),
+            post(editor::freeze),
+        )
+        .route(
+            "/staff/recipes/{id}/versions/{version}/flour",
+            post(editor::rebalance_flour),
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/current",
@@ -122,8 +126,8 @@ pub(super) fn version_path(recipe: RecipeId, version: RecipeVersionId) -> String
     format!("{LIST}/{}/versions/{}", recipe.get(), version.get())
 }
 
-fn date_text(at: Timestamp) -> String {
-    i18n::numeric_date(in_bakery_time(at).date())
+fn date_text(state: &AppState, at: Timestamp) -> String {
+    state.staff_i18n.compact_date(in_bakery_time(at).date())
 }
 
 fn recipe_error(state: &AppState, error: &recipes::Error) -> Rejection {
@@ -401,7 +405,7 @@ async fn details(
 
 fn status_text(state: &AppState, version: &Version) -> String {
     match version.frozen_at {
-        Some(at) => t_with(state, "recipe-frozen-on", &[("date", date_text(at))]),
+        Some(at) => t_with(state, "recipe-frozen-on", &[("date", date_text(state, at))]),
         None => t(state, "recipe-draft"),
     }
 }
@@ -700,7 +704,7 @@ pub struct Message {
 }
 
 fn grams_text(grams: u64) -> String {
-    i18n::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
+    crate::backoffice::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
 }
 
 fn sub_label(state: &AppState, name: &str, version: i32) -> String {
@@ -709,24 +713,6 @@ fn sub_label(state: &AppState, name: &str, version: i32) -> String {
         "recipe-sub-option",
         &[("name", name.to_owned()), ("n", version.to_string())],
     )
-}
-
-pub async fn freeze(
-    State(state): State<AppState>,
-    staff: Staff,
-    headers: HeaderMap,
-    Path((id, version)): Path<(String, String)>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Production)?;
-        let (recipe, version) = load_version(&state, &id, &version).await?;
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        store::freeze(&mut conn, recipe.id, version.id, state.clock.as_ref())
-            .await
-            .map_err(|e| recipe_error(&state, &e))?;
-        Ok(saved(&headers, &version_path(recipe.id, version.id)))
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
 }
 
 pub async fn make_current(

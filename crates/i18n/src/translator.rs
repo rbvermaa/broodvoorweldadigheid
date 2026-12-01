@@ -4,14 +4,20 @@ use jiff::civil::Date;
 use unic_langid::LanguageIdentifier;
 
 use crate::I18nError;
+use crate::format::{Locale, numeric_date};
 
-pub const LOCALE: &str = "nl-NL";
+include!(concat!(env!("OUT_DIR"), "/resources.rs"));
 
-include!(concat!(env!("OUT_DIR"), "/dutch_resources.rs"));
+const fn sources(locale: Locale) -> &'static [(&'static str, &'static str)] {
+    match locale {
+        Locale::Dutch => DUTCH,
+        Locale::English => ENGLISH,
+    }
+}
 
-/// Names of the `locales/nl/*.ftl` files compiled into the binary.
-pub fn resource_files() -> impl Iterator<Item = &'static str> {
-    DUTCH.iter().map(|(file, _)| *file)
+/// Names of the `locales/<lang>/*.ftl` files compiled into the binary.
+pub fn resource_files(locale: Locale) -> impl Iterator<Item = &'static str> {
+    sources(locale).iter().map(|(file, _)| *file)
 }
 
 #[derive(Default)]
@@ -23,27 +29,46 @@ struct DateNames {
 }
 
 pub struct Translator {
+    locale: Locale,
     bundle: FluentBundle<FluentResource>,
     ids: Vec<String>,
     dates: DateNames,
 }
 
 impl Translator {
-    /// Builds the nl-NL bundle from the Fluent files compiled into the binary.
+    /// Builds the nl-NL bundle from the `locales/nl` files compiled into the binary.
     ///
     /// # Errors
     /// Fails when a Fluent file has a syntax error or repeats a message id, or when a
     /// weekday, month or date message is missing or broken.
     pub fn dutch() -> Result<Self, I18nError> {
-        Self::from_sources(LOCALE, DUTCH)
+        Self::new(Locale::Dutch)
     }
 
-    fn from_sources(locale: &str, sources: &[(&str, &str)]) -> Result<Self, I18nError> {
-        let langid: LanguageIdentifier = locale
-            .parse()
-            .map_err(|_| I18nError::Locale(locale.to_owned()))?;
+    /// The back office's English bundle (ADR 0060), from `locales/en`.
+    ///
+    /// # Errors
+    /// As [`Translator::dutch`].
+    pub fn english() -> Result<Self, I18nError> {
+        Self::new(Locale::English)
+    }
+
+    /// # Errors
+    /// As [`Translator::dutch`].
+    pub fn new(locale: Locale) -> Result<Self, I18nError> {
+        Self::from_sources(locale, locale.tag(), sources(locale))
+    }
+
+    fn from_sources(
+        locale: Locale,
+        tag: &str,
+        sources: &[(&str, &str)],
+    ) -> Result<Self, I18nError> {
+        let langid: LanguageIdentifier =
+            tag.parse().map_err(|_| I18nError::Locale(tag.to_owned()))?;
         let mut bundle = FluentBundle::new_concurrent(vec![langid]);
-        // Dutch is left-to-right only; isolation marks would end up in HTML and emails.
+        // Dutch and English are left-to-right only; isolation marks would end up in HTML
+        // and emails.
         bundle.set_use_isolating(false);
         let mut ids = Vec::new();
         for (file, source) in sources {
@@ -65,6 +90,7 @@ impl Translator {
         ids.sort();
         ids.dedup();
         let mut translator = Self {
+            locale,
             bundle,
             ids,
             dates: DateNames::default(),
@@ -129,22 +155,56 @@ impl Translator {
         &self.ids
     }
 
-    /// `zaterdag 5 december 2026`
+    /// `zaterdag 5 december 2026`, `Saturday 5 December 2026`
     #[must_use]
     pub fn long_date(&self, date: Date) -> String {
         self.checked("date-long", &self.date_args(date, true))
     }
 
-    /// `za 5 dec`
+    /// `za 5 dec`, `Sat 5 Dec`
     #[must_use]
     pub fn short_date(&self, date: Date) -> String {
         self.checked("date-short", &self.date_args(date, false))
     }
 
-    /// `za 9 jan 2027`
+    /// `za 9 jan 2027`, `Sat 9 Jan 2027`
     #[must_use]
     pub fn short_date_with_year(&self, date: Date) -> String {
         self.checked("date-short-year", &self.date_args(date, false))
+    }
+
+    #[must_use]
+    pub const fn locale(&self) -> Locale {
+        self.locale
+    }
+
+    /// Dutch `1.234,56`, English `1,234.56`.
+    #[must_use]
+    pub fn decimal(&self, scaled: i64, fraction_digits: usize) -> String {
+        self.locale.decimal(scaled, fraction_digits)
+    }
+
+    /// Dutch `€ 1.234,50`, English `€1,234.50`.
+    #[must_use]
+    pub fn money(&self, cents: i64) -> String {
+        self.locale.money(cents)
+    }
+
+    /// A date in a table cell: Dutch `05-12-2026`, English `5 Dec 2026`.
+    #[must_use]
+    pub fn compact_date(&self, date: Date) -> String {
+        match self.locale {
+            Locale::Dutch => numeric_date(date),
+            Locale::English => {
+                let month = usize::from(date.month().unsigned_abs()) - 1;
+                format!(
+                    "{} {} {}",
+                    date.day(),
+                    self.dates.month_short[month],
+                    date.year()
+                )
+            }
+        }
     }
 
     fn date_args(&self, date: Date, long: bool) -> FluentArgs<'_> {
@@ -207,7 +267,11 @@ mod tests {
     }
 
     fn with_dates(file: &'static str, source: &'static str) -> Result<Translator, I18nError> {
-        Translator::from_sources(LOCALE, &[resource("dates.ftl"), (file, source)])
+        Translator::from_sources(
+            Locale::Dutch,
+            "nl-NL",
+            &[resource("dates.ftl"), (file, source)],
+        )
     }
 
     #[test]
@@ -269,7 +333,7 @@ mod tests {
     #[test]
     fn invalid_locale_is_an_error() {
         assert!(matches!(
-            Translator::from_sources("not a locale!", &[]),
+            Translator::from_sources(Locale::Dutch, "not a locale!", &[]),
             Err(I18nError::Locale(_))
         ));
     }
@@ -277,7 +341,7 @@ mod tests {
     #[test]
     fn missing_date_messages_fail_at_construction() {
         assert_eq!(
-            Translator::from_sources(LOCALE, &[resource("common.ftl")]).err(),
+            Translator::from_sources(Locale::Dutch, "nl-NL", &[resource("common.ftl")]).err(),
             Some(I18nError::MissingMessage("weekday".into()))
         );
         let without_long = resource("dates.ftl")
@@ -285,7 +349,7 @@ mod tests {
             .replace("date-long =", "date-lang =");
         let sources = [("dates.ftl", without_long.as_str())];
         assert_eq!(
-            Translator::from_sources(LOCALE, &sources).err(),
+            Translator::from_sources(Locale::Dutch, "nl-NL", &sources).err(),
             Some(I18nError::MissingMessage("date-long".into()))
         );
     }
@@ -295,7 +359,7 @@ mod tests {
         let broken = resource("dates.ftl").1.replace("    [3] mrt\n", "");
         let sources = [("dates.ftl", broken.as_str())];
         assert_eq!(
-            Translator::from_sources(LOCALE, &sources).err(),
+            Translator::from_sources(Locale::Dutch, "nl-NL", &sources).err(),
             Some(I18nError::DuplicateName {
                 id: "month-short".into()
             })
@@ -307,7 +371,7 @@ mod tests {
         let broken = resource("dates.ftl").1.replace("{ $year }", "{ $jaar }");
         let sources = [("dates.ftl", broken.as_str())];
         assert!(matches!(
-            Translator::from_sources(LOCALE, &sources),
+            Translator::from_sources(Locale::Dutch, "nl-NL", &sources),
             Err(I18nError::Format { id, .. }) if id == "date-long"
         ));
     }

@@ -238,7 +238,7 @@ async fn render(
                     .iter()
                     .map(|d| {
                         vec![
-                            Cell::text(i18n::numeric_date(d.transferred_on)),
+                            Cell::text(state.staff_i18n.compact_date(d.transferred_on)),
                             Cell::text(d.bank_reference.clone()),
                             Cell::number(money(d.amount)),
                         ]

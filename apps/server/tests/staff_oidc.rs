@@ -99,9 +99,9 @@ fn harness(pool: PgPool, vars: &[(&str, &str)]) -> Harness {
     Harness { app, fake, secret }
 }
 
-fn dutch(id: &str) -> String {
-    Translator::dutch()
-        .expect("Dutch texts")
+fn english(id: &str) -> String {
+    Translator::english()
+        .expect("English texts")
         .t(id, None)
         .expect("message")
 }
@@ -195,11 +195,15 @@ fn assert_page(reply: &Reply, status: StatusCode, title: &str, text: &str) {
     assert_eq!(reply.status, status, "{}", reply.body);
     assert_eq!(reply.header(CONTENT_TYPE), "text/html; charset=utf-8");
     assert!(
-        reply.body.contains(&dutch(title)),
+        reply.body.contains(&english(title)),
         "{title}: {}",
         reply.body
     );
-    assert!(reply.body.contains(&dutch(text)), "{text}: {}", reply.body);
+    assert!(
+        reply.body.contains(&english(text)),
+        "{text}: {}",
+        reply.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -235,8 +239,8 @@ async fn a_staff_member_logs_in_with_a_new_session_id(pool: PgPool) {
     let page = get_with(&harness.app, "/staff", Some(&after)).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Bas"), "{}", page.body);
-    assert!(page.body.contains(&dutch("staff-role-baker")));
-    assert!(page.body.contains(&dutch("staff-logout")));
+    assert!(page.body.contains(&english("staff-role-baker")));
+    assert!(page.body.contains(&english("staff-logout")));
     assert!(page.body.contains(&format!("name=\"{}\"", csrf::FIELD)));
 
     let old = get_with(&harness.app, "/staff", Some(&before)).await;
@@ -351,7 +355,7 @@ async fn the_bootstrap_owner_from_the_environment_becomes_owner(pool: PgPool) {
     let page = get_with(&harness.app, "/staff", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body.contains(&dutch("staff-role-owner")),
+        page.body.contains(&english("staff-role-owner")),
         "{}",
         page.body
     );
@@ -494,7 +498,7 @@ async fn a_login_without_a_name_claim_keeps_the_local_name_and_role(pool: PgPool
     let page = get_with(&harness.app, "/staff", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Bakker Bas"), "{}", page.body);
-    assert!(page.body.contains(&dutch("staff-role-counter")));
+    assert!(page.body.contains(&english("staff-role-counter")));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

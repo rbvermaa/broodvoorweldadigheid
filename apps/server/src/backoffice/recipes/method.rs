@@ -185,7 +185,7 @@ pub fn view(state: &AppState, method: &Method, fields: &Fields, shown: &Shown<'_
                 start_hint: t_with(
                     state,
                     "method-start-hint",
-                    &[("date", state.i18n.long_date(start.date()))],
+                    &[("date", state.staff_i18n.long_date(start.date()))],
                 ),
                 start_error: error,
             });

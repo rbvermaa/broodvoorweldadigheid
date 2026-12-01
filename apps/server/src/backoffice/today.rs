@@ -183,9 +183,9 @@ fn tile(
 fn invoices_text(state: &AppState, orders: u32, total: domain::Money) -> String {
     let mut args = i18n::FluentArgs::new();
     args.set("n", i64::from(orders));
-    args.set("total", i18n::money(total.cents()));
+    args.set("total", crate::backoffice::money(total.cents()));
     state
-        .i18n
+        .staff_i18n
         .t("vandaag-invoices-text", Some(&args))
         .unwrap_or_else(|error| {
             tracing::error!(%error, "missing text");
@@ -352,9 +352,9 @@ async fn render(
                             state,
                             "vandaag-deadline-text",
                             &[
-                                ("date", state.i18n.short_date(local.date(cutoff))),
+                                ("date", state.staff_i18n.short_date(local.date(cutoff))),
                                 ("time", local.time(cutoff)),
-                                ("drop", state.i18n.short_date(day.date)),
+                                ("drop", state.staff_i18n.short_date(day.date)),
                             ],
                         ),
                         action: t(state, "vandaag-deadline-action"),
@@ -412,7 +412,7 @@ async fn render(
                 heading: t_with(
                     state,
                     "vandaag-drop-heading",
-                    &[("date", state.i18n.short_date(day.date))],
+                    &[("date", state.staff_i18n.short_date(day.date))],
                 ),
                 today: day.date == today,
                 rows: products.iter().map(|p| progress_row(state, p)).collect(),
@@ -440,7 +440,7 @@ async fn render(
         status,
         &Page {
             layout: layout(state, session).await?,
-            date: state.i18n.short_date(today),
+            date: state.staff_i18n.short_date(today),
             attention: t_count(state, "vandaag-attention", attention),
             name: &staff.0.name,
             role: role_message(staff.0.role),

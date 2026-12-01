@@ -73,6 +73,7 @@ async fn setup(args: &Args) -> Result<Ctx, Error> {
         mollie,
         axe_js: args.axe_js.clone(),
         i18n: Translator::dutch()?,
+        english: Translator::english()?,
     })
 }
 

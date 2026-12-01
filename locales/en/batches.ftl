@@ -1,0 +1,102 @@
+# Back office: batches per bake date (F14a)
+batches-title = Batches
+# $date: Saturday 5 December 2026
+batches-heading = Batches for { $date }
+batches-back = Back to the Bread Drop
+batches-caption = Batches for this Bread Drop
+batches-empty-title = No batches yet
+batches-empty-text = Start a batch by hand below.
+batches-manual-title = Start a batch by hand
+batches-manual-product = Product
+batches-manual-pieces = Number of pieces
+batches-manual-start = Start batch
+batches-manual-error-product = Choose a product with a recipe.
+batches-manual-error-pieces = Enter a number of pieces from 1 to 100,000.
+batches-manual-error-recipe = This product has no recipe with lines in use, or no dough weight per piece.
+
+batch-code = Code
+batch-recipe = Recipe
+batch-pieces = Pieces
+batch-dough = Dough
+batch-status = Status
+batch-status-planned = Planned
+batch-status-adjusted = Adjusted
+batch-status-mixed = Mixed
+batch-status-baked = Baked
+# $name: Sourdough bread, $n: 3
+batch-recipe-version = { $name } version { $n }
+# $kg is preformatted: 12.5
+batch-kg = { $kg } kg
+# $code: 261205-2
+batch-heading = Batch { $code }
+batch-back = All batches for this Bread Drop
+batch-facts = About this batch
+# $grams is preformatted: 9,000
+batch-lines-caption = Lines for { $grams } g of dough
+batch-line = Ingredient
+batch-line-base = Recipe
+batch-line-actual = This batch
+batch-line-grams = Grams
+# $name: Water
+batch-line-changed = { $name } (adjusted)
+batch-line-added = { $name } (added)
+batch-line-none = —
+# $name: Starter, $n: 2
+batch-sub = { $name } version { $n }
+batch-totals-caption = Per ingredient
+batch-no-lines = All lines are at 0%. There’s nothing to weigh.
+batch-adjust-title = Adjust
+batch-adjust-hint = Adjust percentages and pieces; the grams update straight away. 0% leaves a line out.
+# $name: Water
+batch-line-pct = { $name } in %
+# $product: White sourdough
+batch-output-pieces = { $product }: pieces
+batch-reason = Reason
+batch-reason-hint = Optional. For example: this flour absorbs less water.
+batch-error-pct = Enter a percentage from 0 to 1000, for example 72.5.
+batch-error-pieces = Enter a number of pieces from 0 to 100,000.
+batch-error-reason = Keep the reason under 200 characters.
+batch-add-title = Add ingredient
+batch-add-ingredient = Ingredient
+batch-add-pct = Percentage
+batch-add = Add
+batch-add-error-ingredient = Choose an ingredient.
+batch-add-error-pct = Enter a percentage above 0 and up to 1000.
+batch-add-error-full = This batch already has the maximum number of lines.
+batch-mix = Mark as mixed
+# $code: 261205-2
+batch-mix-text = Once mixed, the lines and pieces of batch { $code } are fixed. You can’t change them afterwards.
+batch-mix-confirm = Yes, mixed
+batch-locked = This batch has been mixed. The lines and pieces are fixed.
+batch-actuals-title = After baking
+batch-actuals-hint = For each product, enter how many pieces came out of the oven and how many of those are waste.
+# $product: White sourdough
+batch-actual-pieces = { $product }: pieces baked
+batch-actual-waste = { $product }: of which waste
+batch-error-waste = Waste can’t be more than the pieces baked.
+batch-error-empty = Set at least one line above 0%.
+batch-error-not-mixed = This batch hasn’t been mixed yet. After mixing, you enter the pieces baked.
+# $product: White sourdough, $n: 4
+batches-unbatched = { $n ->
+    [one] 1 piece of { $product } isn’t in a batch yet.
+   *[other] { $n } pieces of { $product } aren’t in a batch yet.
+}
+
+# Product form: dough per piece, for batches (F14a)
+product-dough-weight = Dough per piece (grams)
+product-dough-weight-hint = Needed for batches. Empty or 0 if the product has no dough.
+product-error-dough-weight = Enter the dough weight in grams, from 0 to 1,000,000.
+
+# Batch page: save the batch's formula as the next recipe version (F14b)
+batch-promote-title = New recipe version
+batch-promote-hint = Happy with this adjustment? Save the lines of this batch as the next version of the recipe. It becomes a draft; you put it in use yourself.
+batch-promote = Save as new recipe version
+# $n: 4
+batch-promoted = Saved as version { $n } of the recipe.
+batch-promoted-link = Go to the recipe version
+batch-promote-unchanged = This batch is the same as the recipe. There’s nothing to save.
+# $n: 4
+batch-promote-draft-exists = There’s already a draft: version { $n }. Lock or edit that first.
+# Version notes of a version saved from a batch. $code: 261205-2, $n: 3
+batch-promote-note = Saved from batch { $code } (made with version { $n }).
+batch-promote-reasons = Reasons for the adjustment:

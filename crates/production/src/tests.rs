@@ -139,9 +139,14 @@ fn dutch() -> Translator {
     Translator::dutch().unwrap()
 }
 
+/// The staff lists are English (ADR 0060).
+fn english() -> Translator {
+    Translator::english().unwrap()
+}
+
 #[test]
 fn production_list_input() {
-    let mut data = paper::production(&production_list(), &dutch()).unwrap();
+    let mut data = paper::production(&production_list(), &english()).unwrap();
     // Workspace builds enable serde_json's preserve_order (thirtyfour, in e2e).
     data.sort_all_objects();
     insta::assert_snapshot!(serde_json::to_string_pretty(&data).unwrap());
@@ -149,7 +154,7 @@ fn production_list_input() {
 
 #[test]
 fn production_list_on_paper() {
-    let data = paper::production(&production_list(), &dutch()).unwrap();
+    let data = paper::production(&production_list(), &english()).unwrap();
     let (document, warnings) = pdf::layout(&pdf::PRODUCTION, &data).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     insta::assert_snapshot!(pdf::text(&document));
@@ -168,14 +173,14 @@ fn an_empty_production_list_says_so() {
 
 #[test]
 fn pickup_list_input() {
-    let mut data = paper::pickup(&pickup_list(), &dutch()).unwrap();
+    let mut data = paper::pickup(&pickup_list(), &english()).unwrap();
     data.sort_all_objects();
     insta::assert_snapshot!(serde_json::to_string_pretty(&data).unwrap());
 }
 
 #[test]
 fn pickup_list_on_paper() {
-    let data = paper::pickup(&pickup_list(), &dutch()).unwrap();
+    let data = paper::pickup(&pickup_list(), &english()).unwrap();
     let (document, warnings) = pdf::layout(&pdf::PICKUP, &data).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     insta::assert_snapshot!(pdf::text(&document));
@@ -301,14 +306,14 @@ fn ingredient_needs() -> IngredientNeeds {
 
 #[test]
 fn ingredient_needs_input() {
-    let mut data = paper::needs(&ingredient_needs(), &dutch()).unwrap();
+    let mut data = paper::needs(&ingredient_needs(), &english()).unwrap();
     data.sort_all_objects();
     insta::assert_snapshot!(serde_json::to_string_pretty(&data).unwrap());
 }
 
 #[test]
 fn ingredient_needs_on_paper() {
-    let data = paper::needs(&ingredient_needs(), &dutch()).unwrap();
+    let data = paper::needs(&ingredient_needs(), &english()).unwrap();
     let (document, warnings) = pdf::layout(&pdf::NEEDS, &data).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     insta::assert_snapshot!(pdf::text(&document));

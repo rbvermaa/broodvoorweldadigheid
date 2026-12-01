@@ -1,0 +1,23 @@
+# Detail pages that save as you go, and the search over every list (ADR 0056).
+derived-title = Computed
+used-in-title = Used in
+inline-delete-ask = Delete?
+inline-delete-yes = Yes
+inline-delete-cancel = Cancel
+toast-close = Close
+toast-retry = Retry
+toast-undo = Undo
+toast-to-field = Go to field
+toast-not-saved = { $field } wasn’t saved: { $error }
+toast-failed = wasn’t saved. Check your connection and try again.
+quick-search-open = Search
+quick-search-open-title = Search (⌘K or Ctrl-K)
+quick-search-title = Search everything
+quick-search-close = Close
+quick-search-hint = Bread Drops, products, ingredients, recipes, charities and business customers. Find a customer by email address under Customers.
+quick-search-drops = Bread Drops
+quick-search-products = Products
+quick-search-ingredients = Ingredients
+quick-search-recipes = Recipes
+quick-search-charities = Charities
+quick-search-business = Business

@@ -66,17 +66,17 @@ The screens follow choc-collab's Log pages (MIT); only the layout is taken, no c
 
 | Route | What |
 |---|---|
-| `GET /staff/logboek?voor=YYYY-MM-DD` | Days grouped by month, newest first, three months a page (`months`); "Oudere maanden" passes `older` as `voor`. Each day: date, number of activity lines and notes, the first line of the first note, the latest temperature and humidity |
-| `GET /staff/logboek/{date}?bewerk={id}` | The day from `journal::day`: one timeline, an icon per kind, short text from Fluent, a link to the source; planned drop lines carry the pill "gepland", drop lines a job made carry "automatisch". Previous and next day (no next after today), a link to today. `bewerk` opens your own note as a form in place |
+| `GET /staff/logboek?voor=YYYY-MM-DD` | Days grouped by month, newest first, three months a page (`months`); "Older months" passes `older` as `voor`. Each day: date, number of activity lines and notes, the first line of the first note, the latest temperature and humidity |
+| `GET /staff/logboek/{date}?bewerk={id}` | The day from `journal::day`: one timeline, an icon per kind, short text from Fluent, a link to the source; planned drop lines carry the pill "scheduled", drop lines a job made carry "automatic". Previous and next day (no next after today), a link to today. `bewerk` opens your own note as a form in place |
 | `POST /staff/logboek/{date}` | Adds a note for that day; a later day is refused with 422. Back to the day with `?opgeslagen=1` |
 | `POST /staff/logboek/notities/{id}` | Changes your own note; its day stays. Someone else's note gives 403, a missing one 404 |
 
 | Choice | Why |
 |---|---|
 | All routes need `Production` (owner, baker); its description now names the logboek | The logboek is a production record; counter staff hand out bread |
-| The menu entry "Logboek" (taupe) is the first with a permission: the menu hides an entry whose permission the role lacks. The other entries keep none, so the menu does not change for them. The Staff extractor tells the layout the role through a request-scoped value | ADR 0044 kept the menu the same for every role; showing counter staff an entry that only answers 403 helps no one. The layout has no other way to know the role without a second session read |
+| The menu entry "Journal" (taupe) is the first with a permission: the menu hides an entry whose permission the role lacks. The other entries keep none, so the menu does not change for them. The Staff extractor tells the layout the role through a request-scoped value | ADR 0044 kept the menu the same for every role; showing counter staff an entry that only answers 403 helps no one. The layout has no other way to know the role without a second session read |
 | Edit in place through `?bewerk=` and a normal form post, not htmx autosave | Notes are a record. The autosave macros (ADR 0056) were not merged yet; move to them once they are |
-| The note form shares parsing and texts with the Vandaag quick note (`backoffice::journal::read_note`) | One set of rules for a note. A removed author shows as "Verwijderde medewerker" on both pages |
+| The note form shares parsing and texts with the Vandaag quick note (`backoffice::journal::read_note`) | One set of rules for a note. A removed author shows as "Removed staff member" on both pages |
 | The hint "Geen namen van klanten." sits under every note field | The journal holds no customer data (see Privacy) |
 | A price line shows the price only to roles with `Costing` (owner); a baker sees that the ingredient got a new price and from when | Ingredient prices stay owner-only, as on the costing pages |
 | `journal::entries_between` is public | The month list reads the notes of its months in one query for the first line and the readings |

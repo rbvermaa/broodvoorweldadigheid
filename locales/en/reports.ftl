@@ -1,0 +1,27 @@
+# Report column names (F11, F11a, F11c), shown on the staff report pages.
+report-total = Total
+report-col-from = From
+report-col-to = Up to and including
+report-col-vat-rate = VAT rate
+report-col-gross = Revenue incl. VAT
+report-col-vat = VAT
+report-col-net = Revenue excl. VAT
+report-col-product = Product
+report-col-pieces = Quantity
+report-col-average-paid = Average paid
+report-col-average-suggested = Average suggested
+report-col-order = Order
+report-col-drop-date = Bake date
+report-col-unit-price-excl = Unit price excl. VAT
+report-col-charity = Charity
+report-col-orders = Orders
+report-col-received = Received
+report-col-refunds = Refunded
+report-col-donated = Donated
+report-col-to-drop-charity = To the Bread Drop’s charity
+report-col-to-other-charities = To another charity
+report-col-saved = Saved for later
+report-col-in-period = In period
+report-col-all-time = All-time total
+report-col-transferred = Transferred
+report-col-to-transfer = Still to transfer

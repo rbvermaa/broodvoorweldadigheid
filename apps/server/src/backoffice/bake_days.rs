@@ -139,7 +139,7 @@ pub fn problem(state: &AppState, error: &bakedays::Error) -> Option<Problem> {
             t_with(
                 state,
                 "day-error-date-taken",
-                &[("date", state.i18n.long_date(*date))],
+                &[("date", state.staff_i18n.long_date(*date))],
             ),
         ),
         E::CharityArchived => ("charity_id", t(state, "day-error-charity-archived")),
@@ -268,14 +268,16 @@ pub async fn list(
                 .collect();
             places.sort_unstable();
             places.dedup();
-            let date = state.i18n.long_date(day.date);
+            let date = state.staff_i18n.long_date(day.date);
             let places = places.join(", ");
             let charity = day
                 .charity_id
                 .and_then(|id| charity_names.get(&id).cloned())
                 .unwrap_or_else(|| t(&state, "day-no-charity"));
+            let compact = state.staff_i18n.compact_date(day.date);
             let numeric = i18n::numeric_date(day.date);
-            if !search.matches(&[&date, &numeric, &places, &charity]) {
+            let iso = day.date.to_string();
+            if !search.matches(&[&date, &compact, &numeric, &iso, &places, &charity]) {
                 continue;
             }
             rows.push(vec![
@@ -668,7 +670,7 @@ async fn lead_time_alert(state: &AppState, day: &BakeDay) -> Step<Option<String>
                 state,
                 "day-moment",
                 &[
-                    ("date", state.i18n.short_date(local.date())),
+                    ("date", state.staff_i18n.short_date(local.date())),
                     ("time", i18n::time(local.time())),
                 ],
             )
@@ -713,7 +715,7 @@ fn slot_text(state: &AppState, day: &BakeDay, slot: &PickupSlot, place: &str) ->
     if date == day.date {
         format!("{range}, {place}")
     } else {
-        format!("{}, {range}, {place}", state.i18n.short_date(date))
+        format!("{}, {range}, {place}", state.staff_i18n.short_date(date))
     }
 }
 
@@ -886,7 +888,7 @@ async fn render_day(
     drop(conn);
 
     let forms = answer.forms.unwrap_or_else(|| DayForms::of(day));
-    let date = state.i18n.long_date(day.date);
+    let date = state.staff_i18n.long_date(day.date);
     let path = day_path(day.id);
     let slot_rows = slot_rows(
         state,
