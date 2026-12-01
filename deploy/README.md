@@ -29,7 +29,7 @@ Then, on the phone (same wifi):
 
 | What | URL |
 |---|---|
-| Shop and back office | https://<LAN_IP>:8443/ (now https://10.0.0.18:8443/) |
+| Shop and back office | https://<LAN_IP>:8443/ (for example https://10.0.0.18:8443/) |
 | Mailpit | https://<LAN_IP>:8025/ |
 
 In LAN mode the server's `PUBLIC_URL` is the LAN address, so links in emails (orders,
@@ -37,7 +37,11 @@ sign-in links) open on the phone. Use the LAN address on the Mac too: a session 
 https://localhost:8443 does not carry over to the LAN address, and email links point at the
 LAN address. `make down` and `make up` (without `LAN=1`) go back to 127.0.0.1 only. The
 first time, macOS may ask whether Docker may accept incoming connections; allow it.
-Kanidm (KANIDM=1) works on the Mac only, since the phone cannot resolve idm.localhost.
+Kanidm (KANIDM=1) works on the Mac only, and only at https://localhost:8443: the phone
+cannot resolve idm.localhost, and the Kanidm callback goes to localhost.
+
+LAN mode is for a home network you trust: everyone on it can open the shop and Mailpit,
+and so read every caught email, sign-in links included.
 
 Caddy signs the LAN address with its own local CA, so Safari warns the first time. Either
 tap "Show Details" → "visit this website" (Safari asks again now and then), or trust the
@@ -54,8 +58,8 @@ new one, and then the phone needs the new file.
 
 ## Staff login (F13)
 
-Staff can also sign in with a link sent by email (the server's `/staff/login`); see the staff
-sign-in section. Kanidm is optional: it runs only with `KANIDM=1`, which starts the compose
+Staff can also sign in at `/staff/login` with a link sent by email, once the server has the
+email sign-in. Kanidm is optional: it runs only with `KANIDM=1`, which starts the compose
 profile `kanidm` and points the server at it. Without it the `kanidm` volume and its data
 stay, unused; `make down` also stops a Kanidm started earlier.
 

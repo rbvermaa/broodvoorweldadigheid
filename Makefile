@@ -81,7 +81,10 @@ export BVW_HTTP_PORT BVW_HTTPS_PORT BVW_IMAGE_TAG
 # LAN=1: also serve the stack at the Mac's LAN address (LAN_IP, from en0) for a phone on
 # the same wifi; ports then bind on 0.0.0.0 and links in emails point at the LAN address.
 KANIDM ?=
+# 0, no or false count as off.
+override KANIDM := $(filter-out 0 no false,$(KANIDM))
 LAN ?=
+override LAN := $(filter-out 0 no false,$(LAN))
 COMPOSE_FILES := --file deploy/compose.yaml
 ifneq ($(KANIDM),)
 export BVW_KANIDM := 1
@@ -237,7 +240,7 @@ restore-local: ## Replace the running stack's database with backup run SNAPSHOT 
 	@$(MAKE) --no-print-directory backup-password
 	$(COMPOSE) stop server
 	$(BACKUP_CLI) restore $(BACKUP_REPO_ARGS) --run=$(SNAPSHOT) --yes-overwrite; \
-		status=$$?; $(COMPOSE) up --detach --wait && exit $$status
+		status=$$?; $(COMPOSE) up --detach --wait --no-recreate && exit $$status
 
 backup-plist: ## Write the LaunchAgent for backup-schedule to BACKUP_PLIST (from deploy/launchd/)
 	@make_path=$$(command -v $(MAKE)) && \
