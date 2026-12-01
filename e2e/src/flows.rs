@@ -764,6 +764,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     ] {
         driver.goto(ctx.url(&page)).await?;
         wait_for_text(driver, "#berekend", &ctx.staff_t("recipe-wholegrain")?).await?;
+        wait_for_text(driver, "#berekend", "25%").await?;
         fits_a_phone(driver, &format!("{page} with its wholegrain share")).await?;
     }
     Ok(())

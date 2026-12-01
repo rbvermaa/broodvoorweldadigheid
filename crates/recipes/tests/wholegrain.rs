@@ -245,3 +245,49 @@ fn a_starter_with_another_name_stays_unknown() {
         })
     );
 }
+
+#[test]
+fn an_exact_half_rounds_up_whatever_the_other_lines() {
+    for water_pct in [70_000, 75_000, 65_432] {
+        let lines = vec![
+            Line {
+                pct: Pct::from_thousandths(62_500),
+                ..white(0)
+            },
+            Line {
+                pct: Pct::from_thousandths(37_500),
+                ..wholemeal(0)
+            },
+            Line {
+                pct: Pct::from_thousandths(water_pct),
+                ..water(0)
+            },
+        ];
+        assert_eq!(of(lines), known(38), "water {water_pct}");
+    }
+    // A 1:1 levain at 20% brings exactly 10 rye meal: 10 / 200 = 5%.
+    let rye = ingredient(6, "Roggemeel", IngredientRole::Flour, 100);
+    let lines = vec![white(190), water(140), levain(20, vec![rye, water(100)])];
+    assert_eq!(of(lines), known(5));
+}
+
+#[test]
+fn hyphens_and_two_word_spellings_count() {
+    assert!(is_wholegrain("Whole-wheat flour"));
+    assert!(is_wholegrain("Whole grain spelt"));
+    assert!(is_wholegrain("Havermeel"));
+    assert!(is_wholegrain("Boekweitmeel"));
+}
+
+#[test]
+fn a_wholegrain_starter_inside_a_sub_recipe_counts() {
+    let inner = named_starter("Volkoren desem", Some(100), 100);
+    let lines = vec![white(90), water(70), levain(20, vec![inner])];
+    // The levain is all starter: 20 g of which 10 g wholegrain flour; 10 / 100.
+    assert_eq!(of(lines), known(10));
+}
+
+#[test]
+fn a_sub_recipe_without_lines_shows_nothing() {
+    assert_eq!(of(vec![white(100), levain(20, Vec::new())]), None);
+}
