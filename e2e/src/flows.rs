@@ -698,7 +698,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     driver
         .goto(ctx.url(&format!("{}/edit?gewicht=1700", recipe.path)))
         .await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.700").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,700").await?;
     if !driver
         .find_all(By::Css(".recipe-scale-submit"))
         .await?
@@ -734,7 +734,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     weight.clear().await?;
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
-    wait_for_text(driver, "#receptuur tfoot", "2.000").await
+    wait_for_text(driver, "#receptuur tfoot", "2,000").await
 }
 
 async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
