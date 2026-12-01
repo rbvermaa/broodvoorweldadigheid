@@ -292,3 +292,70 @@ async fn an_unreachable_server_is_an_http_error() {
 
     assert!(matches!(error.error, Error::Http(_)), "{error:?}");
 }
+
+fn roles(request: &serde_json::Value) -> Vec<&str> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_the_model_is_not_sent_back() {
+    let (fake, config) = serve(vec![
+        Reply::new(200, "<html>proxy</html>"),
+        completion(GOOD),
+    ])
+    .await;
+    let client = Client::new(&config).unwrap();
+
+    let reply = recipe::extract(&client, &images()).await.unwrap();
+
+    assert_eq!(reply.rejected[0].raw, "<html>proxy</html>");
+    let retry = &fake.requests()[1];
+    assert_eq!(roles(retry), ["system", "user", "user"]);
+    assert!(!retry.to_string().contains("proxy"));
+}
+
+#[tokio::test]
+async fn a_cut_off_answer_is_not_sent_back() {
+    let cut = Reply::new(
+        200,
+        json!({
+            "model": "fake-vl-q4",
+            "choices": [{
+                "message": { "role": "assistant", "content": "{\"name\": \"Desem" },
+                "finish_reason": "length",
+            }],
+        })
+        .to_string(),
+    );
+    let (fake, config) = serve(vec![cut, completion(GOOD)]).await;
+    let client = Client::new(&config).unwrap();
+
+    let reply = recipe::extract(&client, &images()).await.unwrap();
+
+    assert_eq!(reply.rejected[0].reason, "the answer was cut off");
+    let retry = &fake.requests()[1];
+    assert_eq!(roles(retry), ["system", "user", "user"]);
+    assert!(
+        retry["messages"][2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("cut off")
+    );
+}
+
+#[tokio::test]
+async fn a_long_rejected_answer_is_not_sent_back() {
+    let long = format!("{{\"name\": \"{}", "x".repeat(5000));
+    let (fake, config) = serve(vec![completion(&long), completion(GOOD)]).await;
+    let client = Client::new(&config).unwrap();
+
+    let reply = recipe::extract(&client, &images()).await.unwrap();
+
+    assert_eq!(reply.rejected[0].raw, long);
+    assert_eq!(roles(&fake.requests()[1]), ["system", "user", "user"]);
+}
