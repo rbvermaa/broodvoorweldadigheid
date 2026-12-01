@@ -182,6 +182,13 @@ impl Stack {
             ("BVW_BACKUP_DIR", "backup".into()),
             // Every minute, so the first Kanidm online backup comes within the smoke test.
             ("BVW_KANIDM_BACKUP_SCHEDULE", "* * * * *".into()),
+            // Kanidm is optional in compose; the smoke test covers it and the staff login.
+            ("BVW_KANIDM", "1".into()),
+            // Never the LAN address `make up LAN=1` puts in the environment.
+            (
+                "BVW_PUBLIC_URL",
+                format!("https://localhost:{}", self.options.https_port),
+            ),
         ]
     }
 
@@ -192,6 +199,8 @@ impl Stack {
             self.compose_file.display().to_string(),
             "--project-name".into(),
             self.options.project.clone(),
+            "--profile".into(),
+            "kanidm".into(),
         ];
         all.extend(args.iter().map(|arg| arg.to_string()));
         Step {
@@ -730,6 +739,8 @@ mod tests {
             "/repo/deploy/compose.yaml",
             "--project-name",
             "bvw-fix-b",
+            "--profile",
+            "kanidm",
         ])
     }
 
@@ -888,6 +899,8 @@ mod tests {
                 ("BVW_CADDY_IP", "10.89.7.10".to_string()),
                 ("BVW_BACKUP_DIR", "backup".to_string()),
                 ("BVW_KANIDM_BACKUP_SCHEDULE", "* * * * *".to_string()),
+                ("BVW_KANIDM", "1".to_string()),
+                ("BVW_PUBLIC_URL", "https://localhost:28443".to_string()),
             ]
         );
     }
@@ -1059,7 +1072,7 @@ mod tests {
     fn seed_uses_the_local_socket() {
         let args = stack().seed().args;
         assert_eq!(
-            args[..9],
+            args[..compose_prefix().len() + 4],
             with_prefix(&["exec", "-T", "postgres", "psql"])[..]
         );
         assert!(
