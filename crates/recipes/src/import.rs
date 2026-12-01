@@ -355,11 +355,11 @@ fn read_pct(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Pct> 
 ///
 /// The base is the main-dough flour lines' grams when every one has grams. Without
 /// main-dough flour it is the flour in the main dough's starters, from their hydration;
-/// without those, the flour lines of starter sections (ADR 0053). Every line with grams is
-/// a percentage of the base; a percentage that was read only fills in a line without
-/// grams. Without a base the percentages read are taken as given, and without any flour
-/// or percentage read, the grams become shares of the weight. The main-dough flour ends
-/// at exactly 100%.
+/// without those, the flour lines of starter sections (ADR 0053). Without any flour the
+/// grams are shares of the weight of the lines with grams. Every line with grams is a
+/// percentage of the base; a percentage that was read only fills in a line without grams.
+/// Without a base the percentages read are taken as given. The main-dough flour ends at
+/// exactly 100%.
 fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let main: Vec<bool> = lines
@@ -390,10 +390,8 @@ fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<War
         None
     }
     .filter(|grams| *grams > 0);
-    let shares_of_weight = no_main
-        && !main_starter
-        && !lines.iter().any(|line| line.role == IngredientRole::Flour)
-        && read_pcts.iter().all(Option::is_none);
+    let shares_of_weight =
+        no_main && !main_starter && !lines.iter().any(|line| line.role == IngredientRole::Flour);
     let total_grams = lines
         .iter()
         .filter_map(|line| line.grams_x1000)
@@ -507,9 +505,12 @@ fn is_starter_name(name: &str) -> bool {
     STARTER_WORDS.iter().any(|word| key.contains(word))
 }
 
+/// Water or milk as the last word, such as "lauw water" or "karnemelk", but not "melkpoeder".
 fn is_water_name(name: &str) -> bool {
     let key = search_key(name);
-    WATER_WORDS.iter().any(|word| key.contains(word))
+    key.split_whitespace()
+        .last()
+        .is_some_and(|last| WATER_WORDS.iter().any(|word| last.ends_with(word)))
 }
 
 /// A decimal as read, exactly: `digits` ÷ 10^`decimals`.

@@ -714,6 +714,55 @@ fn ambiguous_or_unreadable_percentages_are_flagged() {
 }
 
 #[test]
+fn without_flour_printed_percentages_are_checked_against_the_weight() {
+    let mut butter = line("300", Unit::G, "boter", Other);
+    butter.pct = Some("70".to_owned());
+    let mut cinnamon = line("1", Unit::Tl, "kaneel", Other);
+    cinnamon.pct = Some("1".to_owned());
+    let proposal = propose(
+        &extract(vec![
+            butter,
+            line("100", Unit::G, "suiker", Other),
+            cinnamon,
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(75_000), Some(25_000), Some(1_000)]
+    );
+    assert!(
+        proposal.lines[0]
+            .warnings
+            .contains(&LineWarning::PctDiffers {
+                read: pct(70_000),
+                computed: pct(75_000)
+            })
+    );
+}
+
+#[test]
+fn only_water_and_milk_themselves_count_millilitres_as_grams() {
+    for name in ["lauw water", "kraanwater", "karnemelk", "Volle Melk"] {
+        assert_eq!(
+            one("100", Unit::Ml, name, Other).grams_x1000,
+            Some(100_000),
+            "{name}"
+        );
+    }
+    for name in [
+        "melkpoeder",
+        "melkchocolade",
+        "waterkers mix",
+        "rozenwaterolie",
+    ] {
+        let line = one("100", Unit::Ml, name, Other);
+        assert_eq!(line.grams_x1000, None, "{name}");
+        assert!(line.warnings.contains(&LineWarning::NotAWeight(Unit::Ml)));
+    }
+}
+
+#[test]
 fn huge_amounts_do_not_overflow() {
     assert_eq!(
         one("18446744073709551.9999", Unit::G, "zout", Other).grams_x1000,
