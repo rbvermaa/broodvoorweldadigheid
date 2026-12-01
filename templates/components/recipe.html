@@ -52,11 +52,11 @@
 <section id="receptuur" class="recipe" aria-labelledby="receptuur-caption">
 <form id="schaal" class="recipe-scale" method="get" action="{{ e.page }}">
 <div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms" hx-include="#schaal" hx-params="not stuks,product"{% if e.can_scale_pieces %} hx-select-oob="#schaal-stuks"{% endif %} hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
-<div id="schaal-gewicht">{% call f::field("number", "gewicht", layout.t("recipe-weight")?, value = e.weight, error = e.weight_error) %}{% endcall %}</div>
+<div class="recipe-scale-part" id="schaal-gewicht">{% call f::field("number", "gewicht", layout.t("recipe-weight")?, value = e.weight, error = e.weight_error) %}{% endcall %}</div>
 </div>
 {%- if e.can_scale_pieces %}
 <div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms, change" hx-include="#schaal" hx-params="not gewicht" hx-select-oob="#schaal-gewicht" hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
-<div id="schaal-stuks">{% call f::field("number", "stuks", layout.t("recipe-pieces")?, value = e.pieces, hint = e.pieces_hint, error = e.pieces_error) %}{% endcall %}</div>
+<div class="recipe-scale-part" id="schaal-stuks">{% call f::field("number", "stuks", layout.t("recipe-pieces")?, value = e.pieces, hint = e.pieces_hint, error = e.pieces_error) %}{% endcall %}</div>
 {%- if !e.products.is_empty() %}
 {% call f::select("product", layout.t("recipe-pieces-product")?, e.products.iter()) %}{% endcall %}
 {%- endif %}

@@ -999,10 +999,10 @@ async fn the_recipe_table_scales_live_without_saving(pool: PgPool) {
     pieces.shows("value=\"3\" checked");
     pieces.shows("<div id=\"receptuur-regels\" data-grams=\"3540\">");
     pieces.shows("hx-select-oob=\"#schaal-gewicht\"");
-    pieces.shows("<div id=\"schaal-gewicht\">");
+    pieces.shows("<div class=\"recipe-scale-part\" id=\"schaal-gewicht\">");
     pieces.shows("id=\"gewicht\" name=\"gewicht\" value=\"3540\"");
     page.shows("hx-select-oob=\"#schaal-stuks\"");
-    page.shows("<div id=\"schaal-stuks\">");
+    page.shows("<div class=\"recipe-scale-part\" id=\"schaal-stuks\">");
 
     let wrong = baker.get(&format!("{version}?gewicht=veel")).await;
     wrong.shows(&english("recipe-weight-error"));

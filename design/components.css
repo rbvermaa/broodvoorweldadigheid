@@ -859,6 +859,10 @@ textarea.field-input {
   margin: 0;
 }
 
+.recipe-scale-part {
+  display: contents;
+}
+
 .recipe-scale-submit {
   margin: 0 0 var(--space-1);
 }

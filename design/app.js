@@ -276,11 +276,30 @@ document.addEventListener("htmx:afterSettle", () => {
     });
   }
 });
-// Leaving the pieces field fires its own scale change; its answer must not replace the
-// weight field someone is already typing in, or the other way round.
+
+// The answer to a scale change brings the other scale field along. It never replaces a field
+// that has focus or was edited after the request went out: that newer value is on its way.
+const scaleParts = "#schaal-gewicht, #schaal-stuks";
+const scaleEdited = new Map();
+let scaleEdits = 0;
+let scaleSwapSent = 0;
+["input", "change"].forEach((type) => document.addEventListener(type, (event) => {
+  const part = event.target.closest?.(scaleParts);
+  if (part) {
+    scaleEdited.set(part.id, ++scaleEdits);
+  }
+}));
+document.addEventListener("htmx:beforeRequest", (event) => {
+  if (event.detail.elt.matches?.(".recipe-scale-field")) {
+    event.detail.xhr.scaleSent = scaleEdits;
+  }
+});
+document.addEventListener("htmx:beforeSwap", (event) => {
+  scaleSwapSent = event.detail.xhr.scaleSent ?? 0;
+});
 document.addEventListener("htmx:oobBeforeSwap", (event) => {
   const target = event.detail.target;
-  if (target?.matches?.("#schaal-gewicht, #schaal-stuks") && target.contains(document.activeElement)) {
+  if (target?.matches?.(scaleParts) && (target.contains(document.activeElement) || (scaleEdited.get(target.id) ?? 0) > scaleSwapSent)) {
     event.detail.shouldSwap = false;
   }
 });
