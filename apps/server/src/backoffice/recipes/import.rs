@@ -851,19 +851,34 @@ impl Review {
     }
 }
 
+/// An ingredient to choose for a line, with the role it counts as (empty for a new one).
+struct ChoiceOption {
+    value: String,
+    label: String,
+    selected: bool,
+    role: String,
+}
+
 struct LineView {
+    index: usize,
     text: String,
     section: String,
-    amount: String,
+    grams: String,
+    pct: String,
     /// Why the line stays out of the draft; empty when it goes in.
     left_out: String,
     choice: String,
-    options: Vec<SelectOption>,
+    options: Vec<ChoiceOption>,
+    /// A new ingredient is chosen: its role and hydration fields show.
+    new: bool,
+    /// The role of the chosen ingredient, shown instead of the role field.
+    role_text: String,
     role: String,
     roles: Vec<SelectOption>,
-    /// The hydration field of a new starter; empty on other lines.
     hydration: String,
     hydration_value: String,
+    /// The hydration field shows: a new starter.
+    starter: bool,
     warnings: Vec<String>,
 }
 
@@ -882,35 +897,30 @@ fn line_views(
         .map(|(i, line)| {
             let chosen = review.choices.get(i).map_or("", String::as_str);
             let new_name = new_name(line, names, i);
-            let mut options = vec![SelectOption {
+            let mut options = vec![ChoiceOption {
                 value: NEW.to_owned(),
                 label: t_with(state, "import-line-new", &[("name", new_name)]),
                 selected: chosen == NEW,
+                role: String::new(),
             }];
             options.extend(ingredients.iter().map(|ingredient| {
                 let value = ingredient.id.get().to_string();
-                SelectOption {
+                ChoiceOption {
                     selected: chosen == value,
                     value,
                     label: ingredient.name.clone(),
+                    role: t(state, role_label(ingredient.role)),
                 }
             }));
+            let role_text = options
+                .iter()
+                .find(|option| option.selected)
+                .map(|option| option.role.clone())
+                .unwrap_or_default();
             let role = review.roles.get(i).map_or("", String::as_str);
-            let amount = match (line.grams_x1000, line.pct) {
-                (Some(grams), Some(pct)) => t_with(
-                    state,
-                    "import-line-amount",
-                    &[
-                        ("grams", grams_text((grams + 500) / 1000)),
-                        ("pct", pct_text(pct)),
-                    ],
-                ),
-                (None, Some(pct)) => {
-                    t_with(state, "import-line-amount-pct", &[("pct", pct_text(pct))])
-                }
-                _ => String::new(),
-            };
+            let new = chosen == NEW;
             LineView {
+                index: i,
                 text: line.text.clone(),
                 section: line.section.as_deref().map_or_else(String::new, |section| {
                     t_with(
@@ -919,7 +929,17 @@ fn line_views(
                         &[("section", section.to_owned())],
                     )
                 }),
-                amount,
+                grams: line.grams_x1000.filter(|_| line.pct.is_some()).map_or_else(
+                    String::new,
+                    |grams| {
+                        t_with(
+                            state,
+                            "import-line-grams",
+                            &[("grams", grams_text((grams + 500) / 1000))],
+                        )
+                    },
+                ),
+                pct: line.pct.map_or_else(String::new, pct_text),
                 left_out: match usable(line, starter_line) {
                     Some(_) => String::new(),
                     None if starter_line && in_starter_section(line) => {
@@ -929,6 +949,8 @@ fn line_views(
                 },
                 choice: format!("line-{i}"),
                 options,
+                new,
+                role_text,
                 role: format!("role-{i}"),
                 roles: IngredientRole::ALL
                     .into_iter()
@@ -938,12 +960,9 @@ fn line_views(
                         selected: r.code() == role,
                     })
                     .collect(),
-                hydration: if line.role == IngredientRole::Starter || role == "starter" {
-                    format!("hydration-{i}")
-                } else {
-                    String::new()
-                },
+                hydration: format!("hydration-{i}"),
                 hydration_value: review.hydrations.get(i).cloned().unwrap_or_default(),
+                starter: new && role == IngredientRole::Starter.code(),
                 warnings: line
                     .warnings
                     .iter()
