@@ -352,6 +352,35 @@ pub async fn set_recipe(
     }
 }
 
+/// Links a done task to another recipe made from it, such as the starter or filling of a
+/// recipe with sections. The main recipe stays [`set_recipe`]'s. Linking twice, or
+/// the main recipe, changes nothing.
+///
+/// # Errors
+/// [`Error::Status`] unless the task is done, [`Error::NotFound`] or [`Error::Db`].
+pub async fn add_recipe(
+    conn: &mut PgConnection,
+    id: AiTaskId,
+    recipe_id: RecipeId,
+) -> Result<(), Error> {
+    let task = get(conn, id).await?;
+    if task.status != Status::Done {
+        return Err(Error::Status(task.status));
+    }
+    if task.recipe_id == Some(recipe_id) {
+        return Ok(());
+    }
+    sqlx::query!(
+        "INSERT INTO ai_task_recipe (ai_task_id, recipe_id) VALUES ($1, $2)
+        ON CONFLICT DO NOTHING",
+        id.get(),
+        recipe_id.get(),
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 struct TaskRow {
     id: i64,
     kind: String,
@@ -465,7 +494,8 @@ pub async fn image_infos(conn: &mut PgConnection, id: AiTaskId) -> Result<Vec<Im
     .await?)
 }
 
-/// The imports a recipe was made from, oldest first, with their images but not the bytes.
+/// The imports a recipe was made from, as main recipe or from a section, oldest first,
+/// with their images but not the bytes.
 ///
 /// # Errors
 /// [`Error::Db`].
@@ -480,7 +510,10 @@ pub async fn for_recipe(
             (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
             (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
             (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at
-        FROM ai_task WHERE recipe_id = $1 ORDER BY created_at, id"#,
+        FROM ai_task t
+        WHERE recipe_id = $1
+            OR EXISTS (SELECT 1 FROM ai_task_recipe r WHERE r.ai_task_id = t.id AND r.recipe_id = $1)
+        ORDER BY created_at, id"#,
         recipe_id.get(),
     )
     .fetch_all(&mut *conn)

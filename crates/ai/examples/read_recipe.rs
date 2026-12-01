@@ -53,7 +53,12 @@ async fn run() -> Result<(), String> {
     let started = Instant::now();
     let reply = ai::recipe::extract(&provider, &images)
         .await
-        .map_err(|failure| failure.to_string())?;
+        .map_err(|failure| {
+            for rejected in &failure.rejected {
+                eprintln!("rejected ({}):\n{}", rejected.reason, rejected.raw);
+            }
+            failure.to_string()
+        })?;
     let json = serde_json::to_string_pretty(&reply.value).map_err(|error| error.to_string())?;
     println!("{json}");
     eprintln!(

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, status, model, answered_model, prompt, raw_output, rejected_outputs,\n            rejected_reasons, error, staff_user_id, recipe_id,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,\n            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,\n            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at\n        FROM ai_task WHERE recipe_id = $1 ORDER BY created_at, id",
+  "query": "SELECT id, kind, status, model, answered_model, prompt, raw_output, rejected_outputs,\n            rejected_reasons, error, staff_user_id, recipe_id,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,\n            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,\n            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at\n        FROM ai_task t\n        WHERE recipe_id = $1\n            OR EXISTS (SELECT 1 FROM ai_task_recipe r WHERE r.ai_task_id = t.id AND r.recipe_id = $1)\n        ORDER BY created_at, id",
   "describe": {
     "columns": [
       {
@@ -177,5 +177,5 @@
       null
     ]
   },
-  "hash": "23907a4bfb7957246c0542be9e53c690a66fd13f45bc5aaa393fbcc9789618c5"
+  "hash": "a6b76ce2ad9b83a74b8072843c8951899c94f263359563b3f240adef73d3f233"
 }

@@ -16,11 +16,11 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use db::audit::{self, Actor};
-use domain::{AiTaskId, IngredientId, RecipeId};
+use domain::{AiTaskId, IngredientId, RecipeId, RecipeVersionId};
 use recipes::flour::{self, Share};
 use recipes::import::{
-    self as proposal, DraftProposal, Extract, ExtractLine, LineWarning, Match, ProposedLine, Unit,
-    Warning,
+    self as proposal, Extract, ExtractLine, LineWarning, Match, Proposal, ProposedLine, Section,
+    SectionHint, Unit, Warning,
 };
 use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
 use recipes::{
@@ -568,7 +568,24 @@ fn to_extract(read: &ai::RecipeExtract) -> Extract {
     Extract {
         name: read.name.trim().to_owned(),
         kind: read.kind.as_deref().and_then(kind_from_text),
+        yield_text: read.yield_text.clone(),
         dough_weight_g: read.dough_weight_g.as_deref().map(dutch_decimal),
+        sections: read
+            .sections
+            .iter()
+            .map(|section| Section {
+                title: section.title.clone(),
+                hint: match section.kind_hint {
+                    ai::SectionHint::Starter => SectionHint::Starter,
+                    ai::SectionHint::Dough => SectionHint::Dough,
+                    ai::SectionHint::Filling => SectionHint::Filling,
+                    ai::SectionHint::Topping => SectionHint::Topping,
+                    ai::SectionHint::Other => SectionHint::Other,
+                    ai::SectionHint::Note => SectionHint::Note,
+                },
+                text: section.text.clone(),
+            })
+            .collect(),
         lines: read.lines.iter().map(to_line).collect(),
         steps: read.steps.clone(),
         notes: read.notes.clone(),
@@ -594,7 +611,7 @@ fn to_line(line: &ai::ExtractLine) -> ExtractLine {
         pct: if unit == Unit::Pct {
             amount.clone()
         } else {
-            None
+            line.pct.as_deref().map(dutch_decimal)
         },
         amount,
         unit,
@@ -605,6 +622,7 @@ fn to_line(line: &ai::ExtractLine) -> ExtractLine {
             ai::RoleHint::Other => IngredientRole::Other,
         },
         section: line.section.clone(),
+        refers_to: line.refers_to.clone(),
         hydration_pct: None,
     }
 }
@@ -697,7 +715,11 @@ fn line_warning(state: &AppState, warning: &LineWarning) -> String {
                 ("ingredient", pct_text(*ingredient)),
             ],
         ),
-        LineWarning::InStarterSection => t(state, "import-warn-in-starter-section"),
+        LineWarning::UnresolvedReference { to } => t_with(
+            state,
+            "import-warn-unresolved-reference",
+            &[("section", to.clone())],
+        ),
     }
 }
 
@@ -714,41 +736,59 @@ fn warning(state: &AppState, warning: &Warning) -> String {
     }
 }
 
-/// A line that can go into the draft: a percentage a draft line can hold.
-/// A line that can go into the draft: a percentage a draft line can hold, and not part of
-/// a starter section when a starter line in the main dough stands for that section.
-fn usable(line: &ProposedLine, starter_line: bool) -> Option<Pct> {
+/// A line that can go into a draft: a percentage a draft line can hold.
+fn usable(line: &ProposedLine) -> Option<Pct> {
     line.pct
         .filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
-        .filter(|_| !(starter_line && in_starter_section(line)))
-}
-
-/// Whether the main dough has a starter line, which stands for any starter section.
-fn has_starter_line(proposal: &DraftProposal) -> bool {
-    proposal
-        .lines
-        .iter()
-        .any(|line| line.role == IngredientRole::Starter && !in_starter_section(line))
 }
 
 /// The name a new ingredient gets: the one proposed, or else the name as read.
-fn new_name(line: &ProposedLine, names: &[String], i: usize) -> String {
+fn new_name(line: &ProposedLine) -> String {
     match &line.matched {
         Match::New { name } => name.clone(),
-        Match::Existing(_) => names.get(i).cloned().unwrap_or_else(|| line.text.clone()),
+        Match::Existing(_) | Match::Section(_) => line.name.clone(),
     }
 }
 
-fn in_starter_section(line: &ProposedLine) -> bool {
-    line.warnings.contains(&LineWarning::InStarterSection)
+/// Every line of every section with its section, in the order the review shows them. A
+/// line's place here is its number in the form.
+fn flat_lines(proposal: &Proposal) -> impl Iterator<Item = (usize, &ProposedLine)> {
+    proposal
+        .sections
+        .iter()
+        .enumerate()
+        .flat_map(|(s, section)| section.draft.lines.iter().map(move |line| (s, line)))
+}
+
+/// The section a line links only because no other line uses it: the baker can leave it
+/// out of the main recipe.
+fn optional_link(proposal: &Proposal, line: &ProposedLine) -> Option<usize> {
+    match line.matched {
+        Match::Section(to)
+            if proposal
+                .sections
+                .get(to)
+                .is_some_and(|section| section.add_to_main.is_some()) =>
+        {
+            Some(to)
+        }
+        _ => None,
+    }
+}
+
+/// The form field of a section: the main recipe keeps the plain name.
+fn section_field(prefix: &str, s: usize, main: bool) -> String {
+    if main {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}-{s}")
+    }
 }
 
 /// The proposal for a done task, against the ingredients there are now.
 /// A model's answer is the JSON alone; a pasted one is read again as it was pasted.
 struct Proposed {
-    proposal: DraftProposal,
-    /// Each line's ingredient name as read, for a new ingredient made from it.
-    names: Vec<String>,
+    proposal: Proposal,
     ingredients: Vec<Ingredient>,
     /// The paste held more than one recipe; the first was taken.
     more_than_one: bool,
@@ -771,24 +811,26 @@ async fn proposal_for(state: &AppState, task: &Task) -> Step<Proposed> {
         .await
         .map_err(|e| fail(state, &e))?;
     Ok(Proposed {
-        proposal: proposal::propose(&to_extract(&read), &ingredients),
-        names: read
-            .lines
-            .iter()
-            .map(|line| line.name.trim().to_owned())
-            .collect(),
+        proposal: proposal::propose_recipes(&to_extract(&read), &ingredients),
         ingredients,
         more_than_one,
     })
 }
 
-/// The review form as posted, or as proposed before the first post.
-struct Review {
+/// One section of the review form.
+struct SectionReview {
     name: String,
     kind: String,
+    /// "Add to the main recipe" is ticked.
+    add: bool,
+}
+
+/// The review form as posted, or as proposed before the first post.
+struct Review {
+    sections: Vec<SectionReview>,
     method: String,
     notes: String,
-    /// Per line: an ingredient id or [`NEW`].
+    /// Per line: an ingredient id or [`NEW`]; empty for a sub-recipe line.
     choices: Vec<String>,
     roles: Vec<String>,
     hydrations: Vec<String>,
@@ -806,42 +848,54 @@ fn steps_text(steps: &[String]) -> String {
 }
 
 impl Review {
-    fn proposed(proposal: &DraftProposal) -> Self {
+    fn proposed(proposal: &Proposal) -> Self {
+        let main = &proposal.main().draft;
         Self {
-            name: proposal.name.clone(),
-            kind: proposal.kind.unwrap_or(RecipeKind::Dough).code().to_owned(),
-            method: steps_text(&proposal.steps),
-            notes: proposal.notes.clone().unwrap_or_default(),
-            choices: proposal
-                .lines
+            sections: proposal
+                .sections
                 .iter()
-                .map(|line| match &line.matched {
-                    Match::Existing(id) => id.get().to_string(),
-                    Match::New { .. } => NEW.to_owned(),
+                .map(|section| SectionReview {
+                    name: section.draft.name.clone(),
+                    kind: section.kind.code().to_owned(),
+                    add: section.add_to_main.unwrap_or(false),
                 })
                 .collect(),
-            roles: proposal
-                .lines
-                .iter()
-                .map(|line| line.role.code().to_owned())
+            method: steps_text(&main.steps),
+            notes: main.notes.clone().unwrap_or_default(),
+            choices: flat_lines(proposal)
+                .map(|(_, line)| match &line.matched {
+                    Match::Existing(id) => id.get().to_string(),
+                    Match::New { .. } => NEW.to_owned(),
+                    Match::Section(_) => String::new(),
+                })
                 .collect(),
-            hydrations: proposal
-                .lines
-                .iter()
-                .map(|line| line.hydration.map(pct_value).unwrap_or_default())
+            roles: flat_lines(proposal)
+                .map(|(_, line)| line.role.code().to_owned())
+                .collect(),
+            hydrations: flat_lines(proposal)
+                .map(|(_, line)| line.hydration.map(pct_value).unwrap_or_default())
                 .collect(),
         }
     }
 
-    fn posted(fields: &Fields, lines: usize) -> Self {
+    fn posted(fields: &Fields, proposal: &Proposal) -> Self {
+        let lines = flat_lines(proposal).count();
         let each = |prefix: &str| {
             (0..lines)
                 .map(|i| fields.text(&format!("{prefix}-{i}")).to_owned())
                 .collect()
         };
         Self {
-            name: fields.text("name").to_owned(),
-            kind: fields.text("kind").to_owned(),
+            sections: (0..proposal.sections.len())
+                .map(|s| {
+                    let field = |prefix| section_field(prefix, s, s == proposal.main);
+                    SectionReview {
+                        name: fields.text(&field("name")).to_owned(),
+                        kind: fields.text(&field("kind")).to_owned(),
+                        add: !fields.text(&format!("add-{s}")).is_empty(),
+                    }
+                })
+                .collect(),
             method: fields.raw("method").to_owned(),
             notes: fields.raw("notes").trim().to_owned(),
             choices: each("line"),
@@ -867,6 +921,8 @@ struct LineView {
     pct: String,
     /// Why the line stays out of the draft; empty when it goes in.
     left_out: String,
+    /// The recipe a sub-recipe line uses, instead of an ingredient to choose.
+    sub: String,
     choice: String,
     options: Vec<ChoiceOption>,
     /// A new ingredient is chosen: its role and hydration fields show.
@@ -882,92 +938,190 @@ struct LineView {
     warnings: Vec<String>,
 }
 
-fn line_views(
+/// One section of the review: the recipe it makes and its lines.
+struct SectionView {
+    /// Unique per table on the page; empty for the first, so a recipe without sections
+    /// keeps the ids it always had.
+    suffix: String,
+    title: String,
+    main: bool,
+    name: String,
+    name_value: String,
+    kind: String,
+    kinds: Vec<SelectOption>,
+    /// The "add to the main recipe" checkbox; empty when the section has none.
+    add: String,
+    add_checked: bool,
+    /// Which recipes use this one.
+    used_in: String,
+    warnings: Vec<String>,
+    lines: Vec<LineView>,
+}
+
+fn line_view(
     state: &AppState,
-    proposal: &DraftProposal,
-    names: &[String],
+    i: usize,
+    line: &ProposedLine,
     ingredients: &[Ingredient],
     review: &Review,
-) -> Vec<LineView> {
-    let starter_line = has_starter_line(proposal);
+) -> LineView {
+    let chosen = review.choices.get(i).map_or("", String::as_str);
+    let sub = match line.matched {
+        Match::Section(to) => t_with(
+            state,
+            "import-line-sub",
+            &[(
+                "recipe",
+                review
+                    .sections
+                    .get(to)
+                    .map(|section| section.name.clone())
+                    .unwrap_or_default(),
+            )],
+        ),
+        _ => String::new(),
+    };
+    let mut options = Vec::new();
+    if sub.is_empty() {
+        options.push(ChoiceOption {
+            value: NEW.to_owned(),
+            label: t_with(state, "import-line-new", &[("name", new_name(line))]),
+            selected: chosen == NEW,
+            role: String::new(),
+        });
+        options.extend(ingredients.iter().map(|ingredient| {
+            let value = ingredient.id.get().to_string();
+            ChoiceOption {
+                selected: chosen == value,
+                value,
+                label: ingredient.name.clone(),
+                role: t(state, role_label(ingredient.role)),
+            }
+        }));
+    }
+    let role_text = options
+        .iter()
+        .find(|option| option.selected)
+        .map(|option| option.role.clone())
+        .unwrap_or_default();
+    let role = review.roles.get(i).map_or("", String::as_str);
+    let new = chosen == NEW;
+    LineView {
+        index: i,
+        text: line.text.clone(),
+        section: line
+            .section
+            .as_deref()
+            .filter(|_| review.sections.len() == 1)
+            .map_or_else(String::new, |section| {
+                t_with(
+                    state,
+                    "import-line-section",
+                    &[("section", section.to_owned())],
+                )
+            }),
+        grams: line
+            .grams_x1000
+            .filter(|_| line.pct.is_some())
+            .map_or_else(String::new, |grams| {
+                t_with(
+                    state,
+                    "import-line-grams",
+                    &[("grams", grams_text((grams + 500) / 1000))],
+                )
+            }),
+        pct: line.pct.map_or_else(String::new, pct_text),
+        left_out: match usable(line) {
+            Some(_) => String::new(),
+            None => t(state, "import-line-left-out"),
+        },
+        sub,
+        choice: format!("line-{i}"),
+        options,
+        new,
+        role_text,
+        role: format!("role-{i}"),
+        roles: IngredientRole::ALL
+            .into_iter()
+            .map(|r| SelectOption {
+                value: r.code().to_owned(),
+                label: t(state, role_label(r)),
+                selected: r.code() == role,
+            })
+            .collect(),
+        hydration: format!("hydration-{i}"),
+        hydration_value: review.hydrations.get(i).cloned().unwrap_or_default(),
+        starter: new && role == IngredientRole::Starter.code(),
+        warnings: line
+            .warnings
+            .iter()
+            .map(|warning| line_warning(state, warning))
+            .collect(),
+    }
+}
+
+fn section_views(
+    state: &AppState,
+    proposal: &Proposal,
+    ingredients: &[Ingredient],
+    review: &Review,
+) -> Vec<SectionView> {
+    let mut first = 0;
     proposal
-        .lines
+        .sections
         .iter()
         .enumerate()
-        .map(|(i, line)| {
-            let chosen = review.choices.get(i).map_or("", String::as_str);
-            let new_name = new_name(line, names, i);
-            let mut options = vec![ChoiceOption {
-                value: NEW.to_owned(),
-                label: t_with(state, "import-line-new", &[("name", new_name)]),
-                selected: chosen == NEW,
-                role: String::new(),
-            }];
-            options.extend(ingredients.iter().map(|ingredient| {
-                let value = ingredient.id.get().to_string();
-                ChoiceOption {
-                    selected: chosen == value,
-                    value,
-                    label: ingredient.name.clone(),
-                    role: t(state, role_label(ingredient.role)),
-                }
-            }));
-            let role_text = options
+        .map(|(s, section)| {
+            let main = s == proposal.main;
+            let kind = review.sections.get(s).map_or("", |r| r.kind.as_str());
+            let lines = section
+                .draft
+                .lines
                 .iter()
-                .find(|option| option.selected)
-                .map(|option| option.role.clone())
-                .unwrap_or_default();
-            let role = review.roles.get(i).map_or("", String::as_str);
-            let new = chosen == NEW;
-            LineView {
-                index: i,
-                text: line.text.clone(),
-                section: line.section.as_deref().map_or_else(String::new, |section| {
+                .enumerate()
+                .map(|(n, line)| line_view(state, first + n, line, ingredients, review))
+                .collect();
+            first += section.draft.lines.len();
+            let users: Vec<String> = section
+                .used_in
+                .iter()
+                .filter_map(|user| review.sections.get(*user))
+                .map(|user| user.name.clone())
+                .collect();
+            SectionView {
+                suffix: suffix(s),
+                title: section.title.clone(),
+                main,
+                name: section_field("name", s, main),
+                name_value: review
+                    .sections
+                    .get(s)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default(),
+                kind: section_field("kind", s, main),
+                kinds: kind_options(state, kind),
+                add: if section.add_to_main.is_some() {
+                    format!("add-{s}")
+                } else {
+                    String::new()
+                },
+                add_checked: review.sections.get(s).is_some_and(|r| r.add),
+                used_in: if users.is_empty() {
+                    String::new()
+                } else {
                     t_with(
                         state,
-                        "import-line-section",
-                        &[("section", section.to_owned())],
+                        "import-section-used-in",
+                        &[("recipes", users.join(", "))],
                     )
-                }),
-                grams: line.grams_x1000.filter(|_| line.pct.is_some()).map_or_else(
-                    String::new,
-                    |grams| {
-                        t_with(
-                            state,
-                            "import-line-grams",
-                            &[("grams", grams_text((grams + 500) / 1000))],
-                        )
-                    },
-                ),
-                pct: line.pct.map_or_else(String::new, pct_text),
-                left_out: match usable(line, starter_line) {
-                    Some(_) => String::new(),
-                    None if starter_line && in_starter_section(line) => {
-                        t(state, "import-line-left-out-section")
-                    }
-                    None => t(state, "import-line-left-out"),
                 },
-                choice: format!("line-{i}"),
-                options,
-                new,
-                role_text,
-                role: format!("role-{i}"),
-                roles: IngredientRole::ALL
-                    .into_iter()
-                    .map(|r| SelectOption {
-                        value: r.code().to_owned(),
-                        label: t(state, role_label(r)),
-                        selected: r.code() == role,
-                    })
-                    .collect(),
-                hydration: format!("hydration-{i}"),
-                hydration_value: review.hydrations.get(i).cloned().unwrap_or_default(),
-                starter: new && role == IngredientRole::Starter.code(),
-                warnings: line
+                warnings: section
+                    .draft
                     .warnings
                     .iter()
-                    .map(|warning| line_warning(state, warning))
+                    .map(|w| warning(state, w))
                     .collect(),
+                lines,
             }
         })
         .collect()
@@ -1011,10 +1165,8 @@ enum PageState {
     },
     Review {
         action: String,
-        recipe_name: String,
-        kinds: Vec<SelectOption>,
         warnings: Vec<String>,
-        lines: Vec<LineView>,
+        sections: Vec<SectionView>,
         method_text: String,
         notes_text: String,
     },
@@ -1111,25 +1263,18 @@ async fn render_task(
             None => {
                 let Proposed {
                     proposal,
-                    names,
                     ingredients,
                     more_than_one,
                 } = proposal_for(state, task).await?;
                 let review = review.unwrap_or_else(|| Review::proposed(&proposal));
-                let mut warnings: Vec<String> = proposal
-                    .warnings
-                    .iter()
-                    .map(|w| warning(state, w))
-                    .collect();
+                let mut warnings = Vec::new();
                 if more_than_one {
-                    warnings.insert(0, t(state, "import-paste-more-than-one"));
+                    warnings.push(t(state, "import-paste-more-than-one"));
                 }
                 PageState::Review {
                     action: format!("{path}/create"),
-                    kinds: kind_options(state, &review.kind),
                     warnings,
-                    lines: line_views(state, &proposal, &names, &ingredients, &review),
-                    recipe_name: review.name,
+                    sections: section_views(state, &proposal, &ingredients, &review),
                     method_text: review.method,
                     notes_text: review.notes,
                 }
@@ -1233,12 +1378,12 @@ pub async fn task_page(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-/// One line of the draft to create.
+/// One line of a draft to create.
 struct Planned {
     part: Part,
     pct: Pct,
     flour: bool,
-    /// Counted as main-dough flour in the proposal.
+    /// Counted as flour in the proposal.
     proposed_flour: bool,
     grams_x1000: Option<u64>,
 }
@@ -1247,135 +1392,215 @@ enum Part {
     Existing(IngredientId),
     /// An index into the new ingredients.
     New(usize),
+    /// The draft made from another section, by its index in the proposal.
+    Section(usize),
+}
+
+/// One recipe to create, from a section of the proposal.
+struct PlannedRecipe {
+    section: usize,
+    main: bool,
+    input: RecipeInput,
+    lines: Vec<Planned>,
 }
 
 struct Plan {
-    input: RecipeInput,
-    lines: Vec<Planned>,
+    /// In the order to create them: a section before every section that uses it.
+    recipes: Vec<PlannedRecipe>,
     new_ingredients: Vec<IngredientInput>,
     method: String,
     notes: String,
 }
 
-/// The draft the reviewed form asks for, or the form's mistakes. Lines without a usable
-/// percentage are left out; the flour of the main dough ends at exactly 100%.
+/// The suffix of a section's ids and error keys, as [`SectionView::suffix`].
+fn suffix(s: usize) -> String {
+    if s == 0 {
+        String::new()
+    } else {
+        format!("-{s}")
+    }
+}
+
+/// The drafts the reviewed form asks for, or the form's mistakes. Lines without a usable
+/// percentage are left out, and so is the line for a section the baker does not add to
+/// the main recipe; that section is still made, on its own. Each draft's flour ends at
+/// exactly 100%.
 fn plan(
     state: &AppState,
-    proposal: &DraftProposal,
-    names: &[String],
+    proposal: &Proposal,
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Result<Plan, Errors> {
     let mut errors = Errors::default();
-    if review.name.is_empty() {
-        errors.add("name", t(state, "recipe-error-name"));
-    }
-    let kind = review.kind.parse::<RecipeKind>();
-    if kind.is_err() {
-        errors.add("kind", t(state, "recipe-error-kind"));
-    }
     let by_id: HashMap<String, &Ingredient> = ingredients
         .iter()
         .map(|ingredient| (ingredient.id.get().to_string(), ingredient))
         .collect();
-    let mut lines = Vec::new();
     let mut new_ingredients: Vec<IngredientInput> = Vec::new();
-    let starter_line = has_starter_line(proposal);
-    for (i, line) in proposal.lines.iter().enumerate() {
-        let Some(pct) = usable(line, starter_line) else {
-            continue;
-        };
-        let choice = review.choices.get(i).map_or("", String::as_str);
-        let (part, role) = if choice == NEW {
-            let Ok(role) = review.roles.get(i).map_or("", String::as_str).parse() else {
-                errors.add(&format!("role-{i}"), t(state, "ingredient-error-role"));
+    let mut recipes = Vec::with_capacity(proposal.sections.len());
+    let mut i = 0;
+    for (s, section) in proposal.sections.iter().enumerate() {
+        let main = s == proposal.main;
+        let (name, kind) = review
+            .sections
+            .get(s)
+            .map_or(("", ""), |r| (r.name.trim(), r.kind.as_str()));
+        if name.is_empty() {
+            errors.add(
+                &section_field("name", s, main),
+                t(state, "recipe-error-name"),
+            );
+        }
+        let kind = kind.parse::<RecipeKind>();
+        if kind.is_err() {
+            errors.add(
+                &section_field("kind", s, main),
+                t(state, "recipe-error-kind"),
+            );
+        }
+        let mut lines = Vec::new();
+        for line in &section.draft.lines {
+            let index = i;
+            i += 1;
+            if optional_link(proposal, line)
+                .is_some_and(|to| !review.sections.get(to).is_some_and(|r| r.add))
+            {
+                continue;
+            }
+            let Some(pct) = usable(line) else {
                 continue;
             };
-            let hydration = if role == IngredientRole::Starter {
-                let typed = review.hydrations.get(i).map_or("", String::as_str);
-                let Some(hydration) = parse_hydration(typed) else {
-                    errors.add(
-                        &format!("hydration-{i}"),
-                        t(state, "import-error-hydration"),
-                    );
+            if let Match::Section(to) = line.matched {
+                lines.push(Planned {
+                    part: Part::Section(to),
+                    pct,
+                    flour: false,
+                    proposed_flour: false,
+                    grams_x1000: line.grams_x1000,
+                });
+                continue;
+            }
+            let choice = review.choices.get(index).map_or("", String::as_str);
+            let (part, role) = if choice == NEW {
+                let Ok(role) = review.roles.get(index).map_or("", String::as_str).parse() else {
+                    errors.add(&format!("role-{index}"), t(state, "ingredient-error-role"));
                     continue;
                 };
-                Some(hydration)
-            } else {
-                None
-            };
-            let name = new_name(line, names, i);
-            let key = i18n::search_key(&name);
-            let index = new_ingredients
-                .iter()
-                .position(|new| i18n::search_key(&new.name) == key)
-                .unwrap_or_else(|| {
-                    new_ingredients.push(IngredientInput {
-                        name,
-                        label_name: String::new(),
-                        role,
-                        hydration,
-                        supplier_name: String::new(),
-                        allergens: std::collections::BTreeSet::new(),
+                let hydration = if role == IngredientRole::Starter {
+                    let typed = review.hydrations.get(index).map_or("", String::as_str);
+                    let Some(hydration) = parse_hydration(typed) else {
+                        errors.add(
+                            &format!("hydration-{index}"),
+                            t(state, "import-error-hydration"),
+                        );
+                        continue;
+                    };
+                    Some(hydration)
+                } else {
+                    None
+                };
+                let name = new_name(line);
+                let key = i18n::search_key(&name);
+                let at = new_ingredients
+                    .iter()
+                    .position(|new| i18n::search_key(&new.name) == key)
+                    .unwrap_or_else(|| {
+                        new_ingredients.push(IngredientInput {
+                            name,
+                            label_name: String::new(),
+                            role,
+                            hydration,
+                            supplier_name: String::new(),
+                            allergens: std::collections::BTreeSet::new(),
+                        });
+                        new_ingredients.len() - 1
                     });
-                    new_ingredients.len() - 1
-                });
-            (Part::New(index), new_ingredients[index].role)
-        } else if let Some(ingredient) = by_id.get(choice) {
-            (Part::Existing(ingredient.id), ingredient.role)
-        } else {
-            errors.add(&format!("line-{i}"), t(state, "import-error-choose"));
-            continue;
-        };
-        lines.push(Planned {
-            part,
-            pct,
-            flour: role == IngredientRole::Flour,
-            proposed_flour: line.role == IngredientRole::Flour,
-            grams_x1000: line.grams_x1000,
-        });
+                (Part::New(at), new_ingredients[at].role)
+            } else if let Some(ingredient) = by_id.get(choice) {
+                (Part::Existing(ingredient.id), ingredient.role)
+            } else {
+                errors.add(&format!("line-{index}"), t(state, "import-error-choose"));
+                continue;
+            };
+            lines.push(Planned {
+                part,
+                pct,
+                flour: role == IngredientRole::Flour,
+                proposed_flour: line.role == IngredientRole::Flour,
+                grams_x1000: line.grams_x1000,
+            });
+        }
+        if lines.len() > MAX_LINES {
+            errors.add(
+                &format!("lines{}", suffix(s)),
+                t_with(
+                    state,
+                    "import-error-too-many-lines",
+                    &[("max", MAX_LINES.to_string())],
+                ),
+            );
+        }
+        if let Ok(kind) = kind {
+            recipes.push(PlannedRecipe {
+                section: s,
+                main,
+                input: RecipeInput {
+                    name: name.to_owned(),
+                    kind,
+                },
+                lines,
+            });
+        }
     }
-    if lines.len() > MAX_LINES {
-        errors.add(
-            "lines",
-            t_with(
-                state,
-                "import-error-too-many-lines",
-                &[("max", MAX_LINES.to_string())],
-            ),
-        );
-    }
-    let (Ok(kind), true) = (kind, errors.is_empty()) else {
+    if !errors.is_empty() {
         return Err(errors);
-    };
-    regram(&mut lines);
-    let shares: Vec<Share> = lines
-        .iter()
-        .map(|line| Share {
-            pct: line.pct,
-            flour: line.flour,
-        })
-        .collect();
-    if !flour::is_hundred(&shares) {
-        for (line, pct) in lines.iter_mut().zip(flour::to_hundred(&shares)) {
-            line.pct = pct;
+    }
+    for recipe in &mut recipes {
+        regram(&mut recipe.lines);
+        let shares: Vec<Share> = recipe
+            .lines
+            .iter()
+            .map(|line| Share {
+                pct: line.pct,
+                flour: line.flour,
+            })
+            .collect();
+        if !flour::is_hundred(&shares) {
+            for (line, pct) in recipe.lines.iter_mut().zip(flour::to_hundred(&shares)) {
+                line.pct = pct;
+            }
         }
     }
     Ok(Plan {
-        input: RecipeInput {
-            name: review.name.clone(),
-            kind,
-        },
-        lines,
+        recipes: in_creation_order(recipes),
         new_ingredients,
         method: review.method.clone(),
         notes: review.notes.clone(),
     })
 }
 
-/// When the baker's choices change which lines are main-dough flour, every line is worked
-/// out again from its grams against the new flour (ADR 0053). Without grams on every line,
-/// or when a result does not fit a draft line, the percentages stay as proposed.
+/// `recipes` with every section after the sections its lines use. The proposal has no
+/// loops; a recipe in one would come last.
+fn in_creation_order(mut recipes: Vec<PlannedRecipe>) -> Vec<PlannedRecipe> {
+    let mut ordered: Vec<PlannedRecipe> = Vec::with_capacity(recipes.len());
+    while !recipes.is_empty() {
+        let ready = recipes
+            .iter()
+            .position(|recipe| {
+                recipe.lines.iter().all(|line| match line.part {
+                    Part::Section(to) => ordered.iter().any(|made| made.section == to),
+                    Part::Existing(_) | Part::New(_) => true,
+                })
+            })
+            .unwrap_or(0);
+        ordered.push(recipes.remove(ready));
+    }
+    ordered
+}
+
+/// When the baker's choices change which lines are flour, every line is worked out again
+/// from its grams against the new flour (ADR 0053). Without grams on every line, or when a
+/// result does not fit a draft line, the percentages stay as proposed.
 fn regram(lines: &mut [Planned]) {
     if lines.iter().all(|line| line.flour == line.proposed_flour) {
         return;
@@ -1408,15 +1633,22 @@ fn regram(lines: &mut [Planned]) {
     }
 }
 
-/// Why the draft could not be made, for the field the baker can fix.
+/// Why the drafts could not be made, for the field the baker can fix.
 enum Refused {
     Form(Errors),
     Linked(RecipeId),
 }
 
-/// The recipe, its draft v1, the new ingredients, the method and the link from the task,
-/// in one transaction. New ingredients start without allergens: nothing is approved, so
-/// labels stay blocked until someone checks them (F17).
+fn refused(field: &str, message: String) -> Refused {
+    let mut errors = Errors::default();
+    errors.add(field, message);
+    Refused::Form(errors)
+}
+
+/// Every recipe of the plan with its draft v1, the new ingredients, the method and the
+/// links from the task, in one transaction; a section's draft before the drafts that use
+/// it. New ingredients start without allergens: nothing is approved, so labels stay
+/// blocked until someone checks them (F17). Nothing is frozen. Returns the main recipe.
 async fn make(
     state: &AppState,
     staff: &Staff,
@@ -1424,88 +1656,122 @@ async fn make(
     plan: &Plan,
 ) -> Result<Result<RecipeId, Refused>, Rejection> {
     let mut tx = state.pool.begin().await.map_err(|e| fail(state, &e))?;
-    let (recipe, draft) = match store::create(&mut tx, &plan.input).await {
-        Ok(made) => made,
-        Err(recipes::Error::Duplicate) => {
-            let mut errors = Errors::default();
-            errors.add("name", t(state, "recipe-error-duplicate"));
-            return Ok(Err(Refused::Form(errors)));
-        }
-        Err(other) => return Err(fail(state, &other).into()),
-    };
     let mut created = Vec::with_capacity(plan.new_ingredients.len());
     for input in &plan.new_ingredients {
         match recipes::ingredients::create(&mut tx, input).await {
             Ok(ingredient) => created.push(ingredient.id),
             Err(recipes::Error::Duplicate) => {
-                let mut errors = Errors::default();
-                errors.add("lines", t(state, "import-error-duplicate-ingredient"));
-                return Ok(Err(Refused::Form(errors)));
+                return Ok(Err(refused(
+                    "lines",
+                    t(state, "import-error-duplicate-ingredient"),
+                )));
             }
             Err(other) => return Err(fail(state, &other).into()),
         }
     }
-    let lines: Vec<LineInput> = plan
-        .lines
-        .iter()
-        .map(|line| LineInput {
-            pct: line.pct,
-            part: LinePart::Ingredient(match line.part {
-                Part::Existing(id) => id,
-                Part::New(index) => created[index],
-            }),
-        })
-        .collect();
-    store::save_draft(
-        &mut tx,
-        draft.id,
-        &DraftInput {
-            lines,
-            lead_time_hours: None,
-            notes: plan.notes.clone(),
-        },
-    )
-    .await
-    .map_err(|e| fail(state, &e))?;
-    if !plan.method.trim().is_empty() {
-        let seen = recipes::method::stamp(&Method::None);
-        recipes::method::set_kind(&mut tx, draft.id, &seen, MethodKind::Text)
-            .await
-            .map_err(|e| fail(state, &e))?;
-        match recipes::method::save_text(&mut tx, draft.id, &plan.method).await {
+    let mut made: HashMap<usize, (RecipeId, RecipeVersionId)> = HashMap::new();
+    let mut main = None;
+    for recipe in &plan.recipes {
+        let (made_recipe, draft) = match store::create(&mut tx, &recipe.input).await {
+            Ok(created) => created,
+            Err(recipes::Error::Duplicate) => {
+                return Ok(Err(refused(
+                    &section_field("name", recipe.section, recipe.main),
+                    t(state, "recipe-error-duplicate"),
+                )));
+            }
+            Err(other) => return Err(fail(state, &other).into()),
+        };
+        let mut lines = Vec::with_capacity(recipe.lines.len());
+        for line in &recipe.lines {
+            let part = match line.part {
+                Part::Existing(id) => LinePart::Ingredient(id),
+                Part::New(index) => LinePart::Ingredient(created[index]),
+                Part::Section(to) => match made.get(&to) {
+                    Some((_, version)) => LinePart::Sub(*version),
+                    None => return Err(fail(state, &"a section before the one it uses").into()),
+                },
+            };
+            lines.push(LineInput {
+                pct: line.pct,
+                part,
+            });
+        }
+        let notes = if recipe.main {
+            plan.notes.clone()
+        } else {
+            String::new()
+        };
+        match store::save_draft(
+            &mut tx,
+            draft.id,
+            &DraftInput {
+                lines,
+                lead_time_hours: None,
+                notes,
+            },
+        )
+        .await
+        {
             Ok(_) => {}
-            Err(recipes::Error::Invalid(_)) => {
-                let mut errors = Errors::default();
-                errors.add("method", t(state, "import-error-method"));
-                return Ok(Err(Refused::Form(errors)));
+            Err(recipes::Error::Nesting) => {
+                return Ok(Err(refused(
+                    &format!("lines{}", suffix(recipe.section)),
+                    t(state, "recipe-error-nesting"),
+                )));
             }
             Err(other) => return Err(fail(state, &other).into()),
         }
+        if recipe.main && !plan.method.trim().is_empty() {
+            let seen = recipes::method::stamp(&Method::None);
+            recipes::method::set_kind(&mut tx, draft.id, &seen, MethodKind::Text)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            match recipes::method::save_text(&mut tx, draft.id, &plan.method).await {
+                Ok(_) => {}
+                Err(recipes::Error::Invalid(_)) => {
+                    return Ok(Err(refused("method", t(state, "import-error-method"))));
+                }
+                Err(other) => return Err(fail(state, &other).into()),
+            }
+        }
+        audit::record(
+            &mut tx,
+            &audit::Entry {
+                entity: AUDIT_ENTITY,
+                entity_id: made_recipe.id.get(),
+                action: AUDIT_IMPORTED,
+                before: None,
+                after: Some(serde_json::json!({
+                    "ai_task_id": task.id.get(),
+                    "version_id": draft.id.get(),
+                })),
+                actor: Actor::Staff(staff.0.id),
+                at: state.clock.now(),
+            },
+        )
+        .await
+        .map_err(|e| fail(state, &e))?;
+        if recipe.main {
+            main = Some(made_recipe.id);
+        }
+        made.insert(recipe.section, (made_recipe.id, draft.id));
     }
-    match tasks::set_recipe(&mut tx, task.id, recipe.id).await {
+    let Some(main) = main else {
+        return Err(fail(state, &"an import without a main recipe").into());
+    };
+    match tasks::set_recipe(&mut tx, task.id, main).await {
         Ok(()) => {}
         Err(tasks::Error::Linked(made)) => return Ok(Err(Refused::Linked(made))),
         Err(other) => return Err(fail(state, &other).into()),
     }
-    audit::record(
-        &mut tx,
-        &audit::Entry {
-            entity: AUDIT_ENTITY,
-            entity_id: recipe.id.get(),
-            action: AUDIT_IMPORTED,
-            before: None,
-            after: Some(serde_json::json!({
-                "ai_task_id": task.id.get(),
-                "version_id": draft.id.get(),
-            })),
-            actor: Actor::Staff(staff.0.id),
-            at: state.clock.now(),
-        },
-    )
-    .await
-    .map_err(|e| fail(state, &e))?;
+    for (recipe, _) in made.values() {
+        tasks::add_recipe(&mut tx, task.id, *recipe)
+            .await
+            .map_err(|e| fail(state, &e))?;
+    }
     tx.commit().await.map_err(|e| fail(state, &e))?;
-    Ok(Ok(recipe.id))
+    Ok(Ok(main))
 }
 
 /// "Create draft recipe". A second post for the same import changes nothing and opens
@@ -1529,12 +1795,11 @@ pub async fn create(
         }
         let Proposed {
             proposal,
-            names,
             ingredients,
             ..
         } = proposal_for(&state, &task).await?;
-        let review = Review::posted(&fields, proposal.lines.len());
-        let refused = match plan(&state, &proposal, &names, &ingredients, &review) {
+        let review = Review::posted(&fields, &proposal);
+        let refused = match plan(&state, &proposal, &ingredients, &review) {
             Ok(plan) => match make(&state, &staff, &task, &plan).await? {
                 Ok(recipe) => {
                     return Ok(redirect(
@@ -1582,8 +1847,10 @@ mod tests {
             name: "tarwebloem".to_owned(),
             amount: Some(amount.to_owned()),
             unit,
+            pct: None,
             role_hint: ai::RoleHint::Flour,
             section: None,
+            refers_to: None,
         }
     }
 
@@ -1591,7 +1858,9 @@ mod tests {
         ai::RecipeExtract {
             name: " Desembrood ".to_owned(),
             kind: Some("Brood".to_owned()),
+            yield_text: None,
             dough_weight_g: None,
+            sections: Vec::new(),
             lines,
             steps: vec!["Mengen".to_owned()],
             notes: None,
@@ -1604,8 +1873,10 @@ mod tests {
             name: "water".to_owned(),
             amount: Some(amount.to_owned()),
             unit: ai::Unit::Gram,
+            pct: None,
             role_hint: ai::RoleHint::Water,
             section: None,
+            refers_to: None,
         }
     }
 

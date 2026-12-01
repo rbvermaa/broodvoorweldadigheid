@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_task_recipe (ai_task_id, recipe_id) VALUES ($1, $2)\n        ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "776a063d4b8da05ee8ff7b1b846dc91103d8f9c5fc34301fe40cf443cff22fa3"
+}

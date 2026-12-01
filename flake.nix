@@ -71,6 +71,7 @@
               ./typst
               ./docs/permissions.md
               ./apps/server/tests/snapshots
+              ./e2e/testdata
               ./crates/notify/tests/snapshots
             ];
           };

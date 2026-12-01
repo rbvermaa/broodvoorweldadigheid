@@ -21,5 +21,5 @@ pub use domain::AiProvider;
 pub use provider::{
     Choice, GEMINI_BASE_URL, GEMINI_DEFAULT_MODEL, GeminiConfig, Provider, Providers,
 };
-pub use recipe::{ExtractLine, RecipeExtract, RoleHint, Unit};
+pub use recipe::{ExtractLine, RecipeExtract, RoleHint, Section, SectionHint, Unit};
 pub use secret::ApiKey;

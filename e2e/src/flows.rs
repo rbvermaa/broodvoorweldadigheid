@@ -76,10 +76,11 @@ pub enum Flow {
     RecipeFlour,
     IngredientAutosave,
     RecipeImport,
+    RecipeImportSections,
 }
 
 impl Flow {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -92,6 +93,7 @@ impl Flow {
         Self::RecipeFlour,
         Self::IngredientAutosave,
         Self::RecipeImport,
+        Self::RecipeImportSections,
     ];
 
     #[must_use]
@@ -116,6 +118,9 @@ impl Flow {
             }
             Self::RecipeImport => {
                 "import a recipe from a photo, change a match and create the draft (F20)"
+            }
+            Self::RecipeImportSections => {
+                "import a page with a starter, dough and fillings as linked draft recipes (F20)"
             }
         }
     }
@@ -147,6 +152,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::RecipeFlour => recipe_flour(ctx, &driver).await,
         Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
         Flow::RecipeImport => recipe_import(ctx, &driver).await,
+        Flow::RecipeImportSections => recipe_import_sections(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -1201,6 +1207,127 @@ async fn shown(driver: &WebDriver, css: &str, want: bool) -> Result<(), Error> {
         Ok((displayed == want).then_some(()))
     })
     .await
+}
+
+/// A synthetic page with a starter, a dough, a cinnamon sugar and a schmear
+/// (`crates/ai/testdata/sections.typ` at 30 ppi), no real data.
+const SECTIONS_PHOTO: &[u8] = include_bytes!("../testdata/kaneelbroodjes.png");
+
+async fn recipe_import_sections(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let kitchen = seed::import_kitchen(&ctx.pool).await?;
+    let tag = &kitchen.tag;
+    let line =
+        |grams: &str, pct: &str, name: &str, role: &str, section: &str, uses: Option<&str>| {
+            let name = format!("{name} {tag}");
+            serde_json::json!({
+                "text": format!("{pct}% {grams} g {name}"), "name": name, "amount": grams,
+                "unit": "g", "pct": pct, "role_hint": role, "section": section, "refers_to": uses,
+            })
+        };
+    let section = |title: &str, hint: &str| serde_json::json!({"title": title, "kind_hint": hint, "text": null});
+    ctx.model.answer_with(serde_json::json!({
+        "name": format!("Kaneelbroodjes {tag}"),
+        "kind": null,
+        "yield_text": "Voor 8 broodjes van 120 gram",
+        "dough_weight_g": null,
+        "sections": [
+            section("DESEM", "starter"),
+            section("DEEG", "dough"),
+            section("KANEELSUIKER", "filling"),
+            section("KANEELBOTER", "filling"),
+            {"title": "EXTRA", "kind_hint": "note", "text": "50 g zachte boter (voor de vorm)"},
+        ],
+        "lines": [
+            line("60", "100", "Warm water", "water", "DESEM", None),
+            line("60", "100", "Volkoren tarwebloem", "flour", "DESEM", None),
+            line("400", "100", "Tarwebloem", "flour", "DEEG", None),
+            line("140", "35", "Lauw water", "water", "DEEG", None),
+            line("120", "30", "Gevoede desem (hierboven)", "starter", "DEEG", Some("DESEM")),
+            line("100", "100", "Suiker", "other", "KANEELSUIKER", None),
+            line("8", "8", "Kaneel", "other", "KANEELSUIKER", None),
+            line("120", "100", "Zachte boter", "other", "KANEELBOTER", None),
+            line("120", "100", "Kaneelsuiker (hierboven)", "other", "KANEELBOTER", Some("KANEELSUIKER")),
+        ],
+        "steps": ["Meng het deeg."],
+        "notes": null,
+    }));
+    staff_sign_in(ctx, driver, kitchen.owner).await?;
+    driver.goto(ctx.url("/staff/recipes/import")).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("import-title")?).await?;
+    driver
+        .execute(
+            "const files = new DataTransfer();
+             files.items.add(new File([new Uint8Array(arguments[0])], 'kaneel.png', {type: 'image/png'}));
+             document.querySelector('#photos').files = files.files;",
+            vec![serde_json::json!(SECTIONS_PHOTO)],
+        )
+        .await?;
+    click(driver, "#import-form button[type=submit]").await?;
+    wait_for_text(driver, "#import-status h2", &ctx.staff_t("import-review")?).await?;
+    axe(ctx, driver, "recipe import review with sections").await?;
+    fits_a_phone(driver, "recipe import review with sections").await?;
+    let tables = driver.find_all(By::Css("table.import-table")).await?;
+    if tables.len() != 4 {
+        return Err(format!("{} tables, want one per section", tables.len()).into());
+    }
+    if !driver.find(By::Css("#add-3")).await?.is_selected().await? {
+        return Err("the schmear is not added to the dough".into());
+    }
+    click(driver, "form[action$=\"/create\"] button[type=submit]").await?;
+    let main: i64 = wait_for("the main recipe", || async {
+        let now = path(driver).await?;
+        Ok(now
+            .strip_prefix("/staff/recipes/")
+            .and_then(|id| id.parse().ok()))
+    })
+    .await?;
+    wait_for_text(driver, "#bron", &ctx.staff_t("recipe-source")?).await?;
+
+    let links: Vec<(String, String)> = sqlx::query_as(
+        "SELECT user_recipe.name, used.name FROM recipe_line l
+         JOIN recipe_version uv ON uv.id = l.recipe_version_id
+         JOIN recipe user_recipe ON user_recipe.id = uv.recipe_id
+         JOIN recipe_version sv ON sv.id = l.sub_recipe_version_id
+         JOIN recipe used ON used.id = sv.recipe_id
+         WHERE user_recipe.name LIKE $1 ORDER BY user_recipe.name, l.position",
+    )
+    .bind(format!("Kaneelbroodjes {tag}%"))
+    .fetch_all(&ctx.pool)
+    .await?;
+    let main_name = format!("Kaneelbroodjes {tag}");
+    let want = vec![
+        (main_name.clone(), format!("{main_name} – Desem")),
+        (main_name.clone(), format!("{main_name} – Kaneelboter")),
+        (
+            format!("{main_name} – Kaneelboter"),
+            format!("{main_name} – Kaneelsuiker"),
+        ),
+    ];
+    if links != want {
+        return Err(format!("sub-recipes {links:?}, want {want:?}").into());
+    }
+    let frozen: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM recipe_version v JOIN recipe r ON r.id = v.recipe_id
+         WHERE r.name LIKE $1 AND v.frozen_at IS NOT NULL",
+    )
+    .bind(format!("Kaneelbroodjes {tag}%"))
+    .fetch_one(&ctx.pool)
+    .await?;
+    if frozen != 0 {
+        return Err("an imported draft is frozen".into());
+    }
+    let sugar: i64 = sqlx::query_scalar("SELECT id FROM recipe WHERE name = $1")
+        .bind(format!("{main_name} – Kaneelsuiker"))
+        .fetch_one(&ctx.pool)
+        .await?;
+    driver
+        .goto(ctx.url(&format!("/staff/recipes/{sugar}")))
+        .await?;
+    wait_for_text(driver, "#bron", &ctx.staff_t("recipe-source")?).await?;
+    driver
+        .goto(ctx.url(&format!("/staff/recipes/{main}")))
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]
