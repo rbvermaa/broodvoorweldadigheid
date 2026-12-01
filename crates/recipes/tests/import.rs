@@ -948,3 +948,21 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_percentage_beyond_what_pct_holds_is_flagged() {
+    let proposal = propose(
+        &extract(vec![
+            line("1", Unit::G, "tarwebloem", Flour),
+            line("50000", Unit::G, "rozijnen", Other),
+        ]),
+        &pantry(),
+    );
+    assert!(
+        proposal.lines[1]
+            .warnings
+            .contains(&LineWarning::PctOutOfRange),
+        "{:?}",
+        proposal.lines[1]
+    );
+}

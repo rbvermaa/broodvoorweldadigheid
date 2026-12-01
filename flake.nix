@@ -65,6 +65,7 @@
               ./.cargo/audit.toml
               (lib.fileset.fileFilter (file: file.hasExt "ftl") ./locales)
               (lib.fileset.fileFilter (file: file.hasExt "snap") ./crates)
+              (lib.fileset.fileFilter (file: file.hasExt "proptest-regressions") ./crates)
               ./design
               ./templates
               ./typst

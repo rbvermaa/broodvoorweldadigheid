@@ -346,6 +346,11 @@ fn grams_become_a_percentage_at_the_current_scale() {
     assert_eq!(recipes::pct_for_grams(5, 1770, 0), None);
     assert_eq!(recipes::dough_for_sum(1770, 177_000, 177_200), 1772);
     assert_eq!(recipes::dough_for_sum(1770, 0, 177_200), 1770);
+    assert_eq!(
+        recipes::pct_for_grams(4_294_967, 100_000, 100_000),
+        Some(Pct::from_thousandths(4_294_967))
+    );
+    assert_eq!(recipes::pct_for_grams(4_294_968, 1000, 1_000_000), None);
 
     let scaled = dough.scale(1770).unwrap();
     let leaves = recipes::leaf_grams(&scaled);
@@ -367,6 +372,7 @@ proptest! {
     /// Typing grams on a line stores a percentage; scaled back at the dough weight that
     /// keeps the other lines' grams, the line weighs what was typed, within half the
     /// grams of 0.001% (the percentage's rounding) plus 1.5 g (whole grams, ADR 0037).
+    /// Grams whose percentage does not fit in `Pct` are refused.
     #[test]
     fn grams_to_percentage_to_grams_stays_within_the_rounding_bound(
         pcts in prop::collection::vec(1u32..=300_000, 1..12),
@@ -374,8 +380,13 @@ proptest! {
         dough in 1u64..=1_000_000,
         typed in 0u64..=200_000,
     ) {
-        let index = index % pcts.len();
-        let lines: Vec<Line> = pcts
+        round_trip(&pcts, index % pcts.len(), dough, typed)?;
+    }
+}
+
+fn other_lines(pcts: &[u32]) -> Formula {
+    Formula {
+        lines: pcts
             .iter()
             .enumerate()
             .map(|(i, &p)| Line {
@@ -387,22 +398,61 @@ proptest! {
                     hydration: None,
                 }),
             })
-            .collect();
-        let before = Formula { lines };
-        let sum = before.line_sum();
-        let pct = recipes::pct_for_grams(typed, dough, sum).unwrap();
-        prop_assume!(pct.thousandths() > 0);
-        let mut after = before.clone();
-        after.lines[index].pct = pct;
-        let new_sum = after.line_sum();
-        let new_dough = recipes::dough_for_sum(dough, sum, new_sum);
-        let scaled = after.scale(new_dough).unwrap();
-        let got = scaled[index].grams;
-        // |got - typed| <= dough / (2 sum) + 1.5, in integers.
-        let lhs = 2 * u128::from(sum) * u128::from(got.abs_diff(typed));
-        let rhs = u128::from(dough) + 3 * u128::from(sum);
-        prop_assert!(lhs <= rhs, "typed {typed} g, got {got} g at {new_dough} g");
+            .collect(),
     }
+}
+
+fn round_trip(pcts: &[u32], index: usize, dough: u64, typed: u64) -> Result<(), TestCaseError> {
+    let before = other_lines(pcts);
+    let sum = before.line_sum();
+    let Some(pct) = recipes::pct_for_grams(typed, dough, sum) else {
+        let exact =
+            (2 * u128::from(typed) * u128::from(sum) + u128::from(dough)) / (2 * u128::from(dough));
+        prop_assert!(
+            exact > u128::from(u32::MAX),
+            "typed {typed} g refused at {dough} g"
+        );
+        return Ok(());
+    };
+    prop_assume!(pct.thousandths() > 0);
+    let mut after = before.clone();
+    after.lines[index].pct = pct;
+    let new_sum = after.line_sum();
+    let new_dough = recipes::dough_for_sum(dough, sum, new_sum);
+    let scaled = after.scale(new_dough).unwrap();
+    let got = scaled[index].grams;
+    // |got - typed| <= dough / (2 sum) + 1.5, in integers.
+    let lhs = 2 * u128::from(sum) * u128::from(got.abs_diff(typed));
+    let rhs = u128::from(dough) + 3 * u128::from(sum);
+    prop_assert!(lhs <= rhs, "typed {typed} g, got {got} g at {new_dough} g");
+    Ok(())
+}
+
+/// Counterexamples of the property test above: grams whose percentage is more than
+/// `u32::MAX` thousandths.
+#[test]
+fn grams_beyond_what_a_percentage_holds_are_refused() {
+    let ci = [
+        189_332, 132_334, 187_085, 168_365, 261_565, 179_313, 114_878,
+    ];
+    assert_eq!(
+        recipes::pct_for_grams(3486, 1, other_lines(&ci).line_sum()),
+        None
+    );
+    round_trip(&ci, 5, 1, 3486).unwrap();
+    round_trip(
+        &[152_390, 226_014, 250_492, 146_826, 160_516, 191_894],
+        3,
+        1,
+        3809,
+    )
+    .unwrap();
+    assert_eq!(
+        recipes::pct_for_grams(7158, 1, 600_000),
+        Some(Pct::from_thousandths(4_294_800_000))
+    );
+    assert_eq!(recipes::pct_for_grams(7159, 1, 600_000), None);
+    round_trip(&[300_000, 300_000], 0, 1, 7159).unwrap();
 }
 
 const STARTER: i64 = 5;
