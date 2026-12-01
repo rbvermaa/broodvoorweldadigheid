@@ -13,8 +13,9 @@ If this file and the spec disagree, stop and ask.
   The only JavaScript is HTMX and the one small file the spec allows.
 - **Open source only.** Every dependency must pass `cargo deny`. External services are
   limited to Mollie, the SMTP relay, the off-site backup, GitHub + Cachix (public code
-  and build output only, never customer data or secrets), and optionally Claude or Gemini
-  for reading recipe photos (never customer data).
+  and build output only, never customer data or secrets), and optionally Claude, Gemini
+  or a hosted OpenAI-compatible model (such as Hetzner's inference API) for reading recipe
+  photos (never customer data).
 - **Everything builds with Nix.** Use `nix develop` for tools; never install tools globally.
   Images are built by `flake.nix`, never by a Dockerfile.
 - **Makefile is the entry point.** Every top-level build, test, image and compose command
