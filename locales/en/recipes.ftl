@@ -175,3 +175,20 @@ ingredient-delete-in-use = { $n ->
 }
 ingredient-delete-in-batches = a batch uses it
 ingredient-delete-has-prices = it has prices entered
+
+# Recipe pages that save as you go (ADR 0056)
+recipes-description = Your recipes in baker’s percentages, with their versions and the products made from them.
+recipe-new-hint = A name and the type. You add the ingredients in version 1 afterwards; everything is saved straight away.
+recipe-create = Add
+recipe-error-label-mode = Choose how the recipe shows on the label.
+recipe-delete = Delete recipe
+recipe-deleted = Recipe deleted.
+recipe-delete-refused = Can’t delete: { $reasons }.
+# $names: product names, separated by commas
+recipe-delete-products = products are made from it ({ $names })
+# $names: recipe names, separated by commas
+recipe-delete-used-by = other recipes use it ({ $names })
+recipe-delete-frozen = { $n ->
+    [one] it has a locked version
+   *[other] it has { $n } locked versions
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM recipe_line WHERE recipe_version_id IN\n            (SELECT id FROM recipe_version WHERE recipe_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "23a674546d66b15636eff45072b195110451ebe6b72f26440aee7739b3101bb1"
+}

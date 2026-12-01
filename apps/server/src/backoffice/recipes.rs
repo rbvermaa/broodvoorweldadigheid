@@ -1,6 +1,8 @@
-//! Recipes, their versions and the scaled formula for a dough weight (F14).
+//! Recipes, their versions and the scaled formula for a dough weight (F14). A recipe's
+//! fields save on their own (ADR 0056).
 
 mod editor;
+mod fields;
 pub mod method;
 
 use askama::Template;
@@ -12,17 +14,19 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use catalog::products as catalog_products;
 use domain::{ProductId, RecipeId, RecipeVersionId, in_bakery_time};
+use fields::FieldsView;
 use jiff::Timestamp;
-use recipes::recipes as store;
-use recipes::{LabelSetting, Recipe, RecipeInput, RecipeKind, Version};
+use recipes::recipes::{self as store, RecipeUsage};
+use recipes::{Recipe, RecipeInput, RecipeKind, Version};
+use serde::Deserialize;
 use tower_sessions::Session;
 
 use super::form::{Errors, Fields, pct_text};
 use super::{
-    Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
-    layout, not_found, path_id, require, saved, saved_to_list, t, t_with,
+    Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, layout,
+    not_found, path_id, redirect, require, saved, t, t_count, t_with,
 };
-use crate::components::{Cell, SelectOption, Table};
+use crate::components::{Cell, InlineDelete, Pill, SelectOption, Table};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -31,9 +35,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(LIST, get(list))
         .route("/staff/recipes/new", get(new_form).post(create))
-        .route("/staff/recipes/{id}", get(show).post(update))
+        .route("/staff/recipes/{id}", get(show))
+        .route("/staff/recipes/{id}/veld/{field}", post(fields::save_field))
+        .route("/staff/recipes/{id}/verwijderen", post(delete))
         .route("/staff/recipes/{id}/versions", post(new_version))
-        .route("/staff/recipes/{id}/etiket", post(set_label))
         .route("/staff/recipes/{id}/products", post(link_product))
         .route(
             "/staff/recipes/{id}/products/{product}/remove",
@@ -45,7 +50,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/edit",
-            get(editor::edit_page).post(editor::save_details),
+            get(editor::edit_page),
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/lines",
@@ -66,10 +71,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/staff/recipes/{id}/versions/{version}/method",
             post(method::set_kind),
-        )
-        .route(
-            "/staff/recipes/{id}/versions/{version}/text",
-            post(method::save_text),
         )
         .route(
             "/staff/recipes/{id}/versions/{version}/steps",
@@ -106,7 +107,6 @@ pub fn routes() -> Router<AppState> {
 }
 
 const LIST: &str = "/staff/recipes";
-const NEW: &str = "/staff/recipes/new";
 
 const fn kind_label(kind: RecipeKind) -> &'static str {
     match kind {
@@ -159,6 +159,12 @@ async fn load_version(
     Ok((recipe, version))
 }
 
+/// `?verwijderd=1` after an inline delete.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListFlash {
+    verwijderd: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "staff/recipes.html")]
 struct ListPage<'a> {
@@ -173,6 +179,7 @@ pub async fn list(
     staff: Staff,
     session: Session,
     Query(flash): Query<Flash>,
+    Query(deleted): Query<ListFlash>,
     Query(search): Query<Search>,
 ) -> Response {
     let run = async {
@@ -206,7 +213,14 @@ pub async fn list(
                 })
                 .collect(),
         };
-        let saved = flash.row(&state, &table, |id| recipe_path(RecipeId::new(id)));
+        let saved = if deleted.verwijderd.is_some() {
+            SavedRow {
+                text: t(&state, "recipe-deleted"),
+                href: String::new(),
+            }
+        } else {
+            flash.row(&state, &table, |id| recipe_path(RecipeId::new(id)))
+        };
         Ok(pages::render(
             &state,
             StatusCode::OK,
@@ -221,22 +235,24 @@ pub async fn list(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub struct RecipeForm {
-    pub name: String,
-    pub kind: String,
-    /// A refused label setting, shown again instead of the stored one.
-    pub label: Option<LabelSetting>,
+fn kind_options(state: &AppState, selected: &str) -> Vec<SelectOption> {
+    RecipeKind::ALL
+        .into_iter()
+        .map(|kind| SelectOption {
+            value: kind.code().to_owned(),
+            label: t(state, kind_label(kind)),
+            selected: kind.code() == selected,
+        })
+        .collect()
 }
 
-impl RecipeForm {
-    fn posted(fields: &Fields) -> Self {
-        Self {
-            name: fields.text("name").to_owned(),
-            kind: fields.text("kind").to_owned(),
-            label: None,
-        }
-    }
+/// Nieuw: the name and the kind, which the store needs.
+pub struct NewForm {
+    pub name: String,
+    pub kind: String,
+}
 
+impl NewForm {
     fn validate(&self, state: &AppState) -> Result<RecipeInput, Errors> {
         let mut errors = Errors::default();
         if self.name.is_empty() {
@@ -254,17 +270,83 @@ impl RecipeForm {
             }
         }
     }
+}
 
-    fn kinds(&self, state: &AppState) -> Vec<SelectOption> {
-        RecipeKind::ALL
-            .into_iter()
-            .map(|kind| SelectOption {
-                value: kind.code().to_owned(),
-                label: t(state, kind_label(kind)),
-                selected: kind.code() == self.kind,
-            })
-            .collect()
-    }
+#[derive(Template)]
+#[template(path = "staff/recipe_new.html")]
+struct NewPage<'a> {
+    layout: Layout<'a>,
+    form: NewForm,
+    kinds: Vec<SelectOption>,
+    errors: Errors,
+}
+
+async fn render_new(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    form: NewForm,
+    errors: Errors,
+) -> Outcome {
+    Ok(pages::render(
+        state,
+        status,
+        &NewPage {
+            layout: layout(state, session).await?,
+            kinds: kind_options(state, &form.kind),
+            form,
+            errors,
+        },
+    ))
+}
+
+pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let form = NewForm {
+            name: String::new(),
+            kind: RecipeKind::Dough.code().to_owned(),
+        };
+        render_new(&state, &session, StatusCode::OK, form, Errors::default()).await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// Nieuw: creates the recipe with an empty draft and opens the recipe's page.
+pub async fn create(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let form = NewForm {
+            name: fields.text("name").to_owned(),
+            kind: fields.text("kind").to_owned(),
+        };
+        let input = match form.validate(&state) {
+            Ok(input) => input,
+            Err(errors) => {
+                return render_new(&state, &session, invalid_status(&headers), form, errors).await;
+            }
+        };
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        match store::create(&mut conn, &input).await {
+            Ok((recipe, _)) => Ok(redirect(
+                &headers,
+                format!("{}?nieuw=1", recipe_path(recipe.id)),
+            )),
+            Err(recipes::Error::Duplicate) => {
+                let mut errors = Errors::default();
+                errors.add("name", t(&state, "recipe-error-duplicate"));
+                render_new(&state, &session, invalid_status(&headers), form, errors).await
+            }
+            Err(other) => Err(recipe_error(&state, &other)),
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
 }
 
 pub struct ProductRow {
@@ -272,23 +354,15 @@ pub struct ProductRow {
     pub remove: String,
 }
 
-/// What an existing recipe's page shows besides the form.
+/// What a recipe's page shows besides its fields.
 pub struct RecipeDetails {
     pub versions: Table,
     pub new_version: String,
     pub products: Vec<ProductRow>,
     pub link_action: String,
     pub product_options: Vec<SelectOption>,
-    pub label: LabelForm,
-}
-
-/// How the recipe shows on the ingredient list of recipes that use it (F17).
-pub struct LabelForm {
-    pub action: String,
-    pub modes: Vec<SelectOption>,
-    pub name: String,
-    /// What the ingredient list shows now.
-    pub now: String,
+    /// What the ingredient list of a recipe using this one shows now.
+    pub label_now: String,
 }
 
 const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
@@ -297,48 +371,54 @@ const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
     ("los", Some(false), "recipe-label-mode-merged"),
 ];
 
-/// `shown` is what the form holds: the stored setting, or the one posted when it was refused.
-fn label_form(state: &AppState, recipe: &Recipe, shown: &LabelSetting, path: &str) -> LabelForm {
-    LabelForm {
-        action: format!("{path}/etiket"),
-        modes: LABEL_MODES
-            .iter()
-            .map(|&(value, compound, label)| SelectOption {
-                value: value.to_owned(),
-                label: t(state, label),
-                selected: compound == shown.compound,
-            })
-            .collect(),
-        name: shown.name.clone(),
-        now: match recipe.compound_name() {
-            Some(name) => t_with(
-                state,
-                "recipe-label-now-compound",
-                &[("name", name.to_owned())],
-            ),
-            None => t(state, "recipe-label-now-merged"),
-        },
+fn label_modes(state: &AppState, shown: Option<bool>) -> Vec<SelectOption> {
+    LABEL_MODES
+        .iter()
+        .map(|&(value, compound, label)| SelectOption {
+            value: value.to_owned(),
+            label: t(state, label),
+            selected: compound == shown,
+        })
+        .collect()
+}
+
+fn label_now(state: &AppState, recipe: &Recipe) -> String {
+    match recipe.compound_name() {
+        Some(name) => t_with(
+            state,
+            "recipe-label-now-compound",
+            &[("name", name.to_owned())],
+        ),
+        None => t(state, "recipe-label-now-merged"),
+    }
+}
+
+/// The header of a recipe's page.
+pub struct Head {
+    pub title: String,
+    pub subtitle: String,
+    pub chips: Vec<Pill>,
+}
+
+fn head(state: &AppState, recipe: &Recipe) -> Head {
+    Head {
+        title: recipe.name.clone(),
+        subtitle: t(state, kind_label(recipe.kind)),
+        chips: Vec::new(),
     }
 }
 
 #[derive(Template)]
 #[template(path = "staff/recipe.html")]
-struct RecipePage<'a> {
+struct DetailPage<'a> {
     layout: Layout<'a>,
-    heading: String,
-    action: String,
-    form: RecipeForm,
-    kinds: Vec<SelectOption>,
-    errors: Errors,
-    saved: bool,
-    details: Option<RecipeDetails>,
+    head: Head,
+    v: FieldsView,
+    details: RecipeDetails,
+    delete: InlineDelete,
 }
 
-async fn details(
-    state: &AppState,
-    recipe: &Recipe,
-    posted_label: Option<&LabelSetting>,
-) -> Step<RecipeDetails> {
+async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let versions = store::versions(&mut conn, recipe.id)
         .await
@@ -399,7 +479,7 @@ async fn details(
                 selected: false,
             })
             .collect(),
-        label: label_form(state, recipe, posted_label.unwrap_or(&recipe.label), &path),
+        label_now: label_now(state, recipe),
     })
 }
 
@@ -410,59 +490,78 @@ fn status_text(state: &AppState, version: &Version) -> String {
     }
 }
 
-async fn render_recipe(
+/// Why the recipe cannot be deleted; empty when it can.
+fn refusals(state: &AppState, usage: &RecipeUsage) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if !usage.products.is_empty() {
+        reasons.push(t_with(
+            state,
+            "recipe-delete-products",
+            &[("names", usage.products.join(", "))],
+        ));
+    }
+    if !usage.used_by.is_empty() {
+        reasons.push(t_with(
+            state,
+            "recipe-delete-used-by",
+            &[("names", usage.used_by.join(", "))],
+        ));
+    }
+    if usage.frozen > 0 {
+        reasons.push(t_count(
+            state,
+            "recipe-delete-frozen",
+            u32::try_from(usage.frozen).unwrap_or(u32::MAX),
+        ));
+    }
+    if reasons.is_empty() {
+        return Vec::new();
+    }
+    vec![t_with(
+        state,
+        "recipe-delete-refused",
+        &[("reasons", reasons.join("; "))],
+    )]
+}
+
+async fn render_detail(
     state: &AppState,
     session: &Session,
     status: StatusCode,
-    recipe: Option<&Recipe>,
-    form: RecipeForm,
-    errors: Errors,
-    saved: bool,
+    recipe: &Recipe,
+    v: FieldsView,
+    confirming: bool,
 ) -> Outcome {
-    let (heading, action, details) = match recipe {
-        Some(r) => (
-            r.name.clone(),
-            recipe_path(r.id),
-            Some(details(state, r, form.label.as_ref()).await?),
-        ),
-        None => (t(state, "recipe-new"), NEW.to_owned(), None),
-    };
+    let path = recipe_path(recipe.id);
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let usage = store::usage(&mut conn, recipe.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
     Ok(pages::render(
         state,
         status,
-        &RecipePage {
+        &DetailPage {
             layout: layout(state, session).await?,
-            heading,
-            action,
-            kinds: form.kinds(state),
-            form,
-            errors,
-            saved,
-            details,
+            head: head(state, recipe),
+            details: details(state, recipe).await?,
+            delete: InlineDelete {
+                label: t(state, "recipe-delete"),
+                action: format!("{path}/verwijderen"),
+                ask_href: format!("{path}?verwijderen=1"),
+                cancel_href: path,
+                confirming,
+                refused: refusals(state, &usage),
+            },
+            v,
         },
     ))
 }
 
-pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Production)?;
-        let form = RecipeForm {
-            name: String::new(),
-            kind: RecipeKind::Dough.code().to_owned(),
-            label: None,
-        };
-        render_recipe(
-            &state,
-            &session,
-            StatusCode::OK,
-            None,
-            form,
-            Errors::default(),
-            false,
-        )
-        .await
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
+/// `?verwijderen=1` with the delete question open.
+#[derive(Debug, Default, Deserialize)]
+pub struct DetailQuery {
+    verwijderen: Option<String>,
 }
 
 pub async fn show(
@@ -470,110 +569,44 @@ pub async fn show(
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
-    Query(flash): Query<Flash>,
+    Query(query): Query<DetailQuery>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let recipe = load_recipe(&state, &id).await?;
-        let form = RecipeForm {
-            name: recipe.name.clone(),
-            kind: recipe.kind.code().to_owned(),
-            label: None,
-        };
-        render_recipe(
+        let v = FieldsView::of(&state, &recipe);
+        render_detail(
             &state,
             &session,
             StatusCode::OK,
-            Some(&recipe),
-            form,
-            Errors::default(),
-            flash.saved(),
+            &recipe,
+            v,
+            query.verwijderen.is_some(),
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn create(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    Form(fields): Form<Fields>,
-) -> Response {
-    save_recipe(state, staff, session, headers, None, fields).await
-}
-
-pub async fn update(
+/// "Ja" of the inline delete: back to the list, or the page with why it cannot go (409).
+pub async fn delete(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Form(fields): Form<Fields>,
-) -> Response {
-    save_recipe(state, staff, session, headers, Some(id), fields).await
-}
-
-async fn save_recipe(
-    state: AppState,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    id: Option<String>,
-    fields: Fields,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let existing = match &id {
-            Some(id) => Some(load_recipe(&state, id).await?),
-            None => None,
-        };
-        let form = RecipeForm::posted(&fields);
-        let input = match form.validate(&state) {
-            Ok(input) => input,
-            Err(errors) => {
-                return render_recipe(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    existing.as_ref(),
-                    form,
-                    errors,
-                    false,
-                )
-                .await;
-            }
-        };
+        let recipe = load_recipe(&state, &id).await?;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        let result = match &existing {
-            Some(r) => store::update(&mut conn, r.id, &input).await,
-            None => store::create(&mut conn, &input).await.map(|(r, _)| r),
-        };
-        match result {
-            Ok(recipe) => Ok(saved_to_list(
-                &headers,
-                LIST,
-                RowChange::of(existing.is_some()),
-                recipe.id.get(),
-            )),
-            Err(error @ (recipes::Error::Duplicate | recipes::Error::InUse)) => {
-                let mut errors = Errors::default();
-                if matches!(error, recipes::Error::Duplicate) {
-                    errors.add("name", t(&state, "recipe-error-duplicate"));
-                } else {
-                    errors.add("kind", t(&state, "recipe-error-kind-frozen"));
-                }
-                render_recipe(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    existing.as_ref(),
-                    form,
-                    errors,
-                    false,
-                )
-                .await
+        let deleted = store::delete(&mut conn, recipe.id).await;
+        drop(conn);
+        match deleted {
+            Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
+            Err(recipes::Error::InUse) => {
+                let v = FieldsView::of(&state, &recipe);
+                render_detail(&state, &session, StatusCode::CONFLICT, &recipe, v, false).await
             }
             Err(other) => Err(recipe_error(&state, &other)),
         }
@@ -598,58 +631,6 @@ pub async fn new_version(
             &headers,
             &format!("{}/edit", version_path(recipe.id, draft.id)),
         ))
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
-}
-
-/// Sets how the recipe shows on the ingredient list of recipes that use it (F17). It
-/// changes their products' allergen data, so it needs EditAllergens as well.
-pub async fn set_label(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(fields): Form<Fields>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Production)?;
-        require(&state, &staff, Permission::EditAllergens)?;
-        let recipe = load_recipe(&state, &id).await?;
-        let Some(&(_, compound, _)) = LABEL_MODES
-            .iter()
-            .find(|(value, _, _)| *value == fields.text("op_etiket"))
-        else {
-            return Ok(Redirect::to(&recipe_path(recipe.id)).into_response());
-        };
-        let setting = LabelSetting {
-            compound,
-            name: fields.text("etiketnaam").to_owned(),
-        };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        match store::set_label(&mut conn, recipe.id, &setting).await {
-            Ok(updated) => Ok(saved(&headers, &recipe_path(updated.id))),
-            Err(recipes::Error::Invalid(_)) => {
-                let mut errors = Errors::default();
-                errors.add("etiketnaam", t(&state, "recipe-error-label-name"));
-                let form = RecipeForm {
-                    name: recipe.name.clone(),
-                    kind: recipe.kind.code().to_owned(),
-                    label: Some(setting),
-                };
-                render_recipe(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    Some(&recipe),
-                    form,
-                    errors,
-                    false,
-                )
-                .await
-            }
-            Err(other) => Err(recipe_error(&state, &other)),
-        }
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

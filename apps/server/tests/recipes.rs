@@ -336,11 +336,12 @@ async fn counter_staff_cannot_see_or_change_recipes(pool: PgPool) {
         format!("/staff/ingredients/{}/veld/name", k.flour.get()),
         format!("/staff/ingredients/{}/verwijderen", k.flour.get()),
         "/staff/recipes/new".to_owned(),
-        format!("/staff/recipes/{}", k.dough.get()),
+        recipe_field(k.dough, "name"),
+        recipe_field(k.dough, "lead_time"),
+        format!("/staff/recipes/{}/verwijderen", k.dough.get()),
         format!("/staff/recipes/{}/versions", k.dough.get()),
         format!("/staff/recipes/{}/products", k.dough.get()),
         format!("/staff/recipes/{}/products/1/remove", k.dough.get()),
-        format!("{version}/edit"),
         format!("{version}/freeze"),
         format!("{version}/current"),
     ] {
@@ -372,11 +373,12 @@ async fn changes_need_the_csrf_token(pool: PgPool) {
         "/staff/recipes/new".to_owned(),
         format!("/staff/ingredients/{}/veld/name", k.flour.get()),
         format!("/staff/ingredients/{}/verwijderen", k.flour.get()),
-        format!("/staff/recipes/{}", k.dough.get()),
+        recipe_field(k.dough, "name"),
+        recipe_field(k.dough, "lead_time"),
+        format!("/staff/recipes/{}/verwijderen", k.levain.get()),
         format!("/staff/recipes/{}/versions", k.dough.get()),
         format!("/staff/recipes/{}/products", k.dough.get()),
         format!("/staff/recipes/{}/products/1/remove", k.dough.get()),
-        format!("{version}/edit"),
         format!("{version}/freeze"),
         format!("{version}/current"),
     ] {
@@ -502,13 +504,20 @@ async fn baker_writes_a_recipe_with_levain_and_scales_it(pool: PgPool) {
             .await;
         assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.text);
     }
-    baker
-        .post(
-            &format!("{version}/edit"),
-            &[("lead_time", "36"), ("notes", "Desem om 20:00 aanzetten")],
-        )
-        .await
-        .redirects_to(&format!("{version}/edit?gewicht=1000&opgeslagen=1"));
+    let draft = k.dough_v1.get().to_string();
+    for (field, value) in [("lead_time", "36"), ("notes", "Desem om 20:00 aanzetten")] {
+        baker
+            .post(
+                &recipe_field(k.dough, field),
+                &[
+                    ("versie", draft.as_str()),
+                    ("gewicht", "1500"),
+                    (field, value),
+                ],
+            )
+            .await
+            .redirects_to(&format!("{version}/edit?gewicht=1500"));
+    }
 
     let page = baker.get(&format!("{version}?gewicht=1870&open=3")).await;
     assert_eq!(page.status, StatusCode::OK);
@@ -678,7 +687,7 @@ async fn baker_creates_a_recipe_and_links_a_product(pool: PgPool) {
             &[("name", "Rogge"), ("kind", "dough")],
         )
         .await;
-    let path = added_path(&created, "/staff/recipes");
+    let path = opened_path(&created);
     let page = baker.get(&path).await;
     page.shows(&english_with("recipe-version-number", &[("n", "1")]));
     page.shows(&english("recipe-products-none"));
@@ -729,12 +738,13 @@ async fn baker_creates_a_recipe_and_links_a_product(pool: PgPool) {
         StatusCode::NOT_FOUND
     );
 
-    let renamed = baker
-        .post(&path, &[("name", "Roggebrood recept"), ("kind", "dough")])
-        .await;
-    renamed.redirects_to(&saved_in_list(&path));
+    let field = format!("{path}/veld/name");
+    baker
+        .post(&field, &[("name", "Roggebrood recept")])
+        .await
+        .redirects_to(&path);
     baker.get("/staff/recipes").await.shows("Roggebrood recept");
-    let blank = baker.post(&path, &[("name", ""), ("kind", "dough")]).await;
+    let blank = baker.post(&field, &[("name", "")]).await;
     assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -794,7 +804,7 @@ async fn a_frozen_version_keeps_its_ingredient_roles_and_sub_recipe_kinds(pool: 
 
     let levain = format!("/staff/recipes/{}", k.levain.get());
     let kind = baker
-        .post(&levain, &[("name", "Desem"), ("kind", "dough")])
+        .post(&format!("{levain}/veld/kind"), &[("kind", "dough")])
         .await;
     assert_eq!(
         kind.status,
@@ -804,40 +814,32 @@ async fn a_frozen_version_keeps_its_ingredient_roles_and_sub_recipe_kinds(pool: 
     );
     kind.shows(&english("recipe-error-kind-frozen"));
     baker
-        .post(&levain, &[("name", "Desem 1:1"), ("kind", "preferment")])
+        .post(&format!("{levain}/veld/name"), &[("name", "Desem 1:1")])
         .await
-        .redirects_to(&saved_in_list(&levain));
+        .redirects_to(&levain);
 
     let no_product = baker
         .post(&format!("{levain}/products"), &[("product_id", "")])
         .await;
     no_product.redirects_to(&levain);
 
-    let htmx = |fields: &[(&str, &str)]| {
-        let mut all: Vec<(&str, &str)> = vec![("_csrf", &baker.token)];
-        all.extend_from_slice(fields);
-        Request::post(&levain)
-            .header(COOKIE, &baker.cookie)
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header("hx-request", "true")
-            .body(Body::from(Client::body(&all)))
-            .expect("request")
-    };
     let refused = baker
-        .send(htmx(&[("name", "Desem 1:1"), ("kind", "soaker")]))
+        .htmx_post(&format!("{levain}/veld/kind"), &[("kind", "soaker")])
         .await;
-    assert_eq!(refused.status, StatusCode::OK, "htmx swaps the form in");
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     refused.shows(&english("recipe-error-kind-frozen"));
+    refused.shows("<option value=\"soaker\" selected>");
+    refused.shows("id=\"toast-veld-kind\" role=\"alert\"");
     let saved = baker
-        .send(htmx(&[("name", "Desem"), ("kind", "preferment")]))
+        .htmx_post(&format!("{levain}/veld/name"), &[("name", "Desem")])
         .await;
-    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<h1 id=\"detail-titel\">Desem</h1>");
+    let mut conn = pool.acquire().await.expect("conn");
+    let stored = store::get(&mut conn, k.levain).await.expect("levain");
     assert_eq!(
-        saved
-            .headers
-            .get("hx-redirect")
-            .map(|v| v.to_str().expect("ascii")),
-        Some(saved_in_list(&levain).as_str())
+        (stored.name.as_str(), stored.kind),
+        ("Desem", RecipeKind::Preferment)
     );
 }
 
@@ -1287,6 +1289,7 @@ async fn a_frozen_version_is_read_only_and_opens_a_new_draft(pool: PgPool) {
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let version = version_path(k.dough, k.dough_v1);
     let salt = format!("i{}", k.salt.get());
+    let frozen = k.dough_v1.get().to_string();
 
     let page = baker.get(&version).await;
     page.shows(&english("recipe-edit-new-version"));
@@ -1308,7 +1311,10 @@ async fn a_frozen_version_is_read_only_and_opens_a_new_draft(pool: PgPool) {
             format!("{version}/lines/2/remove"),
             vec![("part", salt.as_str())],
         ),
-        (format!("{version}/edit"), vec![("lead_time", "3")]),
+        (
+            recipe_field(k.dough, "lead_time"),
+            vec![("versie", frozen.as_str()), ("lead_time", "3")],
+        ),
     ] {
         let refused = baker.post(&path, &fields).await;
         assert_eq!(refused.status, StatusCode::CONFLICT, "{path}");
@@ -1336,22 +1342,81 @@ async fn draft_details_save_without_touching_the_lines(pool: PgPool) {
     desembrood(&pool, &k).await;
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let version = version_path(k.dough, k.dough_v1);
-    baker
-        .post(
-            &format!("{version}/edit"),
-            &[("lead_time", "36"), ("notes", "Desem om 20:00 aanzetten")],
+    let draft = k.dough_v1.get().to_string();
+    let edit = baker.get(&format!("{version}/edit")).await;
+    for field in ["lead_time", "notes"] {
+        edit.shows(&format!("action=\"{}\"", recipe_field(k.dough, field)));
+    }
+    edit.shows(&format!(
+        "<input type=\"hidden\" name=\"versie\" value=\"{draft}\">"
+    ));
+    let lead = baker
+        .htmx_post(
+            &recipe_field(k.dough, "lead_time"),
+            &[("versie", &draft), ("lead_time", "36")],
         )
-        .await
-        .redirects_to(&format!("{version}/edit?gewicht=1000&opgeslagen=1"));
+        .await;
+    assert_eq!(lead.status, StatusCode::OK, "{}", lead.text);
+    lead.shows("<form class=\"autosave\" id=\"veld-lead_time\"");
+    lead.shows("value=\"36\"");
+    lead.lacks("role=\"alert\"");
+    let notes = baker
+        .htmx_post(
+            &recipe_field(k.dough, "notes"),
+            &[("versie", &draft), ("notes", "Desem om 20:00 aanzetten\n")],
+        )
+        .await;
+    assert_eq!(notes.status, StatusCode::OK, "{}", notes.text);
+    notes.shows(">Desem om 20:00 aanzetten\n</textarea>");
     let page = baker.get(&version).await;
     page.shows(&english_with("recipe-lead-time-value", &[("hours", "36")]));
     page.shows("Desem om 20:00 aanzetten");
+    let mut conn = pool.acquire().await.expect("conn");
+    let stored = store::version(&mut conn, k.dough, k.dough_v1)
+        .await
+        .expect("version");
+    assert_eq!(stored.notes, "Desem om 20:00 aanzetten");
+    assert_eq!(stored.lead_time_hours, Some(36));
     assert_eq!(stored_lines(&pool, k.dough_v1).await.len(), 4);
+
     let wrong = baker
-        .post(&format!("{version}/edit"), &[("lead_time", "200")])
+        .htmx_post(
+            &recipe_field(k.dough, "lead_time"),
+            &[("versie", &draft), ("lead_time", "200")],
+        )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
     wrong.shows(&english("recipe-lead-time-error"));
+    wrong.shows("value=\"200\"");
+    wrong.shows("<div class=\"toast toast-error\" id=\"toast-veld-lead_time\" role=\"alert\">");
+    let plain = baker
+        .post(
+            &recipe_field(k.dough, "lead_time"),
+            &[("versie", &draft), ("lead_time", "200")],
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("recipe-lead-time-error"));
+    plain.shows("id=\"veld-notes\"");
+    let stored = store::version(&mut conn, k.dough, k.dough_v1)
+        .await
+        .expect("version");
+    assert_eq!(stored.lead_time_hours, Some(36));
+
+    let other = k.levain_v1.get().to_string();
+    for versie in [other.as_str(), "", "x", "999"] {
+        let reply = baker
+            .htmx_post(
+                &recipe_field(k.dough, "notes"),
+                &[("versie", versie), ("notes", "Elders")],
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{versie}");
+    }
+    let levain = store::version(&mut conn, k.levain, k.levain_v1)
+        .await
+        .expect("levain");
+    assert_eq!(levain.notes, "");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1625,13 +1690,7 @@ async fn a_starter_hydration_is_edited_on_its_ingredient_page(pool: PgPool) {
     );
 }
 
-/// `/staff/x/7` becomes `/staff/x?opgeslagen=7`: where an edit form goes (ADR 0052).
-fn saved_in_list(path: &str) -> String {
-    let (list, id) = path.rsplit_once('/').expect("an object path");
-    format!("{list}?opgeslagen={id}")
-}
-
-/// The ingredient Nieuw created, from the detail page it opened (ADR 0056).
+/// The object Nieuw created, from the detail page it opened (ADR 0056).
 #[track_caller]
 fn opened_path(reply: &Reply) -> String {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
@@ -1640,17 +1699,6 @@ fn opened_path(reply: &Reply) -> String {
         .strip_suffix("?nieuw=1")
         .unwrap_or_else(|| panic!("{}", reply.location()))
         .to_owned()
-}
-
-/// The object a create form added, from the list it went back to.
-#[track_caller]
-fn added_path(reply: &Reply, list: &str) -> String {
-    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
-    let id = reply
-        .location()
-        .strip_prefix(&format!("{list}?toegevoegd="))
-        .unwrap_or_else(|| panic!("{}", reply.location()));
-    format!("{list}/{id}")
 }
 
 /// The list after an object's own form (ADR 0052): the row is named and highlighted.
@@ -1667,7 +1715,7 @@ fn names_saved_row(page: &Reply, message: &str, href: &str) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn recipe_forms_and_klaar_met_aanpassen_go_back_to_the_recipe_list(pool: PgPool) {
+async fn klaar_met_aanpassen_goes_back_to_the_recipe_list(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let created = baker
@@ -1676,29 +1724,12 @@ async fn recipe_forms_and_klaar_met_aanpassen_go_back_to_the_recipe_list(pool: P
             &[("name", "Rogge"), ("kind", "dough")],
         )
         .await;
-    assert_eq!(created.status, StatusCode::SEE_OTHER, "{}", created.text);
-    let id: i64 = created
-        .location()
-        .strip_prefix("/staff/recipes?toegevoegd=")
+    let path = opened_path(&created);
+    let id: i64 = path
+        .rsplit('/')
+        .next()
         .and_then(|id| id.parse().ok())
-        .unwrap_or_else(|| panic!("{}", created.location()));
-    let path = format!("/staff/recipes/{id}");
-    names_saved_row(
-        &baker.get(created.location()).await,
-        &english_with("added-row", &[("name", "Rogge")]),
-        &path,
-    );
-
-    let renamed = baker
-        .post(&path, &[("name", "Roggebrood"), ("kind", "dough")])
-        .await;
-    renamed.redirects_to(&format!("/staff/recipes?opgeslagen={id}"));
-    names_saved_row(
-        &baker.get(renamed.location()).await,
-        &english_with("saved-row", &[("name", "Roggebrood")]),
-        &path,
-    );
-
+        .expect("id");
     let version: i64 = sqlx::query_scalar("SELECT id FROM recipe_version WHERE recipe_id = $1")
         .bind(id)
         .fetch_one(&pool)
@@ -1709,6 +1740,11 @@ async fn recipe_forms_and_klaar_met_aanpassen_go_back_to_the_recipe_list(pool: P
         "<a class=\"button button-primary\" href=\"/staff/recipes?opgeslagen={id}\">{}</a>",
         english("recipe-done")
     ));
+    names_saved_row(
+        &baker.get(&format!("/staff/recipes?opgeslagen={id}")).await,
+        &english_with("saved-row", &[("name", "Rogge")]),
+        &path,
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -2583,4 +2619,415 @@ async fn a_frozen_version_with_a_draft_links_to_it_instead_of_rebalancing(pool: 
     let draft = baker.get(&version_path(old, v2.id)).await;
     draft.shows(&rebalance_button());
     draft.lacks(&open);
+}
+
+fn english_count(id: &str, n: i64) -> String {
+    let mut args = FluentArgs::new();
+    args.set("n", n);
+    Translator::english()
+        .expect("English texts")
+        .t(id, Some(&args))
+        .expect("message")
+}
+
+fn recipe_field(id: RecipeId, field: &str) -> String {
+    format!("/staff/recipes/{}/veld/{field}", id.get())
+}
+
+fn recipe_page(id: RecipeId) -> String {
+    format!("/staff/recipes/{}", id.get())
+}
+
+async fn stored_recipe(pool: &PgPool, id: RecipeId) -> recipes::Recipe {
+    let mut conn = pool.acquire().await.expect("conn");
+    store::get(&mut conn, id).await.expect("recipe")
+}
+
+async fn stored_version(pool: &PgPool, k: &Kitchen, id: RecipeVersionId) -> recipes::Version {
+    let mut conn = pool.acquire().await.expect("conn");
+    store::version(&mut conn, k.dough, id)
+        .await
+        .expect("version")
+}
+
+/// The opening tag of the form that posts to `action`.
+#[track_caller]
+fn form_tag<'a>(page: &'a Reply, action: &str) -> &'a str {
+    let at = page
+        .text
+        .find(&format!("action=\"{action}\""))
+        .unwrap_or_else(|| panic!("no form posts to {action} in:\n{}", page.text));
+    let start = page.text[..at].rfind("<form").expect("form tag");
+    let end = at + page.text[at..].find('>').expect("end of the tag");
+    &page.text[start..=end]
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_recipe_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page = baker.get(&recipe_page(k.dough)).await;
+    for field in ["name", "kind", "label"] {
+        page.shows(&format!("action=\"{}\"", recipe_field(k.dough, field)));
+    }
+    page.lacks(&format!("action=\"{}\"", recipe_page(k.dough)));
+    page.shows("<h1 id=\"detail-titel\">Desembrood</h1>");
+    page.shows(&english("recipe-kind-dough"));
+
+    let renamed = baker
+        .htmx_post(&recipe_field(k.dough, "name"), &[("name", " Roggebrood ")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("<form class=\"autosave\" id=\"veld-name\"");
+    renamed.shows("value=\"Roggebrood\"");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    renamed.shows("<h1 id=\"detail-titel\">Roggebrood</h1>");
+    renamed.lacks("<html");
+    renamed.lacks("role=\"alert\"");
+
+    let kind = baker
+        .htmx_post(&recipe_field(k.dough, "kind"), &[("kind", "filling")])
+        .await;
+    assert_eq!(kind.status, StatusCode::OK, "{}", kind.text);
+    kind.shows("<option value=\"filling\" selected>");
+    kind.shows(&english("recipe-kind-filling"));
+    kind.shows("id=\"etiket-nu\" hx-swap-oob=\"true\"");
+    kind.shows(&english_with(
+        "recipe-label-now-compound",
+        &[("name", "Roggebrood")],
+    ));
+
+    let label = baker
+        .htmx_post(
+            &recipe_field(k.dough, "label"),
+            &[("op_etiket", "samengesteld"), ("etiketnaam", "vulling")],
+        )
+        .await;
+    assert_eq!(label.status, StatusCode::OK, "{}", label.text);
+    label.shows("value=\"samengesteld\" selected");
+    label.shows(&english_with(
+        "recipe-label-now-compound",
+        &[("name", "vulling")],
+    ));
+
+    let stored = stored_recipe(&pool, k.dough).await;
+    assert_eq!(stored.name, "Roggebrood");
+    assert_eq!(stored.kind, RecipeKind::Filling);
+    assert_eq!(stored.label.compound, Some(true));
+    assert_eq!(stored.label.name, "vulling");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_recipe_field_keeps_what_was_typed_and_says_why(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let blank = baker
+        .htmx_post(&recipe_field(k.dough, "name"), &[("name", "")])
+        .await;
+    assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+    blank.shows(&english("recipe-error-name"));
+    blank.shows("aria-invalid=\"true\"");
+    blank.shows("hx-swap-oob=\"beforeend:#toasts\"");
+    blank.shows("<div class=\"toast toast-error\" id=\"toast-veld-name\" role=\"alert\">");
+    blank.lacks("detail-kop");
+
+    let taken = baker
+        .htmx_post(&recipe_field(k.dough, "name"), &[("name", "desem")])
+        .await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    taken.shows(&english("recipe-error-duplicate"));
+    taken.shows("value=\"desem\"");
+
+    let kind = baker
+        .htmx_post(&recipe_field(k.dough, "kind"), &[("kind", "brood")])
+        .await;
+    assert_eq!(kind.status, StatusCode::UNPROCESSABLE_ENTITY);
+    kind.shows(&english("recipe-error-kind"));
+
+    let long = "v".repeat(81);
+    let label = baker
+        .htmx_post(
+            &recipe_field(k.dough, "label"),
+            &[("op_etiket", "samengesteld"), ("etiketnaam", &long)],
+        )
+        .await;
+    assert_eq!(label.status, StatusCode::UNPROCESSABLE_ENTITY);
+    label.shows(&english("recipe-error-label-name"));
+    label.shows(&format!("value=\"{long}\""));
+    label.shows("value=\"samengesteld\" selected");
+    label.shows("id=\"toast-veld-label\" role=\"alert\"");
+    let mode = baker
+        .htmx_post(&recipe_field(k.dough, "label"), &[("op_etiket", "half")])
+        .await;
+    assert_eq!(mode.status, StatusCode::UNPROCESSABLE_ENTITY);
+    mode.shows(&english("recipe-error-label-mode"));
+
+    let plain = baker
+        .post(&recipe_field(k.dough, "name"), &[("name", "")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("recipe-error-name"));
+    plain.shows("id=\"veld-kind\"");
+
+    for path in [
+        "/staff/recipes/999/veld/name".to_owned(),
+        "/staff/recipes/x/veld/name".to_owned(),
+        recipe_field(k.dough, "price"),
+    ] {
+        assert_eq!(
+            baker.htmx_post(&path, &[("name", "Anders")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    let stored = stored_recipe(&pool, k.dough).await;
+    assert_eq!(stored.name, "Desembrood");
+    assert_eq!(stored.kind, RecipeKind::Dough);
+    assert_eq!(stored.label.compound, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recipe_fields_save_anytime_and_version_fields_only_on_a_draft(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    store::freeze(&mut conn, k.dough, k.dough_v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let frozen = k.dough_v1.get().to_string();
+
+    let renamed = baker
+        .htmx_post(&recipe_field(k.dough, "name"), &[("name", "Desem wit")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    let label = baker
+        .htmx_post(
+            &recipe_field(k.dough, "label"),
+            &[("op_etiket", "los"), ("etiketnaam", "")],
+        )
+        .await;
+    assert_eq!(label.status, StatusCode::OK, "{}", label.text);
+    let stored = stored_recipe(&pool, k.dough).await;
+    assert_eq!(stored.name, "Desem wit");
+    assert_eq!(stored.label.compound, Some(false));
+
+    for (field, value) in [
+        ("lead_time", "12"),
+        ("notes", "Anders"),
+        ("method_text", "Meng"),
+    ] {
+        let refused = baker
+            .htmx_post(
+                &recipe_field(k.dough, field),
+                &[("versie", &frozen), (field, value)],
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        refused.shows(&english("recipe-error-frozen"));
+        refused.shows(&format!("id=\"toast-veld-{field}\" role=\"alert\""));
+        refused.shows(&format!("<form class=\"autosave\" id=\"veld-{field}\""));
+    }
+    let plain = baker
+        .post(
+            &recipe_field(k.dough, "notes"),
+            &[("versie", &frozen), ("notes", "Anders")],
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::CONFLICT, "{}", plain.text);
+    let v1 = stored_version(&pool, &k, k.dough_v1).await;
+    assert_eq!((v1.lead_time_hours, v1.notes.as_str()), (None, ""));
+
+    let draft = store::new_version(&mut conn, k.dough)
+        .await
+        .expect("draft")
+        .id;
+    recipes::method::set_kind(
+        &mut conn,
+        draft,
+        &recipes::method::stamp(&recipes::Method::None),
+        recipes::MethodKind::Text,
+    )
+    .await
+    .expect("text");
+    let versie = draft.get().to_string();
+    let edit = baker
+        .get(&format!("{}/edit", version_path(k.dough, draft)))
+        .await;
+    edit.shows(&format!(
+        "action=\"{}\"",
+        recipe_field(k.dough, "method_text")
+    ));
+    let notes = baker
+        .htmx_post(
+            &recipe_field(k.dough, "notes"),
+            &[("versie", &versie), ("notes", " Koud rijzen ")],
+        )
+        .await;
+    assert_eq!(notes.status, StatusCode::OK, "{}", notes.text);
+    notes.shows("> Koud rijzen </textarea>");
+    let text = baker
+        .htmx_post(
+            &recipe_field(k.dough, "method_text"),
+            &[("versie", &versie), ("method_text", "Meng alles \r\n")],
+        )
+        .await;
+    assert_eq!(text.status, StatusCode::OK, "{}", text.text);
+    text.shows(">Meng alles \r\n</textarea>");
+    assert_eq!(stored_version(&pool, &k, draft).await.notes, "Koud rijzen");
+    assert_eq!(
+        recipes::method::method(&mut conn, draft)
+            .await
+            .expect("method"),
+        recipes::Method::Text("Meng alles".to_owned())
+    );
+    assert_eq!(stored_version(&pool, &k, k.dough_v1).await.notes, "");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn nieuw_asks_the_name_and_kind_and_opens_the_recipe(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let form = baker.get("/staff/recipes/new").await;
+    form.shows("name=\"name\"");
+    form.shows("name=\"kind\"");
+    form.lacks("name=\"op_etiket\"");
+    let created = baker
+        .post(
+            "/staff/recipes/new",
+            &[("name", "Kaneelvulling"), ("kind", "filling")],
+        )
+        .await;
+    let path = opened_path(&created);
+    let page = baker.get(created.location()).await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows("<h1 id=\"detail-titel\">Kaneelvulling</h1>");
+    page.shows(&english_with("recipe-version-number", &[("n", "1")]));
+    page.shows(&format!("href=\"{path}?verwijderen=1\""));
+    let taken = baker
+        .post(
+            "/staff/recipes/new",
+            &[("name", "kaneelvulling"), ("kind", "filling")],
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    taken.shows(&english("recipe-error-duplicate"));
+    taken.shows("value=\"kaneelvulling\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unused_recipe_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let (filling, _) = recipe(&pool, "Maanzaadvulling", RecipeKind::Filling).await;
+    let page = recipe_page(filling);
+    let delete = format!("{page}/verwijderen");
+
+    let quiet = baker.get(&page).await;
+    quiet.shows(&format!("href=\"{page}?verwijderen=1\""));
+    quiet.lacks(&format!("action=\"{delete}\""));
+    let asked = baker.htmx_get(&format!("{page}?verwijderen=1")).await;
+    asked.shows(&english("inline-delete-ask"));
+    asked.shows(&format!("action=\"{delete}\""));
+
+    assert_eq!(
+        baker.post_raw(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        counter.post(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    baker
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/recipes?verwijderd=1");
+    baker
+        .get("/staff/recipes?verwijderd=1")
+        .await
+        .shows(&english("recipe-deleted"));
+    assert_eq!(baker.get(&page).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(baker.post(&delete, &[]).await.status, StatusCode::NOT_FOUND);
+
+    let levain = recipe_page(k.levain);
+    let why = english_with(
+        "recipe-delete-refused",
+        &[(
+            "reasons",
+            &english_with("recipe-delete-used-by", &[("names", "Desembrood")]),
+        )],
+    );
+    let used = baker.get(&levain).await;
+    used.shows(&why);
+    used.lacks(&format!("href=\"{levain}?verwijderen=1\""));
+    let refused = baker.post(&format!("{levain}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&why);
+    stored_recipe(&pool, k.levain).await;
+
+    let mut conn = pool.acquire().await.expect("conn");
+    store::freeze(&mut conn, k.dough, k.dough_v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    let dough = recipe_page(k.dough);
+    baker.get(&dough).await.shows(&english_with(
+        "recipe-delete-refused",
+        &[("reasons", &english_count("recipe-delete-frozen", 1))],
+    ));
+    assert_eq!(
+        baker
+            .post(&format!("{dough}/verwijderen"), &[])
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    stored_recipe(&pool, k.dough).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_in_gebruik_nemen_and_rebalancing_never_autosave(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    store::freeze(&mut conn, k.dough, k.dough_v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    let draft = store::new_version(&mut conn, k.dough)
+        .await
+        .expect("draft")
+        .id;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, draft);
+    let page = baker.get(&version).await;
+    let edit = baker.get(&format!("{version}/edit")).await;
+    page.shows(&rebalance_button());
+    edit.shows("class=\"autosave\"");
+    for (shown, action) in [
+        (&page, "freeze"),
+        (&page, "current"),
+        (&page, "flour"),
+        (&edit, "flour"),
+    ] {
+        let tag = form_tag(shown, &format!("{version}/{action}"));
+        assert!(
+            !tag.contains("autosave") && !tag.contains("hx-trigger"),
+            "{action} is a button of its own: {tag}"
+        );
+    }
+    assert!(
+        stored_version(&pool, &k, draft).await.frozen_at.is_none(),
+        "showing the pages changes nothing"
+    );
+    assert_eq!(
+        stored_recipe(&pool, k.dough).await.current_version_id,
+        Some(k.dough_v1)
+    );
 }

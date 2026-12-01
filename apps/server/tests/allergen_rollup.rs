@@ -742,11 +742,11 @@ async fn a_filling_is_approved_and_labelled_as_a_compound_ingredient(pool: PgPoo
     ));
     baker
         .post(
-            &format!("{recipe}/etiket"),
+            &format!("{recipe}/veld/label"),
             &[("op_etiket", "samengesteld"), ("etiketnaam", "vulling")],
         )
         .await
-        .redirects_to(&format!("{recipe}?opgeslagen=1"));
+        .redirects_to(&recipe);
     let cleared = products::get(&mut pool.acquire().await.unwrap(), b.bread)
         .await
         .unwrap();
@@ -809,7 +809,7 @@ async fn the_compound_setting_needs_allergen_rights_and_a_short_name(pool: PgPoo
     let recipe = format!("/staff/recipes/{}", filling.get());
     let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
     let refused = counter
-        .post(&format!("{recipe}/etiket"), &[("op_etiket", "los")])
+        .post(&format!("{recipe}/veld/label"), &[("op_etiket", "los")])
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
@@ -817,7 +817,7 @@ async fn the_compound_setting_needs_allergen_rights_and_a_short_name(pool: PgPoo
     let long = "v".repeat(81);
     let reply = baker
         .post(
-            &format!("{recipe}/etiket"),
+            &format!("{recipe}/veld/label"),
             &[("op_etiket", "samengesteld"), ("etiketnaam", &long)],
         )
         .await;
@@ -826,9 +826,9 @@ async fn the_compound_setting_needs_allergen_rights_and_a_short_name(pool: PgPoo
     reply.shows(&format!("value=\"{long}\""));
     reply.shows("value=\"samengesteld\" selected");
     baker
-        .post(&format!("{recipe}/etiket"), &[("op_etiket", "los")])
+        .post(&format!("{recipe}/veld/label"), &[("op_etiket", "los")])
         .await
-        .redirects_to(&format!("{recipe}?opgeslagen=1"));
+        .redirects_to(&recipe);
     baker
         .get(&recipe)
         .await

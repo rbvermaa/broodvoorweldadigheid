@@ -327,7 +327,9 @@ pub struct MethodEditor {
     /// The dough weight the page shows, kept across a change.
     pub grams: String,
     pub kind_action: String,
+    /// Where the free text saves on its own (ADR 0056), with the version it belongs to.
     pub text_action: String,
+    pub version: String,
     pub text: String,
     pub text_error: String,
     pub steps: Vec<StepRow>,
@@ -339,7 +341,8 @@ pub struct MethodEditor {
     pub add: Option<StepFields>,
     pub add_action: String,
     pub switches: Vec<Switch>,
-    /// Content would go on a switch, so each switch asks first.
+    /// Content would go on a switch, so each switch asks first. Text always asks: it saves
+    /// as you type, after the page was made.
     pub asks: bool,
     pub notice: Option<Message>,
     pub saved: bool,
@@ -483,7 +486,11 @@ pub fn editor(
         stamp: seen.unwrap_or_else(|| store::stamp(method)),
         grams,
         kind_action: format!("{base}/method"),
-        text_action: format!("{base}/text"),
+        text_action: format!(
+            "{}/veld/method_text",
+            base.split("/versions/").next().unwrap_or(base)
+        ),
+        version: base.rsplit('/').next().unwrap_or_default().to_owned(),
         text,
         text_error,
         steps: rows,
@@ -501,13 +508,13 @@ pub fn editor(
             .filter(|to| *to != kind)
             .map(|to| switch(state, kind, to))
             .collect(),
-        asks: !method.is_empty(),
+        asks: !method.is_empty() || kind == MethodKind::Text,
         notice,
         saved,
     }
 }
 
-fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
+pub(super) fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
     let id = match error {
         recipes::Error::Frozen => "recipe-error-frozen",
         recipes::Error::Stale => "method-error-stale",
@@ -537,7 +544,6 @@ pub struct Posted {
 /// A change to make, with what the page showed if it is refused.
 enum Change {
     Kind(MethodKind),
-    Text(String),
     Step(Option<usize>, StepEdit),
 }
 
@@ -591,16 +597,6 @@ async fn change(
                 store::set_kind(&mut conn, loaded.version.id, seen, kind).await,
                 MethodState::default(),
             ),
-            Change::Text(text) => {
-                let result = store::save_text(&mut conn, loaded.version.id, &text).await;
-                (
-                    result,
-                    MethodState {
-                        text: Some((text, String::new())),
-                        ..MethodState::default()
-                    },
-                )
-            }
             Change::Step(position, edit) => {
                 let fields = match &edit {
                     StepEdit::Add(step) | StepEdit::Set { step, .. } => {
@@ -643,31 +639,21 @@ async fn change(
             return refused_fragment(&state, &session, text).await;
         }
         let mut typed = typed;
-        let mut text = text;
-        if matches!(error, recipes::Error::Stale) {
-            if typed.step.as_ref().is_some_and(|(at, _)| at.is_some()) {
-                typed.step = None;
-            }
-            if let Some((lost, _)) = typed.text.take() {
-                text = t_with(&state, "method-error-stale-text", &[("text", lost)]);
-            }
+        if matches!(error, recipes::Error::Stale)
+            && typed.step.as_ref().is_some_and(|(at, _)| at.is_some())
+        {
+            typed.step = None;
         }
         let current = load(&state, &id, &version).await?;
         let mut view = EditView::read(&state, &fields, &current);
         view.method = MethodState {
             notice: Some(Message {
                 kind: "error",
-                text: text.clone(),
+                text,
                 link: None,
             }),
             ..typed
         };
-        if let (recipes::Error::Invalid("method_text"), Some((_, error))) =
-            (&error, view.method.text.as_mut())
-        {
-            text.clone_into(error);
-            view.method.notice = None;
-        }
         render_edit(
             &reply(refused_status(&headers, Some(&error))),
             &current,
@@ -700,25 +686,6 @@ pub async fn set_kind(
         fields,
     };
     change(state, staff, session, headers, posted, kind_change).await
-}
-
-pub async fn save_text(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    Path((id, version)): Path<(String, String)>,
-    Form(fields): Form<Fields>,
-) -> Response {
-    let posted = Posted {
-        id,
-        version,
-        fields,
-    };
-    change(state, staff, session, headers, posted, |_, fields| {
-        Ok(Change::Text(clean_text(fields.raw("tekst"))))
-    })
-    .await
 }
 
 fn step_change(

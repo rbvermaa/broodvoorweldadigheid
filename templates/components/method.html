@@ -1,13 +1,14 @@
 {# The instructions of a recipe version (ADR 0049). method: backoffice::recipes::method::
    MethodView, read-only: free text as paragraphs, or steps with the clock time each starts
    from a start time that only lives in the URL. method_editor: MethodEditor, the same on a
-   draft as a free text or a table of steps whose cells save their row on change; every
-   change swaps #werkwijze through htmx. #}
+   draft as a free text that saves on its own (text_field, ADR 0056) or a table of steps
+   whose cells save their row on change; every other change swaps #werkwijze through htmx. #}
 {% import "components/button.html" as b %}
 {% import "components/dialog.html" as d %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
+{% import "components/staff.html" as st %}
 
 {% macro lines(items) %}
 {%- for line in items.iter() %}{% if !loop.first %}<br>{% endif %}{{ line }}{% endfor -%}
@@ -96,6 +97,14 @@
 <button type="submit" class="method-icon-button" id="{{ form }}-{{ what }}">{{ layout.icon_labelled(icon, label.as_str())? }}</button></form>
 {% endmacro %}
 
+{# The free text of draft `version`, in a form of its own that saves as you type. #}
+{% macro text_field(action, version, grams, text, error) %}
+{% call st::autosave("method_text", action, layout.t("method-text-label")?, "keyup changed delay:600ms, change") %}
+<input type="hidden" name="versie" value="{{ version }}"><input type="hidden" name="gewicht" value="{{ grams }}">
+{% call f::field("textarea", "method_text", layout.t("method-text-label")?, value = text, hint = layout.t("method-text-hint")?, error = error) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro method_editor(m) %}
 <section id="werkwijze" class="method" aria-labelledby="werkwijze-titel">
 <h2 id="werkwijze-titel">{{ layout.t("method-title")? }}</h2>
@@ -106,11 +115,9 @@
 {%- if m.kind == "none" %}
 <p class="field-hint">{{ layout.t("method-none-hint")? }}</p>
 {%- else if m.kind == "text" %}
-<form class="method-form" method="post" action="{{ m.text_action }}" hx-post="{{ m.text_action }}" hx-sync="this:drop" hx-include=".method-notes-toggle" hx-target="#werkwijze" hx-select="#werkwijze" hx-swap="outerHTML">
-{%- call keep(m) %}{% endcall %}
-{% call f::field("textarea", "tekst", layout.t("method-text-label")?, value = m.text, hint = layout.t("method-text-hint")?, error = m.text_error) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-</form>
+<div class="method-form">
+{% call text_field(m.text_action, m.version, m.grams, m.text, m.text_error) %}{% endcall %}
+</div>
 {%- else %}
 <p class="field-hint">{% if m.steps.is_empty() %}{{ layout.t("method-steps-empty")? }}{% else %}{{ layout.t("method-edit-hint")? }}{% endif %}</p>
 {%- if !m.steps.is_empty() %}
@@ -178,6 +185,12 @@
 <p class="field-hint">{{ layout.t("method-error-steps")? }}</p>
 {%- endif %}
 {%- endif %}
+{% call switches(m) %}{% endcall %}
+</section>
+{% endmacro %}
+
+{# The switches to another kind; they post the stamp of the instructions shown. #}
+{% macro switches(m) %}
 {% call l::cluster() %}
 {%- for sw in m.switches %}
 {%- if m.asks %}
@@ -193,8 +206,15 @@
 {% endcall %}
 {%- if m.asks %}
 {%- for sw in m.switches %}
-{% call d::confirm_dialog(sw.dialog, sw.label, sw.text, sw.confirm, m.kind_action) %}<input type="hidden" name="kind" value="{{ sw.kind }}"><input type="hidden" name="seen" value="{{ m.stamp }}"><input type="hidden" name="gewicht" value="{{ m.grams }}">{% endcall %}
+{% call d::confirm_dialog(sw.dialog, sw.label, sw.text, sw.confirm, m.kind_action) %}<input type="hidden" name="kind" value="{{ sw.kind }}"><input type="hidden" id="{{ sw.dialog }}-seen" name="seen" value="{{ m.stamp }}"><input type="hidden" name="gewicht" value="{{ m.grams }}">{% endcall %}
 {%- endfor %}
 {%- endif %}
-</section>
+{% endmacro %}
+
+{# After the free text saved on its own: the new stamp for each switch dialog, out of band,
+   so an open dialog stays open. Text always asks first, so nothing else changes. #}
+{% macro switch_stamps(m) %}
+{%- for sw in m.switches %}
+<input type="hidden" id="{{ sw.dialog }}-seen" name="seen" value="{{ m.stamp }}" hx-swap-oob="true">
+{%- endfor %}
 {% endmacro %}

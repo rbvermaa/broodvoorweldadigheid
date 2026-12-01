@@ -127,7 +127,7 @@
 {%- endfor %}
 {%- endif %}
 {%- if e.add.is_some() %}
-<input type="hidden" name="gewicht" value="{{ e.grams }}" form="regel-nieuw"><input type="hidden" name="seen" value="{{ e.stamp }}" form="regel-nieuw"><input type="hidden" name="gewicht" value="{{ e.grams }}" form="gegevens">
+<input type="hidden" name="gewicht" value="{{ e.grams }}" form="regel-nieuw"><input type="hidden" name="seen" value="{{ e.stamp }}" form="regel-nieuw">
 {%- endif %}
 </div>
 {%- if let Some(add) = e.add %}

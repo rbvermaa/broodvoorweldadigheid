@@ -463,11 +463,15 @@ async fn free_text_is_shown_as_plain_paragraphs(pool: PgPool) {
         .post(&format!("{path}/method"), &[("kind", "text"), ("seen", &s)])
         .await;
     let text = "Meng <b>alles</b> & kneed.\r\nLaat rusten.\r\n\r\n\r\n<script>alert(1)</script>";
+    let field = format!("/staff/recipes/{}/veld/method_text", recipe_id.get());
+    let version = v1.get().to_string();
     let saved = baker
-        .post_htmx(&format!("{path}/text"), &[("tekst", text)])
+        .post_htmx(&field, &[("versie", &version), ("method_text", text)])
         .await;
-    assert_eq!(saved.status, StatusCode::OK);
-    saved.shows_text(&english("saved"));
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<form class=\"autosave\" id=\"veld-method_text\"");
+    saved.lacks("<html");
+    saved.shows("Laat rusten.\r\n\r\n\r\n&#60;script&#62;");
     assert_eq!(
         stored(&pool, v1).await,
         Method::Text(
@@ -485,7 +489,7 @@ async fn free_text_is_shown_as_plain_paragraphs(pool: PgPool) {
 
     let long = "x".repeat(10_001);
     let refused = baker
-        .post(&format!("{path}/text"), &[("tekst", &long)])
+        .post(&field, &[("versie", &version), ("method_text", &long)])
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     refused.shows_text(&english("method-error-text"));
@@ -565,10 +569,14 @@ async fn a_frozen_version_shows_its_steps_and_refuses_changes(pool: PgPool) {
         .expect("freeze");
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let path = version_path(recipe_id, v1);
+    let version = v1.get().to_string();
     let s = seen(&pool, v1).await;
     for (url, fields) in [
         (format!("{path}/method"), vec![("kind", "text")]),
-        (format!("{path}/text"), vec![("tekst", "Meng")]),
+        (
+            format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
+            vec![("versie", version.as_str()), ("method_text", "Meng")],
+        ),
         (format!("{path}/steps"), vec![("stap-nieuw-naam", "Vormen")]),
         (format!("{path}/steps/0"), vec![("stap-0-naam", "Rijzen")]),
         (format!("{path}/steps/0/remove"), vec![]),
@@ -604,13 +612,13 @@ async fn instruction_changes_need_production_and_the_csrf_token(pool: PgPool) {
     let fields = [
         ("seen", s.as_str()),
         ("kind", "none"),
-        ("tekst", "Meng"),
+        ("method_text", "Meng"),
         ("stap-nieuw-naam", "Vormen"),
         ("stap-0-naam", "Vormen"),
     ];
     for url in [
         format!("{path}/method"),
-        format!("{path}/text"),
+        format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
         format!("{path}/steps"),
         format!("{path}/steps/0"),
         format!("{path}/steps/0/remove"),
@@ -860,4 +868,66 @@ async fn open_notes_stay_open_and_the_end_warns_about_untimed_steps(pool: PgPool
     saved.shows("id=\"stap-1-weg\"");
     saved.shows("id=\"stap-0-neer\"");
     saved.shows_text("1 step has no duration and isn’t counted.");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_kind_switch_after_the_text_saved_on_its_own_is_not_stale(pool: PgPool) {
+    let app = app(pool.clone());
+    let (recipe_id, v1) = recipe(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = version_path(recipe_id, v1);
+    let s = seen(&pool, v1).await;
+    baker
+        .post(&format!("{path}/method"), &[("kind", "text"), ("seen", &s)])
+        .await;
+    let page = baker.get(&format!("{path}/edit?gewicht=1500")).await;
+    page.shows("id=\"werkwijze-text-steps-seen\"");
+    page.shows("<input type=\"hidden\" name=\"gewicht\" value=\"1500\">");
+    let saved = baker
+        .post_htmx(
+            &format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
+            &[
+                ("versie", &v1.get().to_string()),
+                ("gewicht", "1500"),
+                ("method_text", "Meng alles"),
+            ],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    let fresh = seen(&pool, v1).await;
+    assert_ne!(fresh, s);
+    saved.shows(&format!(
+        "<input type=\"hidden\" id=\"werkwijze-text-steps-seen\" name=\"seen\" value=\"{fresh}\" hx-swap-oob=\"true\">"
+    ));
+    saved.lacks("<dialog");
+    saved.shows("name=\"gewicht\" value=\"1500\"");
+    let switched = baker
+        .post(
+            &format!("{path}/method"),
+            &[("kind", "steps"), ("seen", &fresh)],
+        )
+        .await;
+    assert_eq!(switched.status, StatusCode::SEE_OTHER, "{}", switched.text);
+    assert_eq!(stored(&pool, v1).await, Method::Steps(Vec::new()));
+    saved.lacks("method-form");
+
+    let lost = baker
+        .post(
+            &format!("/staff/recipes/{}/veld/method_text", recipe_id.get()),
+            &[
+                ("versie", &v1.get().to_string()),
+                ("method_text", "Kneden "),
+            ],
+        )
+        .await;
+    assert_eq!(
+        lost.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        lost.text
+    );
+    lost.shows_text(&english_with(
+        "method-error-stale-text",
+        &[("text", "Kneden")],
+    ));
 }

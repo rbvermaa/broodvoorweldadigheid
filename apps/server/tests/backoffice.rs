@@ -6021,7 +6021,7 @@ async fn products_ingredients_recipes_and_polls_are_searched_by_name(pool: PgPoo
         baker
             .post("/staff/recipes/new", &[("name", name), ("kind", "dough")])
             .await
-            .back_to_list("/staff/recipes", "toegevoegd");
+            .opens_new("/staff/recipes");
     }
     let page = baker.get("/staff/recipes?q=rog").await;
     page.shows(">Rogge<");
@@ -6210,7 +6210,7 @@ async fn the_search_everywhere_groups_what_you_may_open(pool: PgPool) {
             &[("name", "Desembrood"), ("kind", "dough")],
         )
         .await
-        .back_to_list("/staff/recipes", "toegevoegd");
+        .opens_new("/staff/recipes");
     let charity: i64 = sqlx::query_scalar(
         "INSERT INTO charity (name, description, url)
         VALUES ('Desem voor iedereen', 'Brood voor wie het nodig heeft.', 'https://example.org/desem')
