@@ -55,6 +55,9 @@ pub enum ConfigError {
     BaseUrl(&'static str, String),
     #[error("{0} is not a positive number of seconds: {1}")]
     Timeout(&'static str, String),
+    /// The key has characters an HTTP header cannot carry; the value is never shown.
+    #[error("{0} is not a usable API key")]
+    ApiKey(&'static str),
 }
 
 impl Config {
@@ -98,7 +101,7 @@ impl Config {
             base_url,
             model: model.trim().to_owned(),
             timeout: timeout(names.timeout, get(names.timeout))?,
-            api_key: get(names.api_key).and_then(|key| ApiKey::new(&key)),
+            api_key: api_key(names.api_key, get(names.api_key))?,
             label: get(names.label).map(|label| label.trim().to_owned()),
         }))
     }
@@ -109,6 +112,15 @@ impl Config {
         Url::parse(&format!("{root}/v1/chat/completions"))
             .map_err(|_| ConfigError::BaseUrl("base URL", self.base_url.to_string()))
     }
+}
+
+/// `None` when unset.
+pub(crate) fn api_key(
+    name: &'static str,
+    key: Option<String>,
+) -> Result<Option<ApiKey>, ConfigError> {
+    key.map(|key| ApiKey::new(&key).ok_or(ConfigError::ApiKey(name)))
+        .transpose()
 }
 
 pub(crate) fn timeout(name: &'static str, secs: Option<String>) -> Result<Duration, ConfigError> {

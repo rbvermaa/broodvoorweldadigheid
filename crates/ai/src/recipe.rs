@@ -243,7 +243,7 @@ impl PasteError {
 }
 
 /// Reads a recipe from an answer pasted from a chat app: the first JSON object in it,
-/// inside a ```json block when there is one, with prose around it allowed. It gets the
+/// inside the first ``` block when there is one, with prose around it allowed. It gets the
 /// same [`Output::check`] as a model's answer.
 ///
 /// # Errors
@@ -252,16 +252,18 @@ pub fn parse_pasted(text: &str) -> Result<Pasted, PasteError> {
     if text.len() > MAX_PASTE_BYTES {
         return Err(PasteError::TooLarge);
     }
-    let region = fenced(text).unwrap_or(text);
-    let (first, rest) = first_object(region).ok_or(PasteError::NoJson)?;
-    let first = first.map_err(PasteError::BadJson)?;
+    let found = match fenced(text).and_then(valid_object) {
+        Some(Ok(found)) => Ok(found),
+        _ => valid_object(text).ok_or(PasteError::NoJson)?,
+    };
+    let (object, rest) = found.map_err(PasteError::BadJson)?;
     let value: RecipeExtract =
-        serde_json::from_str(first).map_err(|error| PasteError::Invalid(error.to_string()))?;
+        serde_json::from_str(object).map_err(|error| PasteError::Invalid(error.to_string()))?;
     value.check().map_err(PasteError::Invalid)?;
     let after = &text[offset_in(text, rest)..];
     Ok(Pasted {
         value,
-        more_than_one: has_object(after),
+        more_than_one: matches!(valid_object(after), Some(Ok(_))),
     })
 }
 
@@ -270,17 +272,29 @@ fn offset_in(whole: &str, part: &str) -> usize {
     (part.as_ptr() as usize).saturating_sub(whole.as_ptr() as usize)
 }
 
-/// The inside of the first ```json block.
+/// The inside of the first ``` block, without its language tag (`json`, `JSON` or none).
 fn fenced(text: &str) -> Option<&str> {
-    let start = text.find("```json")? + "```json".len();
+    let start = text.find("```")? + "```".len();
     let inside = &text[start..];
+    let inside = match inside.split_once('\n') {
+        Some((tag, body)) if !tag.contains('{') => body,
+        _ => inside,
+    };
     Some(inside.find("```").map_or(inside, |end| &inside[..end]))
 }
 
-/// The first `{…}` in `text` with its braces balanced, and the text after it.
+/// The first `{` that opens a JSON object: one followed by a key or `}`. Braces in prose,
+/// such as "{as asked}", do not count.
+fn object_start(text: &str) -> Option<usize> {
+    text.match_indices('{')
+        .map(|(at, _)| at)
+        .find(|&at| matches!(text[at + 1..].trim_start().chars().next(), Some('"' | '}')))
+}
+
+/// The first JSON-looking `{…}` in `text` with its braces balanced, and the text after it.
 /// `Err` when the object is not closed or is not valid JSON.
 fn first_object(text: &str) -> Option<(Result<&str, String>, &str)> {
-    let start = text.find('{')?;
+    let start = object_start(text)?;
     let mut depth = 0_usize;
     let mut in_string = false;
     let mut escaped = false;
@@ -317,17 +331,23 @@ fn first_object(text: &str) -> Option<(Result<&str, String>, &str)> {
     ))
 }
 
-fn has_object(mut text: &str) -> bool {
+/// The first valid JSON object in `text` and the text after it, skipping invalid ones;
+/// `Err` with the first one's error when none is valid.
+fn valid_object(mut text: &str) -> Option<Result<(&str, &str), String>> {
+    let mut first_error = None;
     while let Some((object, rest)) = first_object(text) {
-        if object.is_ok() {
-            return true;
+        match object {
+            Ok(object) => return Some(Ok((object, rest))),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
         }
         if rest.is_empty() {
-            return false;
+            break;
         }
         text = rest;
     }
-    false
+    first_error.map(Err)
 }
 
 #[cfg(test)]

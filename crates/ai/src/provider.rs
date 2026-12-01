@@ -5,7 +5,7 @@ use reqwest::Url;
 
 use crate::claude::{CLAUDE_BASE_URL, CLAUDE_DEFAULT_MODEL, ClaudeClient, ClaudeConfig};
 use crate::client::{Client, Error, Failure, Image, Output, Reply};
-use crate::config::{AI, AI2, Config, ConfigError, timeout};
+use crate::config::{AI, AI2, Config, ConfigError, api_key, timeout};
 use crate::secret::ApiKey;
 
 pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai/";
@@ -65,7 +65,7 @@ impl Providers {
         let model = |name: &str, default: &str| {
             get(name).map_or_else(|| default.to_owned(), |model| model.trim().to_owned())
         };
-        let claude = match get(ANTHROPIC_API_KEY).and_then(|key| ApiKey::new(&key)) {
+        let claude = match api_key(ANTHROPIC_API_KEY, get(ANTHROPIC_API_KEY))? {
             None => None,
             Some(api_key) => Some(ClaudeConfig {
                 base_url: Url::parse(CLAUDE_BASE_URL).expect("a valid constant URL"),
@@ -74,7 +74,7 @@ impl Providers {
                 timeout: timeout(CLAUDE_TIMEOUT_SECS, get(CLAUDE_TIMEOUT_SECS))?,
             }),
         };
-        let gemini = match get(GEMINI_API_KEY).and_then(|key| ApiKey::new(&key)) {
+        let gemini = match api_key(GEMINI_API_KEY, get(GEMINI_API_KEY))? {
             None => None,
             Some(api_key) => Some(GeminiConfig {
                 base_url: Url::parse(GEMINI_BASE_URL).expect("a valid constant URL"),

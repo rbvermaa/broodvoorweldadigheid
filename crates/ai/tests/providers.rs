@@ -530,3 +530,19 @@ fn a_half_set_up_endpoint_or_a_bad_timeout_is_an_error() {
     );
     assert!(from(&[("GEMINI_API_KEY", GEMINI_KEY), ("GEMINI_TIMEOUT_SECS", "x")]).is_err());
 }
+
+#[test]
+fn a_key_a_header_cannot_carry_is_an_error_that_names_only_the_variable() {
+    for name in ["ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
+        let error = from(&[(name, "sk-bad\u{7f}key")]).unwrap_err();
+        assert_eq!(error, ai::ConfigError::ApiKey(name));
+        assert!(!error.to_string().contains("sk-bad"));
+    }
+    let error = from(&[
+        ("AI_BASE_URL", "http://x"),
+        ("AI_MODEL", "m"),
+        ("AI_API_KEY", "bad\u{7f}"),
+    ])
+    .unwrap_err();
+    assert_eq!(error, ai::ConfigError::ApiKey("AI_API_KEY"));
+}

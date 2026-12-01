@@ -485,3 +485,22 @@ async fn a_lan_server_under_a_path_gets_no_authorization() {
     assert!(!received[0].headers.contains_key("authorization"));
     assert!(!received[0].body.is_empty());
 }
+
+#[tokio::test]
+async fn an_unrelated_400_that_echoes_the_request_does_not_change_the_format() {
+    let echo = || {
+        Reply::new(
+            400,
+            r#"{"detail": "image too large", "input": {"response_format": {"type": "json_schema"}}}"#,
+        )
+    };
+    let (fake, config) = serve(vec![echo(), echo(), echo(), completion(GOOD)]).await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
+    assert!(matches!(failure.error, Error::Status { status: 400, .. }));
+    assert!(fake.requests()[2].get("response_format").is_none());
+
+    recipe::extract(&client, &images()).await.unwrap();
+    assert_eq!(fake.requests()[3]["response_format"]["type"], "json_schema");
+}

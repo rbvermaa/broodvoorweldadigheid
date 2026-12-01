@@ -438,6 +438,16 @@ async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
         tasks::finish_pasted(&mut conn, &clock, id, PastedSource::Other, "x").await,
         Err(Error::Status(Status::Done))
     ));
+    let huge = "x".repeat(ai::recipe::MAX_PASTE_BYTES + 1);
+    let pending = new_task(&mut conn, &clock).await;
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, pending, PastedSource::Other, &huge).await,
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(
+        tasks::get(&mut conn, pending).await.unwrap().status,
+        Status::Pending
+    );
 
     let running = new_task(&mut conn, &clock).await;
     tasks::claim(&mut conn, &clock, running).await.unwrap();

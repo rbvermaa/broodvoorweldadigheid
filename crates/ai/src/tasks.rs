@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
 use crate::client::Rejected;
-use crate::recipe::PastedSource;
+use crate::recipe::{MAX_PASTE_BYTES, PastedSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -61,6 +61,9 @@ pub enum Error {
     Db(#[from] sqlx::Error),
     #[error("stored data is invalid: {0}")]
     Corrupt(String),
+    /// A pasted answer longer than [`MAX_PASTE_BYTES`].
+    #[error("the pasted answer is too long")]
+    TooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,7 +252,8 @@ pub async fn finish(
 /// whole paste as received.
 ///
 /// # Errors
-/// [`Error::Status`] when the task already finished, [`Error::NotFound`] or [`Error::Db`].
+/// [`Error::TooLarge`] past [`MAX_PASTE_BYTES`]; [`Error::Status`] when the task already
+/// finished, [`Error::NotFound`] or [`Error::Db`].
 pub async fn finish_pasted(
     conn: &mut PgConnection,
     clock: &dyn Clock,
@@ -257,6 +261,9 @@ pub async fn finish_pasted(
     source: PastedSource,
     raw: &str,
 ) -> Result<(), Error> {
+    if raw.len() > MAX_PASTE_BYTES {
+        return Err(Error::TooLarge);
+    }
     let finished = sqlx::query!(
         "UPDATE ai_task
         SET status = 'done', model = $2, answered_model = $2, raw_output = $3,

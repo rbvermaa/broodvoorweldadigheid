@@ -37,6 +37,26 @@ fn a_bare_object_is_read() {
     let pasted = parse_pasted(GOOD).unwrap();
     assert_eq!(pasted.value.lines.len(), 1);
     assert!(!pasted.more_than_one);
+
+    let with_braces = format!("The recipe {{as asked}}: {GOOD} {{done}}");
+    let pasted = parse_pasted(&with_braces).unwrap();
+    assert_eq!(pasted.value.name, "Desembrood");
+    assert!(!pasted.more_than_one);
+
+    let not_json_first = format!("Shape {{\"name\": text}}, then:\n{GOOD}");
+    assert_eq!(
+        parse_pasted(&not_json_first).unwrap().value.name,
+        "Desembrood"
+    );
+}
+
+#[test]
+fn any_code_fence_is_read() {
+    for fence in ["```JSON\n", "```\n", "``` json\n", "```"] {
+        let text = format!("Here:\n{fence}{GOOD}\n```\nDone.");
+        let pasted = parse_pasted(&text).unwrap_or_else(|e| panic!("{fence:?}: {e}"));
+        assert_eq!(pasted.value.name, "Desembrood", "{fence:?}");
+    }
 }
 
 #[test]

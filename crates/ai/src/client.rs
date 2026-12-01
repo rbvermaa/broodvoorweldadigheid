@@ -222,7 +222,7 @@ pub(crate) fn schema_in_prompt(schema: &Value) -> String {
 
 /// How an OpenAI-compatible server is asked for JSON. Servers that refuse `json_schema`
 /// get the next one; the schema then goes into the prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Format {
     JsonSchema,
     JsonObject,
@@ -317,11 +317,14 @@ impl Client {
             .unwrap_or(Format::JsonSchema)
     }
 
+    /// Only ever moves down the list, so two imports at once cannot undo each other.
     fn remember(&self, format: Format) {
         FORMATS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(self.endpoint.to_string(), format);
+            .entry(self.endpoint.to_string())
+            .and_modify(|stored| *stored = (*stored).max(format))
+            .or_insert(format);
     }
 
     /// The JSON body for one attempt. A retry tells the model why its output was rejected,
@@ -400,8 +403,9 @@ impl Client {
         images: &[Image<'_>],
         retry: Option<&Retry>,
     ) -> Result<Attempt<T>, Error> {
+        let stored = self.format();
+        let mut format = stored;
         loop {
-            let format = self.format();
             let body = self
                 .request_body::<T>(format, system, user, images, retry)
                 .to_string();
@@ -420,7 +424,7 @@ impl Client {
                 && text.to_ascii_lowercase().contains("response_format")
                 && let Some(next) = format.next()
             {
-                self.remember(next);
+                format = next;
                 continue;
             }
             if !status.is_success() {
@@ -428,6 +432,9 @@ impl Client {
                     status: status.as_u16(),
                     body: text.chars().take(MAX_ERROR_BODY_CHARS).collect(),
                 });
+            }
+            if format != stored {
+                self.remember(format);
             }
             return Ok(self.read(text));
         }
