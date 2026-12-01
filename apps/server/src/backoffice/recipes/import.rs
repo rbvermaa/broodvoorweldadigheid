@@ -711,11 +711,19 @@ fn warning(state: &AppState, warning: &Warning) -> String {
 
 /// A line that can go into the draft: a percentage a draft line can hold.
 /// A line that can go into the draft: a percentage a draft line can hold, and not part of
-/// a starter section, which the starter line itself stands for.
-fn usable(line: &ProposedLine) -> Option<Pct> {
+/// a starter section when a starter line in the main dough stands for that section.
+fn usable(line: &ProposedLine, starter_line: bool) -> Option<Pct> {
     line.pct
         .filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
-        .filter(|_| !in_starter_section(line))
+        .filter(|_| !(starter_line && in_starter_section(line)))
+}
+
+/// Whether the main dough has a starter line, which stands for any starter section.
+fn has_starter_line(proposal: &DraftProposal) -> bool {
+    proposal
+        .lines
+        .iter()
+        .any(|line| line.role == IngredientRole::Starter && !in_starter_section(line))
 }
 
 /// The name a new ingredient gets: the one proposed, or else the name as read.
@@ -861,6 +869,7 @@ fn line_views(
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Vec<LineView> {
+    let starter_line = has_starter_line(proposal);
     proposal
         .lines
         .iter()
@@ -906,9 +915,11 @@ fn line_views(
                     )
                 }),
                 amount,
-                left_out: match usable(line) {
+                left_out: match usable(line, starter_line) {
                     Some(_) => String::new(),
-                    None if in_starter_section(line) => t(state, "import-line-left-out-section"),
+                    None if starter_line && in_starter_section(line) => {
+                        t(state, "import-line-left-out-section")
+                    }
                     None => t(state, "import-line-left-out"),
                 },
                 choice: format!("line-{i}"),
@@ -1245,8 +1256,11 @@ fn plan(
         .collect();
     let mut lines = Vec::new();
     let mut new_ingredients: Vec<IngredientInput> = Vec::new();
+    let starter_line = has_starter_line(proposal);
     for (i, line) in proposal.lines.iter().enumerate() {
-        let Some(pct) = usable(line) else { continue };
+        let Some(pct) = usable(line, starter_line) else {
+            continue;
+        };
         let choice = review.choices.get(i).map_or("", String::as_str);
         let (part, role) = if choice == NEW {
             let Ok(role) = review.roles.get(i).map_or("", String::as_str).parse() else {

@@ -470,6 +470,8 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
     let all_products = catalog_products::list_all(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
+    drop(conn);
+    let sources = sources(state, recipe.id).await?;
     let path = recipe_path(recipe.id);
     Ok(RecipeDetails {
         versions: Table {
@@ -521,7 +523,7 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
             })
             .collect(),
         label_now: label_now(state, recipe),
-        sources: sources(state, recipe.id).await?,
+        sources,
     })
 }
 

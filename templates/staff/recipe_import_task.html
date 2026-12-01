@@ -41,7 +41,7 @@
 {% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), required = true) %}{% endcall %}
 {% call b::button(layout.t("import-try-again")?, kind = "submit") %}{% endcall %}
 </form>
-<p><a href="/staff/recipes/new">{{ layout.t("import-empty-recipe")? }}</a></p>
+<p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
 {%- when PageState::Made with { text, href } %}
 <p><a href="{{ href }}">{{ text }}</a></p>
 {%- when PageState::Review with { action, recipe_name, kinds, warnings, lines, method_text, notes_text } %}

@@ -13,6 +13,6 @@
 {% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), hint = layout.t("import-read-with-hint")?, required = true) %}{% endcall %}
 {% call f::file("photos", layout.t("import-photos")?, accept, hint = hint, error = error, required = true) %}{% endcall %}
 {% call b::button(layout.t("import-read")?, kind = "submit") %}{% endcall %}
-<p><a href="/staff/recipes/new">{{ layout.t("import-empty-recipe")? }}</a></p>
+<p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
 </form>
 {% endblock %}

@@ -849,7 +849,7 @@ async fn a_line_that_stops_being_flour_is_worked_out_again_from_grams(pool: PgPo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_starter_section_is_left_out_of_the_draft(pool: PgPool) {
+async fn a_starter_section_is_left_out_when_a_starter_line_stands_for_it(pool: PgPool) {
     let read = READ.replacen(
         r#""role_hint": "flour", "section": null},
         {"text": "100 g roggebloem""#,
@@ -858,7 +858,12 @@ async fn a_starter_section_is_left_out_of_the_draft(pool: PgPool) {
         {"text": "100 g roggebloem""#,
         1,
     );
-    assert_ne!(read, READ);
+    let read = read.replacen(
+        r#"{"text": "1 el honing", "name": "honing", "amount": "1", "unit": "el", "role_hint": "other", "section": null}"#,
+        r#"{"text": "100 g levain", "name": "levain", "amount": "100", "unit": "g", "role_hint": "starter", "section": null}"#,
+        1,
+    );
+    assert!(read.contains("levainbloem") && read.contains("100 g levain"));
     let model = fake_model(vec![(200, completion(&read))]).await;
     let app = app(pool.clone(), Some(&model));
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
@@ -882,6 +887,9 @@ async fn a_starter_section_is_left_out_of_the_draft(pool: PgPool) {
                 ("role-2", "flour"),
                 ("line-3", "new"),
                 ("role-3", "water"),
+                ("line-4", "new"),
+                ("role-4", "starter"),
+                ("hydration-4", "100"),
             ],
         )
         .await;
@@ -892,6 +900,7 @@ async fn a_starter_section_is_left_out_of_the_draft(pool: PgPool) {
             Pct::from_thousandths(80_000),
             Pct::from_thousandths(20_000),
             Pct::from_thousandths(70_000),
+            Pct::from_thousandths(20_000),
         ]
     );
 }
@@ -922,4 +931,37 @@ async fn a_double_click_opens_the_one_recipe_it_made(pool: PgPool) {
         .await
         .expect("count");
     assert_eq!(recipes_made, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_levain_recipe_keeps_its_section_lines(pool: PgPool) {
+    let read = r#"{"name": "Levain", "kind": "levain", "dough_weight_g": null, "lines": [
+        {"text": "50 g bloem", "name": "bloem", "amount": "50", "unit": "g", "role_hint": "flour", "section": "Levain"},
+        {"text": "50 g water", "name": "water", "amount": "50", "unit": "g", "role_hint": "water", "section": "Levain"}
+    ], "steps": [], "notes": null}"#;
+    let model = fake_model(vec![(200, completion(read))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("levain.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Levain"),
+                ("kind", "preferment"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "water"),
+            ],
+        )
+        .await;
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        draft_pcts(&pool, recipe).await,
+        [Pct::HUNDRED, Pct::HUNDRED]
+    );
 }
