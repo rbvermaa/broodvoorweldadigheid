@@ -890,6 +890,38 @@ async fn each_product_field_saves_on_its_own(pool: PgPool) {
     described.lacks("<html");
     described.lacks("role=\"alert\"");
 
+    for (field, typed, shown, stored) in [
+        ("description", "Vers ", "Vers </textarea>", "Vers"),
+        (
+            "ingredient_text",
+            "TARWEbloem,\r\n",
+            "TARWEbloem,\n</textarea>",
+            "TARWEbloem,",
+        ),
+    ] {
+        let typing = baker
+            .htmx(&product_field(id, field), &[(field, typed)])
+            .await;
+        assert_eq!(typing.status, StatusCode::OK, "{field}: {}", typing.text);
+        typing.shows(shown);
+        let saved = stored_product(&pool, id).await;
+        let text = if field == "description" {
+            saved.description_nl
+        } else {
+            saved.allergen_info.ingredient_text
+        };
+        assert_eq!(text, stored, "{field} is stored trimmed");
+    }
+    for (field, text) in [
+        ("description", "Licht zuur, krokant"),
+        ("ingredient_text", "TARWEbloem, water, zout"),
+    ] {
+        let restored = baker
+            .htmx(&product_field(id, field), &[(field, text)])
+            .await;
+        assert_eq!(restored.status, StatusCode::OK, "{}", restored.text);
+    }
+
     let renamed = baker
         .htmx(&product_field(id, "name"), &[("name", " Desem rond ")])
         .await;

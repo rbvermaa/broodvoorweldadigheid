@@ -272,7 +272,7 @@ impl ProductForm {
                 });
             }
             Field::IngredientText => {
-                self.ingredient_text = one_newline(fields.raw("ingredient_text").trim());
+                self.ingredient_text = one_newline(fields.raw("ingredient_text"));
             }
         }
     }
@@ -380,7 +380,7 @@ impl ProductForm {
             Field::SoldOnline => Change::SoldOnline(self.sold_online),
             Field::Active => Change::Active(self.active),
             Field::Allergens => Change::Allergens(self.checked_allergens()),
-            Field::IngredientText => Change::IngredientText(self.ingredient_text.clone()),
+            Field::IngredientText => Change::IngredientText(self.ingredient_text.trim().to_owned()),
         };
         if errors.is_empty() {
             Ok(change)
@@ -1072,10 +1072,18 @@ pub async fn save_field(
             }
             (Ok(after), true) => {
                 let recheck = before.approval.is_some() && after.approval.is_none();
+                let mut shown = ProductForm::of(&after);
+                // A long text saves while you type: answer with it as typed, so a space or
+                // line break at the end is not taken away mid-word. It is stored trimmed.
+                match field {
+                    Field::Description => shown.description = form.description,
+                    Field::IngredientText => shown.ingredient_text = form.ingredient_text,
+                    _ => {}
+                }
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
                     field: field.slug(),
-                    v: FieldsView::new(after.id, ProductForm::of(&after), Errors::default()),
+                    v: FieldsView::new(after.id, shown, Errors::default()),
                     saved: Some((head(&state, &after), aside(&state, &staff, &after).await?)),
                     toast: if recheck {
                         t(&state, "product-recheck")
