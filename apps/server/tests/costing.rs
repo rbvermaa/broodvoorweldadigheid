@@ -643,7 +643,9 @@ async fn the_owner_enters_what_a_sack_cost_and_its_weight(pool: PgPool) {
     let path = format!("/staff/costing/ingredients/{}", k.flour.get());
 
     let page = owner.get(&path).await;
-    page.shows(&format!("hx-post=\"{path}/preview\" hx-sync=\"this:replace\""));
+    page.shows(&format!(
+        "hx-post=\"{path}/preview\" hx-sync=\"this:replace\""
+    ));
     page.shows(&english("costing-conversion-empty"));
     // The price from before is per kilo.
     page.shows("€1.00 per kg");
