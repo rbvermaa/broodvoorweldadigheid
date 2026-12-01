@@ -1,11 +1,10 @@
 use std::net::SocketAddr;
 
 use askama::Template;
-use auth::oidc::{OidcError, PendingLogin};
-use auth::staff::{self as repo, Error as StaffError};
+use auth::staff as repo;
 use auth::{Permission, Role, StaffUser};
 use axum::Extension;
-use axum::extract::{ConnectInfo, Form, FromRequestParts, Query, State};
+use axum::extract::{ConnectInfo, Form, FromRequestParts, State};
 use axum::http::header::HOST;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -21,9 +20,6 @@ use crate::state::AppState;
 
 pub const LOGIN_PATH: &str = "/staff/login";
 pub const DEV_LOGIN_PATH: &str = "/staff/dev-login";
-pub const CALLBACK_PATH: &str = "/staff/oidc/callback";
-/// Starts a sign-in through Kanidm; 404 without OIDC.
-pub const KANIDM_PATH: &str = "/staff/login/kanidm";
 
 /// Headers a reverse proxy adds; a request carrying one did not come straight from the
 /// developer's own machine.
@@ -171,14 +167,12 @@ struct LoginPage<'a> {
     action: &'static str,
     email: String,
     error: String,
-    kanidm: Option<&'static str>,
     passkey: Option<crate::staff_passkey::SignInButton>,
     dev_login: Option<&'static str>,
 }
 
 /// The sign-in page: the passkey button unless the host is an IP address (ADR 0063), the
-/// email form (ADR 0062), the Kanidm button when OIDC is configured,
-/// and the dev login form only where [`dev_login_allowed`] lets it in.
+/// email form (ADR 0062), and the dev login form only where [`dev_login_allowed`] lets it in.
 pub(crate) async fn login_page(
     state: &AppState,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -204,40 +198,9 @@ pub(crate) async fn login_page(
             action: LOGIN_PATH,
             email,
             error,
-            kanidm: state.staff_login.is_some().then_some(KANIDM_PATH),
             passkey,
             dev_login: dev_login_allowed(state, peer, headers).then_some(DEV_LOGIN_PATH),
         },
-    )
-}
-
-const PENDING_KEY: &str = "staff_login_pending";
-
-fn unavailable(state: &AppState) -> Response {
-    pages::error_with(
-        state,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "staff-unavailable-title",
-        "staff-unavailable-text",
-    )
-}
-
-fn login_down(state: &AppState) -> Response {
-    pages::error_with(
-        state,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "staff-login-down-title",
-        "staff-login-down-text",
-    )
-}
-
-fn login_failed(state: &AppState, status: StatusCode, reason: &str) -> Response {
-    tracing::warn!(reason, "staff login failed");
-    pages::error_with(
-        state,
-        status,
-        "staff-login-failed-title",
-        "staff-login-failed-text",
     )
 }
 
@@ -257,101 +220,6 @@ pub async fn login(
         String::new(),
     )
     .await
-}
-
-/// Sends the browser to Kanidm with a fresh state, nonce and PKCE challenge. Without
-/// `OIDC_ISSUER` there is no Kanidm sign-in: 404.
-pub async fn kanidm(State(state): State<AppState>, session: Session) -> Response {
-    let Some(login) = state.staff_login.as_deref() else {
-        return pages::error(&state, StatusCode::NOT_FOUND);
-    };
-    let provider = match login.provider(state.clock.now()).await {
-        Ok(provider) => provider,
-        Err(error) => {
-            tracing::error!(error = %auth::oidc::error_chain(&error), "staff login unavailable");
-            return login_down(&state);
-        }
-    };
-    let (url, pending) = provider.begin();
-    if let Err(error) = session.insert(PENDING_KEY, pending).await {
-        return server_error(&state, &error);
-    }
-    Redirect::to(&url).into_response()
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CallbackQuery {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-pub async fn callback(
-    State(state): State<AppState>,
-    session: Session,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
-    let pending = match session.remove::<PendingLogin>(PENDING_KEY).await {
-        Ok(Some(pending)) => pending,
-        Ok(None) => return login_failed(&state, StatusCode::BAD_REQUEST, "no login pending"),
-        Err(error) => return server_error(&state, &error),
-    };
-    if let Some(error) = query.error.as_deref() {
-        let code: String = error
-            .chars()
-            .take(40)
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        return login_failed(&state, StatusCode::BAD_REQUEST, &code);
-    }
-    let (Some(code), Some(returned_state)) = (query.code, query.state) else {
-        return login_failed(&state, StatusCode::BAD_REQUEST, "code or state missing");
-    };
-    let Some(login) = state.staff_login.as_deref() else {
-        return unavailable(&state);
-    };
-    let now = state.clock.now();
-    let provider = match login.provider(now).await {
-        Ok(provider) => provider,
-        Err(error) => {
-            tracing::error!(error = %auth::oidc::error_chain(&error), "staff login unavailable");
-            return login_down(&state);
-        }
-    };
-    let identity = match provider
-        .complete(login.http(), pending, &returned_state, &code, now)
-        .await
-    {
-        Ok(identity) => identity,
-        Err(OidcError::StateMismatch) => {
-            return login_failed(&state, StatusCode::BAD_REQUEST, "state mismatch");
-        }
-        Err(OidcError::UnknownKey) => {
-            login.forget();
-            return login_failed(&state, StatusCode::FORBIDDEN, "unknown signing key");
-        }
-        Err(error @ OidcError::Unreachable(_)) => {
-            tracing::error!(error = %auth::oidc::error_chain(&error), "staff login unavailable");
-            return login_down(&state);
-        }
-        Err(error) => {
-            let reason = auth::oidc::error_chain(&error);
-            return login_failed(&state, StatusCode::FORBIDDEN, &reason);
-        }
-    };
-    let user = match repo::sign_in(&state.pool, &identity, &state.config.bootstrap_owner).await {
-        Ok(user) => user,
-        Err(StaffError::Unknown | StaffError::Inactive(_)) => {
-            tracing::warn!(sub = %identity.sub, "refused staff login");
-            return not_allowed(&state);
-        }
-        Err(error) => return server_error(&state, &error),
-    };
-    if let Err(error) = staff_session::sign_in(&state, &session, &user).await {
-        return server_error(&state, &error);
-    }
-    tracing::info!(staff = user.id.get(), role = %user.role, "staff logged in");
-    Redirect::to("/staff").into_response()
 }
 
 #[derive(Debug, Deserialize)]

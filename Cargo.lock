@@ -3977,8 +3977,6 @@ dependencies = [
  "rand 0.9.5",
  "recipes",
  "reports",
- "reqwest 0.12.28",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
@@ -4502,7 +4500,6 @@ dependencies = [
 name = "testkit"
 version = "0.1.0"
 dependencies = [
- "auth",
  "base64 0.22.1",
  "domain",
  "jiff",

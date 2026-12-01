@@ -23,3 +23,8 @@ or empty directory) stores the database only and warns; it never fails for that.
 
 Not covered: uploads (the stack has none yet; `--uploads` exists for when it does) and the
 Caddy CA (Caddy makes a new one; browsers then need to trust it again).
+
+Amended 2026-12-01 (ADR 0063): Kanidm is removed. `cli backup run` has no `--kanidm` any
+more and new runs hold db, manifest and uploads. Older runs keep their `kanidm` part; listing
+and pruning count it like any other part, and restoring takes only the database. The smoke
+test waits for a complete run instead of one with Kanidm in it.

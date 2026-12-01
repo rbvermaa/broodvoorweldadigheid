@@ -16,10 +16,6 @@
 {% call f::field("email", "email", layout.t("staff-login-email")?, value = email, error = error, required = true) %}{% endcall %}
 {% call b::button(layout.t("staff-login-submit")?, kind = "submit") %}{% endcall %}
 </form>
-{%- if let Some(kanidm) = kanidm %}
-<p>{{ layout.t("staff-login-kanidm-intro")? }}</p>
-<p>{% call b::link_button(layout.t("staff-login-kanidm")?, kanidm) %}{% endcall %}</p>
-{%- endif %}
 {%- if let Some(dev_login) = dev_login %}
 <h2>{{ layout.t("staff-dev-login-title")? }}</h2>
 <p>{{ layout.t("staff-dev-login-text")? }}</p>

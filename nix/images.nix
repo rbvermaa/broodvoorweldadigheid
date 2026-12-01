@@ -9,24 +9,6 @@
 let
   inherit (pkgs) lib;
   uid = "1000";
-  # kanidmd, its web UI and the kanidm client (for `make kanidm-setup`) only: kanidm_unixd
-  # hard-codes a bash path, which would put a shell in the image. kanidmd embeds its own store
-  # path for the UI, so that path is rewritten to $out; the name is unchanged, so the rewrite
-  # keeps the binary's byte length.
-  kanidm =
-    let
-      upstream = pkgs.kanidm_1_12;
-    in
-    pkgs.runCommand upstream.name { meta.mainProgram = "kanidmd"; } ''
-      mkdir -p $out/bin
-      cp -r ${upstream}/ui $out/ui
-      for bin in kanidmd kanidm; do
-        cp ${upstream}/bin/$bin $out/bin/$bin
-        chmod u+w $out/bin/$bin
-        LC_ALL=C sed -i "s|${builtins.baseNameOf upstream}|$(basename $out)|g" $out/bin/$bin
-        if grep -q ${builtins.baseNameOf upstream} $out/bin/$bin; then exit 1; fi
-      done
-    '';
 
   nss = pkgs.dockerTools.fakeNss.override {
     extraPasswdLines = [ "app:x:${uid}:${uid}:app:/var/empty:/sbin/nologin" ];
@@ -124,29 +106,6 @@ let
       volumes = [ "/var/lib/postgresql/data" ];
     };
 
-    kanidm-image = mkImage {
-      name = "kanidm";
-      entrypoint = [
-        (lib.getExe cli)
-        "entrypoint"
-        "kanidm"
-      ];
-      env = [
-        "PATH=${kanidm}/bin:${cli}/bin"
-        "KANIDM_BINDADDRESS=0.0.0.0:8443"
-        "KANIDM_DB_PATH=/data/kanidm.db"
-        "KANIDM_TLS_CHAIN=/data/chain.pem"
-        "KANIDM_TLS_KEY=/data/key.pem"
-        "KANIDM_ADMIN_BIND_PATH=/data/kanidmd.sock"
-      ];
-      dirs = {
-        "/data" = "0750";
-        "/ca" = "0755";
-      };
-      ports = [ 8443 ];
-      volumes = [ "/data" ];
-    };
-
     caddy-image = mkImage {
       name = "caddy";
       entrypoint = [ (lib.getExe pkgs.caddy) ];
@@ -226,7 +185,6 @@ in
         images = lib.concatMapStringsSep " " (name: "${name}=${images."${name}-image"}") [
           "server"
           "postgres"
-          "kanidm"
           "caddy"
           "backup"
           "mailpit"

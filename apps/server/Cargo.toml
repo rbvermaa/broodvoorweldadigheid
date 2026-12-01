@@ -28,8 +28,6 @@ payments = { path = "../../crates/payments" }
 production = { path = "../../crates/production" }
 reports = { path = "../../crates/reports" }
 rand.workspace = true
-reqwest.workspace = true
-rustls-native-certs.workspace = true
 recipes = { path = "../../crates/recipes" }
 serde.workspace = true
 serde_json.workspace = true

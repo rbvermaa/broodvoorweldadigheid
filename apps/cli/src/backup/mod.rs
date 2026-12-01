@@ -23,7 +23,6 @@ pub const DB_FILE: &str = "db.dump";
 pub const MANIFEST_TAG: &str = "manifest";
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const UPLOADS_TAG: &str = "uploads";
-pub const KANIDM_TAG: &str = "kanidm";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -169,8 +168,6 @@ pub struct BackupRun<'a> {
     pub password_file: &'a Path,
     pub database_url: &'a str,
     pub uploads: Option<&'a Path>,
-    /// Kanidm's online backups (deploy/compose.yaml), stored as they are.
-    pub kanidm: Option<&'a Path>,
     pub run_id: &'a str,
 }
 
@@ -227,7 +224,6 @@ pub async fn run(backup: &BackupRun<'_>) -> Result<(), Error> {
             &manifest_json,
             &run_tag,
             backup.uploads,
-            backup.kanidm,
         ) {
             failures.push(format!(
                 "{location}: {}: {}",
@@ -262,7 +258,6 @@ fn store_run(
     manifest_json: &[u8],
     run_tag: &str,
     uploads: Option<&Path>,
-    kanidm: Option<&Path>,
 ) -> Result<(), StepFailed> {
     let stored = (|| {
         let mut dump_command =
@@ -272,9 +267,6 @@ fn store_run(
         if let Some(uploads) = uploads {
             backup_files(repo, uploads, UPLOADS_TAG, run_tag)
                 .map_err(|error| ("uploads", error))?;
-        }
-        if let Some(kanidm) = kanidm {
-            backup_files(repo, kanidm, KANIDM_TAG, run_tag).map_err(|error| ("kanidm", error))?;
         }
         process::run_with_input(
             rustic::backup_stdin(repo, MANIFEST_FILE, &[MANIFEST_TAG, run_tag]),
@@ -403,14 +395,6 @@ fn load_manifest(repo: &Repo<'_>, choice: &select::Choice) -> Result<Manifest, E
         return Err(Error::EmptyManifest);
     }
     Ok(manifest)
-}
-
-/// Kanidm writes its first online backup some time after it starts; until then there is
-/// nothing to store.
-pub fn has_files(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut entries| {
-        entries.any(|entry| entry.is_ok_and(|entry| entry.path().is_file()))
-    })
 }
 
 /// Every run in the repository, newest first.

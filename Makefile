@@ -9,7 +9,6 @@
 #   make ai-check               send a synthetic recipe image to it and print the JSON
 #   make logo                   remake design/logo.png, favicon.png and apple-touch-icon.png
 #   make up / make down         run the Compose stack in deploy/ (needs deploy/secrets, see deploy/README.md)
-#   make up KANIDM=1            the same with Kanidm for staff login (compose profile kanidm)
 #   make up LAN=1               also at https://<Mac LAN address>:8443 for a phone on the wifi (LAN_IP=... overrides en0)
 #   make backup                 back up the running stack to ~/Backups/bvw (BVW_BACKUP_DIR), then thin out old runs
 #   make backup-schedule        run `make backup` every hour through a LaunchAgent (macOS); backup-unschedule stops it
@@ -17,9 +16,7 @@
 #   make restore-local SNAPSHOT=<run> CONFIRM=yes   put a backup run back into the running stack (default: latest)
 #   make staff-add NAME="Bas van 't Hof" ROLE=baker EMAIL=bas@example.org   let a person into the back office (stack must be up)
 #   make staff-list; make staff-email ID=1 EMAIL=bas@example.org   list the staff; set where sign-in links go
-#   make kanidm-setup           register the staff login client in a stack started with KANIDM=1 (once)
-#   make kanidm-person NAME=bas DISPLAY_NAME="Bas" MAIL=bas@example.org   a person + passkey link
-#   make smoke                  throwaway stack: health, Kanidm, backup and restore test
+#   make smoke                  throwaway stack: health, backup and restore test
 #   make smoke SMOKE_ARGS=--keep-on-failure   leave a failed stack running to inspect it
 #   make images                 build every image for ARCH, docker load it, tag it BVW_IMAGE_TAG
 #   make linux-check            run every x86_64-linux check on LINUX_BUILDER
@@ -49,7 +46,7 @@ endif
 NIX_DEV := nix develop --command
 CHECK = nix build --no-link --print-build-logs .\#checks.$(HOST_SYSTEM).$(1)
 
-IMAGES := server postgres kanidm caddy backup mailpit
+IMAGES := server postgres caddy backup mailpit
 LINUX_NIX = $(if $(LINUX_STORE),--eval-store auto --store $(LINUX_STORE),$(if $(LINUX_BUILDER),\
 	--option builders '$(LINUX_BUILDER)' --option external-builders '[]' --option builders-use-substitutes true))
 IMAGE_BUILD = nix build --no-link --print-out-paths --print-build-logs $(LINUX_NIX) .\#packages.$(ARCH).$(1)-image
@@ -78,18 +75,12 @@ BVW_IMAGE_TAG ?= dev
 BVW_HTTP_PORT ?= 8080
 BVW_HTTPS_PORT ?= 8443
 export BVW_HTTP_PORT BVW_HTTPS_PORT BVW_IMAGE_TAG
-# KANIDM=1: also run Kanidm (compose profile kanidm) and use it for staff login.
 # LAN=1: also serve the stack at the Mac's LAN address (LAN_IP, from en0) for a phone on
 # the same wifi; ports then bind on 0.0.0.0 and links in emails point at the LAN address.
-KANIDM ?=
-# 0, no or false count as off.
-override KANIDM := $(filter-out 0 no false,$(KANIDM))
 LAN ?=
+# 0, no or false count as off.
 override LAN := $(filter-out 0 no false,$(LAN))
 COMPOSE_FILES := --file deploy/compose.yaml
-ifneq ($(KANIDM),)
-export BVW_KANIDM := 1
-endif
 ifneq ($(LAN),)
 LAN_IP ?= $(shell ipconfig getifaddr en0 2>/dev/null)
 ifeq ($(LAN_IP),)
@@ -100,14 +91,9 @@ export BVW_LAN_IP := $(LAN_IP)
 export BVW_BIND_ADDRESS := 0.0.0.0
 export BVW_PUBLIC_URL := https://$(LAN_IP):$(BVW_HTTPS_PORT)
 endif
-COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail $(if $(KANIDM),--profile kanidm)
-# down, kanidm-setup and kanidm-person also reach a Kanidm started earlier with KANIDM=1.
-COMPOSE_KANIDM := $(COMPOSE) $(if $(KANIDM),,--profile kanidm)
+COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail
 # Compose resolves a relative BVW_SECRETS_DIR against deploy/.
 SECRETS_DIR := $(if $(BVW_SECRETS_DIR),$(if $(filter /%,$(BVW_SECRETS_DIR)),$(BVW_SECRETS_DIR),deploy/$(BVW_SECRETS_DIR)),deploy/secrets)
-OIDC_DIR := $(SECRETS_DIR)/oidc
-SHOP_URL := https://localhost:$(BVW_HTTPS_PORT)
-IDM_URL := https://idm.localhost:$(BVW_HTTPS_PORT)
 
 # Local backups (ADR 0050): a rustic repository in a host directory outside the checkout, so
 # `docker compose down -v` and `git clean` leave it alone.
@@ -123,7 +109,7 @@ STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx
 .PHONY: help check test fmt fmt-check lint nextest layers unsafe-forbid adr-numbers image-load deny audit coverage-report coverage server db-up \
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
 	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
-	kanidm-setup kanidm-person backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
+	backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
 	backup-unschedule ai-server ai-check
 
 help: ## List targets
@@ -136,7 +122,7 @@ help: ## List targets
 	@echo "  LINUX_STORE=$(LINUX_STORE)  Nix store that builds instead of LINUX_BUILDER"
 	@echo "  BVW_BACKUP_DIR=$(BVW_BACKUP_DIR)  where make backup keeps the backups"
 	@echo
-	@echo "make down keeps the data. docker compose down -v (--volumes) deletes it, Kanidm included;"
+	@echo "make down keeps the data. docker compose down -v (--volumes) deletes it;"
 	@echo "get it back with: make up && make restore-local CONFIRM=yes (deploy/README.md)."
 
 check: ## Everything CI runs (nix flake check)
@@ -202,19 +188,19 @@ mollie-contract: ## Contract test against Mollie test mode (needs MOLLIE_TEST_AP
 server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
-up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); KANIDM=1 adds Kanidm, LAN=1 the LAN address
+up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address
 	$(COMPOSE) up --detach --wait
 
-down: ## Stop the Compose stack, Kanidm included; the data volumes stay (never add -v, see make help)
-	$(COMPOSE_KANIDM) down
+down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
+	$(COMPOSE) down --remove-orphans
 
-backup: ## Back up the running stack (database, Kanidm) to BVW_BACKUP_DIR and thin out old runs; skips a stopped stack
+backup: ## Back up the running stack (database) to BVW_BACKUP_DIR and thin out old runs; skips a stopped stack
 	@echo "== $$(date '+%F %T') make backup, stack $(COMPOSE_PROJECT)"
 	@if $(STACK_RUNNING); then $(MAKE) --no-print-directory backup-now; \
 	else echo "stack $(COMPOSE_PROJECT) is not running; no backup"; fi
 
 backup-now: backup-password
-	$(BACKUP_CLI) run $(BACKUP_REPO_ARGS) --kanidm=/kanidm/backups
+	$(BACKUP_CLI) run $(BACKUP_REPO_ARGS)
 	$(BACKUP_CLI) prune $(BACKUP_REPO_ARGS) $(BACKUP_KEEP)
 
 # A copy of the password sits next to the repository, which only opens with it (ADR 0050).
@@ -267,10 +253,10 @@ backup-unschedule: ## Stop the hourly backups and remove the LaunchAgent
 # The values reach the cli as environment variables, never spliced into the command line,
 # so names like "Bas van 't Hof" survive.
 .PHONY: staff-list staff-email staff-passkey-reset
-staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links) and/or SUB (Kanidm UUID)
-	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL$$SUB" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org [SUB=<kanidm uuid>]"; exit 2; }
-	STAFF_SUB="$$SUB" STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
-		$(COMPOSE) run --rm --no-deps $${SUB:+-e STAFF_SUB} -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
+staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links)
+	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org"; exit 2; }
+	STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
+		$(COMPOSE) run --rm --no-deps -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
 
 staff-list: ## List the staff with their id, role and email (stack must be up)
 	$(COMPOSE) run --rm --no-deps migrate staff list
@@ -282,18 +268,6 @@ staff-email: ## Set where a staff member's sign-in links go: ID (from staff-list
 staff-passkey-reset: ## Remove all passkeys of staff member ID (lost or stolen device); the owners get an email
 	@test -n "$$ID" || { echo "usage: make staff-passkey-reset ID=1"; exit 2; }
 	STAFF_ID="$$ID" $(COMPOSE) run --rm --no-deps -e STAFF_ID migrate staff passkey-reset
-
-kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/client-secret (stack must be up)
-	@mkdir -p $(OIDC_DIR) && chmod 755 $(OIDC_DIR)
-	$(COMPOSE_KANIDM) exec -T kanidm cli kanidm oauth2-client --url $(IDM_URL) \
-		--landing-url $(SHOP_URL)/staff --redirect-url $(SHOP_URL)/staff/oidc/callback \
-		> $(OIDC_DIR)/.client-secret && chmod 644 $(OIDC_DIR)/.client-secret && mv $(OIDC_DIR)/.client-secret $(OIDC_DIR)/client-secret
-	@echo "staff login is set up; next: make kanidm-person NAME=... DISPLAY_NAME=..."
-
-kanidm-person: ## Create a Kanidm person in bvw_staff and print their sub and passkey link: NAME, DISPLAY_NAME, MAIL
-	@test -n "$$NAME" -a -n "$$DISPLAY_NAME" || { echo "usage: make kanidm-person NAME=bas DISPLAY_NAME=\"Bas van 't Hof\" [MAIL=...]"; exit 2; }
-	$(COMPOSE_KANIDM) exec -T -e "PERSON_NAME=$$NAME" -e "PERSON_DISPLAY_NAME=$$DISPLAY_NAME" -e "PERSON_MAIL=$$MAIL" \
-		kanidm cli kanidm person --url $(IDM_URL)
 
 smoke: ## Compose smoke test against the loaded images (Gate 1); runs beside `make up`
 	$(NIX_DEV) cargo xtask compose-smoke --project $(SMOKE_PROJECT) --main-project $(COMPOSE_PROJECT) --tag $(BVW_IMAGE_TAG) --http-port $(SMOKE_HTTP_PORT) --https-port $(SMOKE_HTTPS_PORT) --subnet $(SMOKE_SUBNET) $(SMOKE_ARGS)

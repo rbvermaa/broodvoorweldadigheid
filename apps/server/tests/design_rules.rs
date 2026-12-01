@@ -745,7 +745,6 @@ const STAFF_SOURCES: &[&str] = &[
     "apps/server/src/components.rs",
     "apps/server/src/pages.rs",
     "apps/server/src/staff.rs",
-    "apps/server/src/staff_login.rs",
     "apps/server/src/staff_session.rs",
     "apps/server/src/staff_email.rs",
     "apps/server/src/staff_passkey.rs",

@@ -3,12 +3,9 @@
 # BVW_BIND_ADDRESS (127.0.0.1), BVW_HTTP_PORT (8080), BVW_HTTPS_PORT (8443),
 # BVW_SUBNET (10.89.0.0/24), BVW_CADDY_IP (10.89.0.10, must be inside BVW_SUBNET),
 # BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`),
-# BVW_KANIDM_BACKUP_SCHEDULE (every 15 minutes), BVW_AI_BASE_URL and BVW_AI_MODEL
-# (the model from `make ai-server`).
-# Kanidm is optional: it runs only with the compose profile `kanidm`, and the server uses it
-# for staff login only when BVW_KANIDM is not empty (`make up KANIDM=1` sets both).
-# Staff login: BVW_BOOTSTRAP_OWNER_EMAIL or BVW_BOOTSTRAP_OWNER_SUB names the first owner;
-# `make kanidm-setup` fills secrets/oidc/ (deploy/README.md).
+# BVW_AI_BASE_URL and BVW_AI_MODEL (the model from `make ai-server`).
+# Staff sign in with a passkey or an email link (ADR 0063); BVW_BOOTSTRAP_OWNER_EMAIL names
+# the first owner (deploy/README.md).
 # compose.lan.yaml adds the Mac's LAN address for a phone (`make up LAN=1`).
 name: bvw
 
@@ -31,31 +28,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
-
-  kanidm:
-    image: bvw-kanidm:${BVW_IMAGE_TAG:-dev}
-    profiles: [kanidm]
-    restart: unless-stopped
-    environment:
-      KANIDM_CONFIG: /etc/kanidm/server.toml
-      KANIDM_BINDADDRESS: 0.0.0.0:${BVW_HTTPS_PORT:-8443}
-      # The backup service stores the newest copies with each run (ADR 0050).
-      KANIDM_ONLINE_BACKUP_PATH: /data/backups
-      KANIDM_ONLINE_BACKUP_SCHEDULE: "${BVW_KANIDM_BACKUP_SCHEDULE:-*/15 * * * *}"
-      KANIDM_ONLINE_BACKUP_VERSIONS: "4"
-      # The server trusts this copy of Kanidm's CA, which the entrypoint renews (ADR 0010).
-      BVW_KANIDM_CA_EXPORT: /ca/ca.pem
-    configs:
-      - source: kanidm_server
-        target: /etc/kanidm/server.toml
-    volumes:
-      - kanidm:/data
-      - kanidm_ca:/ca
-    # The server reaches the issuer URL directly; Kanidm listens on the published HTTPS port
-    # number so that the URL is the same inside and outside.
-    networks:
-      internal:
-        aliases: [idm.localhost]
 
   # The cli lives in the backup image. Runs once per `up`; the server waits for it.
   migrate:
@@ -86,22 +58,12 @@ services:
       SMTP_TLS: ${BVW_SMTP_TLS:-none}
       MAIL_FROM: ${BVW_MAIL_FROM:-Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>}
       BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
-      # Empty, and so no Kanidm login, unless BVW_KANIDM is set (`make up KANIDM=1`).
-      OIDC_ISSUER: ${BVW_KANIDM:+https://idm.localhost:${BVW_HTTPS_PORT:-8443}/oauth2/openid/bvw-staff}
-      OIDC_CLIENT_ID: bvw-staff
-      OIDC_REDIRECT_URL: https://localhost:${BVW_HTTPS_PORT:-8443}/staff/oidc/callback
-      OIDC_CLIENT_SECRET_FILE: /run/oidc/client-secret
-      OIDC_CA_FILE: /run/kanidm-ca/ca.pem
-      BVW_BOOTSTRAP_OWNER_SUB: ${BVW_BOOTSTRAP_OWNER_SUB:-}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
       # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
       # Desktop sends host.docker.internal to the Mac's 127.0.0.1. Set both BVW_AI_ variables
       # to empty to leave the local model out.
       AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
       AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
-    volumes:
-      - ${BVW_SECRETS_DIR:-./secrets}/oidc:/run/oidc:ro
-      - kanidm_ca:/run/kanidm-ca:ro
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env
       # Optional API keys for reading recipe photos (ADR 0061, deploy/README.md).
@@ -112,11 +74,6 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-      # With the kanidm profile, Kanidm mounts kanidm_ca first, so the volume gets its
-      # app-owned /ca. Without it the volume stays empty.
-      kanidm:
-        condition: service_started
-        required: false
     # For Docker on Linux, where the model must then listen on the bridge (AI_HOST).
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -141,9 +98,6 @@ services:
     depends_on:
       server:
         condition: service_healthy
-      kanidm:
-        condition: service_started
-        required: false
     networks:
       internal:
         ipv4_address: ${BVW_CADDY_IP:-10.89.0.10}
@@ -171,13 +125,11 @@ services:
       - run
       - --repo=/backup/repo
       - --password-file=/run/secrets/rustic_password
-      - --kanidm=/kanidm/backups
     secrets:
       - rustic_password
     # BVW_BACKUP_DIR: a volume name, or an absolute host path for a bind mount (`make backup`).
     volumes:
       - ${BVW_BACKUP_DIR:-backup}:/backup
-      - kanidm:/kanidm:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -189,28 +141,8 @@ secrets:
   rustic_password:
     file: ${BVW_SECRETS_DIR:-./secrets}/rustic-password
 
-# Inline so the origin follows the published HTTPS port and only Caddy's address is
-# trusted for X-Forwarded-For.
-configs:
-  kanidm_server:
-    content: |
-      version = "2"
-      bindaddress = "0.0.0.0:${BVW_HTTPS_PORT:-8443}"
-      domain = "idm.localhost"
-      origin = "https://idm.localhost:${BVW_HTTPS_PORT:-8443}"
-      db_path = "/data/kanidm.db"
-      tls_chain = "/data/chain.pem"
-      tls_key = "/data/key.pem"
-      # The default socket path is not writable by the container user.
-      adminbindpath = "/data/kanidmd.sock"
-
-      [http_client_address_info]
-      x-forward-for = ["${BVW_CADDY_IP:-10.89.0.10}/32"]
-
 volumes:
   pgdata:
-  kanidm:
-  kanidm_ca:
   caddy:
   backup:
 
