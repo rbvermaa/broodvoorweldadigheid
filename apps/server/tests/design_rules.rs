@@ -747,7 +747,9 @@ const STAFF_SOURCES: &[&str] = &[
     "apps/server/src/staff.rs",
     "apps/server/src/staff_login.rs",
     "apps/server/src/staff_session.rs",
+    "apps/server/src/staff_email.rs",
     "crates/production/src",
+    "crates/notify/src/compose/staff.rs",
 ];
 /// Shop-only components, and the label files, which stay Dutch.
 const NOT_STAFF: &[&str] = &[

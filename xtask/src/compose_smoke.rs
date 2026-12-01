@@ -131,8 +131,9 @@ pub fn session_ok(stdout: &str) -> bool {
     })
 }
 
-/// `written` is curl's `--write-out "%{http_code} %{redirect_url}"` for `/staff/login`: the
-/// server sends the browser on to Kanidm only after it read Kanidm's OIDC discovery document.
+/// `written` is curl's `--write-out "%{http_code} %{redirect_url}"` for `/staff/login/kanidm`:
+/// the server sends the browser on to Kanidm only after it read Kanidm's OIDC discovery
+/// document.
 pub fn staff_login_ok(written: &str, https_port: u16) -> bool {
     written.split_once(' ').is_some_and(|(status, url)| {
         matches!(status, "302" | "303" | "307")
@@ -620,15 +621,18 @@ fn expect_staff_login(stack: &Stack) -> Result<(), String> {
     std::fs::set_permissions(&secret, std::os::unix::fs::PermissionsExt::from_mode(0o644))
         .map_err(|error| format!("cannot set the mode of {}: {error}", secret.display()))?;
     let port = stack.options.https_port;
-    retry("https://localhost/staff/login", || {
-        let output = execute(stack, &stack.curl_location("localhost", "/staff/login"))?;
+    retry("https://localhost/staff/login/kanidm", || {
+        let output = execute(
+            stack,
+            &stack.curl_location("localhost", "/staff/login/kanidm"),
+        )?;
         let written = String::from_utf8_lossy(&output.stdout);
         if staff_login_ok(&written, port) {
-            println!("compose-smoke: https://localhost/staff/login -> Kanidm");
+            println!("compose-smoke: https://localhost/staff/login/kanidm -> Kanidm");
             Ok(())
         } else {
             Err(format!(
-                "https://localhost/staff/login: expected a redirect to Kanidm, got {written:?}"
+                "https://localhost/staff/login/kanidm: expected a redirect to Kanidm, got {written:?}"
             ))
         }
     })

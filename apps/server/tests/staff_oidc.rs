@@ -161,7 +161,7 @@ async fn get_with(app: &Router, path: &str, cookie: Option<&str>) -> Reply {
 
 /// Starts a login: the session cookie and the provider URL the browser is sent to.
 async fn begin_login(app: &Router) -> (String, String) {
-    let reply = get_with(app, staff::LOGIN_PATH, None).await;
+    let reply = get_with(app, staff::KANIDM_PATH, None).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     let cookie = reply.cookie().expect("login starts a session");
     (cookie, reply.header(LOCATION).to_string())
@@ -362,29 +362,42 @@ async fn the_bootstrap_owner_from_the_environment_becomes_owner(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn login_answers_503_until_it_is_set_up(pool: PgPool) {
+async fn kanidm_sign_in_answers_503_until_it_is_set_up(pool: PgPool) {
     let unconfigured = server::router(AppState::new(
         pool.clone(),
         Translator::dutch().expect("Dutch texts"),
         config(&[]),
     ));
-    let reply = get_with(&unconfigured, staff::LOGIN_PATH, None).await;
-    assert_page(
-        &reply,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "staff-unavailable-title",
-        "staff-unavailable-text",
-    );
+    let page = get_with(&unconfigured, staff::LOGIN_PATH, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("name=\"email\""), "{}", page.body);
+    assert!(!page.body.contains(staff::KANIDM_PATH), "{}", page.body);
+    assert!(!page.body.contains(&english("staff-login-kanidm")));
+    let reply = get_with(&unconfigured, staff::KANIDM_PATH, None).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
 
     let fake = FakeOidc::new(now());
     let empty_secret = SecretFile::new("\n");
     let app = server::router(state_with(pool, &[], &empty_secret, &fake));
-    let reply = get_with(&app, staff::LOGIN_PATH, None).await;
+    let page = get_with(&app, staff::LOGIN_PATH, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains(&english("staff-login-kanidm")));
+    assert!(
+        page.body
+            .contains(&format!("href=\"{}\"", staff::KANIDM_PATH)),
+        "{}",
+        page.body
+    );
+    assert!(
+        fake.requests().is_empty(),
+        "the page alone does no discovery"
+    );
+    let reply = get_with(&app, staff::KANIDM_PATH, None).await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(fake.requests().is_empty(), "no discovery without a secret");
 
     std::fs::write(&empty_secret.0, testkit::oidc::CLIENT_SECRET).expect("write secret");
-    let reply = get_with(&app, staff::LOGIN_PATH, None).await;
+    let reply = get_with(&app, staff::KANIDM_PATH, None).await;
     assert_eq!(
         reply.status,
         StatusCode::SEE_OTHER,
@@ -397,7 +410,11 @@ async fn login_is_rate_limited(pool: PgPool) {
     let harness = harness(pool, &[]);
     let mut statuses = Vec::new();
     for _ in 0..11 {
-        statuses.push(get_with(&harness.app, staff::LOGIN_PATH, None).await.status);
+        statuses.push(
+            get_with(&harness.app, staff::KANIDM_PATH, None)
+                .await
+                .status,
+        );
     }
     assert!(
         statuses[..10].iter().all(|s| *s == StatusCode::SEE_OTHER),
@@ -411,7 +428,7 @@ async fn an_unreachable_provider_answers_503(pool: PgPool) {
     add(&pool, BAKER, "Bas", Role::Baker).await;
     let harness = harness(pool, &[]);
     harness.fake.set_down(true);
-    let reply = get_with(&harness.app, staff::LOGIN_PATH, None).await;
+    let reply = get_with(&harness.app, staff::KANIDM_PATH, None).await;
     assert_page(
         &reply,
         StatusCode::SERVICE_UNAVAILABLE,

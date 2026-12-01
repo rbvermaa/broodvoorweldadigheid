@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% import "components/feedback.html" as fb %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% call fb::alert(kind, text) %}{% endcall %}
+{%- if again %}
+<p><a href="{{ login }}">{{ layout.t("staff-login-link-again")? }}</a></p>
+{%- endif %}
+{% endblock %}
