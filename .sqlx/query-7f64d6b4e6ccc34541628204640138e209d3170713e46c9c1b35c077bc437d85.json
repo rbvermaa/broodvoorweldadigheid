@@ -1,0 +1,145 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,\n            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,\n            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at\n        FROM ai_task WHERE recipe_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "prompt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "prompt"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "raw_output",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "raw_output"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "staff_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "staff_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "recipe_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ai_task",
+            "name": "recipe_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "started_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "finished_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7f64d6b4e6ccc34541628204640138e209d3170713e46c9c1b35c077bc437d85"
+}

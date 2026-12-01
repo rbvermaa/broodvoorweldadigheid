@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ai_task\n        SET status = 'running',\n            started_at = timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        WHERE id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "982c53b1bcbc909f604889548020a3b7dd69a468fd5c8ae505967f3f48e8660b"
+}

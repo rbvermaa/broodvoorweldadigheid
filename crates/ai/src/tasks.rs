@@ -1,0 +1,403 @@
+//! `ai_task`: every model call with its prompt, output and model, and the photos it read
+//! (ADR 0061). Photos are kept exactly as uploaded and never removed, so a recipe always
+//! shows where it came from; this module has no way to change or remove them.
+
+use db::time::{from_micros, to_micros};
+use domain::{AiTaskId, Clock, RecipeId, StaffUserId};
+use jiff::Timestamp;
+use sqlx::{Acquire, PgConnection};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    RecipeImport,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::RecipeImport => "recipe_import",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, Error> {
+        match text {
+            "recipe_import" => Ok(Self::RecipeImport),
+            other => Err(Error::Corrupt(format!("task kind {other:?}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Pending,
+    Running,
+    Done,
+    Failed,
+}
+
+impl Status {
+    fn parse(text: &str) -> Result<Self, Error> {
+        match text {
+            "pending" => Ok(Self::Pending),
+            "running" => Ok(Self::Running),
+            "done" => Ok(Self::Done),
+            "failed" => Ok(Self::Failed),
+            other => Err(Error::Corrupt(format!("task status {other:?}"))),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("ai task not found")]
+    NotFound,
+    /// The task is not in a status that allows the change.
+    #[error("ai task is {0:?}")]
+    Status(Status),
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("stored data is invalid: {0}")]
+    Corrupt(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTask<'a> {
+    pub kind: Kind,
+    pub model: &'a str,
+    pub prompt: &'a str,
+    pub staff_user_id: Option<StaffUserId>,
+}
+
+/// An uploaded file exactly as received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewImage<'a> {
+    pub filename: &'a str,
+    pub mime: &'a str,
+    pub bytes: &'a [u8],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: AiTaskId,
+    pub kind: Kind,
+    pub status: Status,
+    pub model: String,
+    pub prompt: String,
+    pub raw_output: Option<String>,
+    pub error: Option<String>,
+    pub staff_user_id: Option<StaffUserId>,
+    pub recipe_id: Option<RecipeId>,
+    pub created_at: Timestamp,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+}
+
+/// An image without its bytes; `sort_order` fetches them with [`image`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageInfo {
+    pub sort_order: i32,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredImage {
+    pub sort_order: i32,
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskImages {
+    pub task: Task,
+    pub images: Vec<ImageInfo>,
+}
+
+fn timestamp(micros: Option<i64>) -> Result<Option<Timestamp>, Error> {
+    micros
+        .map(from_micros)
+        .transpose()
+        .map_err(|e| Error::Corrupt(e.to_string()))
+}
+
+/// A pending task with its images, numbered from 0 in the order given.
+///
+/// # Errors
+/// [`Error::Db`], also when a value breaks a table check.
+pub async fn create(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    task: &NewTask<'_>,
+    images: &[NewImage<'_>],
+) -> Result<AiTaskId, Error> {
+    let mut tx = conn.begin().await?;
+    let id = sqlx::query_scalar!(
+        "INSERT INTO ai_task (kind, model, prompt, staff_user_id, created_at)
+        VALUES ($1, $2, $3, $4, timestamptz 'epoch' + $5::bigint * interval '1 microsecond')
+        RETURNING id",
+        task.kind.as_str(),
+        task.model,
+        task.prompt,
+        task.staff_user_id.map(StaffUserId::get),
+        to_micros(clock.now()),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    for (sort_order, image) in (0_i32..).zip(images) {
+        sqlx::query!(
+            "INSERT INTO ai_task_image (ai_task_id, sort_order, filename, mime, bytes)
+            VALUES ($1, $2, $3, $4, $5)",
+            id,
+            sort_order,
+            image.filename,
+            image.mime,
+            image.bytes,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(AiTaskId::new(id))
+}
+
+async fn status(conn: &mut PgConnection, id: AiTaskId) -> Result<Status, Error> {
+    let status = sqlx::query_scalar!("SELECT status FROM ai_task WHERE id = $1", id.get())
+        .fetch_optional(conn)
+        .await?
+        .ok_or(Error::NotFound)?;
+    Status::parse(&status)
+}
+
+/// Moves a pending task to running. Only one caller wins.
+///
+/// # Errors
+/// [`Error::Status`] unless the task is pending, [`Error::NotFound`] or [`Error::Db`].
+pub async fn claim(conn: &mut PgConnection, clock: &dyn Clock, id: AiTaskId) -> Result<(), Error> {
+    let claimed = sqlx::query!(
+        "UPDATE ai_task
+        SET status = 'running',
+            started_at = timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status = 'pending'",
+        id.get(),
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if claimed == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
+/// Stores the model's output and marks a running task done. `model` is the model that
+/// answered.
+///
+/// # Errors
+/// [`Error::Status`] unless the task is running, [`Error::NotFound`] or [`Error::Db`].
+pub async fn finish(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: AiTaskId,
+    model: &str,
+    raw_output: &str,
+) -> Result<(), Error> {
+    let finished = sqlx::query!(
+        "UPDATE ai_task
+        SET status = 'done', model = $2, raw_output = $3,
+            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status = 'running'",
+        id.get(),
+        model,
+        raw_output,
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if finished == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
+/// Marks a pending or running task failed, keeping any output that was invalid.
+///
+/// # Errors
+/// [`Error::Status`] when the task already finished, [`Error::NotFound`] or [`Error::Db`].
+pub async fn fail(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: AiTaskId,
+    error: &str,
+    raw_output: Option<&str>,
+) -> Result<(), Error> {
+    let failed = sqlx::query!(
+        "UPDATE ai_task
+        SET status = 'failed', error = $2, raw_output = coalesce($3, raw_output),
+            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status IN ('pending', 'running')",
+        id.get(),
+        error,
+        raw_output,
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if failed == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
+/// Links a done task to the recipe made from it.
+///
+/// # Errors
+/// [`Error::Status`] unless the task is done, [`Error::NotFound`] or [`Error::Db`].
+pub async fn set_recipe(
+    conn: &mut PgConnection,
+    id: AiTaskId,
+    recipe_id: RecipeId,
+) -> Result<(), Error> {
+    let linked = sqlx::query!(
+        "UPDATE ai_task SET recipe_id = $2 WHERE id = $1 AND status = 'done'",
+        id.get(),
+        recipe_id.get(),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if linked == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
+struct TaskRow {
+    id: i64,
+    kind: String,
+    status: String,
+    model: String,
+    prompt: String,
+    raw_output: Option<String>,
+    error: Option<String>,
+    staff_user_id: Option<i64>,
+    recipe_id: Option<i64>,
+    created_at: Option<i64>,
+    started_at: Option<i64>,
+    finished_at: Option<i64>,
+}
+
+impl TaskRow {
+    fn into_task(self) -> Result<Task, Error> {
+        Ok(Task {
+            id: AiTaskId::new(self.id),
+            kind: Kind::parse(&self.kind)?,
+            status: Status::parse(&self.status)?,
+            model: self.model,
+            prompt: self.prompt,
+            raw_output: self.raw_output,
+            error: self.error,
+            staff_user_id: self.staff_user_id.map(StaffUserId::new),
+            recipe_id: self.recipe_id.map(RecipeId::new),
+            created_at: timestamp(self.created_at)?
+                .ok_or_else(|| Error::Corrupt("task without created_at".to_owned()))?,
+            started_at: timestamp(self.started_at)?,
+            finished_at: timestamp(self.finished_at)?,
+        })
+    }
+}
+
+/// # Errors
+/// [`Error::NotFound`] or [`Error::Db`].
+pub async fn get(conn: &mut PgConnection, id: AiTaskId) -> Result<Task, Error> {
+    sqlx::query_as!(
+        TaskRow,
+        r#"SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,
+            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
+            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at
+        FROM ai_task WHERE id = $1"#,
+        id.get(),
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .into_task()
+}
+
+/// The images of a task with their bytes, in order.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn images(conn: &mut PgConnection, id: AiTaskId) -> Result<Vec<StoredImage>, Error> {
+    Ok(sqlx::query_as!(
+        StoredImage,
+        "SELECT sort_order, filename, mime, bytes FROM ai_task_image
+        WHERE ai_task_id = $1 ORDER BY sort_order",
+        id.get(),
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
+/// # Errors
+/// [`Error::NotFound`] or [`Error::Db`].
+pub async fn image(
+    conn: &mut PgConnection,
+    id: AiTaskId,
+    sort_order: i32,
+) -> Result<StoredImage, Error> {
+    sqlx::query_as!(
+        StoredImage,
+        "SELECT sort_order, filename, mime, bytes FROM ai_task_image
+        WHERE ai_task_id = $1 AND sort_order = $2",
+        id.get(),
+        sort_order,
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)
+}
+
+/// The imports a recipe was made from, oldest first, with their images but not the bytes.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn for_recipe(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+) -> Result<Vec<TaskImages>, Error> {
+    let rows = sqlx::query_as!(
+        TaskRow,
+        r#"SELECT id, kind, status, model, prompt, raw_output, error, staff_user_id, recipe_id,
+            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+            (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
+            (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at
+        FROM ai_task WHERE recipe_id = $1 ORDER BY created_at, id"#,
+        recipe_id.get(),
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tasks = Vec::with_capacity(rows.len());
+    for row in rows {
+        let task = row.into_task()?;
+        let images = sqlx::query_as!(
+            ImageInfo,
+            r#"SELECT sort_order, filename, mime, octet_length(bytes)::bigint AS "size!"
+            FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order"#,
+            task.id.get(),
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        tasks.push(TaskImages { task, images });
+    }
+    Ok(tasks)
+}
