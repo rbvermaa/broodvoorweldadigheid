@@ -58,6 +58,10 @@ fn rejected(raw: &str, reason: &str) -> Rejected {
 const HEIC: &[u8] = b"\0\0\0\x18ftypheic fake";
 
 async fn new_task(conn: &mut PgConnection, clock: &FakeClock) -> AiTaskId {
+    task_for(conn, clock, "qwen-vl").await
+}
+
+async fn task_for(conn: &mut PgConnection, clock: &FakeClock, model: &str) -> AiTaskId {
     let staff = staff(conn).await;
     let bytes = all_bytes();
     tasks::create(
@@ -65,7 +69,7 @@ async fn new_task(conn: &mut PgConnection, clock: &FakeClock) -> AiTaskId {
         clock,
         &NewTask {
             kind: Kind::RecipeImport,
-            model: "qwen-vl",
+            model,
             prompt: "Read the recipe.",
             staff_user_id: Some(staff),
         },
@@ -429,7 +433,7 @@ fn the_store_has_no_way_to_change_or_delete_images() {
 async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let clock = clock();
-    let id = new_task(&mut conn, &clock).await;
+    let id = task_for(&mut conn, &clock, "claude-app (pasted)").await;
     let paste = "Here you go:\n```json\n{\"name\": \"Desembrood\"}\n```";
 
     clock.advance(SignedDuration::from_secs(60));
@@ -445,11 +449,11 @@ async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
     assert_eq!(task.started_at, Some(clock.now()));
     assert_eq!(task.finished_at, Some(clock.now()));
     assert!(matches!(
-        tasks::finish_pasted(&mut conn, &clock, id, PastedSource::Other, "x").await,
+        tasks::finish_pasted(&mut conn, &clock, id, PastedSource::ClaudeApp, "x").await,
         Err(Error::Status(Status::Done))
     ));
     let huge = "x".repeat(ai::recipe::MAX_PASTE_BYTES + 1);
-    let pending = new_task(&mut conn, &clock).await;
+    let pending = task_for(&mut conn, &clock, "other (pasted)").await;
     assert!(matches!(
         tasks::finish_pasted(&mut conn, &clock, pending, PastedSource::Other, &huge).await,
         Err(Error::TooLarge)
@@ -459,7 +463,7 @@ async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
         Status::Pending
     );
 
-    let running = new_task(&mut conn, &clock).await;
+    let running = task_for(&mut conn, &clock, "gemini-app (pasted)").await;
     tasks::claim(&mut conn, &clock, running).await.unwrap();
     clock.advance(SignedDuration::from_secs(5));
     tasks::finish_pasted(&mut conn, &clock, running, PastedSource::GeminiApp, "{}")
@@ -468,6 +472,40 @@ async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
     let task = tasks::get(&mut conn, running).await.unwrap();
     assert_eq!(task.model, "gemini-app (pasted)");
     assert!(task.started_at < task.finished_at);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_paste_for_a_task_handed_to_another_reader_is_refused(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = clock();
+    let id = task_for(&mut conn, &clock, "claude-app (pasted)").await;
+    tasks::switch_model(
+        &mut conn,
+        &clock,
+        id,
+        "claude-app (pasted)",
+        "local:qwen-vl",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, id, PastedSource::ClaudeApp, "{}").await,
+        Err(Error::Status(Status::Pending))
+    ));
+    tasks::claim(&mut conn, &clock, id).await.unwrap();
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, id, PastedSource::ClaudeApp, "{}").await,
+        Err(Error::Status(Status::Running))
+    ));
+    let task = tasks::get(&mut conn, id).await.unwrap();
+    assert_eq!(task.model, "local:qwen-vl");
+    assert_eq!(task.raw_output, None);
+
+    let other = new_task(&mut conn, &clock).await;
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, other, PastedSource::GeminiApp, "{}").await,
+        Err(Error::Status(Status::Pending))
+    ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

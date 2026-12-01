@@ -238,6 +238,7 @@ fn an_amount_that_cannot_be_measured_is_flagged() {
         ("scheutje olie", "olie", Unit::Ml),
         ("1 handful of seeds", "seeds", Unit::Pcs),
         ("peper", "peper", Unit::G),
+        ("a little olive oil", "olive oil", Unit::Ml),
     ];
     for (text, name, unit) in vague {
         let line = read(text, name, Some("1"), unit);
@@ -251,6 +252,9 @@ fn an_amount_that_cannot_be_measured_is_flagged() {
         ("10 g zout", "zout"),
         ("1 snufje", "zout"),
         ("2 g tasty salt", "tasty salt"),
+        ("twee eieren", "eieren"),
+        ("half a lemon", "lemon"),
+        ("½ tl kaneel", "kaneel"),
     ] {
         let line = read(text, name, Some("10"), Unit::G);
         assert_eq!(

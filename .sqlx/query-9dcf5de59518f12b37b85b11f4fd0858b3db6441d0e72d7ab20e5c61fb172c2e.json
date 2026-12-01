@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ai_task\n        SET status = 'done', answered_model = $2, raw_output = $3,\n            started_at = coalesce(started_at,\n                timestamptz 'epoch' + $4::bigint * interval '1 microsecond'),\n            finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'\n        WHERE id = $1 AND status IN ('pending', 'running') AND model = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9dcf5de59518f12b37b85b11f4fd0858b3db6441d0e72d7ab20e5c61fb172c2e"
+}

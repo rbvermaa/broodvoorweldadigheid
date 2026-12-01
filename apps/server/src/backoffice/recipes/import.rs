@@ -833,26 +833,26 @@ fn kept(proposal: &Proposal, review: &Review, line: &ProposedLine) -> bool {
 /// How many levels of sub-recipes each section's draft would have below it, with the lines
 /// the review keeps.
 fn levels(proposal: &Proposal, review: &Review) -> Vec<usize> {
-    fn below(proposal: &Proposal, review: &Review, s: usize, depth: usize) -> usize {
-        // The proposal has no loops; this only bounds the walk.
-        if depth > proposal.sections.len() {
-            return depth;
+    fn below(proposal: &Proposal, review: &Review, s: usize, known: &mut [Option<usize>]) -> usize {
+        if let Some(levels) = known[s] {
+            return levels;
         }
-        proposal.sections[s]
-            .draft
-            .lines
-            .iter()
-            .filter_map(|line| match line.matched {
-                Match::Section(to) if kept(proposal, review, line) => {
-                    Some(1 + below(proposal, review, to, depth + 1))
-                }
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0)
+        // The proposal has no loops; a loop would count as too deep instead of recursing.
+        known[s] = Some(usize::MAX);
+        let mut levels = 0;
+        for line in &proposal.sections[s].draft.lines {
+            if let Match::Section(to) = line.matched
+                && kept(proposal, review, line)
+            {
+                levels = levels.max(below(proposal, review, to, known).saturating_add(1));
+            }
+        }
+        known[s] = Some(levels);
+        levels
     }
+    let mut known = vec![None; proposal.sections.len()];
     (0..proposal.sections.len())
-        .map(|s| below(proposal, review, s, 0))
+        .map(|s| below(proposal, review, s, &mut known))
         .collect()
 }
 

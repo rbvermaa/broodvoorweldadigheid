@@ -29,7 +29,9 @@ const STARTER_WORDS: [&str; 4] = ["levain", "desem", "starter", "poolish"];
 const WATER_WORDS: [&str; 3] = ["water", "melk", "milk"];
 
 /// Words and phrases for an amount that cannot be measured, after `search_key`.
-const VAGUE_AMOUNTS: [&str; 20] = [
+const VAGUE_AMOUNTS: [&str; 22] = [
+    "a little",
+    "some",
     "snufje",
     "snufjes",
     "snuf",
@@ -50,6 +52,38 @@ const VAGUE_AMOUNTS: [&str; 20] = [
     "to taste",
     "as needed",
     "as required",
+];
+
+/// Counts written as words, such as "twee eieren" or "half a lemon", after `search_key`.
+const NUMBER_WORDS: [&str; 28] = [
+    "een",
+    "twee",
+    "drie",
+    "vier",
+    "vijf",
+    "zes",
+    "zeven",
+    "acht",
+    "negen",
+    "tien",
+    "twaalf",
+    "half",
+    "halve",
+    "anderhalf",
+    "a",
+    "an",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "twelve",
+    "dozen",
 ];
 
 /// A recipe as read from photos, before any arithmetic.
@@ -599,26 +633,29 @@ fn percentages(
     warnings
 }
 
-/// An amount was read for a line that prints no number, or one such as "een snufje" or
-/// "to taste".
+/// An amount was read for a line such as "een snufje" or "to taste", or for one that prints
+/// neither a number nor a number word.
 fn not_measurable(line: &ExtractLine) -> bool {
     if line.amount.is_none() {
         return false;
     }
-    if !line.text.chars().any(|c| c.is_ascii_digit()) {
-        return true;
-    }
-    [&line.text, &line.name].iter().any(|text| {
+    let padded = |text: &str| {
         let key = search_key(text);
         let words: Vec<&str> = key
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .collect();
-        let padded = format!(" {} ", words.join(" "));
-        VAGUE_AMOUNTS
+        format!(" {} ", words.join(" "))
+    };
+    let (text, name) = (padded(&line.text), padded(&line.name));
+    let has = |padded: &str, words: &[&str]| {
+        words
             .iter()
-            .any(|vague| padded.contains(&format!(" {vague} ")))
-    })
+            .any(|word| padded.contains(&format!(" {word} ")))
+    };
+    has(&text, &VAGUE_AMOUNTS)
+        || has(&name, &VAGUE_AMOUNTS)
+        || (!line.text.chars().any(char::is_numeric) && !has(&text, &NUMBER_WORDS))
 }
 
 fn is_starter_name(name: &str) -> bool {
