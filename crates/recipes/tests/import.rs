@@ -434,11 +434,11 @@ fn names_match_the_same_words_in_any_order() {
 
 #[test]
 fn other_names_become_new_ingredients_as_read() {
-    let line = one("200", Unit::G, " Tarwebloem type 550 ", Flour);
+    let line = one("200", Unit::G, " Roggebloem type 997 ", Flour);
     assert_eq!(
         line.matched,
         Match::New {
-            name: "Tarwebloem type 550".to_owned()
+            name: "Roggebloem type 997".to_owned()
         }
     );
     assert!(line.warnings.contains(&LineWarning::NoMatch));
@@ -646,7 +646,7 @@ fn without_main_flour_the_starter_flour_is_the_base() {
 
     let proposal = propose(
         &extract(vec![
-            line("200", Unit::G, "levain", Starter),
+            line("200", Unit::G, "poolish", Starter),
             line("50", Unit::G, "water", Water),
         ]),
         &pantry(),
@@ -965,4 +965,331 @@ fn a_percentage_beyond_what_pct_holds_is_flagged() {
         "{:?}",
         proposal.lines[1]
     );
+}
+
+/// The owner's own ingredient names.
+fn owner_pantry() -> Vec<Ingredient> {
+    vec![
+        ingredient(1, "Wheat flour", Flour, None),
+        ingredient(2, "Whole wheat flour", Flour, None),
+        ingredient(3, "Rye wholemeal flour", Flour, None),
+        ingredient(4, "Stiff starter", Starter, Some(50_000)),
+        ingredient(5, "Water", Water, None),
+        ingredient(6, "Salt", Other, None),
+    ]
+}
+
+fn owner_match(name: &str, role: IngredientRole) -> recipes::import::ProposedLine {
+    propose(
+        &extract(vec![line("100", Unit::G, name, role)]),
+        &owner_pantry(),
+    )
+    .lines
+    .remove(0)
+}
+
+fn similar(name: &str) -> LineWarning {
+    LineWarning::SimilarName {
+        ingredient_name: name.to_owned(),
+    }
+}
+
+#[test]
+fn similar_names_match_and_say_so() {
+    for (read, id, name, role) in [
+        ("Rye Whole Flour", 3, "Rye wholemeal flour", Flour),
+        ("roggemeel", 3, "Rye wholemeal flour", Flour),
+        (
+            "Wholemeal rye flour, organic",
+            3,
+            "Rye wholemeal flour",
+            Flour,
+        ),
+        ("tarwebloem", 1, "Wheat flour", Flour),
+        ("Tarwebloem type 550", 1, "Wheat flour", Flour),
+        ("fijne tarwebloem T65", 1, "Wheat flour", Flour),
+        ("volkoren tarwemeel", 2, "Whole wheat flour", Flour),
+        ("tarwemeel", 2, "Whole wheat flour", Flour),
+        ("whole-grain wheat flour", 2, "Whole wheat flour", Flour),
+        ("wholewheat flour", 2, "Whole wheat flour", Flour),
+        ("zout", 6, "Salt", Other),
+        ("desem", 4, "Stiff starter", Starter),
+        ("levain", 4, "Stiff starter", Starter),
+    ] {
+        let line = owner_match(read, role);
+        assert_eq!(
+            line.matched,
+            Match::Existing(IngredientId::new(id)),
+            "{read}"
+        );
+        assert_eq!(line.warnings, vec![similar(name)], "{read}");
+    }
+}
+
+#[test]
+fn the_same_words_still_match_without_a_warning() {
+    for (read, id) in [
+        ("Whole wheat flour", 2),
+        ("wheat flour", 1),
+        ("flour wheat", 1),
+        ("WATER", 5),
+    ] {
+        let line = owner_match(read, Flour);
+        assert_eq!(
+            line.matched,
+            Match::Existing(IngredientId::new(id)),
+            "{read}"
+        );
+        assert!(
+            !line
+                .warnings
+                .iter()
+                .any(|w| matches!(w, LineWarning::SimilarName { .. })),
+            "{read}"
+        );
+    }
+}
+
+/// Rye flour is sifted, the ingredient wholemeal: another flour, so a new ingredient.
+#[test]
+fn sifted_and_wholegrain_flour_do_not_match() {
+    for read in ["Rye flour", "roggebloem", "Wheat flour fine"] {
+        let pantry = vec![
+            ingredient(3, "Rye wholemeal flour", Flour, None),
+            ingredient(2, "Whole wheat flour", Flour, None),
+        ];
+        let line = &propose(&extract(vec![line("100", Unit::G, read, Flour)]), &pantry).lines[0];
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+        assert!(line.warnings.contains(&LineWarning::NoMatch), "{read}");
+    }
+    let line = owner_match("Rye flour", Flour);
+    assert!(matches!(line.matched, Match::New { .. }));
+}
+
+#[test]
+fn one_typo_in_a_long_word_still_matches() {
+    for read in [
+        "Rye Wholemael Flour",
+        "Wholemeal Rye Fluor",
+        "Salt",
+        "Stiff startr",
+    ] {
+        let line = owner_match(read, Flour);
+        assert!(matches!(line.matched, Match::Existing(_)), "{read}");
+    }
+    let line = owner_match("Rye Wholemael Flour", Flour);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+    assert_eq!(line.warnings, vec![similar("Rye wholemeal flour")]);
+}
+
+/// A grain must be spelled right: "Rey" is too short to correct and too close to rye to
+/// pass as another word.
+#[test]
+fn a_misspelled_grain_matches_nothing() {
+    for read in [
+        "Wholemeal Rey Flour",
+        "Wheet flour",
+        "Whole whaet flour",
+        "Speltt bloem",
+    ] {
+        let line = owner_match(read, Flour);
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+        assert!(line.warnings.contains(&LineWarning::NoMatch), "{read}");
+    }
+}
+
+#[test]
+fn the_exact_name_wins_over_a_similar_one() {
+    let line = owner_match("wheat flour", Flour);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(1)));
+    assert!(line.warnings.is_empty());
+}
+
+#[test]
+fn two_similar_names_are_not_chosen_between() {
+    let pantry = vec![
+        ingredient(1, "Roggemeel", Flour, None),
+        ingredient(2, "Rye wholemeal flour", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "rye whole flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert!(matches!(line.matched, Match::New { .. }));
+    assert!(line.warnings.contains(&LineWarning::AmbiguousMatch));
+
+    let pantry = vec![
+        ingredient(1, "Sea salt", Other, None),
+        ingredient(2, "Salt flakes", Other, None),
+    ];
+    let line = &propose(
+        &extract(vec![self::line("10", Unit::G, "zout", Other)]),
+        &pantry,
+    )
+    .lines[0];
+    assert!(line.warnings.contains(&LineWarning::AmbiguousMatch));
+}
+
+/// Name parts with the grain they name; a misspelled grain is its own grain.
+const NAME_PARTS: [(&str, Option<&str>); 27] = [
+    ("rye", Some("rye")),
+    ("Rogge", Some("rye")),
+    ("wheat", Some("wheat")),
+    ("tarwe", Some("wheat")),
+    ("spelt", Some("spelt")),
+    ("roggebloem", Some("rye")),
+    ("tarwemeel", Some("wheat")),
+    ("speltbloem", Some("spelt")),
+    ("wholewheat", Some("wheat")),
+    ("rey", Some("rey")),
+    ("wheet", Some("wheet")),
+    ("speltt", Some("speltt")),
+    ("flour", None),
+    ("bloem", None),
+    ("meel", None),
+    ("whole", None),
+    ("volkoren", None),
+    ("wholemael", None),
+    ("organic", None),
+    ("T65", None),
+    ("stiff", None),
+    ("water", None),
+    ("buck", None),
+    ("ryeflour", Some("ryeflour")),
+    ("roggevolkorenmeel", Some("rye")),
+    ("rice", Some("rice")),
+    ("7", None),
+];
+
+fn name_from_parts() -> impl Strategy<Value = (String, BTreeSet<&'static str>)> {
+    prop::collection::vec(prop::sample::select(NAME_PARTS.to_vec()), 1..4).prop_map(|parts| {
+        let name = parts
+            .iter()
+            .map(|(word, _)| *word)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let grains = parts.iter().filter_map(|(_, grain)| *grain).collect();
+        (name, grains)
+    })
+}
+
+proptest! {
+    #[test]
+    fn matching_never_pairs_different_grains(
+        read in name_from_parts(),
+        names in prop::collection::vec(name_from_parts(), 0..6),
+    ) {
+        let pantry: Vec<Ingredient> = names
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| ingredient(i64::try_from(i).unwrap() + 1, name, Flour, None))
+            .collect();
+        let line = &propose(&extract(vec![line("100", Unit::G, &read.0, Flour)]), &pantry).lines[0];
+        if let Match::Existing(id) = line.matched {
+            let index = usize::try_from(id.get() - 1).unwrap();
+            prop_assert_eq!(&read.1, &names[index].1, "{} matched {}", read.0, names[index].0);
+        }
+    }
+}
+
+#[test]
+fn grains_hidden_in_other_words_still_count() {
+    let pantry = vec![
+        ingredient(1, "Wheat flour", Flour, None),
+        ingredient(2, "Flour", Flour, None),
+        ingredient(3, "Rye wholemeal flour", Flour, None),
+    ];
+    for read in ["Buck wheat flour", "ryeflour", "Rice flour", "Mais bloem"] {
+        let line = &propose(
+            &extract(vec![self::line("100", Unit::G, read, Flour)]),
+            &pantry,
+        )
+        .lines[0];
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+    }
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "roggevolkorenmeel", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+}
+
+#[test]
+fn only_type_numbers_are_left_out() {
+    let pantry = vec![ingredient(1, "5-granen meel", Flour, None)];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "7-granen meel", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert!(matches!(line.matched, Match::New { .. }));
+    let pantry = vec![ingredient(1, "Tarwebloem", Flour, None)];
+    for read in [
+        "tarwebloem type 405",
+        "tarwebloem tipo 00",
+        "tarwebloem T45",
+    ] {
+        let line = &propose(
+            &extract(vec![self::line("100", Unit::G, read, Flour)]),
+            &pantry,
+        )
+        .lines[0];
+        assert_eq!(
+            line.matched,
+            Match::Existing(IngredientId::new(1)),
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn a_typo_in_the_ingredient_name_is_forgiven_too() {
+    let pantry = vec![ingredient(1, "Rye wholemael flour", Flour, None)];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye wholemeal flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(1)));
+    assert_eq!(line.warnings, vec![similar("Rye wholemael flour")]);
+}
+
+#[test]
+fn a_misspelled_wholemeal_is_not_taken_for_sifted_flour() {
+    let pantry = vec![
+        ingredient(1, "Rye flour", Flour, None),
+        ingredient(2, "Rye wholemeal flour", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye Wholemael Flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
+}
+
+#[test]
+fn split_grain_words_are_joined_first() {
+    for read in ["Buck wheat flour", "Buck-wheat flour", "Buck  wheat flour"] {
+        let line = owner_match(read, Flour);
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+    }
+    let line = owner_match("whole - grain  wheat flour", Flour);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
+}
+
+#[test]
+fn a_short_misspelled_whole_is_not_taken_for_sifted_flour() {
+    let pantry = vec![
+        ingredient(1, "Rye flour", Flour, None),
+        ingredient(2, "Rye wholemeal flour", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye whol flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_ne!(line.matched, Match::Existing(IngredientId::new(1)));
 }

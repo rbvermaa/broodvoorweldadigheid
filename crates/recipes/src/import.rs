@@ -12,6 +12,10 @@ use crate::formula::{IngredientRole, MAX_STARTER_HYDRATION, Pct, RecipeKind, pct
 use crate::ingredients::Ingredient;
 use crate::recipes::MAX_LINE_PCT;
 
+mod matching;
+
+use matching::Found;
+
 const HUNDRED: u64 = Pct::HUNDRED.thousandths() as u64;
 
 /// A read percentage that differs from the one the grams give by more than this, in
@@ -116,6 +120,8 @@ pub enum LineWarning {
     NoMatch,
     /// More than one existing ingredient has these words.
     AmbiguousMatch,
+    /// Matched by a similar name, not the same words: the baker checks it.
+    SimilarName { ingredient_name: String },
     /// The existing ingredient has another role than the one read.
     RoleDiffers {
         read: IngredientRole,
@@ -214,9 +220,17 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
     } else {
         line.role_hint
     };
-    let found = find(&line.name, ingredients);
+    let found = matching::find(&line.name, ingredients);
     let (matched, role, stored_hydration) = match found {
-        Found::One(ingredient) => {
+        Found::One {
+            ingredient,
+            similar,
+        } => {
+            if similar {
+                warnings.push(LineWarning::SimilarName {
+                    ingredient_name: ingredient.name.clone(),
+                });
+            }
             if ingredient.role != read_role {
                 warnings.push(LineWarning::RoleDiffers {
                     read: read_role,
@@ -230,7 +244,7 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
             )
         }
         Found::None | Found::Many => {
-            warnings.push(if found == Found::Many {
+            warnings.push(if matches!(found, Found::Many) {
                 LineWarning::AmbiguousMatch
             } else {
                 LineWarning::NoMatch
@@ -460,46 +474,6 @@ fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<War
         }
     }
     warnings
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Found<'a> {
-    None,
-    One(&'a Ingredient),
-    Many,
-}
-
-/// The existing ingredient with the same name, ignoring case, accents and spacing, or else
-/// the one with the same words in any order.
-fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
-    let words = |text: &str| -> Vec<String> {
-        search_key(text)
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect()
-    };
-    let read = words(name);
-    if read.is_empty() {
-        return Found::None;
-    }
-    let mut sorted = read.clone();
-    sorted.sort_unstable();
-    let pick = |same: &dyn Fn(&[String]) -> bool| -> Found<'a> {
-        let mut hits = ingredients.iter().filter(|i| same(&words(&i.name)));
-        match (hits.next(), hits.next()) {
-            (None, _) => Found::None,
-            (Some(one), None) => Found::One(one),
-            (Some(_), Some(_)) => Found::Many,
-        }
-    };
-    match pick(&|candidate| candidate == read.as_slice()) {
-        Found::None => pick(&|candidate| {
-            let mut candidate = candidate.to_vec();
-            candidate.sort_unstable();
-            candidate == sorted
-        }),
-        found => found,
-    }
 }
 
 fn is_starter_name(name: &str) -> bool {
