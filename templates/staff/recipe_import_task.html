@@ -13,7 +13,7 @@
 {%- when PageState::Reading %}
 <p class="import-reading" role="status">{{ layout.icon("loader-circle")? }}<span>{{ layout.t("import-reading")? }}</span></p>
 <p>{{ layout.t("import-reading-hint")? }}</p>
-{%- when PageState::Paste with { prompt, app_href, app_label, action, answer, refusal, fix } %}
+{%- when PageState::Paste with { prompt, app, app_href, app_label, action, answer, refusal, fix, switch, read_with } %}
 <h2>{{ layout.t("import-paste-title")? }}</h2>
 <p>{{ layout.t("import-paste-step-prompt")? }}</p>
 {% call f::field("textarea", "import-prompt", layout.t("import-paste-prompt")?, value = prompt) %}{% endcall %}
@@ -25,6 +25,7 @@
 <p>{{ layout.t("import-paste-step-answer")? }}</p>
 <form method="post" action="{{ action }}">
 {% call s::csrf() %}{% endcall %}
+<input type="hidden" name="app" value="{{ app }}">
 {% call f::field("textarea", "answer", layout.t("import-paste-answer")?, value = answer, error = refusal, required = true) %}{% endcall %}
 {%- if !fix.is_empty() %}
 <p>{{ layout.t("import-paste-fix")? }}</p>
@@ -32,6 +33,12 @@
 <p class="import-actions">{% call b::button(layout.t("import-copy-fix")?, variant = "secondary", copies = "import-fix") %}{% endcall %}</p>
 {%- endif %}
 {% call b::button(layout.t("import-paste-submit")?, kind = "submit") %}{% endcall %}
+</form>
+<p>{{ layout.t("import-switch-hint")? }}</p>
+<form method="post" action="{{ switch }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), required = true) %}{% endcall %}
+{% call b::button(layout.t("import-switch")?, kind = "submit", variant = "secondary") %}{% endcall %}
 </form>
 {%- when PageState::Failed with { reason, retry, read_with } %}
 {% call fb::alert("error", layout.t("import-failed")?) %}{% endcall %}
@@ -65,7 +72,7 @@
 {% call f::field("text", section.name, layout.t("recipe-name")?, value = section.name_value, error = errors.get(section.name), required = true) %}{% endcall %}
 {% call f::select(section.kind, layout.t("recipe-kind")?, section.kinds.iter(), error = errors.get(section.kind), required = true) %}{% endcall %}
 {%- if !section.add.is_empty() %}
-{% call f::checkbox(section.add, layout.t("import-section-add")?, checked = section.add_checked) %}{% endcall %}
+{% call f::checkbox(section.add, layout.t("import-section-add")?, checked = section.add_checked, error = errors.get(section.add)) %}{% endcall %}
 {%- endif %}
 {%- if !section.used_in.is_empty() %}
 <p class="import-used-in">{{ section.used_in }}</p>

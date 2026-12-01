@@ -24,8 +24,8 @@ use recipes::import::{
 };
 use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
 use recipes::{
-    DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Method,
-    MethodKind, Pct, RecipeInput, RecipeKind, pct_for_grams,
+    DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, MAX_NESTING,
+    Method, MethodKind, Pct, RecipeInput, RecipeKind, pct_for_grams,
 };
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -66,6 +66,7 @@ pub fn routes() -> Router<AppState> {
         .route("/staff/recipes/import/{task}/create", post(create))
         .route("/staff/recipes/import/{task}/retry", post(retry))
         .route("/staff/recipes/import/{task}/paste", post(paste))
+        .route("/staff/recipes/import/{task}/switch", post(switch))
         .route("/staff/recipes/import/{task}/photos/{n}", get(photo))
 }
 
@@ -303,17 +304,14 @@ async fn read_photo(state: &AppState, field: Field<'_>) -> Result<Option<Upload>
     }))
 }
 
-/// The photos and the "Read with" choice of an upload.
-struct Posted {
-    photos: Vec<Upload>,
-    read_with: Option<ReadWith>,
-}
-
-async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Posted, String> {
-    let mut posted = Posted {
-        photos: Vec::new(),
-        read_with: None,
-    };
+/// The photos of an upload. The "Read with" choice comes before them in the form, so it is
+/// in `read_with` also when the photos are refused.
+async fn read_upload(
+    state: &AppState,
+    mut multipart: Multipart,
+    read_with: &mut Option<ReadWith>,
+) -> Result<Vec<Upload>, String> {
+    let mut photos = Vec::new();
     let mut too_many = false;
     loop {
         let field = multipart
@@ -327,13 +325,13 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Poste
                     .text()
                     .await
                     .map_err(|_| upload_error(state, "import-error-upload", ""))?;
-                posted.read_with = ReadWith::parse(state, value.trim());
+                *read_with = ReadWith::parse(state, value.trim());
             }
             Some("photos") => {
                 if let Some(photo) = read_photo(state, field).await? {
-                    too_many |= posted.photos.len() == MAX_FILES;
+                    too_many |= photos.len() == MAX_FILES;
                     if !too_many {
-                        posted.photos.push(photo);
+                        photos.push(photo);
                     }
                 }
             }
@@ -343,10 +341,25 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> Result<Poste
     if too_many {
         return Err(upload_error(state, "import-error-too-many", ""));
     }
-    if posted.photos.is_empty() {
+    if photos.is_empty() {
         return Err(upload_error(state, "import-error-none", ""));
     }
-    Ok(posted)
+    Ok(photos)
+}
+
+/// The model a task records for `read_with`.
+fn task_model(state: &AppState, read_with: ReadWith) -> Step<String> {
+    Ok(match read_with {
+        ReadWith::App(app) => app.model().to_owned(),
+        ReadWith::Model(provider) => state
+            .ai
+            .as_deref()
+            .map(|reader| reader.task_model(provider))
+            .transpose()
+            .map_err(|e| fail(state, &e))?
+            .flatten()
+            .ok_or_else(|| fail(state, &"the provider is not set up"))?,
+    })
 }
 
 /// Stores the photos with a new task. A model starts reading them; a chat app waits for
@@ -358,17 +371,7 @@ async fn start_task(
     read_with: ReadWith,
     images: &[NewImage<'_>],
 ) -> Step<AiTaskId> {
-    let model = match read_with {
-        ReadWith::App(app) => app.model().to_owned(),
-        ReadWith::Model(provider) => state
-            .ai
-            .as_deref()
-            .map(|reader| reader.task_model(provider))
-            .transpose()
-            .map_err(|e| fail(state, &e))?
-            .flatten()
-            .ok_or_else(|| fail(state, &"the provider is not set up"))?,
-    };
+    let model = task_model(state, read_with)?;
     let id = tasks::create(
         conn,
         state.clock.as_ref(),
@@ -399,24 +402,20 @@ pub async fn upload(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
+        let mut read_with = None;
         let posted = match multipart {
-            Ok(multipart) => read_upload(&state, multipart).await,
+            Ok(multipart) => read_upload(&state, multipart, &mut read_with).await,
             Err(_) => Err(upload_error(&state, "import-error-upload", "")),
         };
-        let (photos, read_with) = match posted {
-            Ok(Posted {
-                photos,
-                read_with: Some(read_with),
-            }) => (photos, read_with),
-            Ok(Posted {
-                read_with: None, ..
-            }) => {
+        let (photos, read_with) = match (posted, read_with) {
+            (Ok(photos), Some(read_with)) => (photos, read_with),
+            (Ok(_), None) => {
                 let error = t(&state, "import-error-read-with");
                 return render_upload(&state, &session, invalid_status(&headers), None, error)
                     .await;
             }
-            Err(error) => {
-                return render_upload(&state, &session, invalid_status(&headers), None, error)
+            (Err(error), chosen) => {
+                return render_upload(&state, &session, invalid_status(&headers), chosen, error)
                     .await;
             }
         };
@@ -467,6 +466,41 @@ pub async fn retry(
             .collect();
         let id = start_task(&state, &mut conn, &staff, read_with, &images).await?;
         Ok(redirect(&headers, task_path(id)))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Read with this instead" on an import that waits for a chat app: the same task, with
+/// its photos, goes to the model or chat app chosen next to the button.
+pub async fn switch(
+    State(state): State<AppState>,
+    staff: Staff,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let task = load_task(&state, &raw).await?;
+        let path = task_path(task.id);
+        let waiting = ai_reader::chat_app(&task).is_some() && task.status == Status::Pending;
+        let Some(read_with) = ReadWith::parse(&state, fields.text("read_with")).filter(|_| waiting)
+        else {
+            return Ok(redirect(&headers, path));
+        };
+        let to = task_model(&state, read_with)?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        match tasks::switch_model(&mut conn, state.clock.as_ref(), task.id, &task.model, &to).await
+        {
+            Ok(()) => {
+                if let ReadWith::Model(provider) = read_with {
+                    ai_reader::start(state.clone(), task.id, provider);
+                }
+            }
+            Err(tasks::Error::Status(_)) => {}
+            Err(other) => return Err(fail(&state, &other).into()),
+        }
+        Ok(redirect(&headers, path))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -720,6 +754,7 @@ fn line_warning(state: &AppState, warning: &LineWarning) -> String {
             "import-warn-unresolved-reference",
             &[("section", to.clone())],
         ),
+        LineWarning::AmountNotMeasurable => t(state, "import-warn-amount-not-measurable"),
     }
 }
 
@@ -774,6 +809,51 @@ fn optional_link(proposal: &Proposal, line: &ProposedLine) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+/// Whether the main recipe's line for section `s` has a percentage a draft can hold: every
+/// line of the section has a weight.
+fn can_add(proposal: &Proposal, s: usize) -> bool {
+    proposal
+        .main()
+        .draft
+        .lines
+        .iter()
+        .any(|line| line.matched == Match::Section(s) && usable(line).is_some())
+}
+
+/// Whether a line goes into its draft as the review stands: it has a usable percentage,
+/// and a section it links only optionally is ticked.
+fn kept(proposal: &Proposal, review: &Review, line: &ProposedLine) -> bool {
+    usable(line).is_some()
+        && optional_link(proposal, line)
+            .is_none_or(|to| review.sections.get(to).is_some_and(|r| r.add))
+}
+
+/// How many levels of sub-recipes each section's draft would have below it, with the lines
+/// the review keeps.
+fn levels(proposal: &Proposal, review: &Review) -> Vec<usize> {
+    fn below(proposal: &Proposal, review: &Review, s: usize, known: &mut [Option<usize>]) -> usize {
+        if let Some(levels) = known[s] {
+            return levels;
+        }
+        // The proposal has no loops; a loop would count as too deep instead of recursing.
+        known[s] = Some(usize::MAX);
+        let mut levels = 0;
+        for line in &proposal.sections[s].draft.lines {
+            if let Match::Section(to) = line.matched
+                && kept(proposal, review, line)
+            {
+                levels = levels.max(below(proposal, review, to, known).saturating_add(1));
+            }
+        }
+        known[s] = Some(levels);
+        levels
+    }
+    let mut known = vec![None; proposal.sections.len()];
+    (0..proposal.sections.len())
+        .map(|s| below(proposal, review, s, &mut known))
+        .collect()
 }
 
 /// The form field of a section: the main recipe keeps the plain name.
@@ -854,10 +934,11 @@ impl Review {
             sections: proposal
                 .sections
                 .iter()
-                .map(|section| SectionReview {
+                .enumerate()
+                .map(|(s, section)| SectionReview {
                     name: section.draft.name.clone(),
                     kind: section.kind.code().to_owned(),
-                    add: section.add_to_main.unwrap_or(false),
+                    add: section.add_to_main.unwrap_or(false) && can_add(proposal, s),
                 })
                 .collect(),
             method: steps_text(&main.steps),
@@ -1066,6 +1147,7 @@ fn section_views(
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Vec<SectionView> {
+    let levels = levels(proposal, review);
     let mut first = 0;
     proposal
         .sections
@@ -1088,6 +1170,18 @@ fn section_views(
                 .filter_map(|user| review.sections.get(*user))
                 .map(|user| user.name.clone())
                 .collect();
+            let mut warnings: Vec<String> = section
+                .draft
+                .warnings
+                .iter()
+                .map(|w| warning(state, w))
+                .collect();
+            if section.add_to_main.is_some() && !can_add(proposal, s) {
+                warnings.push(t(state, "import-warn-section-no-weight"));
+            }
+            if levels[s] > MAX_NESTING {
+                warnings.push(t(state, "import-warn-too-deep"));
+            }
             SectionView {
                 suffix: suffix(s),
                 title: section.title.clone(),
@@ -1115,12 +1209,7 @@ fn section_views(
                         &[("recipes", users.join(", "))],
                     )
                 },
-                warnings: section
-                    .draft
-                    .warnings
-                    .iter()
-                    .map(|w| warning(state, w))
-                    .collect(),
+                warnings,
                 lines,
             }
         })
@@ -1146,6 +1235,8 @@ enum PageState {
     /// A chat app reads: copy the prompt, attach the photos there, paste the answer here.
     Paste {
         prompt: String,
+        /// The chat app the paste form is for, so a form from before a switch is refused.
+        app: &'static str,
         app_href: &'static str,
         app_label: String,
         action: String,
@@ -1153,6 +1244,9 @@ enum PageState {
         /// Why the last paste was refused, and the message to paste back into the chat.
         refusal: String,
         fix: String,
+        /// Where to send the photos to another reader instead.
+        switch: String,
+        read_with: Vec<SelectOption>,
     },
     Failed {
         reason: String,
@@ -1236,12 +1330,15 @@ async fn render_task(
                 let (app_href, app_label) = app_link(app);
                 PageState::Paste {
                     prompt: ai::recipe::chat_prompt(),
+                    app: ReadWith::App(app).value(),
                     app_href,
                     app_label: t(state, app_label),
                     action: format!("{path}/paste"),
                     answer: paste.answer,
                     refusal: paste.error,
                     fix: paste.fix,
+                    switch: format!("{path}/switch"),
+                    read_with: read_with_options(state, ReadWith::App(app)),
                 }
             }
             None => PageState::Reading,
@@ -1314,7 +1411,9 @@ pub async fn paste(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let task = load_task(&state, &raw).await?;
-        let Some(app) = ai_reader::chat_app(&task).filter(|_| task.status == Status::Pending)
+        let waiting = task.status == Status::Pending;
+        let Some(app) = ai_reader::chat_app(&task)
+            .filter(|app| waiting && fields.text("app") == ReadWith::App(*app).value())
         else {
             return Ok(redirect(&headers, task_path(task.id)));
         };
@@ -1408,6 +1507,8 @@ struct Plan {
     /// In the order to create them: a section before every section that uses it.
     recipes: Vec<PlannedRecipe>,
     new_ingredients: Vec<IngredientInput>,
+    /// Per new ingredient, the section of the first line it is for.
+    new_in: Vec<usize>,
     method: String,
     notes: String,
 }
@@ -1437,6 +1538,7 @@ fn plan(
         .map(|ingredient| (ingredient.id.get().to_string(), ingredient))
         .collect();
     let mut new_ingredients: Vec<IngredientInput> = Vec::new();
+    let mut new_in: Vec<usize> = Vec::new();
     let mut recipes = Vec::with_capacity(proposal.sections.len());
     let mut i = 0;
     for (s, section) in proposal.sections.iter().enumerate() {
@@ -1462,12 +1564,17 @@ fn plan(
         for line in &section.draft.lines {
             let index = i;
             i += 1;
-            if optional_link(proposal, line)
-                .is_some_and(|to| !review.sections.get(to).is_some_and(|r| r.add))
-            {
+            let link = optional_link(proposal, line);
+            if link.is_some_and(|to| !review.sections.get(to).is_some_and(|r| r.add)) {
                 continue;
             }
             let Some(pct) = usable(line) else {
+                if let Some(to) = link {
+                    errors.add(
+                        &format!("add-{to}"),
+                        t(state, "import-error-section-no-weight"),
+                    );
+                }
                 continue;
             };
             if let Match::Section(to) = line.matched {
@@ -1505,6 +1612,7 @@ fn plan(
                     .iter()
                     .position(|new| i18n::search_key(&new.name) == key)
                     .unwrap_or_else(|| {
+                        new_in.push(s);
                         new_ingredients.push(IngredientInput {
                             name,
                             label_name: String::new(),
@@ -1552,6 +1660,14 @@ fn plan(
             });
         }
     }
+    for (s, levels) in levels(proposal, review).into_iter().enumerate() {
+        if levels > MAX_NESTING {
+            errors.add(
+                &format!("lines{}", suffix(s)),
+                t(state, "recipe-error-nesting"),
+            );
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -1574,6 +1690,7 @@ fn plan(
     Ok(Plan {
         recipes: in_creation_order(recipes),
         new_ingredients,
+        new_in,
         method: review.method.clone(),
         notes: review.notes.clone(),
     })
@@ -1657,12 +1774,12 @@ async fn make(
 ) -> Result<Result<RecipeId, Refused>, Rejection> {
     let mut tx = state.pool.begin().await.map_err(|e| fail(state, &e))?;
     let mut created = Vec::with_capacity(plan.new_ingredients.len());
-    for input in &plan.new_ingredients {
+    for (input, section) in plan.new_ingredients.iter().zip(&plan.new_in) {
         match recipes::ingredients::create(&mut tx, input).await {
             Ok(ingredient) => created.push(ingredient.id),
             Err(recipes::Error::Duplicate) => {
                 return Ok(Err(refused(
-                    "lines",
+                    &format!("lines{}", suffix(*section)),
                     t(state, "import-error-duplicate-ingredient"),
                 )));
             }

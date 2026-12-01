@@ -28,6 +28,64 @@ const PCT_TOLERANCE: u32 = 1_000;
 const STARTER_WORDS: [&str; 4] = ["levain", "desem", "starter", "poolish"];
 const WATER_WORDS: [&str; 3] = ["water", "melk", "milk"];
 
+/// Words and phrases for an amount that cannot be measured, after `search_key`.
+const VAGUE_AMOUNTS: [&str; 22] = [
+    "a little",
+    "some",
+    "snufje",
+    "snufjes",
+    "snuf",
+    "mespunt",
+    "mespuntje",
+    "beetje",
+    "scheutje",
+    "scheut",
+    "handje",
+    "handjevol",
+    "naar smaak",
+    "naar behoefte",
+    "naar wens",
+    "pinch",
+    "dash",
+    "splash",
+    "handful",
+    "to taste",
+    "as needed",
+    "as required",
+];
+
+/// Counts written as words, such as "twee eieren" or "half a lemon", after `search_key`.
+const NUMBER_WORDS: [&str; 28] = [
+    "een",
+    "twee",
+    "drie",
+    "vier",
+    "vijf",
+    "zes",
+    "zeven",
+    "acht",
+    "negen",
+    "tien",
+    "twaalf",
+    "half",
+    "halve",
+    "anderhalf",
+    "a",
+    "an",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "twelve",
+    "dozen",
+];
+
 /// A recipe as read from photos, before any arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extract {
@@ -171,6 +229,9 @@ pub enum LineWarning {
     HydrationDiffers { read: Pct, ingredient: Pct },
     /// The line uses another section, but none fits: it stays an ingredient line.
     UnresolvedReference { to: String },
+    /// An amount was read, but the line has no number or says "a pinch", "to taste" and
+    /// the like: the amount is most likely made up.
+    AmountNotMeasurable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +387,9 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
         None
     };
     let grams_x1000 = grams(line, role, &mut warnings);
+    if not_measurable(line) {
+        warnings.push(LineWarning::AmountNotMeasurable);
+    }
     let read_pct = read_pct(line, &mut warnings);
     let proposed = ProposedLine {
         text: line.text.clone(),
@@ -567,6 +631,31 @@ fn percentages(
         }
     }
     warnings
+}
+
+/// An amount was read for a line such as "een snufje" or "to taste", or for one that prints
+/// neither a number nor a number word.
+fn not_measurable(line: &ExtractLine) -> bool {
+    if line.amount.is_none() {
+        return false;
+    }
+    let padded = |text: &str| {
+        let key = search_key(text);
+        let words: Vec<&str> = key
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        format!(" {} ", words.join(" "))
+    };
+    let (text, name) = (padded(&line.text), padded(&line.name));
+    let has = |padded: &str, words: &[&str]| {
+        words
+            .iter()
+            .any(|word| padded.contains(&format!(" {word} ")))
+    };
+    has(&text, &VAGUE_AMOUNTS)
+        || has(&name, &VAGUE_AMOUNTS)
+        || (!line.text.chars().any(char::is_numeric) && !has(&text, &NUMBER_WORDS))
 }
 
 fn is_starter_name(name: &str) -> bool {

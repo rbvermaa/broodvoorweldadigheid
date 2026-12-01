@@ -206,6 +206,39 @@ pub async fn claim(conn: &mut PgConnection, clock: &dyn Clock, id: AiTaskId) -> 
     }
 }
 
+/// Hands a pending task whose model is still `from` to the reader `to`, such as from a
+/// chat app to a model; the wait for an answer starts again. Its photos stay as they are.
+///
+/// # Errors
+/// [`Error::Status`] with the task's status when it is not pending or its model is no
+/// longer `from`, [`Error::NotFound`] or [`Error::Db`].
+pub async fn switch_model(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: AiTaskId,
+    from: &str,
+    to: &str,
+) -> Result<(), Error> {
+    let switched = sqlx::query!(
+        "UPDATE ai_task
+        SET model = $3,
+            started_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+        WHERE id = $1 AND status = 'pending' AND model = $2",
+        id.get(),
+        from,
+        to,
+        to_micros(clock.now()),
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if switched == 1 {
+        Ok(())
+    } else {
+        Err(Error::Status(status(conn, id).await?))
+    }
+}
+
 fn split(rejected: &[Rejected]) -> (Vec<String>, Vec<String>) {
     rejected
         .iter()
@@ -250,13 +283,13 @@ pub async fn finish(
     }
 }
 
-/// Stores an answer pasted from a chat app and marks a pending or running task done. The
-/// model becomes [`PastedSource::model`], such as `claude-app (pasted)`, and `raw` is the
+/// Stores an answer pasted from a chat app and marks a pending or running task that waits
+/// for that app ([`PastedSource::model`], such as `claude-app (pasted)`) done. `raw` is the
 /// whole paste as received.
 ///
 /// # Errors
 /// [`Error::TooLarge`] past [`MAX_PASTE_BYTES`]; [`Error::Status`] when the task already
-/// finished, [`Error::NotFound`] or [`Error::Db`].
+/// finished or was handed to another reader, [`Error::NotFound`] or [`Error::Db`].
 pub async fn finish_pasted(
     conn: &mut PgConnection,
     clock: &dyn Clock,
@@ -269,11 +302,11 @@ pub async fn finish_pasted(
     }
     let finished = sqlx::query!(
         "UPDATE ai_task
-        SET status = 'done', model = $2, answered_model = $2, raw_output = $3,
+        SET status = 'done', answered_model = $2, raw_output = $3,
             started_at = coalesce(started_at,
                 timestamptz 'epoch' + $4::bigint * interval '1 microsecond'),
             finished_at = timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
-        WHERE id = $1 AND status IN ('pending', 'running')",
+        WHERE id = $1 AND status IN ('pending', 'running') AND model = $2",
         id.get(),
         source.model(),
         raw,

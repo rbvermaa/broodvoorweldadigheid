@@ -66,9 +66,9 @@ not matter on 48 GB.
 
 Two misreads are shared by most models, so Rust must catch them, not the model choice.
 "1.000 g" (a thousands separator) comes back as `1.000`; `recipes::import` already flags it
-as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount 1; nothing
-flags that yet (docs/open-questions.md). `AI_HF_REPO` and `AI_MODEL` change the model
-without code changes.
+as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount 1; it is
+flagged as `AmountNotMeasurable`, and so is a line with words such as "snufje", "naar smaak",
+"pinch" or "to taste". `AI_HF_REPO` and `AI_MODEL` change the model without code changes.
 
 ## Providers
 
@@ -106,6 +106,7 @@ original photos are the same for every provider.
 | A chat-app task is stored with its photos as usual and its model set to `claude-app (pasted)` or `gemini-app (pasted)`; it waits without polling and never counts as lost. The page shows the prompt (`recipe::chat_prompt`) with "Copy prompt" (`design/app.js`, `data-copy`), a link to open the app, and a box for the answer. `parse_pasted` checks it; a refusal shows its reason from Fluent and, in a separate box with its own copy button, the English `PasteError::fix` message to paste back into the chat. An accepted answer is stored whole with `tasks::finish_pasted`, and the review reads it again with `parse_pasted` | The same check as a model's answer; the raw paste stays for audit |
 | (Superseded by "Sections": a starter heading is its own recipe.) When the baker's choices change which lines are flour, every line is worked out again from its grams; without grams the proposed percentages stay and only the flour is rescaled | The saved draft keeps the flour at 100% and the other lines true to the grams |
 | "Try again" asks again who reads, so a failed model reading can move to a chat app | A model that is down should not block an import |
+| A chat-app task that still waits has "Read with this instead": `tasks::switch_model` gives the same task another model or chat app, only while it is pending with the model it had, and the wait starts again. Its photos stay where they are; no new task. A refused upload keeps the "Read with" choice | The owner may find the chat app busy or the photo too hard for it; the photos should not be stored twice |
 | The review lists the lines as a table, like the recipe editor: what was read, the ingredient, its role, the hydration of a new starter, grams and %, and a warning icon, with the warnings in a row of their own under the line (no tooltip, it must work on a phone). The role and hydration fields show only for a new ingredient (`design/app.js`); a chosen one shows its role as text. On a phone and beside the photos below xl each line takes two rows, as in #93 | The owner found one box per line too long: a recipe took several screens. The fields keep their names, so the create route is unchanged |
 
 ## Matching
@@ -139,6 +140,7 @@ timing. The import makes one draft recipe per part, linked the way compound reci
 | Each section's percentages have their own base: its flour (exactly 100%, #81), else the flour in its starter and sub-recipe lines (ADR 0053; a section is proposed after the sections it uses), else the line printed as 100%, else shares of the weight. Grams win over printed percentages as before | Scaling follows the proportions, so any consistent base keeps the grams; the printed 100% line matches the book |
 | A line with `refers_to`, or named exactly like a section, or saying "above"/"hierboven" and naming one, becomes a sub-recipe line at the grams read. One that names no section (also an "above" that fits none), the main recipe, itself, or would make a loop warns (`UnresolvedReference`) and stays an ingredient line. `InStarterSection` is gone | Rust decides the links; the model only reads |
 | A section other than the main one that no line uses gets a line in the main recipe at its whole weight, and an "Add to the main recipe" checkbox, ticked unless it is a dough, or a starter while the main recipe has a starter line of its own. Unticked, the recipe is still made, on its own | **Products link one recipe (`product.recipe_id`); costing (ADR 0045), needs (F15) and the allergen roll-up (ADR 0046) all walk that recipe's sub-recipes, and fillings and toppings show as compound ingredients.** So a filling must be inside the dough recipe to be costed and labelled with the bun |
+| A section without a weight on every line has no whole weight, so it cannot be added: its checkbox starts unticked with a warning, and a create with it ticked is refused on the checkbox. Sub-recipes nested deeper than `MAX_NESTING` (3), counting only the links the review keeps, are flagged on the section and refused before saving. A new ingredient whose name is taken is refused on the section of its first line | The draft must match what the baker ticked; a ticked part left out without a word is a surprise. Catching nesting on the review saves a failed create |
 | Create makes every section's recipe and draft v1 in one transaction, a used section before its users, with one audit entry each. `ai_task.recipe_id` is the main recipe; the others go into the new `ai_task_recipe`, so the Source card shows on each. Nothing is frozen; a second post opens the main recipe | Same rules as one recipe |
 
 Test on 2026-12-01 with Qwen3-VL-8B (Q4_K_M) through `read_recipe`:
