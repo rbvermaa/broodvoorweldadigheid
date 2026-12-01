@@ -1132,7 +1132,7 @@ fn two_similar_names_are_not_chosen_between() {
 }
 
 /// Name parts with the grain they name; a misspelled grain is its own grain.
-const NAME_PARTS: [(&str, Option<&str>); 22] = [
+const NAME_PARTS: [(&str, Option<&str>); 27] = [
     ("rye", Some("rye")),
     ("Rogge", Some("rye")),
     ("wheat", Some("wheat")),
@@ -1155,6 +1155,11 @@ const NAME_PARTS: [(&str, Option<&str>); 22] = [
     ("T65", None),
     ("stiff", None),
     ("water", None),
+    ("buck", None),
+    ("ryeflour", Some("ryeflour")),
+    ("roggevolkorenmeel", Some("rye")),
+    ("rice", Some("rice")),
+    ("7", None),
 ];
 
 fn name_from_parts() -> impl Strategy<Value = (String, BTreeSet<&'static str>)> {
@@ -1186,4 +1191,81 @@ proptest! {
             prop_assert_eq!(&read.1, &names[index].1, "{} matched {}", read.0, names[index].0);
         }
     }
+}
+
+#[test]
+fn grains_hidden_in_other_words_still_count() {
+    let pantry = vec![
+        ingredient(1, "Wheat flour", Flour, None),
+        ingredient(2, "Flour", Flour, None),
+        ingredient(3, "Rye wholemeal flour", Flour, None),
+    ];
+    for read in ["Buck wheat flour", "ryeflour", "Rice flour", "Mais bloem"] {
+        let line = &propose(
+            &extract(vec![self::line("100", Unit::G, read, Flour)]),
+            &pantry,
+        )
+        .lines[0];
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+    }
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "roggevolkorenmeel", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+}
+
+#[test]
+fn only_type_numbers_are_left_out() {
+    let pantry = vec![ingredient(1, "5-granen meel", Flour, None)];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "7-granen meel", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert!(matches!(line.matched, Match::New { .. }));
+    let pantry = vec![ingredient(1, "Tarwebloem", Flour, None)];
+    for read in [
+        "tarwebloem type 405",
+        "tarwebloem tipo 00",
+        "tarwebloem T45",
+    ] {
+        let line = &propose(
+            &extract(vec![self::line("100", Unit::G, read, Flour)]),
+            &pantry,
+        )
+        .lines[0];
+        assert_eq!(
+            line.matched,
+            Match::Existing(IngredientId::new(1)),
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn a_typo_in_the_ingredient_name_is_forgiven_too() {
+    let pantry = vec![ingredient(1, "Rye wholemael flour", Flour, None)];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye wholemeal flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(1)));
+    assert_eq!(line.warnings, vec![similar("Rye wholemael flour")]);
+}
+
+#[test]
+fn a_misspelled_wholemeal_is_not_taken_for_sifted_flour() {
+    let pantry = vec![
+        ingredient(1, "Rye flour", Flour, None),
+        ingredient(2, "Rye wholemeal flour", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye Wholemael Flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
 }

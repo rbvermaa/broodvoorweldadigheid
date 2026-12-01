@@ -11,7 +11,7 @@ use crate::wholegrain::is_wholegrain;
 
 /// Every spelling, after `search_key`, and the canonical tokens it stands for. "meel"
 /// gets its wholegrain meaning from [`is_wholegrain`].
-const SYNONYMS: [(&str, &[&str]); 42] = [
+const SYNONYMS: &[(&str, &[&str])] = &[
     ("whole", &["whole"]),
     ("wholemeal", &["whole"]),
     ("wholegrain", &["whole"]),
@@ -38,6 +38,16 @@ const SYNONYMS: [(&str, &[&str]); 42] = [
     ("haver", &["oat"]),
     ("buckwheat", &["buckwheat"]),
     ("boekweit", &["buckwheat"]),
+    ("rice", &["rice"]),
+    ("rijst", &["rice"]),
+    ("maize", &["maize"]),
+    ("corn", &["maize"]),
+    ("mais", &["maize"]),
+    ("millet", &["millet"]),
+    ("gierst", &["millet"]),
+    ("teff", &["teff"]),
+    ("durum", &["durum"]),
+    ("sorghum", &["sorghum"]),
     ("water", &["water"]),
     ("salt", &["salt"]),
     ("zout", &["salt"]),
@@ -57,7 +67,7 @@ const SYNONYMS: [(&str, &[&str]); 42] = [
 ];
 
 /// Canonical grain tokens. Two names with different grains never match.
-const GRAINS: [&str; 9] = [
+const GRAINS: &[&str] = &[
     "rye",
     "wheat",
     "spelt",
@@ -67,17 +77,23 @@ const GRAINS: [&str; 9] = [
     "barley",
     "oat",
     "buckwheat",
+    "rice",
+    "maize",
+    "millet",
+    "teff",
+    "durum",
+    "sorghum",
 ];
 
-/// A word that starts with one of these and ends in a known word is split: "roggebloem" is
-/// "rogge" and "bloem".
-const PREFIXES: [&str; 10] = [
-    "rogge", "tarwe", "spelt", "volkoren", "emmer", "einkorn", "eenkoorn", "gerst", "haver",
-    "boekweit",
+/// A word that starts with one of these and ends in a known word or compound is split:
+/// "roggebloem" is "rogge" and "bloem", "roggevolkorenmeel" "rogge", "volkoren" and "meel".
+const PREFIXES: &[&str] = &[
+    "rogge", "tarwe", "spelt", "volkoren", "emmer", "einkorn", "eenkoorn", "kamut", "khorasan",
+    "gerst", "haver", "boekweit", "rijst", "mais", "gierst", "durum",
 ];
 
-/// Left out, as are type numbers such as "550" and "T65".
-const FILLER: [&str; 12] = [
+/// Left out, as are type numbers: "T65", or a number after "type" or "tipo" ("type 550").
+const FILLER: &[&str] = &[
     "of",
     "the",
     "de",
@@ -90,6 +106,7 @@ const FILLER: [&str; 12] = [
     "organic",
     "bio",
     "type",
+    "tipo",
 ];
 
 const WHOLE: &str = "whole";
@@ -155,7 +172,7 @@ pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
     let steps: [&dyn Fn(&Name) -> bool; 3] = [
         &|candidate| candidate.tokens == read.tokens,
         &|candidate| {
-            candidate.tokens.contains(WHOLE) == read.tokens.contains(WHOLE)
+            wholegrain(candidate) == wholegrain(&read)
                 && (candidate.tokens.is_subset(&read.tokens)
                     || read.tokens.is_subset(&candidate.tokens))
         },
@@ -172,6 +189,11 @@ pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
         }
     }
     Found::None
+}
+
+/// Also true for a misspelled "wholemeal", so a typo never makes sifted flour a subset.
+fn wholegrain(name: &Name) -> bool {
+    name.tokens.iter().any(|token| pairs(token, WHOLE))
 }
 
 fn pick<'a>(
@@ -193,8 +215,8 @@ fn pick<'a>(
 #[derive(Debug)]
 struct Name {
     tokens: BTreeSet<String>,
-    /// The grain tokens, and `~word` for a word one edit from a grain's spelling, so a
-    /// misspelled grain matches nothing.
+    /// The grain tokens, and `~word` for any other word that contains a grain's spelling or
+    /// is one edit from one, such as "ryeflour" or "rey": such a word matches nothing similar.
     grains: BTreeSet<String>,
 }
 
@@ -202,12 +224,19 @@ impl Name {
     fn new(name: &str) -> Self {
         let key = search_key(name)
             .replace("whole-grain", "wholegrain")
-            .replace("whole grain", "wholegrain");
+            .replace("whole grain", "wholegrain")
+            .replace("buck wheat", "buckwheat");
         let mut tokens = BTreeSet::new();
+        let mut after_type = false;
         for word in key
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty() && !is_filler(word))
+            .filter(|word| !word.is_empty())
         {
+            let type_number = word.chars().all(|c| c.is_ascii_digit()) && after_type;
+            after_type = matches!(word, "type" | "tipo");
+            if type_number || is_filler(word) {
+                continue;
+            }
             match known(word) {
                 Some(canonical) => tokens.extend(canonical.into_iter().map(str::to_owned)),
                 None => {
@@ -224,7 +253,7 @@ impl Name {
                 if GRAINS.contains(&token.as_str()) {
                     Some(token.clone())
                 } else {
-                    near_grain(token).then(|| format!("~{token}"))
+                    grainy(token).then(|| format!("~{token}"))
                 }
             })
             .collect();
@@ -233,8 +262,10 @@ impl Name {
 }
 
 fn is_filler(word: &str) -> bool {
-    let digits = word.strip_prefix('t').unwrap_or(word);
-    FILLER.contains(&word) || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+    FILLER.contains(&word)
+        || word
+            .strip_prefix('t')
+            .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn synonym(word: &str) -> Option<&'static [&'static str]> {
@@ -252,7 +283,7 @@ fn known(word: &str) -> Option<Vec<&'static str>> {
     PREFIXES.iter().find_map(|prefix| {
         let rest = word.strip_prefix(prefix)?;
         let mut canonical = synonym(prefix)?.to_vec();
-        canonical.extend(synonym(rest)?);
+        canonical.extend(known(rest)?);
         Some(canonical)
     })
 }
@@ -267,20 +298,22 @@ fn spellings(token: &str) -> impl Iterator<Item = &str> {
     )
 }
 
-fn near_grain(token: &str) -> bool {
+fn grainy(token: &str) -> bool {
     token.chars().count() >= 3
         && GRAINS
             .iter()
             .flat_map(|grain| spellings(grain))
-            .any(|spelling| distance(token, spelling) <= 1)
+            .any(|spelling| token.contains(spelling) || distance(token, spelling) <= 1)
 }
 
-fn pairs(read: &str, token: &str) -> bool {
-    read == token
-        || (read.chars().count() >= FUZZY_MIN_CHARS
-            && spellings(token).any(|spelling| {
-                spelling.chars().count() >= FUZZY_MIN_CHARS && distance(read, spelling) <= 1
-            }))
+/// One edit apart in some spelling of each, counting only spellings of
+/// [`FUZZY_MIN_CHARS`] or more, so a typo on either side is forgiven.
+fn pairs(a: &str, b: &str) -> bool {
+    let long = |spelling: &&str| spelling.chars().count() >= FUZZY_MIN_CHARS;
+    a == b
+        || spellings(a)
+            .filter(long)
+            .any(|x| spellings(b).filter(long).any(|y| distance(x, y) <= 1))
 }
 
 /// Whether every read token pairs with its own candidate token and none is left over.
@@ -328,9 +361,13 @@ fn augment(
 }
 
 /// Edits from `a` to `b`: insert, delete, replace, or swap two neighbouring letters.
+/// Above 1 it only says "more than 1": longer names are not compared in full.
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
+    if a.len().abs_diff(b.len()) > 1 {
+        return 2;
+    }
     let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
@@ -362,8 +399,9 @@ mod tests {
         assert_eq!(distance("flour", "flour"), 0);
         assert_eq!(distance("flour", "fluor"), 1);
         assert_eq!(distance("wholemeal", "wholemael"), 1);
-        assert_eq!(distance("rye", "wheat"), 4);
-        assert_eq!(distance("", "rye"), 3);
+        assert_eq!(distance("rye", "ryes"), 1);
+        assert!(distance("rye", "wheat") > 1);
+        assert!(distance("", "rye") > 1);
     }
 
     #[test]
@@ -374,7 +412,8 @@ mod tests {
         assert_eq!(tokens("Tarwebloem type 550"), ["flour", "wheat"]);
         assert_eq!(tokens("Biologische T65 de bloem"), ["flour"]);
         assert_eq!(tokens("whole-grain spelt"), ["spelt", "whole"]);
-        assert_eq!(tokens("maismeel"), ["maismeel"]);
+        assert_eq!(tokens("maismeel"), ["flour", "maize"]);
+        assert_eq!(tokens("roggevolkorenmeel"), ["flour", "rye", "whole"]);
         assert_eq!(
             Name::new("Rey").grains.into_iter().collect::<Vec<_>>(),
             ["~rey"]
