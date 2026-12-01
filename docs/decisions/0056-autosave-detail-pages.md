@@ -120,3 +120,15 @@ the rule stays simple.
 | The price of an ingredient is one field: the date it counts from, the price and the weight it is for. A save appends a price to the history and empties the field for the next one; the history updates out of band. Prices are never edited (ADR 0045) | They only make sense together. A correction is a new price; the newest one of a day counts, so the cost history (ADR 0059) stays right. The same price again for the same day adds nothing: Enter sends the field twice (change, then submit) |
 | While the price or the weight is still empty, a save answers 204 and changes nothing; the date comes first in the field | Tabbing from the price to the weight is not a mistake, so no error and no toast. The fields stay as typed, so leaving the page still asks first |
 | The kitchen may-contain list stays a form with a Save button | Its approval is on the same page and reads the stored list; approving stays a decision (above) |
+
+## Recipes (F14, F17)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the name and the kind, creates the recipe with its empty draft version 1, and opens the recipe's page. Nothing gets `autofocus` there: every field is filled, and the next step is the draft's lines, one click away in the version table | The store needs both; the kind decides the label default |
+| The name, the kind and the label setting belong to the recipe and save at any time, also when every version is frozen. The label mode and the label name share one form (`veld/label`) | A recipe's name and label are not versioned. Changing the kind is still refused while a frozen version uses the recipe |
+| The lead time, the notes and the free-text instructions belong to a version. They post to the same `veld/{field}` route with the version as `versie`, and save only on a draft: a frozen version answers 422 with a toast (htmx) or 409, and keeps what it had | One route shape for the whole area; the version comes from the page, so another tab's new draft is never changed by a stale page |
+| The instruction steps keep their row forms (ADR 0049), and switching kind keeps its confirm dialog | A step is a row with several cells and a stamp check, like the ingredient table |
+| On free text, switching kind always asks first, and a text save sends the new stamp to the switch dialogs out of band | The text saves as you type, so the page cannot know at load time whether it is empty; an open dialog stays open |
+| Vastzetten, taking a version into use and rebalancing the flour stay buttons (`approve_and_lock_actions_never_autosave` and a page test) | They are decisions, not edits |
+| Delete in place only for a recipe with no frozen version, no product made from it and no other recipe using it; its draft and instructions go with it. Otherwise the page says why and the server answers 409 | Frozen versions are history and batches use them; a product or sub-recipe would lose its recipe |

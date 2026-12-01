@@ -264,10 +264,25 @@ pub async fn update(
     input: &RecipeInput,
 ) -> Result<Recipe, Error> {
     validate_recipe(input)?;
+    change(conn, id, |_| input.clone()).await
+}
+
+/// Like [`update`], with the name and kind that `edit` makes of the recipe as stored, read
+/// under the lock: one field saved on its own never undoes another saved meanwhile.
+///
+/// # Errors
+/// As [`update`].
+pub async fn change(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    edit: impl FnOnce(&Recipe) -> RecipeInput + Send,
+) -> Result<Recipe, Error> {
     let mut tx = conn.begin().await?;
     // Taken before reading, so no freeze or other edit can slip in before the update.
     lock_graph(&mut tx).await?;
     let current = get(&mut tx, id).await?;
+    let input = edit(&current);
+    validate_recipe(&input)?;
     if current.kind != input.kind {
         let frozen_use = sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM recipe_line l
@@ -979,15 +994,14 @@ pub async fn add_new_ingredient(
     Ok(created)
 }
 
-/// Saves the lead time and notes of a draft; its lines stay as they are.
+/// Saves the lead time of a draft; nothing else changes.
 ///
 /// # Errors
 /// [`Error::NotFound`], [`Error::Frozen`], or [`Error::Invalid`] for a bad lead time.
-pub async fn save_details(
+pub async fn set_lead_time(
     conn: &mut PgConnection,
     id: RecipeVersionId,
     lead_time_hours: Option<i32>,
-    notes: &str,
 ) -> Result<Version, Error> {
     validate_draft(&DraftInput {
         lines: Vec::new(),
@@ -997,16 +1011,139 @@ pub async fn save_details(
     let mut tx = conn.begin().await?;
     let recipe_id = lock_draft(&mut tx, id).await?;
     sqlx::query!(
-        "UPDATE recipe_version SET lead_time_hours = $2, notes = $3 WHERE id = $1",
+        "UPDATE recipe_version SET lead_time_hours = $2 WHERE id = $1",
         id.get(),
         lead_time_hours,
-        notes,
     )
     .execute(&mut *tx)
     .await?;
     let saved = version(&mut tx, recipe_id, id).await?;
     tx.commit().await?;
     Ok(saved)
+}
+
+/// Saves the notes of a draft, trimmed and with `\n` line ends; nothing else changes.
+///
+/// # Errors
+/// [`Error::NotFound`] or [`Error::Frozen`].
+pub async fn set_notes(
+    conn: &mut PgConnection,
+    id: RecipeVersionId,
+    notes: &str,
+) -> Result<Version, Error> {
+    let notes = notes.replace("\r\n", "\n");
+    let mut tx = conn.begin().await?;
+    let recipe_id = lock_draft(&mut tx, id).await?;
+    sqlx::query!(
+        "UPDATE recipe_version SET notes = $2 WHERE id = $1",
+        id.get(),
+        notes.trim(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    let saved = version(&mut tx, recipe_id, id).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// What keeps a recipe from being deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecipeUsage {
+    /// Products made from it, by name.
+    pub products: Vec<String>,
+    /// Other recipes with a version that uses one of its versions, by name.
+    pub used_by: Vec<String>,
+    /// Its frozen versions: they are history, and batches use them.
+    pub frozen: i64,
+}
+
+impl RecipeUsage {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.products.is_empty() && self.used_by.is_empty() && self.frozen == 0
+    }
+}
+
+/// # Errors
+/// [`Error::Db`].
+pub async fn usage(conn: &mut PgConnection, id: RecipeId) -> Result<RecipeUsage, Error> {
+    let products = sqlx::query_scalar!(
+        "SELECT name_nl FROM product WHERE recipe_id = $1 ORDER BY name_nl, id",
+        id.get(),
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let used_by = sqlx::query_scalar!(
+        r#"SELECT r.name FROM recipe r
+        WHERE r.id <> $1 AND EXISTS (SELECT 1 FROM recipe_version v
+            JOIN recipe_line l ON l.recipe_version_id = v.id
+            JOIN recipe_version s ON s.id = l.sub_recipe_version_id
+            WHERE v.recipe_id = r.id AND s.recipe_id = $1)
+        ORDER BY lower(r.name), r.id"#,
+        id.get(),
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let frozen = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM recipe_version
+        WHERE recipe_id = $1 AND frozen_at IS NOT NULL"#,
+        id.get(),
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(RecipeUsage {
+        products,
+        used_by,
+        frozen,
+    })
+}
+
+/// Deletes a recipe that nothing uses ([`usage`]), with its draft and its instructions.
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::InUse`] when something uses it.
+pub async fn delete(conn: &mut PgConnection, id: RecipeId) -> Result<(), Error> {
+    let mut tx = conn.begin().await?;
+    lock_graph(&mut tx).await?;
+    lock_recipe(&mut tx, id).await?;
+    if !usage(&mut tx, id).await?.is_empty() {
+        return Err(Error::InUse);
+    }
+    // Versions before their steps and lines, in the order the method and line edits lock.
+    sqlx::query!(
+        "SELECT id FROM recipe_version WHERE recipe_id = $1 ORDER BY id FOR NO KEY UPDATE",
+        id.get(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE recipe SET current_version_id = NULL WHERE id = $1",
+        id.get()
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM recipe_step WHERE recipe_version_id IN
+            (SELECT id FROM recipe_version WHERE recipe_id = $1)",
+        id.get(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM recipe_line WHERE recipe_version_id IN
+            (SELECT id FROM recipe_version WHERE recipe_id = $1)",
+        id.get(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM recipe_version WHERE recipe_id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM recipe WHERE id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Every version that uses `id` as sub-recipe, directly or further up.

@@ -1,14 +1,14 @@
 {% extends "staff/layout.html" %}
-{% import "components/button.html" as b %}
-{% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
 {% import "components/method.html" as m %}
 {% import "components/recipe.html" as r %}
 {% import "staff/macros.html" as s %}
+{% import "staff/recipe_version_fields.html" as vf %}
 {% block title %}{{ heading }}{% endblock %}
 {% block page %}
 <h1>{{ heading }}</h1>
 {% call s::status(saved) %}{% endcall %}
+<div class="detail-main">
 {% call l::split() %}
 <div>
 <p class="field-hint recipe-hint">{{ layout.t("recipe-edit-hint")? }}</p>
@@ -17,14 +17,9 @@
 </div>
 <div>
 <h2>{{ layout.t("recipe-details")? }}</h2>
-<form id="gegevens" method="post" action="{{ details_action }}">
-{% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::field("number", "lead_time", layout.t("recipe-lead-time")?, value = lead_time, hint = layout.t("recipe-lead-time-hint")?, error = lead_time_error) %}{% endcall %}
-{% call f::field("textarea", "notes", layout.t("recipe-notes")?, value = notes) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-{% endcall %}
-</form>
+{% call vf::lead_time() %}{% endcall %}
+{% call vf::notes() %}{% endcall %}
 </div>
 {% endcall %}
+</div>
 {% endblock %}

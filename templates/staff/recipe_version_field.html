@@ -1,0 +1,13 @@
+{#- One field of a draft version after a save (ADR 0056): the field; after the free text
+   saved, the new stamp of the kind switches out of band; after a refusal an error
+   toast. -#}
+{% import "components/method.html" as mt %}
+{% import "components/staff.html" as st %}
+{% import "staff/recipe_version_fields.html" as vf %}
+{% call vf::field(field) %}{% endcall %}
+{%- if let Some(m) = method.as_ref() %}
+{% call mt::switch_stamps(m) %}{% endcall %}
+{%- endif %}
+{%- if !toast.is_empty() %}
+{% call st::toast(toast_id, toast, "error", toast_href, layout.t("toast-to-field")?) %}{% endcall %}
+{%- endif %}

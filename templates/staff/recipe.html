@@ -2,36 +2,27 @@
 {% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
+{% import "staff/recipe_fields.html" as rf %}
 {% import "staff/macros.html" as s %}
-{% block title %}{{ heading }}{% endblock %}
+{% block title %}{{ head.title }}{% endblock %}
 {% block page %}
-<h1>{{ heading }}</h1>
-<p><a href="/staff/recipes">{{ layout.t("staff-nav-recipes")? }}</a></p>
-{% call s::status(saved) %}{% endcall %}
-{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-<form method="post" action="{{ action }}">
-{% call s::csrf() %}{% endcall %}
-{% call f::field("text", "name", layout.t("recipe-name")?, value = form.name, error = errors.get("name"), required = true) %}{% endcall %}
-{% call f::select("kind", layout.t("recipe-kind")?, kinds, error = errors.get("kind"), required = true) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-</form>
-{% if let Some(details) = details %}
+{% call st::detail("/staff/recipes", layout.t("staff-nav-recipes")?, head.title, head.subtitle, head.chips) %}
+{% call st::detail_main() %}
+{% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+{% call rf::name() %}{% endcall %}
+{% call rf::kind() %}{% endcall %}
+{% call rf::label() %}{% endcall %}
+<section>
 <h2>{{ layout.t("recipe-versions")? }}</h2>
 {% call tb::table(details.versions) %}{% endcall %}
 <form method="post" action="{{ details.new_version }}">
 {% call s::csrf() %}{% endcall %}
 {% call b::button(layout.t("recipe-new-version")?, variant = "secondary", kind = "submit") %}{% endcall %}
 </form>
-<h2>{{ layout.t("recipe-label-heading")? }}</h2>
-<p>{{ details.label.now }}</p>
-<form method="post" action="{{ details.label.action }}">
-{% call s::csrf() %}{% endcall %}
-{% call f::select("op_etiket", layout.t("recipe-label-mode")?, details.label.modes.iter(), hint = layout.t("recipe-label-mode-hint")?, required = true) %}{% endcall %}
-{% call f::field("text", "etiketnaam", layout.t("recipe-label-name")?, value = details.label.name, hint = layout.t("recipe-label-name-hint")?, error = errors.get("etiketnaam")) %}{% endcall %}
-<p class="field-hint">{{ layout.t("recipe-label-clears")? }}</p>
-{% call b::button(layout.t("form-save")?, variant = "secondary", kind = "submit") %}{% endcall %}
-</form>
+</section>
+<section>
 <h2>{{ layout.t("recipe-products")? }}</h2>
 {% if details.products.is_empty() %}
 <p>{{ layout.t("recipe-products-none")? }}</p>
@@ -49,5 +40,13 @@
 {% call b::button(layout.t("recipe-link")?, variant = "secondary", kind = "submit") %}{% endcall %}
 </form>
 {% endif %}
-{% endif %}
+</section>
+<div class="detail-quiet">
+{% call st::inline_delete(delete) %}{% endcall %}
+</div>
+{% endcall %}
+{% call st::detail_aside() %}
+{% call rf::label_now(details.label_now, false) %}{% endcall %}
+{% endcall %}
+{% endcall %}
 {% endblock %}

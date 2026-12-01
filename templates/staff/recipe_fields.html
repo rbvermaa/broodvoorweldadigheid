@@ -1,0 +1,40 @@
+{#- The fields of a recipe's page, each saving on its own (ADR 0056). They read
+   `v`: backoffice::recipes::fields::FieldsView. #}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+
+{% macro name() %}
+{% call st::autosave("name", v.action("name"), layout.t("recipe-name")?) %}
+{% call f::field("text", "name", layout.t("recipe-name")?, value = v.name, error = v.errors.get("name"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro kind() %}
+{% call st::autosave("kind", v.action("kind"), layout.t("recipe-kind")?) %}
+{% call f::select("kind", layout.t("recipe-kind")?, v.kinds.iter(), error = v.errors.get("kind"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro label() %}
+{% call st::autosave("label", v.action("label"), layout.t("recipe-label-heading")?) %}
+{% call f::select("op_etiket", layout.t("recipe-label-mode")?, v.label_modes.iter(), hint = layout.t("recipe-label-mode-hint")?, required = true) %}{% endcall %}
+{% call f::field("text", "etiketnaam", layout.t("recipe-label-name")?, value = v.label_name, hint = layout.t("recipe-label-name-hint")?, error = v.errors.get("etiketnaam")) %}{% endcall %}
+<p class="field-hint">{{ layout.t("recipe-label-clears")? }}</p>
+{% endcall %}
+{% endmacro %}
+
+{# What the ingredient list of a recipe using this one shows. `oob` swaps it after a
+   save. #}
+{% macro label_now(now, oob) %}
+{% call st::aside_card(layout.t("recipe-label-heading")?, "etiket-nu", oob) %}
+<p>{{ now }}</p>
+{% endcall %}
+{% endmacro %}
+
+{# One field by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "name" %}{% call name() %}{% endcall %}
+{%- else if which == "kind" %}{% call kind() %}{% endcall %}
+{%- else if which == "label" %}{% call label() %}{% endcall %}
+{%- endif %}
+{% endmacro %}
