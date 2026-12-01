@@ -5209,10 +5209,6 @@ fn added(name: &str) -> String {
     english_with("added-row", &[("name", name)])
 }
 
-fn saved_row(name: &str) -> String {
-    english_with("saved-row", &[("name", name)])
-}
-
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_new_product_opens_its_page_where_each_field_stays_in_place(pool: PgPool) {
     let app = app(pool);
