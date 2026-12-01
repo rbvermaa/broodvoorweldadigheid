@@ -81,3 +81,15 @@ Follow-ups from review (amended 2026-11-30):
 | Refusal of "Vastzetten" | Names the recipe or draft sub-recipe whose own flour is off, with its version and sum, and links to its edit page (`Error::FlourNotHundred` carries the version) |
 | A frozen version whose recipe has a draft | Shows "Open het concept (versie N)", a link to the draft at the same scale, instead of "Bloem herverdelen naar 100%". A post to rebalance it is still refused |
 | Gram and percentage inputs | As wide as seven characters, such as 100.000 or 99,999 (`--size-digits`, in em so it follows the input's font). On a phone the table scrolls inside its wrapper as before; the page does not |
+
+**Swapping a line (F14, amended 2026-12-01).** Owner: switch the ingredient of a draft
+line, such as "Rye Flour" to "Rye Wholemeal Flour", without removing and adding it.
+
+| Choice | Why |
+|---|---|
+| On a draft each line's name has a pencil (`<details>`): it opens the same type-ahead as the add row, whose matches submit as `to`; Enter takes an exact name. `POST …/lines/{position}/swap` with the line's `part` and the `seen` stamp, through `recipes::edit_line` (`LineEdit::Swap`). A frozen version shows no pencil and refuses the post | The add row's picker and the line edit's stamp check already exist; works without JavaScript and on a phone |
+| The line keeps its percentage. Flour to flour, or not flour to not flour, changes no percentage, so the grams stay | What the owner asked for, and the common case |
+| A flour line swapped for something else gives its share back to the other flour lines, as removing it does; a line swapped for flour takes its share from them, as adding a flour line at its percentage does (the first flour line is 100%, too high a share is refused with the highest allowed). The dough weight keeps the grams per percent | The flour stays at exactly 100% (`flour::apply`, `Edit::Swap`, property-tested with the other edits) |
+| No rebase when a starter comes or goes | Same as any role change of a line: the baker sees the percentages typed |
+| A sub-recipe of the recipe itself, a loop or nesting deeper than three levels is refused (`Error::Nesting`), as for an added line. An ingredient may be in a recipe twice, so a swap to one already there is allowed | Same write and nesting check as every line change; the allergen triggers fire as for any line change |
+| No audit entry | Line edits are not logged; the version's lines are the record |

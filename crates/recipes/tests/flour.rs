@@ -114,6 +114,54 @@ fn other_lines_keep_their_percentage() {
     assert_eq!(dough_after(&wheat_rye(), 1700, &by_grams, &after), 1750);
 }
 
+fn swap(index: usize, flour: bool) -> Edit {
+    Edit::Swap { index, flour }
+}
+
+#[test]
+fn a_swap_within_a_role_keeps_every_percentage() {
+    let after = flour::apply(&wheat_rye(), &swap(1, true)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 70_000]);
+    assert_eq!(
+        dough_after(&wheat_rye(), 1700, &swap(1, true), &after),
+        1700
+    );
+    let after = flour::apply(&wheat_rye(), &swap(2, false)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 70_000]);
+}
+
+#[test]
+fn a_flour_line_swapped_for_another_role_gives_its_share_back() {
+    let after = flour::apply(&wheat_rye(), &swap(1, false)).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 20_000, 70_000]);
+    assert_eq!(
+        dough_after(&wheat_rye(), 1700, &swap(1, false), &after),
+        1900
+    );
+    let only = vec![flour(100_000), other(65_000)];
+    let after = flour::apply(&only, &swap(0, false)).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 65_000]);
+}
+
+#[test]
+fn a_line_swapped_for_flour_takes_its_share_from_the_other_flour() {
+    let lines = vec![flour(100_000), other(20_000), other(70_000)];
+    let after = flour::apply(&lines, &swap(1, true)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 70_000]);
+    let none = vec![other(20_000), other(70_000)];
+    let after = flour::apply(&none, &swap(0, true)).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 70_000]);
+    let big = vec![flour(100_000), other(150_000)];
+    assert!(matches!(
+        flour::apply(&big, &swap(1, true)),
+        Err(Error::FlourTooHigh(max)) if max == pct(99_999)
+    ));
+    assert!(matches!(
+        flour::apply(&big, &swap(5, true)),
+        Err(Error::Invalid("line"))
+    ));
+}
+
 #[test]
 fn an_added_flour_line_takes_its_share_from_the_others() {
     let lines = vec![flour(100_000), other(70_000)];
@@ -349,6 +397,7 @@ enum Op {
     AddFlourGrams(u64, u64),
     AddOther(u32),
     Remove(usize),
+    Swap(usize, bool),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -359,6 +408,7 @@ fn op() -> impl Strategy<Value = Op> {
         (1u64..=50_000, 100u64..=100_000).prop_map(|(g, d)| Op::AddFlourGrams(g, d)),
         (1u32..=300_000).prop_map(Op::AddOther),
         (0usize..20).prop_map(Op::Remove),
+        (0usize..20, any::<bool>()).prop_map(|(i, f)| Op::Swap(i, f)),
     ]
 }
 
@@ -377,6 +427,7 @@ proptest! {
                 Op::AddFlourGrams(g, d) => (Edit::Add { flour: true, amount: grams(g, d) }, Some(true)),
                 Op::AddOther(p) => (Edit::Add { flour: false, amount: Amount::Pct(pct(p)) }, Some(false)),
                 Op::Remove(i) => (Edit::Remove { index: i % len }, None),
+                Op::Swap(i, f) => (Edit::Swap { index: i % len, flour: f }, None),
             };
             let Ok(after) = flour::apply(&lines, &edit) else { continue };
             let mut before = lines.clone();
@@ -386,6 +437,13 @@ proptest! {
             let edited = match edit {
                 Edit::Set { index, .. } => Some(index),
                 Edit::Add { .. } => Some(before.len() - 1),
+                Edit::Swap { index, flour } => {
+                    if before[index].flour == flour {
+                        prop_assert_eq!(&after, &lines.iter().map(|s| s.pct).collect::<Vec<_>>());
+                    }
+                    before[index].flour = flour;
+                    Some(index)
+                }
                 Edit::Remove { index } => {
                     before.remove(index);
                     None

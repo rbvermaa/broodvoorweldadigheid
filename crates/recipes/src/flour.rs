@@ -38,6 +38,11 @@ pub enum Edit {
     Remove {
         index: usize,
     },
+    /// The line holds another ingredient or sub-recipe, flour or not, at its percentage.
+    Swap {
+        index: usize,
+        flour: bool,
+    },
 }
 
 /// Whether the own flour lines add up to exactly 100%; true without flour lines, whose
@@ -77,7 +82,10 @@ pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
 /// flour line. Grams typed on a flour line: the flour shares follow the grams, the other
 /// flour lines keeping theirs. An added flour line takes its share from the others the
 /// same way; the first flour line is 100%. A removed flour line's share goes back to the
-/// others in proportion. Every flour edit brings the flour back to exactly 100%.
+/// others in proportion. Every flour edit brings the flour back to exactly 100%. A swap
+/// keeps the line's percentage; a line that stops being flour gives its share back to the
+/// other flour lines, and one that becomes flour takes its share from them, as an added
+/// flour line does.
 ///
 /// # Errors
 /// [`Error::Invalid`] (`"pct"` or `"grams"`) for an amount of zero or one that does not
@@ -112,6 +120,25 @@ pub fn apply(lines: &[Share], edit: &Edit) -> Result<Vec<Pct>, Error> {
             } else {
                 rest.iter().map(|line| line.pct).collect()
             })
+        }
+        Edit::Swap { index, flour } => {
+            let line = lines.get(index).ok_or(Error::Invalid("line"))?;
+            match (line.flour, flour) {
+                (true, false) => {
+                    let mut after = lines.to_vec();
+                    after[index].flour = false;
+                    Ok(to_hundred(&after))
+                }
+                (false, true) => {
+                    let mut rest = lines.to_vec();
+                    rest.remove(index);
+                    let mut after = flour_at(&rest, None, Amount::Pct(line.pct))?;
+                    let swapped = after.pop().unwrap_or(line.pct);
+                    after.insert(index, swapped);
+                    Ok(after)
+                }
+                _ => Ok(pcts),
+            }
         }
     }
 }
