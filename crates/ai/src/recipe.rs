@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::client::{Client, Failure, Image, Output, Reply};
+use crate::client::{Failure, Image, Output, Reply, schema_in_prompt};
+use crate::provider::Provider;
 
 pub const RECIPE_PROMPT: &str = "\
 You read bread and pastry recipes from photos and screenshots. The recipe is usually in \
@@ -154,14 +155,202 @@ impl Output for RecipeExtract {
 /// Reads one recipe from `images`, in the order given.
 ///
 /// # Errors
-/// See [`Client::complete`].
+/// See [`Provider::complete`].
 pub async fn extract(
-    client: &Client,
+    provider: &Provider,
     images: &[Image<'_>],
 ) -> Result<Reply<RecipeExtract>, Failure> {
-    client
+    provider
         .complete::<RecipeExtract>(RECIPE_PROMPT, RECIPE_USER_TEXT, images)
         .await
+}
+
+/// The text the owner pastes into the Claude or Gemini chat app, with the photos attached
+/// there: the same rules as [`RECIPE_PROMPT`], and the schema written out.
+#[must_use]
+pub fn chat_prompt() -> String {
+    format!(
+        "{RECIPE_PROMPT}\n\nRead the recipe in the attached photos.\n\n{}\n\n\
+         Answer with only one JSON object in a ```json code block.",
+        schema_in_prompt(&RecipeExtract::schema())
+    )
+}
+
+/// The largest answer [`parse_pasted`] reads, in bytes.
+pub const MAX_PASTE_BYTES: usize = 200 * 1024;
+
+/// Where a pasted answer came from; `ai_task.model` keeps [`PastedSource::model`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PastedSource {
+    ClaudeApp,
+    GeminiApp,
+    Other,
+}
+
+impl PastedSource {
+    #[must_use]
+    pub const fn model(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "claude-app (pasted)",
+            Self::GeminiApp => "gemini-app (pasted)",
+            Self::Other => "other (pasted)",
+        }
+    }
+}
+
+/// A pasted answer that was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pasted {
+    pub value: RecipeExtract,
+    /// The answer held more than one JSON object; the first was taken.
+    pub more_than_one: bool,
+}
+
+/// Why a pasted answer was not accepted. [`PasteError::fix`] is a message for the owner to
+/// paste back into the chat.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PasteError {
+    #[error("the answer is longer than {MAX_PASTE_BYTES} bytes")]
+    TooLarge,
+    #[error("the answer has no JSON object")]
+    NoJson,
+    #[error("the JSON cannot be read: {0}")]
+    BadJson(String),
+    #[error("the JSON does not follow the schema: {0}")]
+    Invalid(String),
+}
+
+impl PasteError {
+    #[must_use]
+    pub fn fix(&self) -> String {
+        match self {
+            Self::TooLarge => "Your answer is too long. Answer again with only the JSON object \
+                 in a ```json code block, without any other text."
+                .to_owned(),
+            Self::NoJson => "I could not find a JSON object in your answer. Answer with only \
+                 one JSON object in a ```json code block that follows the schema."
+                .to_owned(),
+            Self::BadJson(detail) => format!(
+                "Your JSON could not be read ({detail}). Answer again with only one complete, \
+                 valid JSON object in a ```json code block."
+            ),
+            Self::Invalid(reason) => format!(
+                "Your answer was rejected: {reason}. Answer again with only one JSON object in \
+                 a ```json code block that follows the schema."
+            ),
+        }
+    }
+}
+
+/// Reads a recipe from an answer pasted from a chat app: the first JSON object in it,
+/// inside the first ``` block when there is one, with prose around it allowed. It gets the
+/// same [`Output::check`] as a model's answer.
+///
+/// # Errors
+/// A [`PasteError`] saying why it was not accepted.
+pub fn parse_pasted(text: &str) -> Result<Pasted, PasteError> {
+    if text.len() > MAX_PASTE_BYTES {
+        return Err(PasteError::TooLarge);
+    }
+    let found = match fenced(text).and_then(valid_object) {
+        Some(Ok(found)) => Ok(found),
+        _ => valid_object(text).ok_or(PasteError::NoJson)?,
+    };
+    let (object, rest) = found.map_err(PasteError::BadJson)?;
+    let value: RecipeExtract =
+        serde_json::from_str(object).map_err(|error| PasteError::Invalid(error.to_string()))?;
+    value.check().map_err(PasteError::Invalid)?;
+    let before = &text[..offset_in(text, object)];
+    let after = &text[offset_in(text, rest)..];
+    Ok(Pasted {
+        value,
+        more_than_one: [before, after]
+            .into_iter()
+            .any(|part| matches!(valid_object(part), Some(Ok(_)))),
+    })
+}
+
+/// The byte offset of `part`, a slice of `whole`.
+fn offset_in(whole: &str, part: &str) -> usize {
+    (part.as_ptr() as usize).saturating_sub(whole.as_ptr() as usize)
+}
+
+/// The inside of the first ``` block, without its language tag (`json`, `JSON` or none).
+fn fenced(text: &str) -> Option<&str> {
+    let start = text.find("```")? + "```".len();
+    let inside = &text[start..];
+    let inside = match inside.split_once('\n') {
+        Some((tag, body)) if !tag.contains('{') => body,
+        _ => inside,
+    };
+    Some(inside.find("```").map_or(inside, |end| &inside[..end]))
+}
+
+/// The first `{` that opens a JSON object: one followed by a key or `}`. Braces in prose,
+/// such as "{as asked}", do not count.
+fn object_start(text: &str) -> Option<usize> {
+    text.match_indices('{')
+        .map(|(at, _)| at)
+        .find(|&at| matches!(text[at + 1..].trim_start().chars().next(), Some('"' | '}')))
+}
+
+/// The first JSON-looking `{…}` in `text` with its braces balanced, and the text after it.
+/// `Err` when the object is not closed or is not valid JSON.
+fn first_object(text: &str) -> Option<(Result<&str, String>, &str)> {
+    let start = object_start(text)?;
+    let mut depth = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (at, c) in text[start..].char_indices() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = start + at + 1;
+                    let object = &text[start..end];
+                    let parsed = serde_json::from_str::<Value>(object)
+                        .map(|_| object)
+                        .map_err(|error| error.to_string());
+                    return Some((parsed, &text[end..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((
+        Err("the JSON object is not closed".to_owned()),
+        &text[text.len()..],
+    ))
+}
+
+/// The first valid JSON object in `text` and the text after it, skipping invalid ones;
+/// `Err` with the first one's error when none is valid.
+fn valid_object(mut text: &str) -> Option<Result<(&str, &str), String>> {
+    let mut first_error = None;
+    while let Some((object, rest)) = first_object(text) {
+        match object {
+            Ok(object) => return Some(Ok((object, rest))),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+        if rest.is_empty() {
+            break;
+        }
+        text = rest;
+    }
+    first_error.map(Err)
 }
 
 #[cfg(test)]

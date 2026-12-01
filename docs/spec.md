@@ -137,7 +137,7 @@ v2 runs on one server in the bakery: a single Rust binary plus PostgreSQL, Kanid
 
 system architecture · on-premises server, bakery devices, external services
 
-The router forwards only ports 80 and 443 to Caddy; staff reach the back office from outside through WireGuard. Mollie, the email relay and an off-site backup copy are the only things outside the bakery that the running system uses. GitHub and Cachix hold only the public code and its build output, never customer data or secrets.
+The router forwards only ports 80 and 443 to Caddy; staff reach the back office from outside through WireGuard. Mollie, the email relay and an off-site backup copy are the only things outside the bakery that the running system needs. Optionally, Claude, Gemini or a hosted model such as Hetzner's read recipe photos for F20; they get only those photos, never customer data. GitHub and Cachix hold only the public code and its build output, never customer data or secrets.
 
 **Why one binary**
 
@@ -483,12 +483,13 @@ A dedicated box with one 24 GB GPU (a used RTX 3090 or RTX 4090) or a 32 GB RTX 
 
 ## External integrations
 
-Mollie, an email relay and an off-site backup copy are the only things outside the bakery; printers and the accountant hand-off stay local.
+Mollie, an email relay and an off-site backup copy are the only things outside the bakery that the system needs; printers and the accountant hand-off stay local. Claude, Gemini or a hosted OpenAI-compatible model are optional, and only read recipe photos (ADR 0061).
 
 | Service | Used for | How |
 |----|----|----|
 | Mollie | Online payments (iDEAL and Wero, cards, Bancontact), sick-day refunds | REST API through mollie-rs or an own client. A webhook only carries a payment id, so the server fetches the payment from Mollie before changing an order. |
 | SMTP relay | Order confirmations, pickup reminders, cancellations | lettre; SPF, DKIM and DMARC set on broodvoorweldadigheid.nl |
+| Claude, Gemini or a hosted model (optional) | Reading recipe photos for F20, when the owner picks them | Claude through the Anthropic Messages API; Gemini and hosted models such as Hetzner's through their OpenAI-compatible APIs; each only when its API key or URL is set. They get the recipe photos and the prompt, never customer data. The local model stays the default (ADR 0061) |
 | Niimbot label printer | Freezer labels for frozen batches, product labels | Typst renders a 300-dpi PNG per label plus CSV rows of the text; the owner prints them with the official Niimbot app on the B21 Pro |
 | Accountant | Sales per BTW rate | Monthly CSV download from the back office |
 

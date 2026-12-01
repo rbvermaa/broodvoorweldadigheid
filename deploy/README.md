@@ -1,5 +1,6 @@
 Docker Compose stack for local runs and the Gate 1 smoke test (spec "Architecture").
-Needs Docker Compose 2.23.1 or newer, for `configs.content` in compose.yaml.
+Needs Docker Compose 2.24 or newer, for `configs.content` and the optional `env_file`
+in compose.yaml.
 
     make images                      # build and load the bvw-*:dev images
     nix develop -c cargo run -p cli -- dev-secrets deploy/secrets   # with an older secrets dir: mkdir -m 755 deploy/secrets/oidc
@@ -104,3 +105,22 @@ The first start downloads the model, about 6 GB, into `~/.cache/huggingface`; la
 take a few seconds. The server in the stack finds the model at
 `http://host.docker.internal:8081` (`BVW_AI_BASE_URL`). The stack starts without it; set
 `BVW_AI_BASE_URL=` and `BVW_AI_MODEL=` (both empty) to turn import off.
+
+## Recipe photos: Claude, Gemini or a hosted model (F20)
+
+The local model needs no key. To also offer Claude, Gemini or a hosted OpenAI-compatible
+model on the import page, put their keys in `secrets/ai.env`. The file is optional: without
+it, or with a line left out, that provider is simply not offered. Each provider gets only the
+recipe photos, never customer data (ADR 0061).
+
+    # secrets/ai.env  (chmod 600; never commit it)
+    ANTHROPIC_API_KEY=sk-ant-...         # Claude; model claude-opus-5-5 unless CLAUDE_MODEL is set
+    GEMINI_API_KEY=...                   # Gemini; model gemini-4-hydrogen unless GEMINI_MODEL is set
+    AI2_BASE_URL=https://...             # a second OpenAI-compatible endpoint, such as Hetzner's
+    AI2_MODEL=glm-5.3-flash              #   (GLM 5.3 Flash is the Hetzner model that reads images)
+    AI2_API_KEY=...
+    AI2_LABEL=Hetzner
+
+Then `make down && make up`. The keys stay in the environment only: they are never stored
+in the database, logged, or shown in an error. Settings → "Default model for recipe import"
+picks the one the import page starts with.

@@ -1,8 +1,7 @@
-//! A tiny HTTP/1.1 server on 127.0.0.1 that records request bodies and answers with
-//! canned replies, in order, like the Mollie mock in `crates/payments/tests/support`
-//! (ADR 0013).
+//! A tiny HTTP/1.1 server on 127.0.0.1 that records requests and answers with canned
+//! replies, in order, like the Mollie mock in `crates/payments/tests/support` (ADR 0013).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -26,10 +25,18 @@ impl Reply {
     }
 }
 
-#[derive(Default)]
+/// One request as received; header names are lower case.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub target: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Vec<u8>,
+}
+
 struct Shared {
+    path: String,
     replies: Mutex<VecDeque<Reply>>,
-    bodies: Mutex<Vec<Vec<u8>>>,
+    received: Mutex<Vec<Request>>,
 }
 
 pub struct MockServer {
@@ -45,12 +52,19 @@ impl Drop for MockServer {
 }
 
 impl MockServer {
+    /// A fake OpenAI-compatible server.
     pub async fn start(replies: Vec<Reply>) -> Self {
+        Self::start_at("/v1/chat/completions", replies).await
+    }
+
+    /// A server that answers requests for `path`, and 404 for any other.
+    pub async fn start_at(path: &str, replies: Vec<Reply>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let shared = Arc::new(Shared {
+            path: path.to_owned(),
             replies: Mutex::new(replies.into()),
-            bodies: Mutex::default(),
+            received: Mutex::default(),
         });
         let served = Arc::clone(&shared);
         let task = tokio::spawn(async move {
@@ -65,28 +79,35 @@ impl MockServer {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    /// The JSON bodies received, in order.
-    pub fn requests(&self) -> Vec<serde_json::Value> {
+    /// The requests received, in order.
+    pub fn received(&self) -> Vec<Request> {
         self.shared
-            .bodies
+            .received
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The JSON bodies received, in order.
+    pub fn requests(&self) -> Vec<serde_json::Value> {
+        self.received()
             .iter()
-            .map(|body| serde_json::from_slice(body).expect("request body is JSON"))
+            .map(|request| serde_json::from_slice(&request.body).expect("request body is JSON"))
             .collect()
     }
 }
 
 async fn serve(mut stream: TcpStream, shared: Arc<Shared>) {
-    let Some((target, body)) = read_request(&mut stream).await else {
+    let Some(request) = read_request(&mut stream).await else {
         return;
     };
+    let target = request.target.clone();
     shared
-        .bodies
+        .received
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .push(body);
-    let reply = if target == "/v1/chat/completions" {
+        .push(request);
+    let reply = if target == shared.path {
         shared
             .replies
             .lock()
@@ -107,7 +128,7 @@ async fn serve(mut stream: TcpStream, shared: Arc<Shared>) {
     let _ = stream.shutdown().await;
 }
 
-async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+async fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut buffer = Vec::new();
     let header_end = loop {
         let mut chunk = [0u8; 4096];
@@ -123,10 +144,13 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let head = String::from_utf8(buffer[..header_end].to_vec()).ok()?;
     let mut lines = head.split("\r\n");
     let target = lines.next()?.split(' ').nth(1)?.to_string();
-    let length: usize = lines
+    let headers: BTreeMap<String, String> = lines
         .filter_map(|line| line.split_once(':'))
-        .find(|(key, _)| key.trim().eq_ignore_ascii_case("content-length"))
-        .map_or(0, |(_, value)| value.trim().parse().unwrap_or(0));
+        .map(|(key, value)| (key.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        .collect();
+    let length: usize = headers
+        .get("content-length")
+        .map_or(0, |value| value.parse().unwrap_or(0));
     let mut body = buffer[header_end + 4..].to_vec();
     while body.len() < length {
         let mut chunk = [0u8; 4096];
@@ -136,5 +160,9 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
         }
         body.extend_from_slice(&chunk[..read]);
     }
-    Some((target, body))
+    Some(Request {
+        target,
+        headers,
+        body,
+    })
 }
