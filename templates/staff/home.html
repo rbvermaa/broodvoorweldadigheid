@@ -76,7 +76,7 @@
 </div>
 {% call b::button(layout.t("vandaag-note-submit")?, kind = "submit") %}{% endcall %}
 </form>
-<h3 class="today-notes-title">{{ layout.t("vandaag-notes-title")? }}</h3>
+<h3 class="today-notes-title"><a href="{{ journal_href }}">{{ layout.t("vandaag-notes-title")? }}</a></h3>
 {% if notes.is_empty() %}
 <p class="today-muted">{{ layout.t("vandaag-notes-none")? }}</p>
 {% else %}
@@ -85,7 +85,7 @@
 <li class="today-note-item">
 {% if !note.text.is_empty() %}<p class="today-note-text">{{ note.text }}</p>{% endif %}
 {% if !note.measured.is_empty() %}<p class="today-note-measured">{{ note.measured }}</p>{% endif %}
-<p class="today-muted">{{ note.byline }}</p>
+<p class="today-muted"><a href="{{ note.href }}">{{ note.byline }}</a></p>
 </li>
 {% endfor %}
 </ul>

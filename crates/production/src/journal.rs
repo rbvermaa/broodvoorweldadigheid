@@ -366,7 +366,10 @@ pub async fn get(conn: &mut PgConnection, id: JournalEntryId) -> Result<Entry, E
 }
 
 /// The entries of `from` up to `to` (exclusive), by day, then oldest first.
-async fn entries_between(
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn entries_between(
     conn: &mut PgConnection,
     from: Date,
     to: Date,

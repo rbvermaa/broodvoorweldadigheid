@@ -1,5 +1,7 @@
 //! The staff menu in templates/staff/layout.html.
 
+use auth::{Permission, Role};
+
 /// The muted colour of a back-office section (ADR 0055). The layout sets it as
 /// `data-accent` on the staff shell; `design/staff.css` colours primary buttons, the
 /// current menu entry, tabs and chips with it.
@@ -59,6 +61,8 @@ pub struct Entry {
     /// A Lucide icon from design/icons.toml.
     pub icon: &'static str,
     pub accent: Accent,
+    /// Shown only to roles with this permission; `None` for everyone.
+    pub permission: Option<Permission>,
 }
 
 const fn entry(
@@ -74,10 +78,19 @@ const fn entry(
         label,
         icon,
         accent,
+        permission: None,
     }
 }
 
-use Accent::{Blue, Butter, Cocoa, Lilac, Mint, Peach, Sage, Terracotta};
+const fn only_for(permission: Permission, entry: Entry) -> Entry {
+    Entry {
+        permission: Some(permission),
+        ..entry
+    }
+}
+
+use Accent::{Blue, Butter, Cocoa, Lilac, Mint, Peach, Sage, Taupe, Terracotta};
+use Permission::Production;
 
 // One line per entry, sorted by path; `order` sets the menu order (ADR 0044).
 #[rustfmt::skip]
@@ -90,6 +103,7 @@ const ENTRIES: &[Entry] = &[
     entry(30, "/staff/customers", "staff-nav-customers", "users", Lilac),
     entry(50, "/staff/ingredients", "staff-nav-ingredients", "package", Sage),
     entry(70, "/staff/locations", "staff-nav-locations", "map-pin", Mint),
+    only_for(Production, entry(15, "/staff/logboek", "logboek-title", "notebook-text", Taupe)),
     entry(20, "/staff/orders", "staff-nav-orders", "receipt", Blue),
     entry(90, "/staff/polls", "staff-nav-polls", "vote", Butter),
     entry(40, "/staff/products", "staff-nav-products", "croissant", Cocoa),
@@ -102,6 +116,17 @@ const ENTRIES: &[Entry] = &[
 pub fn entries() -> Vec<Entry> {
     let mut entries = ENTRIES.to_vec();
     entries.sort_by_key(|entry| entry.order);
+    entries
+}
+
+/// The entries in menu order that `role` may open; without a role, those open to all.
+pub fn entries_for(role: Option<Role>) -> Vec<Entry> {
+    let mut entries = entries();
+    entries.retain(|entry| {
+        entry
+            .permission
+            .is_none_or(|permission| role.is_some_and(|role| role.can(permission)))
+    });
     entries
 }
 
@@ -168,6 +193,18 @@ mod tests {
         assert_eq!(icons.len(), ENTRIES.len(), "two entries share an icon");
     }
 
+    #[test]
+    fn entries_with_a_permission_show_only_to_roles_that_have_it() {
+        let paths =
+            |role| -> Vec<&str> { entries_for(role).iter().map(|entry| entry.path).collect() };
+        assert!(paths(Some(Role::Owner)).contains(&"/staff/logboek"));
+        assert!(paths(Some(Role::Baker)).contains(&"/staff/logboek"));
+        assert!(!paths(Some(Role::Counter)).contains(&"/staff/logboek"));
+        assert!(!paths(None).contains(&"/staff/logboek"));
+        assert_eq!(paths(Some(Role::Owner)).len(), ENTRIES.len());
+        assert_eq!(paths(Some(Role::Counter)).len(), ENTRIES.len() - 1);
+    }
+
     /// The map in ADR 0055.
     #[test]
     fn sections_have_the_accents_of_the_adr() {
@@ -186,6 +223,7 @@ mod tests {
             ("/staff/charities/1", "butter"),
             ("/staff/polls/new", "butter"),
             ("/staff/locations/2", "mint"),
+            ("/staff/logboek/2026-11-30", "taupe"),
             ("/staff/reports/sales", "none"),
             ("/staff/settings", "none"),
             ("/staff/login", "none"),

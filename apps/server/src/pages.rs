@@ -1,4 +1,7 @@
+use std::cell::Cell;
+
 use askama::Template;
+use auth::Role;
 use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
@@ -34,6 +37,7 @@ tokio::task_local! {
     static DONATIONS_LINK: bool;
     static REQUEST_PATH: String;
     static STAFF_NAV_COMPACT: bool;
+    static STAFF_ROLE: Cell<Option<Role>>;
 }
 
 /// The cookie design/app.js sets when staff narrow the side rail to icons (ADR 0055).
@@ -51,7 +55,13 @@ pub async fn request_path(request: Request, next: Next) -> Response {
         .filter_map(|pair| pair.trim().split_once('='))
         .any(|(name, value)| name == STAFF_NAV_COOKIE && value == "compact");
     let run = REQUEST_PATH.scope(path, next.run(request));
+    let run = STAFF_ROLE.scope(Cell::new(None), run);
     STAFF_NAV_COMPACT.scope(compact, run).await
+}
+
+/// Tells the pages of this request the role of the signed-in staff member, for the menu.
+pub fn note_staff_role(role: Role) {
+    STAFF_ROLE.try_with(|cell| cell.set(Some(role))).ok();
 }
 
 /// Tells the pages of this request whether a customer is signed in, for the site header.
@@ -109,6 +119,7 @@ pub struct Layout<'a> {
     donations_link: bool,
     path: String,
     staff_nav_compact: bool,
+    staff_role: Option<Role>,
 }
 
 impl<'a> Layout<'a> {
@@ -122,6 +133,7 @@ impl<'a> Layout<'a> {
             staff_nav_compact: STAFF_NAV_COMPACT
                 .try_with(|compact| *compact)
                 .unwrap_or(false),
+            staff_role: STAFF_ROLE.try_with(Cell::get).ok().flatten(),
         }
     }
 
@@ -201,6 +213,11 @@ impl<'a> Layout<'a> {
     /// The `data-accent` of the staff shell: the colour of the current section.
     pub fn staff_accent(&self) -> &'static str {
         crate::backoffice::nav::accent(&self.path).name()
+    }
+
+    /// The staff menu entries this staff member may open, in menu order.
+    pub fn staff_nav(&self) -> Vec<crate::backoffice::nav::Entry> {
+        crate::backoffice::nav::entries_for(self.staff_role)
     }
 
     /// Whether the staff side rail shows icons only, as its toggle last left it.
