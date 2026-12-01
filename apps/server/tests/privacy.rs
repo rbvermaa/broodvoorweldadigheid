@@ -41,6 +41,10 @@ fn dutch(id: &str) -> String {
     Translator::dutch().unwrap().t(id, None).unwrap()
 }
 
+fn english(id: &str) -> String {
+    Translator::english().unwrap().t(id, None).unwrap()
+}
+
 struct App {
     router: Router,
 }
@@ -485,7 +489,7 @@ async fn the_owner_finds_exports_and_erases_a_customer(pool: PgPool) {
         &format!("_csrf={token}&email=niemand%40example.nl"),
     )
     .await;
-    assert!(none.body.contains(&dutch("staff-customers-none-title")));
+    assert!(none.body.contains(&english("staff-customers-none-title")));
 
     let file = get(
         &app,
@@ -698,7 +702,7 @@ async fn staff_see_an_erased_customer_as_deleted(pool: PgPool) {
     let (cookie, _) = signed_in_at(&pool, &owner, ts(NOW)).await;
     let label = format!(
         "<span class=\"field-hint\">{}</span>",
-        dutch("customer-erased")
+        english("customer-erased")
     );
     let day = order.bake_day_id.get();
     for path in [

@@ -126,8 +126,8 @@ pub(super) fn version_path(recipe: RecipeId, version: RecipeVersionId) -> String
     format!("{LIST}/{}/versions/{}", recipe.get(), version.get())
 }
 
-fn date_text(at: Timestamp) -> String {
-    i18n::numeric_date(in_bakery_time(at).date())
+fn date_text(state: &AppState, at: Timestamp) -> String {
+    state.staff_i18n.compact_date(in_bakery_time(at).date())
 }
 
 fn recipe_error(state: &AppState, error: &recipes::Error) -> Rejection {
@@ -405,7 +405,7 @@ async fn details(
 
 fn status_text(state: &AppState, version: &Version) -> String {
     match version.frozen_at {
-        Some(at) => t_with(state, "recipe-frozen-on", &[("date", date_text(at))]),
+        Some(at) => t_with(state, "recipe-frozen-on", &[("date", date_text(state, at))]),
         None => t(state, "recipe-draft"),
     }
 }
@@ -704,7 +704,7 @@ pub struct Message {
 }
 
 fn grams_text(grams: u64) -> String {
-    i18n::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
+    crate::backoffice::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
 }
 
 fn sub_label(state: &AppState, name: &str, version: i32) -> String {

@@ -1,4 +1,5 @@
-//! Dutch UI text and formats.
+//! UI text and formats: Dutch for the shop and everything customers receive, English for
+//! the back office (ADR 0060).
 //!
 //! Numbers, money, dates and times shown to people are formatted here and passed into
 //! Fluent messages as preformatted strings. Pass a Fluent number only when a message
@@ -10,9 +11,9 @@ mod search;
 mod translator;
 
 pub use fluent_bundle::{FluentArgs, FluentValue};
-pub use format::{Amsterdam, decimal, money, numeric_date, time, time_range};
+pub use format::{Amsterdam, Locale, decimal, money, numeric_date, time, time_range};
 pub use search::search_key;
-pub use translator::{LOCALE, Translator, resource_files};
+pub use translator::{Translator, resource_files};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum I18nError {

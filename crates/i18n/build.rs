@@ -4,7 +4,20 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/nl");
+    let mut generated = String::new();
+    for (constant, locale) in [("DUTCH", "nl"), ("ENGLISH", "en")] {
+        resources(&mut generated, constant, locale);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"))
+        .join("resources.rs");
+    std::fs::write(&out, generated)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", out.display()));
+}
+
+fn resources(generated: &mut String, constant: &str, locale: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../locales")
+        .join(locale);
     let dir = dir
         .canonicalize()
         .unwrap_or_else(|error| panic!("cannot find {}: {error}", dir.display()));
@@ -25,7 +38,7 @@ fn main() {
         .collect();
     files.sort();
 
-    let mut generated = String::from("pub const DUTCH: &[(&str, &str)] = &[\n");
+    writeln!(generated, "pub const {constant}: &[(&str, &str)] = &[").expect("write to String");
     for (name, path) in &files {
         println!("cargo::rerun-if-changed={}", path.display());
         let path = path
@@ -34,9 +47,4 @@ fn main() {
         writeln!(generated, "    ({name:?}, include_str!({path:?})),").expect("write to String");
     }
     generated.push_str("];\n");
-
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"))
-        .join("dutch_resources.rs");
-    std::fs::write(&out, generated)
-        .unwrap_or_else(|error| panic!("cannot write {}: {error}", out.display()));
 }

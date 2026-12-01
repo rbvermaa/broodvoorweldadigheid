@@ -6,10 +6,70 @@ use crate::I18nError;
 
 const NBSP: char = '\u{a0}';
 
+/// The shop and everything that goes to customers, business customers and charities is
+/// Dutch; the back office is English (ADR 0060).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Locale {
+    Dutch,
+    English,
+}
+
+impl Locale {
+    /// Typst's `lang`.
+    #[must_use]
+    pub const fn lang(self) -> &'static str {
+        match self {
+            Self::Dutch => "nl",
+            Self::English => "en",
+        }
+    }
+
+    /// `<html lang>`; the English texts use British spelling.
+    #[must_use]
+    pub const fn html_lang(self) -> &'static str {
+        match self {
+            Self::Dutch => "nl",
+            Self::English => "en-GB",
+        }
+    }
+
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Self::Dutch => "nl-NL",
+            Self::English => "en-GB",
+        }
+    }
+
+    /// (thousands, decimal)
+    const fn separators(self) -> (char, char) {
+        match self {
+            Self::Dutch => ('.', ','),
+            Self::English => (',', '.'),
+        }
+    }
+
+    /// Dutch `1.234,56`, English `1,234.56`.
+    #[must_use]
+    pub fn decimal(self, scaled: i64, fraction_digits: usize) -> String {
+        decimal_in(self, scaled, fraction_digits)
+    }
+
+    /// Dutch `€ 1.234,50` and `€ -4,50` (U+00A0 space); English `€1,234.50` and `-€4.50`.
+    #[must_use]
+    pub fn money(self, cents: i64) -> String {
+        money_in(self, cents)
+    }
+}
+
 /// Formats `scaled / 10^fraction_digits` with `.` for thousands and `,` for decimals:
 /// `decimal(123_456, 2)` is `1.234,56`.
 #[must_use]
 pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
+    decimal_in(Locale::Dutch, scaled, fraction_digits)
+}
+
+fn decimal_in(locale: Locale, scaled: i64, fraction_digits: usize) -> String {
+    let (thousands, separator) = locale.separators();
     let digits = format!(
         "{:0>width$}",
         scaled.unsigned_abs(),
@@ -22,12 +82,12 @@ pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
     }
     for (i, digit) in whole.chars().enumerate() {
         if i > 0 && (whole.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push(thousands);
         }
         out.push(digit);
     }
     if !fraction.is_empty() {
-        out.push(',');
+        out.push(separator);
         out.push_str(fraction);
     }
     out
@@ -36,7 +96,18 @@ pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
 /// `€ 1.234,50` and `€ -4,50`; the space is U+00A0.
 #[must_use]
 pub fn money(cents: i64) -> String {
-    format!("€{NBSP}{}", decimal(cents, 2))
+    money_in(Locale::Dutch, cents)
+}
+
+fn money_in(locale: Locale, cents: i64) -> String {
+    let amount = decimal_in(locale, cents, 2);
+    match locale {
+        Locale::Dutch => format!("€{NBSP}{amount}"),
+        Locale::English => match amount.strip_prefix('-') {
+            Some(positive) => format!("-€{positive}"),
+            None => format!("€{amount}"),
+        },
+    }
 }
 
 /// `05-12-2026`

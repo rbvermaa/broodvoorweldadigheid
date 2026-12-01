@@ -184,7 +184,7 @@ fn moment(state: &AppState, at: Timestamp) -> String {
         state,
         "calendar-deadline-at",
         &[
-            ("date", state.i18n.short_date(zone.date(at))),
+            ("date", state.staff_i18n.short_date(zone.date(at))),
             ("time", zone.time(at)),
         ],
     )
@@ -204,7 +204,7 @@ async fn day_choices(state: &AppState, current: Option<&Poll>) -> Step<Vec<DayCh
         .map(|d| DayChoice {
             id: d.id,
             value: d.id.get().to_string(),
-            label: state.i18n.long_date(d.date),
+            label: state.staff_i18n.long_date(d.date),
         })
         .collect();
     if let Some((id, date)) = current.and_then(|p| p.bake_day.zip(p.bake_date))
@@ -215,7 +215,7 @@ async fn day_choices(state: &AppState, current: Option<&Poll>) -> Step<Vec<DayCh
             DayChoice {
                 id,
                 value: id.get().to_string(),
-                label: state.i18n.long_date(date),
+                label: state.staff_i18n.long_date(date),
             },
         );
     }

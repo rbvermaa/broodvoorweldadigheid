@@ -325,16 +325,17 @@ pub fn dough_name(t: &Translator, dough: &Dough) -> Result<String, Error> {
     Ok(t.t(id, Some(&args))?)
 }
 
-/// `850 g` below a kilogram, `12,345 kg` from there: always exact to the gram.
+/// `850 g` below a kilogram, `12.345 kg` from there (Dutch `12,345 kg`): always exact to the
+/// gram.
 ///
 /// # Errors
 /// [`Error::I18n`].
 pub fn weight(t: &Translator, grams: u64) -> Result<String, Error> {
     let scaled = i64::try_from(grams).unwrap_or(i64::MAX);
     let (id, amount) = if grams < 1000 {
-        ("needs-grams", i18n::decimal(scaled, 0))
+        ("needs-grams", t.decimal(scaled, 0))
     } else {
-        ("needs-kilograms", i18n::decimal(scaled, 3))
+        ("needs-kilograms", t.decimal(scaled, 3))
     };
     let mut args = FluentArgs::new();
     args.set("amount", amount);

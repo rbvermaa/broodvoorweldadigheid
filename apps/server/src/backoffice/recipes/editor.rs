@@ -929,7 +929,11 @@ async fn render_version(
     let (recipe, version) = (&loaded.recipe, &loaded.version);
     let path = version_path(recipe.id, version.id);
     let info = match version.frozen_at {
-        Some(at) => t_with(state, "recipe-frozen-info", &[("date", date_text(at))]),
+        Some(at) => t_with(
+            state,
+            "recipe-frozen-info",
+            &[("date", date_text(state, at))],
+        ),
         None => t(state, "recipe-draft-info"),
     };
     let editor = editor(

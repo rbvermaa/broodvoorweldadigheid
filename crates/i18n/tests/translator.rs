@@ -130,6 +130,8 @@ fn every_dutch_ftl_file_is_compiled_in() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|name| Path::new(name).extension().is_some_and(|ext| ext == "ftl"))
         .collect();
-    let compiled: BTreeSet<String> = i18n::resource_files().map(str::to_owned).collect();
+    let compiled: BTreeSet<String> = i18n::resource_files(i18n::Locale::Dutch)
+        .map(str::to_owned)
+        .collect();
     assert_eq!(on_disk, compiled);
 }

@@ -547,7 +547,7 @@ fn rate_text(rate: VatRate) -> String {
     format!("{}%", rate.percent())
 }
 
-fn line_rows(overview: &InvoiceOverview) -> Vec<Vec<Cell>> {
+fn line_rows(state: &AppState, overview: &InvoiceOverview) -> Vec<Vec<Cell>> {
     overview
         .orders
         .iter()
@@ -555,7 +555,7 @@ fn line_rows(overview: &InvoiceOverview) -> Vec<Vec<Cell>> {
             order.lines.iter().map(move |line| {
                 vec![
                     Cell::link(order.number.to_string(), order_path(order.id)),
-                    Cell::text(i18n::numeric_date(order.drop_date)),
+                    Cell::text(state.staff_i18n.compact_date(order.drop_date)),
                     Cell::text(line.product_name.clone()),
                     Cell::number(line.qty.to_string()),
                     Cell::number(money(line.unit_price_excl)),
@@ -684,7 +684,7 @@ async fn render_invoice(
                     Cell::number(t(state, "report-col-vat")),
                     Cell::number(t(state, "report-col-gross")),
                 ],
-                rows: line_rows(&overview),
+                rows: line_rows(state, &overview),
             },
             totals: Table {
                 id: "totalen".to_owned(),
@@ -713,13 +713,13 @@ async fn render_invoice(
                     .map(|i| {
                         vec![
                             Cell::text(i.invoice_number.clone()),
-                            Cell::text(i18n::numeric_date(i.invoice_date)),
+                            Cell::text(state.staff_i18n.compact_date(i.invoice_date)),
                             Cell::text(t_with(
                                 state,
                                 "b2b-period",
                                 &[
-                                    ("from", i18n::numeric_date(i.period.from())),
-                                    ("to", i18n::numeric_date(i.period.to())),
+                                    ("from", state.staff_i18n.compact_date(i.period.from())),
+                                    ("to", state.staff_i18n.compact_date(i.period.to())),
                                 ],
                             )),
                             Cell::number(i.orders.to_string()),
@@ -805,9 +805,13 @@ pub async fn invoice_pdf(
             chosen.period.from(),
             chosen.period.to()
         );
-        pdf_response(&state, (overview, seller), file, |(overview, seller), t| {
-            invoice_pdf::pdf(overview, seller, t)
-        })
+        pdf_response(
+            &state,
+            &state.i18n,
+            (overview, seller),
+            file,
+            |(overview, seller), t| invoice_pdf::pdf(overview, seller, t),
+        )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
@@ -1046,7 +1050,7 @@ async fn render_order(
                     value: s.id.get().to_string(),
                     label: format!(
                         "{} {}, {}",
-                        state.i18n.long_date(amsterdam.date(s.starts_at)),
+                        state.staff_i18n.long_date(amsterdam.date(s.starts_at)),
                         amsterdam
                             .time_range(s.starts_at, s.ends_at)
                             .unwrap_or_default(),
@@ -1083,7 +1087,7 @@ async fn render_order(
         .iter()
         .map(|d| SelectOption {
             value: d.id.get().to_string(),
-            label: state.i18n.long_date(d.date),
+            label: state.staff_i18n.long_date(d.date),
             selected: Some(d.id) == chosen_day,
         })
         .collect();

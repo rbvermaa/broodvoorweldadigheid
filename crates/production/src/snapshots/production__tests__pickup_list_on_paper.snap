@@ -2,14 +2,14 @@
 source: crates/production/src/tests.rs
 expression: "pdf::text(&document)"
 ---
-Ophaallijst
-zaterdag 31 oktober 2026
-za 31 okt, 11:00–12:00 · De Proef
-Opgehaald | Bestelling | Naam | Producten | Status
-2026-0003 | Anna Test | 2× Desem | Betaald
+Pickup list
+Saturday 31 October 2026
+Sat 31 Oct, 11:00–12:00 · De Proef
+Picked up | Order | Name | Products | Status
+2026-0003 | Anna Test | 2× Desem | Paid
 0600000000 | 1× Koekjes
-2026-0009 | Bakkerij Test | 10× Desem | Op rekening
-2026-0001 | Piet Test | 1× Desem | Opgehaald
-2026-0002 | Piet Test | 1× Desem | Bevestigd
-za 31 okt, 12:00–13:00 · De Proef
-Geen bestellingen.
+2026-0009 | Bakkerij Test | 10× Desem | On account
+2026-0001 | Piet Test | 1× Desem | Picked up
+2026-0002 | Piet Test | 1× Desem | Confirmed
+Sat 31 Oct, 12:00–13:00 · De Proef
+No orders.

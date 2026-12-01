@@ -3,27 +3,27 @@ source: crates/production/src/tests.rs
 expression: "serde_json::to_string_pretty(&data).unwrap()"
 ---
 {
-  "basis": "Berekend uit de receptversies die in gebruik zijn, voor bestellingen en extra productie.",
-  "date": "zaterdag 31 oktober 2026",
+  "basis": "Calculated from the recipe versions in use, for orders and extra production.",
+  "date": "Saturday 31 October 2026",
   "doughs": [
     {
-      "amount": "11,700 kg",
-      "name": "Desem (versie 3)",
+      "amount": "11.700 kg",
+      "name": "Desem (version 3)",
       "products": "12× Desem, 2× Desem klein"
     },
     {
       "amount": "500 g",
-      "name": "Spelt (versie 1)",
+      "name": "Spelt (version 1)",
       "products": "1× Spelt"
     }
   ],
   "ingredients": [
     {
-      "amount": "6,957 kg",
+      "amount": "6.957 kg",
       "name": "Tarwebloem"
     },
     {
-      "amount": "5,077 kg",
+      "amount": "5.077 kg",
       "name": "Water"
     },
     {
@@ -32,26 +32,27 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
     }
   ],
   "labels": {
-    "amount": "Hoeveelheid",
-    "doughs": "Degen",
-    "empty": "Nog niets nodig.",
-    "ingredient": "Ingrediënt",
-    "missing": "Geen recept",
-    "missing_intro": "Deze producten tellen niet mee in de boodschappenlijst.",
-    "pieces": "Stuks",
+    "amount": "Amount",
+    "doughs": "Doughs",
+    "empty": "Nothing needed yet.",
+    "ingredient": "Ingredient",
+    "missing": "No recipe",
+    "missing_intro": "These products aren’t counted in the shopping list.",
+    "pieces": "Pieces",
     "product": "Product",
-    "products": "Producten",
-    "reason": "Waarom",
-    "recipe": "Recept",
-    "sum": "Totaal"
+    "products": "Products",
+    "reason": "Why",
+    "recipe": "Recipe",
+    "sum": "Total"
   },
+  "lang": "en",
   "missing": [
     {
       "name": "Granola",
       "pieces": "13",
-      "reason": "geen recept"
+      "reason": "no recipe"
     }
   ],
-  "sum": "12,200 kg",
-  "title": "Boodschappenlijst"
+  "sum": "12.200 kg",
+  "title": "Shopping list"
 }

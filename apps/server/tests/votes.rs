@@ -34,12 +34,16 @@ fn dutch(id: &str) -> String {
     Translator::dutch().unwrap().t(id, None).unwrap()
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english(id: &str) -> String {
+    Translator::english().unwrap().t(id, None).unwrap()
+}
+
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
-    Translator::dutch().unwrap().t(id, Some(&fluent)).unwrap()
+    Translator::english().unwrap().t(id, Some(&fluent)).unwrap()
 }
 
 async fn app(pool: &PgPool) -> Router {
@@ -521,7 +525,7 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
     )
     .await;
     assert_eq!(too_few.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(too_few.body.contains(&dutch("poll-error-few")));
+    assert!(too_few.body.contains(&english("poll-error-few")));
 
     let created = post(
         &app,
@@ -542,7 +546,7 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
     let list = get(&app, location, Some(&cookie)).await;
     assert!(
         list.body
-            .contains(&dutch_with("added-row", &[("name", "Welk brood?")])),
+            .contains(&english_with("added-row", &[("name", "Welk brood?")])),
         "{}",
         list.body
     );
@@ -603,7 +607,7 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
     )
     .await;
     assert_eq!(reopen.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reopen.body.contains(&dutch("poll-error-reopen")));
+    assert!(reopen.body.contains(&english("poll-error-reopen")));
     let poll = polls::get(&mut conn, PollId::new(id)).await.unwrap();
     assert!(!poll.is_open(ts(NOW)), "stays closed");
 }

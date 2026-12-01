@@ -28,6 +28,8 @@ pub struct Ctx {
     pub mollie: MockMollie,
     pub axe_js: PathBuf,
     pub i18n: Translator,
+    /// The back office's texts (ADR 0060).
+    pub english: Translator,
 }
 
 impl Ctx {
@@ -39,6 +41,10 @@ impl Ctx {
         let mut args = FluentArgs::new();
         args.set(key.to_owned(), value);
         Ok(self.i18n.t(id, Some(&args))?)
+    }
+
+    fn staff_t(&self, id: &str) -> Result<String, Error> {
+        Ok(self.english.t(id, None)?)
     }
 
     fn url(&self, path: &str) -> String {
@@ -275,14 +281,14 @@ fn link_in(server: &str, text: &str, path_prefix: &str) -> Result<String, Error>
 
 async fn staff_sign_in(ctx: &Ctx, driver: &WebDriver, staff: i64) -> Result<(), Error> {
     driver.goto(ctx.url("/staff/login")).await?;
-    wait_for_text(driver, "h1", &ctx.t("staff-dev-login-title")?).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-dev-login-title")?).await?;
     fill(driver, "#staff_id", &staff.to_string()).await?;
     click(
         driver,
         "form[action=\"/staff/dev-login\"] button[type=submit]",
     )
     .await?;
-    wait_for_text(driver, "h1", &ctx.t("vandaag-title")?).await
+    wait_for_text(driver, "h1", &ctx.staff_t("vandaag-title")?).await
 }
 
 async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
@@ -332,7 +338,7 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     axe(ctx, driver, "Vandaag").await?;
 
     driver.goto(ctx.url("/staff/bake-days/new")).await?;
-    wait_for_text(driver, "h1", &ctx.t("day-new")?).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("day-new")?).await?;
     set_value(driver, "#date", &seed::drop_date()?.to_string()).await?;
     choose(driver, "#location_id", &basics.location.to_string()).await?;
     choose(driver, "#charity_id", &basics.charity.to_string()).await?;
@@ -352,12 +358,12 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
             .flatten())
     })
     .await?;
-    let date = ctx.i18n.long_date(seed::drop_date()?);
+    let date = ctx.english.long_date(seed::drop_date()?);
     wait_for_text(driver, ".table-row-saved", &date).await?;
     axe(ctx, driver, "Bread Drops after a save").await?;
     let page = format!("/staff/bake-days/{day}");
     driver.goto(ctx.url(&page)).await?;
-    wait_for_text(driver, "main", &ctx.t("day-status-draft")?).await?;
+    wait_for_text(driver, "main", &ctx.staff_t("day-status-draft")?).await?;
     axe(ctx, driver, "bake day").await?;
 
     choose(driver, "#product_id", &basics.product.to_string()).await?;
@@ -376,7 +382,7 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .send_keys(Key::Enter)
         .await?;
     max_qty_is(ctx, day, basics.product, 15).await?;
-    wait_for_text(driver, "#status", &ctx.t("saved")?).await?;
+    wait_for_text(driver, "#status", &ctx.staff_t("saved")?).await?;
     axe(ctx, driver, "bake day range").await?;
 
     driver.goto(ctx.url(&page)).await?;
@@ -395,7 +401,7 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     })
     .await?;
     driver.goto(ctx.url(&page)).await?;
-    wait_for_text(driver, "main", &ctx.t("day-status-open")?).await?;
+    wait_for_text(driver, "main", &ctx.staff_t("day-status-open")?).await?;
 
     driver.goto(ctx.url(&format!("/drops/{day}"))).await?;
     wait_for_text(driver, ".product-name", &basics.product_name).await
@@ -492,8 +498,8 @@ async fn sick_day_cancel(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         &format!("form[action=\"{page}\"] button[type=submit]"),
     )
     .await?;
-    wait_for_text(driver, "main", &ctx.t("staff-sick-day-cancelled")?).await?;
-    wait_for_text(driver, "main", &ctx.t("staff-sick-day-all-done")?).await?;
+    wait_for_text(driver, "main", &ctx.staff_t("staff-sick-day-cancelled")?).await?;
+    wait_for_text(driver, "main", &ctx.staff_t("staff-sick-day-all-done")?).await?;
 
     let refunds = ctx
         .mollie
@@ -545,12 +551,12 @@ async fn pickup_list(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     };
     click(driver, &format!("{card} form button[type=submit]")).await?;
     wait_status(OrderStatus::PickedUp).await?;
-    wait_for_text(driver, &card, &ctx.t("pickup-list-status-picked-up")?).await?;
-    wait_for_text(driver, &card, &ctx.t("lists-undo")?).await?;
+    wait_for_text(driver, &card, &ctx.staff_t("pickup-list-status-picked-up")?).await?;
+    wait_for_text(driver, &card, &ctx.staff_t("lists-undo")?).await?;
 
     click(driver, &format!("{card} form button[type=submit]")).await?;
     wait_status(OrderStatus::Paid).await?;
-    wait_for_text(driver, &card, &ctx.t("pickup-list-status-paid")?).await
+    wait_for_text(driver, &card, &ctx.staff_t("pickup-list-status-paid")?).await
 }
 
 async fn gallery_is_accessible(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
@@ -577,7 +583,7 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     driver
         .goto(ctx.url(&format!("{}/edit?gewicht=1670", recipe.path)))
         .await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.670").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,670").await?;
     axe(ctx, driver, "recipe edit").await?;
 
     // Typing fires change events on its own; a value set by script does not.
@@ -587,7 +593,7 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .await?
         .send_keys(Key::Enter)
         .await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.720").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,720").await?;
     if stored(1).await? != 70_000 {
         return Err("Enter did not save the water percentage".into());
     }
@@ -611,7 +617,7 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     .await?;
     fill(driver, "#add-pct", "5").await?;
     click(driver, &suggestion).await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,770").await?;
 
     click(driver, "#werkwijze input[value=\"steps\"] + button").await?;
     fill(driver, "#stap-nieuw-naam", "Autolyse").await?;
@@ -643,7 +649,7 @@ async fn recipe_editor(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     driver
         .goto(ctx.url(&format!("{}?gewicht=1770&start=21:00", recipe.path)))
         .await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.770").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,770").await?;
     wait_for_text(driver, "#werkwijze .method-end", "21:45").await?;
     axe(ctx, driver, "recipe").await?;
     product_cost(ctx, driver, &recipe).await
@@ -674,11 +680,11 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
     driver
         .goto(ctx.url(&format!("/staff/costing/products/{}", recipe.product)))
         .await?;
-    wait_for_text(driver, "#opbouw", &ctx.t("margin-group-flour")?).await?;
+    wait_for_text(driver, "#opbouw", &ctx.staff_t("margin-group-flour")?).await?;
     wait_for_text(
         driver,
         "#kostprijsgeschiedenis-caption",
-        &ctx.t("margin-history-caption")?,
+        &ctx.staff_t("margin-history-caption")?,
     )
     .await?;
     axe(ctx, driver, "product cost").await
@@ -692,7 +698,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     driver
         .goto(ctx.url(&format!("{}/edit?gewicht=1700", recipe.path)))
         .await?;
-    wait_for_text(driver, "#receptuur tfoot", "1.700").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,700").await?;
     if !driver
         .find_all(By::Css(".recipe-scale-submit"))
         .await?
@@ -728,7 +734,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     weight.clear().await?;
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
-    wait_for_text(driver, "#receptuur tfoot", "2.000").await
+    wait_for_text(driver, "#receptuur tfoot", "2,000").await
 }
 
 async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
@@ -745,7 +751,7 @@ async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error>
     staff_sign_in(ctx, driver, recipe.owner).await?;
 
     driver.goto(ctx.url("/staff/ingredients")).await?;
-    wait_for_text(driver, "h1", &ctx.t("staff-nav-ingredients")?).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-nav-ingredients")?).await?;
     axe(ctx, driver, "ingredients").await?;
     driver.action_chain().send_keys("n").perform().await?;
     wait_for("Nieuw after the n key", || async {
@@ -783,11 +789,11 @@ async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error>
 
     // Clearing a field fires its change event, so this already sends the empty name.
     driver.find(By::Css("#name")).await?.clear().await?;
-    wait_for_text(driver, "#toasts", &ctx.t("ingredient-error-name")?).await?;
+    wait_for_text(driver, "#toasts", &ctx.staff_t("ingredient-error-name")?).await?;
     wait_for_text(
         driver,
         "#veld-name .field-error",
-        &ctx.t("ingredient-error-name")?,
+        &ctx.staff_t("ingredient-error-name")?,
     )
     .await?;
     axe(ctx, driver, "ingredient with a refused save").await?;
@@ -804,10 +810,15 @@ async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error>
     }
 
     click(driver, ".inline-delete-link").await?;
-    wait_for_text(driver, ".inline-delete-ask", &ctx.t("inline-delete-ask")?).await?;
+    wait_for_text(
+        driver,
+        ".inline-delete-ask",
+        &ctx.staff_t("inline-delete-ask")?,
+    )
+    .await?;
     axe(ctx, driver, "ingredient delete question").await?;
     click(driver, ".inline-delete-yes").await?;
-    wait_for_text(driver, "#status", &ctx.t("ingredient-deleted")?).await?;
+    wait_for_text(driver, "#status", &ctx.staff_t("ingredient-deleted")?).await?;
     if stored(renamed).await?.is_some() {
         return Err("the ingredient is still there".into());
     }

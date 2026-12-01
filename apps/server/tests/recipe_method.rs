@@ -52,18 +52,18 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
@@ -316,9 +316,9 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
     let path = version_path(recipe_id, v1);
 
     let edit = baker.get(&format!("{path}/edit")).await;
-    edit.shows_text(&dutch("method-none-hint"));
-    edit.shows_text(&dutch("method-to-text"));
-    edit.shows_text(&dutch("method-to-steps"));
+    edit.shows_text(&english("method-none-hint"));
+    edit.shows_text(&english("method-to-text"));
+    edit.shows_text(&english("method-to-steps"));
     edit.lacks("data-dialog-open=\"werkwijze-");
     let read = baker.get(&path).await;
     read.lacks("id=\"werkwijze\"");
@@ -335,7 +335,7 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
     baker
         .get(&format!("{path}/edit"))
         .await
-        .shows_text(&dutch("method-steps-empty"));
+        .shows_text(&english("method-steps-empty"));
 
     for (name, minutes, temperature) in [("Autolyse", "30", ""), ("Bulk", "240", "24")] {
         let s = seen(&pool, v1).await;
@@ -354,7 +354,7 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
         assert_eq!(added.status, StatusCode::OK);
         added.shows("id=\"werkwijze\"");
         added.shows(&format!("value=\"{name}\""));
-        added.shows_text(&dutch("saved"));
+        added.shows_text(&english("saved"));
     }
     let Method::Steps(steps) = stored(&pool, v1).await else {
         panic!("steps")
@@ -381,8 +381,8 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows_text(&dutch("method-error-step-name"));
-    refused.shows_text(&dutch("method-error-duration"));
+    refused.shows_text(&english("method-error-step-name"));
+    refused.shows_text(&english("method-error-duration"));
     refused.shows("id=\"stap-nieuw-duur\" name=\"stap-nieuw-duur\" value=\"0\"");
     assert_eq!(names(&stored(&pool, v1).await), ["Autolyse", "Bulk"]);
 
@@ -414,18 +414,18 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
     page.shows(&time("21:00"));
     page.shows(&time("21:45"));
     page.shows(
-        "<span class=\"method-time\">01:45 <span class=\"method-later\">+1 dag</span></span>",
+        "<span class=\"method-time\">01:45 <span class=\"method-later\">+1 day</span></span>",
     );
     page.shows("Afdekken.<br>Niet te warm.");
-    page.shows_text(&dutch_with("method-duration-hours", &[("hours", "4")]));
-    page.shows_text(&dutch_with("method-temperature", &[("c", "24")]));
+    page.shows_text(&english_with("method-duration-hours", &[("hours", "4")]));
+    page.shows_text(&english_with("method-temperature", &[("c", "24")]));
     page.shows("value=\"21:00\" form=\"schaal\"");
 
     let now = baker.get(&path).await;
     now.shows("value=\"10:00\"");
     now.shows(&time("10:45"));
     let wrong = baker.get(&format!("{path}?start=morgen")).await;
-    wrong.shows_text(&dutch("method-start-error"));
+    wrong.shows_text(&english("method-start-error"));
     wrong.shows(&time("10:00"));
 
     let s = seen(&pool, v1).await;
@@ -439,7 +439,7 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
             &[("seen", &seen(&pool, v1).await)],
         )
         .await;
-    gone.shows_text(&dutch("method-error-gone"));
+    gone.shows_text(&english("method-error-gone"));
     let s = seen(&pool, v1).await;
     let untimed = baker
         .post_htmx(
@@ -449,7 +449,7 @@ async fn baker_writes_steps_one_at_a_time(pool: PgPool) {
         .await;
     assert_eq!(untimed.status, StatusCode::OK);
     let page = baker.get(&path).await;
-    page.shows_text("1 stap heeft geen duur en telt niet mee.");
+    page.shows_text("1 step has no duration and isn’t counted.");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -467,7 +467,7 @@ async fn free_text_is_shown_as_plain_paragraphs(pool: PgPool) {
         .post_htmx(&format!("{path}/text"), &[("tekst", text)])
         .await;
     assert_eq!(saved.status, StatusCode::OK);
-    saved.shows_text(&dutch("saved"));
+    saved.shows_text(&english("saved"));
     assert_eq!(
         stored(&pool, v1).await,
         Method::Text(
@@ -488,7 +488,7 @@ async fn free_text_is_shown_as_plain_paragraphs(pool: PgPool) {
         .post(&format!("{path}/text"), &[("tekst", &long)])
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows_text(&dutch("method-error-text"));
+    refused.shows_text(&english("method-error-text"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -502,8 +502,8 @@ async fn switching_kind_asks_first_and_refuses_an_out_of_date_page(pool: PgPool)
     let edit = baker.get(&format!("{path}/edit")).await;
     edit.shows("data-dialog-open=\"werkwijze-steps-text\"");
     edit.shows("data-dialog-open=\"werkwijze-steps-none\"");
-    edit.shows_text(&dutch("method-to-text-text"));
-    edit.shows_text(&dutch("method-remove-text"));
+    edit.shows_text(&english("method-to-text-text"));
+    edit.shows_text(&english("method-remove-text"));
 
     let old = seen(&pool, v1).await;
     with_steps(&pool, v1, &[step("Vormen", None)]).await;
@@ -514,7 +514,7 @@ async fn switching_kind_asks_first_and_refuses_an_out_of_date_page(pool: PgPool)
         )
         .await;
     assert_eq!(stale.status, StatusCode::OK);
-    stale.shows_text(&dutch("method-error-stale"));
+    stale.shows_text(&english("method-error-stale"));
     stale.lacks("<html");
     let plain = baker
         .post(
@@ -523,7 +523,7 @@ async fn switching_kind_asks_first_and_refuses_an_out_of_date_page(pool: PgPool)
         )
         .await;
     assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
-    plain.shows_text(&dutch("method-error-stale"));
+    plain.shows_text(&english("method-error-stale"));
     assert_eq!(names(&stored(&pool, v1).await), ["Bulk", "Vormen"]);
 
     let stale_step = baker
@@ -532,7 +532,7 @@ async fn switching_kind_asks_first_and_refuses_an_out_of_date_page(pool: PgPool)
             &[("seen", &old), ("stap-nieuw-naam", "Rijzen")],
         )
         .await;
-    stale_step.shows_text(&dutch("method-error-stale"));
+    stale_step.shows_text(&english("method-error-stale"));
     stale_step.shows("value=\"Rijzen\"");
 
     let unknown = baker
@@ -577,7 +577,7 @@ async fn a_frozen_version_shows_its_steps_and_refuses_changes(pool: PgPool) {
         all.extend(fields);
         let refused = baker.post(&url, &all).await;
         assert_eq!(refused.status, StatusCode::CONFLICT, "{url}");
-        refused.shows_text(&dutch("recipe-error-frozen"));
+        refused.shows_text(&english("recipe-error-frozen"));
     }
     assert_eq!(names(&stored(&pool, v1).await), ["Bulk"]);
     baker.get(&path).await.shows(&time("10:00"));
@@ -674,7 +674,7 @@ async fn a_refused_change_never_lands_on_another_step(pool: PgPool) {
             ],
         )
         .await;
-    stale.shows_text(&dutch("method-error-stale"));
+    stale.shows_text(&english("method-error-stale"));
     stale.shows("value=\"Bulk\"");
     stale.lacks("value=\"Autolyse lang\"");
 
@@ -688,7 +688,7 @@ async fn a_refused_change_never_lands_on_another_step(pool: PgPool) {
             ],
         )
         .await;
-    invalid.shows_text(&dutch("method-error-duration"));
+    invalid.shows_text(&english("method-error-duration"));
     invalid.shows(&format!("name=\"seen\" value=\"{old}\""));
     assert_eq!(names(&stored(&pool, v1).await), ["Bulk"]);
 
@@ -698,7 +698,7 @@ async fn a_refused_change_never_lands_on_another_step(pool: PgPool) {
             &[("kind", "tekst"), ("seen", &old)],
         )
         .await;
-    bad_kind.shows_text(&dutch("method-error-kind"));
+    bad_kind.shows_text(&english("method-error-kind"));
     bad_kind.lacks("<html");
 }
 
@@ -741,7 +741,7 @@ async fn a_new_start_keeps_the_scale_the_page_shows_now(pool: PgPool) {
         format!("{path}?gewicht=2000&start=21:00")
     );
     reply.shows(&time("22:00"));
-    reply.shows_text(&dutch_with("recipe-lines-caption", &[("grams", "2.000")]));
+    reply.shows_text(&english_with("recipe-lines-caption", &[("grams", "2,000")]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -774,7 +774,7 @@ async fn the_step_editor_is_a_compact_table_edited_cell_by_cell(pool: PgPool) {
     }
     edit.shows("change from:[form=stap-1]");
     edit.shows(">Vouwen.</textarea>");
-    edit.shows_text(&dutch("method-notes-add"));
+    edit.shows_text(&english("method-notes-add"));
     edit.shows("id=\"stap-nieuw-naam\"");
     edit.shows("id=\"stap-nieuw-duur\"");
     edit.lacks("id=\"stap-nieuw-temperatuur\"");
@@ -811,7 +811,7 @@ async fn the_step_editor_is_a_compact_table_edited_cell_by_cell(pool: PgPool) {
         )
         .await;
     wrong.shows("value=\"999\" form=\"stap-1\"");
-    wrong.shows_text(&dutch("method-error-temperature"));
+    wrong.shows_text(&english("method-error-temperature"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -829,7 +829,7 @@ async fn a_scale_change_is_not_overruled_by_the_page_address(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.header("hx-replace-url"), "");
-    reply.shows_text(&dutch_with("recipe-lines-caption", &[("grams", "2.000")]));
+    reply.shows_text(&english_with("recipe-lines-caption", &[("grams", "2,000")]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -859,5 +859,5 @@ async fn open_notes_stay_open_and_the_end_warns_about_untimed_steps(pool: PgPool
     saved.lacks("id=\"stap-0-open\" name=\"notities-open\" value=\"0\" checked");
     saved.shows("id=\"stap-1-weg\"");
     saved.shows("id=\"stap-0-neer\"");
-    saved.shows_text("1 stap heeft geen duur en telt niet mee.");
+    saved.shows_text("1 step has no duration and isn’t counted.");
 }

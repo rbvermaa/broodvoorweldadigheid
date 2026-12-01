@@ -2,15 +2,15 @@
 //! the templates hold layout only.
 
 use bakedays::Purpose;
-use i18n::{Amsterdam, FluentArgs, Translator, decimal};
+use i18n::{Amsterdam, FluentArgs, Translator};
 use orders::{OrderStatus, PaymentMode};
 use serde_json::{Value, json};
 
 use crate::needs::dough_name;
 use crate::{Error, IngredientNeeds, PickupList, PickupOrder, ProductionList, weight};
 
-fn count(n: u64) -> String {
-    decimal(i64::try_from(n).unwrap_or(i64::MAX), 0)
+fn count(t: &Translator, n: u64) -> String {
+    t.decimal(i64::try_from(n).unwrap_or(i64::MAX), 0)
 }
 
 fn purpose_label(t: &Translator, purpose: Purpose) -> Result<String, Error> {
@@ -31,9 +31,9 @@ pub(crate) fn production(list: &ProductionList, t: &Translator) -> Result<Value,
     columns.push(t.t("production-to-bake", None)?);
 
     let row = |ordered: u64, extras: &crate::Extras, to_bake: u64| {
-        let mut cells = vec![count(ordered)];
-        cells.extend(Purpose::ALL.map(|p| count(extras.get(p))));
-        cells.push(count(to_bake));
+        let mut cells = vec![count(t, ordered)];
+        cells.extend(Purpose::ALL.map(|p| count(t, extras.get(p))));
+        cells.push(count(t, to_bake));
         cells
     };
     let mut sum = crate::Extras::default();
@@ -50,6 +50,7 @@ pub(crate) fn production(list: &ProductionList, t: &Translator) -> Result<Value,
         })
         .collect();
     Ok(json!({
+        "lang": t.locale().lang(),
         "title": t.t("production-title", None)?,
         "date": t.long_date(list.day.date),
         "labels": {
@@ -90,7 +91,7 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
             let mut lines = Vec::with_capacity(order.lines.len());
             for line in &order.lines {
                 let mut args = FluentArgs::new();
-                args.set("qty", count(u64::from(line.qty)));
+                args.set("qty", count(t, u64::from(line.qty)));
                 args.set("product", line.name.as_str());
                 lines.push(t.t("pickup-list-line", Some(&args))?);
             }
@@ -114,6 +115,7 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
         }));
     }
     Ok(json!({
+        "lang": t.locale().lang(),
         "title": t.t("pickup-list-title", None)?,
         "date": t.long_date(list.day.date),
         "labels": {
@@ -141,7 +143,7 @@ pub(crate) fn needs(needs: &IngredientNeeds, t: &Translator) -> Result<Value, Er
         let mut products = Vec::with_capacity(dough.products.len());
         for product in &dough.products {
             let mut args = FluentArgs::new();
-            args.set("pieces", count(product.pieces));
+            args.set("pieces", count(t, product.pieces));
             args.set("product", product.name.as_str());
             products.push(t.t("needs-dough-product", Some(&args))?);
         }
@@ -155,12 +157,13 @@ pub(crate) fn needs(needs: &IngredientNeeds, t: &Translator) -> Result<Value, Er
     for product in &needs.missing {
         missing.push(json!({
             "name": product.name,
-            "pieces": count(product.pieces),
+            "pieces": count(t, product.pieces),
             "reason": t.t(product.reason.message_id(), None)?,
         }));
     }
     let sum = needs.ingredients.iter().map(|need| need.grams).sum();
     Ok(json!({
+        "lang": t.locale().lang(),
         "title": t.t("needs-title", None)?,
         "date": t.long_date(needs.day.date),
         "basis": t.t(needs.basis.message_id(), None)?,

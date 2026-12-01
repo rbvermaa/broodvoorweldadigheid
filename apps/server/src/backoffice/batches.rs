@@ -64,21 +64,21 @@ fn batch_path(day: &BakeDay, id: BatchId) -> String {
     format!("{}/batches/{}", day_path(day.id), id.get())
 }
 
-/// Grams as kilograms with up to three decimals: `12,5`.
+/// Grams as kilograms with up to three decimals: `12.5`.
 fn kg_text(grams: u64) -> String {
     let whole = grams / 1000;
     let fraction = format!("{:03}", grams % 1000);
     let fraction = fraction.trim_end_matches('0');
-    let whole = i18n::decimal(i64::try_from(whole).unwrap_or(i64::MAX), 0);
+    let whole = crate::backoffice::decimal(i64::try_from(whole).unwrap_or(i64::MAX), 0);
     if fraction.is_empty() {
         whole
     } else {
-        format!("{whole},{fraction}")
+        format!("{whole}.{fraction}")
     }
 }
 
 fn grams_text(grams: u64) -> String {
-    i18n::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
+    crate::backoffice::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
 }
 
 const fn status_message(status: Status) -> &'static str {
@@ -223,7 +223,7 @@ async fn render_list(
             heading: t_with(
                 state,
                 "batches-heading",
-                &[("date", state.i18n.long_date(day.date))],
+                &[("date", state.staff_i18n.long_date(day.date))],
             ),
             back: day_path(day.id),
             saved,
@@ -1183,7 +1183,7 @@ pub async fn promote(
         let result = batches::promote(
             &mut conn,
             batch.id,
-            &state.i18n,
+            &state.staff_i18n,
             actor(&staff),
             state.clock.as_ref(),
         )
@@ -1235,10 +1235,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kilograms_show_the_dutch_way() {
-        assert_eq!(kg_text(12_500), "12,5");
+    fn kilograms_show_the_english_way() {
+        assert_eq!(kg_text(12_500), "12.5");
         assert_eq!(kg_text(9_000), "9");
-        assert_eq!(kg_text(1_250_125), "1.250,125");
+        assert_eq!(kg_text(1_250_125), "1,250.125");
     }
 
     #[test]

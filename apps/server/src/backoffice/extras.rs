@@ -199,7 +199,7 @@ async fn render(
             .collect();
     drop(conn);
     let path = day_path(day.id);
-    let date = state.i18n.long_date(day.date);
+    let date = state.staff_i18n.long_date(day.date);
     let mut extra_totals: BTreeMap<ProductId, u32> = BTreeMap::new();
     for extra in &list {
         *extra_totals.entry(extra.product_id).or_default() += extra.qty;

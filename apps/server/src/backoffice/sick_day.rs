@@ -88,7 +88,7 @@ async fn render(
             ),
             (
                 t(state, "staff-sick-day-amount"),
-                i18n::money(preview.refund_total.cents()),
+                crate::backoffice::money(preview.refund_total.cents()),
             ),
         ]
     };
@@ -118,7 +118,7 @@ async fn render(
                         r.order_number.to_string(),
                         super::orders::order_path(r.order_id),
                     ),
-                    Cell::number(i18n::money(r.amount.cents())),
+                    Cell::number(crate::backoffice::money(r.amount.cents())),
                     Cell::text(t(
                         state,
                         match r.state {
@@ -138,7 +138,7 @@ async fn render(
             heading: t_with(
                 state,
                 "staff-sick-day-heading",
-                &[("date", state.i18n.long_date(day.date))],
+                &[("date", state.staff_i18n.long_date(day.date))],
             ),
             back: format!("{}/orders", bake_days::day_path(day.id)),
             action: cancel_path(day.id),

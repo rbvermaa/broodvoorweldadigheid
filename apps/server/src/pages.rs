@@ -84,6 +84,23 @@ pub async fn footer_donations(
     DONATIONS_LINK.scope(on, next.run(request)).await
 }
 
+/// Whether `path` is in the back office, which is English (ADR 0060).
+pub fn is_staff_path(path: &str) -> bool {
+    path == "/staff" || path.starts_with("/staff/")
+}
+
+/// The texts for this request: English under `/staff`, Dutch elsewhere.
+pub fn ui(state: &AppState) -> &Translator {
+    let staff = REQUEST_PATH
+        .try_with(|path| is_staff_path(path))
+        .unwrap_or(false);
+    if staff {
+        &state.staff_i18n
+    } else {
+        &state.i18n
+    }
+}
+
 /// What every page passes to `base.html`.
 pub struct Layout<'a> {
     i18n: &'a Translator,
@@ -97,7 +114,7 @@ pub struct Layout<'a> {
 impl<'a> Layout<'a> {
     pub fn new(state: &'a AppState) -> Self {
         Self {
-            i18n: &state.i18n,
+            i18n: ui(state),
             csrf_token: None,
             signed_in: SIGNED_IN.try_with(|signed_in| *signed_in).unwrap_or(false),
             donations_link: DONATIONS_LINK.try_with(|on| *on).unwrap_or(false),
@@ -128,10 +145,15 @@ impl<'a> Layout<'a> {
     }
 
     pub fn money(&self, cents: impl Whole) -> String {
-        i18n::money(cents.whole())
+        self.i18n.money(cents.whole())
     }
 
-    /// The Dutch name of a domain allergen code.
+    /// `<html lang>`: `en-GB` in the back office, `nl` elsewhere.
+    pub fn lang(&self) -> &'static str {
+        self.i18n.locale().html_lang()
+    }
+
+    /// The name of a domain allergen code.
     pub fn allergen(&self, code: &str) -> askama::Result<String> {
         self.t(&format!("allergen-{code}"))
     }
@@ -260,8 +282,7 @@ pub fn error_with(
 }
 
 fn bare_server_error(state: &AppState) -> Response {
-    let text = state
-        .i18n
+    let text = ui(state)
         .t("error-server-title", None)
         .unwrap_or_else(|_| "500".to_string());
     (

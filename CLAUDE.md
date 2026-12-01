@@ -22,9 +22,14 @@ If this file and the spec disagree, stop and ask.
 - **Money** is integer cents plus a `VatRate` enum. Never floats.
 - **Time** uses jiff with Europe/Amsterdam. Domain code never reads the clock directly;
   the clock is injected so tests can control it (including summer/winter time changes).
-- **Dutch UI.** All user-facing text lives in `locales/nl/*.ftl` (Fluent). Never hard-code
-  Dutch strings. Use the glossary: Bread Drop (plural Bread Drops; "bakdatum" for its
-  date), bestel-deadline, ophaalmoment, bestelling, batch. Tone: "je", friendly and short.
+- **Dutch shop, English back office** (ADR 0060). The shop and everything that goes to
+  customers, business customers or charities (emails, labels, invoices, donation reports,
+  the public donation page) is Dutch, in `locales/nl/*.ftl` (Fluent). The back office
+  (`/staff`, its PDFs and CSVs) is English, in `locales/en/*.ftl` with the same message ids.
+  Never hard-code UI strings. Glossary, Dutch: Bread Drop (plural Bread Drops; "bakdatum"
+  for its date), bestel-deadline, ophaalmoment, bestelling, batch; tone "je", friendly and
+  short. English: Bread Drop(s), bake date, order deadline, pickup slot, order, batch,
+  recipe version, starter; tone "you", short, friendly and plain.
 - **UI** uses only the design tokens and components in `design/` and `templates/`.
   No inline styles, no ad-hoc colours or classes.
 - **Allergens, nutrition and labels** are never published or printed without the approval

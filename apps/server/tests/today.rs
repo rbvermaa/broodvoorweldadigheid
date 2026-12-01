@@ -49,7 +49,7 @@ fn app(pool: PgPool) -> App {
     let clock = Arc::new(FakeClock::new(NOW.parse().expect("now")));
     let state = AppState::new(
         pool.clone(),
-        Translator::dutch().expect("Dutch texts"),
+        Translator::english().expect("Dutch texts"),
         config,
     )
     .with_clock(clock.clone());
@@ -60,27 +60,27 @@ fn app(pool: PgPool) -> App {
     }
 }
 
-fn dutch(id: &str) -> String {
-    dutch_with(id, &[])
+fn english(id: &str) -> String {
+    english_with(id, &[])
 }
 
-fn dutch_with(id: &str, args: &[(&str, &str)]) -> String {
+fn english_with(id: &str, args: &[(&str, &str)]) -> String {
     let mut fluent = FluentArgs::new();
     for (name, value) in args {
         fluent.set(*name, *value);
     }
     let args = (!args.is_empty()).then_some(&fluent);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, args)
         .expect("message")
 }
 
-fn dutch_count(id: &str, n: i64) -> String {
+fn english_count(id: &str, n: i64) -> String {
     let mut fluent = FluentArgs::new();
     fluent.set("n", n);
-    Translator::dutch()
-        .expect("Dutch texts")
+    Translator::english()
+        .expect("English texts")
         .t(id, Some(&fluent))
         .expect("message")
 }
@@ -438,12 +438,12 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
     assert_eq!(home.status, StatusCode::OK);
     home.shows(&format!(
         "{} · {}",
-        Translator::dutch()
-            .expect("nl")
+        Translator::english()
+            .expect("English texts")
             .short_date(date(2026, 12, 1)),
-        dutch_count("vandaag-attention", 1)
+        english_count("vandaag-attention", 1)
     ));
-    home.shows(&dutch("kitchen-may-contain-unapproved"));
+    home.shows(&english("kitchen-may-contain-unapproved"));
     for (id, href) in [
         ("allergens", "/staff/products"),
         ("labels", "/staff/bake-days"),
@@ -456,8 +456,8 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
         assert!(tile.contains("tile-empty"), "{id} not dimmed: {tile}");
         assert!(tile.contains(&format!("href=\"{href}\"")), "{id}: {tile}");
     }
-    home.shows(&dutch("vandaag-deadline-none"));
-    home.shows(&dutch("vandaag-drop-none"));
+    home.shows(&english("vandaag-deadline-none"));
+    home.shows(&english("vandaag-drop-none"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -476,7 +476,7 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
     let allergens = home.tile("allergens");
     assert!(!allergens.contains("tile-empty"), "{allergens}");
     assert!(allergens.contains(">2<"), "{allergens}");
-    assert!(allergens.contains(&dutch_count("vandaag-allergens-text", 2)));
+    assert!(allergens.contains(&english_count("vandaag-allergens-text", 2)));
 
     let labels = home.tile("labels");
     assert!(labels.contains(">1<"), "{labels}");
@@ -484,7 +484,7 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
 
     let costing = home.tile("costing");
     assert!(costing.contains(">2<"), "{costing}");
-    assert!(costing.contains(&dutch_with(
+    assert!(costing.contains(&english_with(
         "vandaag-costing-text",
         &[("recipe", "1"), ("cost", "1")]
     )));
@@ -492,23 +492,23 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
     let deadline = home.tile("deadline");
     assert!(!deadline.contains("tile-empty"), "{deadline}");
     assert!(
-        deadline.contains(&dutch_with(
+        deadline.contains(&english_with(
             "vandaag-countdown-days",
             &[("days", "2"), ("hours", "9")]
         )),
         "{deadline}"
     );
     assert!(deadline.contains(&format!("href=\"/staff/bake-days/{day}\"")));
-    assert!(deadline.contains("do 3 dec 20:00"), "{deadline}");
-    assert!(deadline.contains("za 5 dec"), "{deadline}");
+    assert!(deadline.contains("Thu 3 Dec at 20:00"), "{deadline}");
+    assert!(deadline.contains("Sat 5 Dec"), "{deadline}");
 
     let invoices = home.tile("invoices");
     assert!(invoices.contains(">2<"), "{invoices}");
-    assert!(invoices.contains("13,50"), "{invoices}");
+    assert!(invoices.contains("13.50"), "{invoices}");
 
     // Kitchen list 1, products 2, costing 2, invoices 2; the label is blocked by the
     // kitchen list alone, so it is not counted twice.
-    home.shows(&dutch_count("vandaag-attention", 7));
+    home.shows(&english_count("vandaag-attention", 7));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -518,13 +518,13 @@ async fn the_deadline_counts_down_in_hours_and_minutes_on_the_last_day(pool: PgP
     app.clock.set("2026-12-03T16:35:00Z".parse().expect("now"));
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let tile = baker.get("/staff").await;
-    assert!(tile.tile("deadline").contains(&dutch_with(
+    assert!(tile.tile("deadline").contains(&english_with(
         "vandaag-countdown-hours",
         &[("hours", "2"), ("minutes", "25")]
     )));
     app.clock.set("2026-12-03T18:50:00Z".parse().expect("now"));
     let late = baker.get("/staff").await;
-    assert!(late.tile("deadline").contains(&dutch_with(
+    assert!(late.tile("deadline").contains(&english_with(
         "vandaag-countdown-minutes",
         &[("minutes", "10")]
     )));
@@ -546,18 +546,21 @@ async fn the_drop_shows_ordered_in_a_batch_and_baked_per_product(pool: PgPool) {
     batch(&pool, &b, 12, &app.clock).await;
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let home = baker.get("/staff").await;
-    home.shows(&dutch_with("vandaag-drop-heading", &[("date", "za 5 dec")]));
+    home.shows(&english_with(
+        "vandaag-drop-heading",
+        &[("date", "Sat 5 Dec")],
+    ));
     home.shows("Desem wit");
     // To bake: 5 ordered (paid, confirmed) + 25 extra; 9 baked, 12 still in a batch.
-    home.shows(&dutch_with(
+    home.shows(&english_with(
         "vandaag-progress-summary",
         &[("made", "9"), ("target", "30")],
     ));
-    home.shows(&dutch_with(
+    home.shows(&english_with(
         "vandaag-progress-detail",
         &[("ordered", "5"), ("extras", "25"), ("busy", "12")],
     ));
-    home.shows(&dutch_with(
+    home.shows(&english_with(
         "vandaag-progress-described",
         &[("made", "9"), ("target", "30"), ("busy", "12")],
     ));
@@ -582,7 +585,7 @@ async fn each_role_sees_only_its_tiles(pool: PgPool) {
     for id in TILES {
         assert!(home.has_tile(id), "owner misses {id}");
     }
-    home.shows(&dutch("vandaag-note-title"));
+    home.shows(&english("vandaag-note-title"));
 
     let home = baker.get("/staff").await;
     for (id, shown) in [
@@ -595,19 +598,19 @@ async fn each_role_sees_only_its_tiles(pool: PgPool) {
     ] {
         assert_eq!(home.has_tile(id), shown, "baker {id}");
     }
-    home.shows(&dutch("vandaag-note-title"));
+    home.shows(&english("vandaag-note-title"));
 
     let home = counter.get("/staff").await;
     assert_eq!(home.status, StatusCode::OK);
     for id in TILES {
         assert!(!home.has_tile(id), "counter sees {id}");
     }
-    home.lacks(&dutch("vandaag-note-title"));
+    home.lacks(&english("vandaag-note-title"));
     home.lacks(&format!("/staff/bake-days/{day}/production"));
     home.lacks(&format!("/staff/bake-days/{day}/batches"));
     home.shows(&format!("href=\"/staff/bake-days/{day}/pickup-list\""));
-    home.shows(&dutch("kitchen-may-contain-unapproved"));
-    home.shows(&dutch_count("vandaag-attention", 1));
+    home.shows(&english("kitchen-may-contain-unapproved"));
+    home.shows(&english_count("vandaag-attention", 1));
     let refused = counter
         .post("/staff/vandaag/notitie", &[("note", "Oven 2 lekt")])
         .await;
@@ -644,14 +647,17 @@ async fn a_quick_note_goes_into_todays_logboek(pool: PgPool) {
     assert_eq!(saved[0].humidity_pct, Some(61));
 
     let home = baker.get("/staff?opgeslagen=1").await;
-    home.shows(&dutch("saved"));
+    home.shows(&english("saved"));
     home.shows("Deeg liep snel");
-    home.shows(&dutch_with("vandaag-note-temp-value", &[("temp", "23,5")]));
-    home.shows(&dutch_with(
+    home.shows(&english_with(
+        "vandaag-note-temp-value",
+        &[("temp", "23.5")],
+    ));
+    home.shows(&english_with(
         "vandaag-note-humidity-value",
         &[("humidity", "61")],
     ));
-    home.shows(&dutch_with(
+    home.shows(&english_with(
         "vandaag-note-byline",
         &[("name", "Bakker Bas"), ("time", "11:00")],
     ));
@@ -680,7 +686,7 @@ async fn a_quick_note_takes_the_bakery_date_around_the_clock_change(pool: PgPool
     assert_eq!(day[1].kitchen_temp_tenths_c, Some(190));
     let home = baker.get("/staff").await;
     home.shows("Nachtdienst");
-    home.shows(&dutch_with(
+    home.shows(&english_with(
         "vandaag-note-byline",
         &[("name", "Bakker Bas"), ("time", "00:30")],
     ));
@@ -694,7 +700,7 @@ async fn a_wrong_quick_note_is_refused_with_the_reason(pool: PgPool) {
         .post("/staff/vandaag/notitie", &[("note", "  ")])
         .await;
     assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
-    empty.shows(&dutch("vandaag-note-empty"));
+    empty.shows(&english("vandaag-note-empty"));
     let wrong = baker
         .post(
             "/staff/vandaag/notitie",
@@ -702,15 +708,15 @@ async fn a_wrong_quick_note_is_refused_with_the_reason(pool: PgPool) {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    wrong.shows(&dutch("vandaag-note-temp-invalid"));
-    wrong.shows(&dutch("vandaag-note-humidity-invalid"));
+    wrong.shows(&english("vandaag-note-temp-invalid"));
+    wrong.shows(&english("vandaag-note-humidity-invalid"));
     wrong.shows(">Warm</textarea>");
     let long = "x".repeat(2001);
     let too_long = baker
         .post("/staff/vandaag/notitie", &[("note", &long)])
         .await;
     assert_eq!(too_long.status, StatusCode::UNPROCESSABLE_ENTITY);
-    too_long.shows(&dutch("vandaag-note-too-long"));
+    too_long.shows(&english("vandaag-note-too-long"));
     assert!(entries(&pool, date(2026, 12, 1)).await.is_empty());
 }
 
@@ -761,7 +767,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     assert!(tile.contains("tile-empty"), "{tile}");
     assert!(tile.contains(">0<"), "{tile}");
     // The kitchen list and the product's allergens.
-    let before = dutch_count("vandaag-attention", 2);
+    let before = english_count("vandaag-attention", 2);
     home.shows(&before);
 
     let mut conn = pool.acquire().await.expect("conn");
@@ -777,7 +783,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     assert!(!tile.contains("tile-empty"), "{tile}");
     assert!(tile.contains(">1<"), "{tile}");
     assert!(
-        tile.contains(&dutch_with(
+        tile.contains(&english_with(
             "vandaag-margin-text",
             &[("negative", "0"), ("thin", "1")]
         )),
@@ -795,7 +801,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     let tile = home.tile("margin");
     assert!(tile.contains(">1<"), "{tile}");
     assert!(
-        tile.contains(&dutch_with(
+        tile.contains(&english_with(
             "vandaag-margin-text",
             &[("negative", "1"), ("thin", "0")]
         )),
@@ -805,7 +811,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
         tile.contains("href=\"/staff/costing?marge=negatief#marges\""),
         "{tile}"
     );
-    home.shows(&dutch_count("vandaag-attention", 3));
+    home.shows(&english_count("vandaag-attention", 3));
 
     sqlx::query("UPDATE product SET active = false")
         .execute(&pool)
