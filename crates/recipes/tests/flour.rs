@@ -58,25 +58,47 @@ fn a_flour_percentage_moves_the_other_flour_lines() {
 
     let odd = vec![flour(50_000), flour(50_000), flour(1)];
     let after = flour::apply(&odd, &set(0, 99_000)).unwrap();
-    assert_eq!(thousandths(&after), vec![99_000, 999, 1]);
+    assert_eq!(thousandths(&after), vec![99_000, 900, 100]);
 }
 
 #[test]
-fn a_flour_line_leaves_the_others_at_least_a_thousandth() {
+fn a_flour_line_leaves_the_others_at_least_a_tenth() {
     let refused = flour::apply(&wheat_rye(), &set(0, 100_000));
     assert!(
-        matches!(refused, Err(Error::FlourTooHigh(max)) if max == pct(99_999)),
+        matches!(refused, Err(Error::FlourTooHigh(max)) if max == pct(99_900)),
         "{refused:?}"
     );
     let three = vec![flour(50_000), flour(30_000), flour(20_000)];
     assert!(matches!(
-        flour::apply(&three, &set(1, 99_999)),
-        Err(Error::FlourTooHigh(max)) if max == pct(99_998)
+        flour::apply(&three, &set(1, 99_900)),
+        Err(Error::FlourTooHigh(max)) if max == pct(99_800)
     ));
-    let after = flour::apply(&three, &set(1, 99_998)).unwrap();
-    assert_eq!(thousandths(&after), vec![1, 99_998, 1]);
-    let after = flour::apply(&wheat_rye(), &set(0, 99_999)).unwrap();
-    assert_eq!(thousandths(&after), vec![99_999, 1, 70_000]);
+    let after = flour::apply(&three, &set(1, 99_800)).unwrap();
+    assert_eq!(thousandths(&after), vec![100, 99_800, 100]);
+    let after = flour::apply(&wheat_rye(), &set(0, 99_900)).unwrap();
+    assert_eq!(thousandths(&after), vec![99_900, 100, 70_000]);
+}
+
+#[test]
+fn typed_and_worked_out_percentages_are_rounded_to_a_tenth() {
+    let after = flour::apply(&wheat_rye(), &set(1, 10_822)).unwrap();
+    assert_eq!(thousandths(&after), vec![89_200, 10_800, 70_000]);
+    let after = flour::apply(&wheat_rye(), &set(2, 64_949)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 64_900]);
+    let after = flour::apply(&wheat_rye(), &set(2, 40)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 100]);
+    // 0.4 g of yeast at 1700 g is 0.04%: at least 0.1%.
+    let yeast = Edit::Add {
+        flour: false,
+        amount: grams(1, 1700),
+    };
+    let after = flour::apply(&wheat_rye(), &yeast).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 70_000, 100]);
+    let lines = vec![flour(89_178), flour(10_822), other(64_949), other(0)];
+    assert_eq!(
+        thousandths(&flour::round_tenths(&lines)),
+        vec![89_200, 10_800, 64_900, 0]
+    );
 }
 
 #[test]
@@ -154,7 +176,7 @@ fn a_line_swapped_for_flour_takes_its_share_from_the_other_flour() {
     let big = vec![flour(100_000), other(150_000)];
     assert!(matches!(
         flour::apply(&big, &swap(1, true)),
-        Err(Error::FlourTooHigh(max)) if max == pct(99_999)
+        Err(Error::FlourTooHigh(max)) if max == pct(99_900)
     ));
     assert!(matches!(
         flour::apply(&big, &swap(5, true)),
@@ -179,7 +201,7 @@ fn an_added_flour_line_takes_its_share_from_the_others() {
     };
     assert!(matches!(
         flour::apply(&lines, &too_much),
-        Err(Error::FlourTooHigh(max)) if max == pct(99_999)
+        Err(Error::FlourTooHigh(max)) if max == pct(99_900)
     ));
 
     let by_grams = Edit::Add {
@@ -243,7 +265,7 @@ fn grams_on_a_flour_line_set_the_flour_shares() {
         amount: grams(900, 1700),
     };
     let after = flour::apply(&wheat_rye(), &edit).unwrap();
-    assert_eq!(thousandths(&after), vec![81_818, 18_182, 70_000]);
+    assert_eq!(thousandths(&after), vec![81_800, 18_200, 70_000]);
     let dough = dough_after(&wheat_rye(), 1700, &edit, &after);
     assert_eq!(dough, 1870);
     let scaled = formula(&shares_of(&wheat_rye(), &after))
@@ -414,7 +436,9 @@ fn op() -> impl Strategy<Value = Op> {
 
 proptest! {
     /// After any sequence of edits the flour lines add up to exactly 100.000%, each at
-    /// least 0.001%, and an edit to a flour line leaves every other line's percentage.
+    /// least 0.001%, and an edit to a flour line leaves every other line's percentage. An
+    /// edit that moves the flour leaves every flour line a multiple of 0.1%, and a set or
+    /// added line is a multiple of 0.1% (ADR 0053, "Rounding").
     #[test]
     fn flour_stays_at_exactly_a_hundred(start in balanced(), ops in prop::collection::vec(op(), 1..12)) {
         let mut lines = start;
@@ -454,6 +478,14 @@ proptest! {
             if next.iter().any(|s| s.flour) {
                 prop_assert_eq!(flour_sum(&next), 100_000);
             }
+            let old_flour: Vec<Pct> = lines.iter().filter(|s| s.flour).map(|s| s.pct).collect();
+            let new_flour: Vec<Pct> = next.iter().filter(|s| s.flour).map(|s| s.pct).collect();
+            if old_flour != new_flour {
+                prop_assert!(new_flour.iter().all(|p| p.thousandths() % 100 == 0), "{:?}", new_flour);
+            }
+            if let (Edit::Set { .. } | Edit::Add { .. }, Some(i)) = (edit, edited) {
+                prop_assert_eq!(after[i].thousandths() % 100, 0);
+            }
             for (i, (old, new)) in before.iter().zip(&next).enumerate() {
                 prop_assert!(new.pct.thousandths() >= 1 || Some(i) == edited);
                 if !old.flour && Some(i) != edited {
@@ -464,28 +496,30 @@ proptest! {
         }
     }
 
-    /// A flour percentage moves the other flour lines in proportion: each is within one
-    /// thousandth per flour line of its exact share of what is left.
+    /// A flour percentage, rounded to 0.1%, moves the other flour lines in proportion: each
+    /// is within 0.1% per flour line of its exact share of what is left.
     #[test]
     fn other_flour_lines_move_in_proportion(lines in balanced(), index in 0usize..6, p in 1u32..=100_000) {
         let flours: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].flour).collect();
         prop_assume!(flours.len() >= 2);
         let index = flours[index % flours.len()];
+        let p = ((p + 50) / 100 * 100).max(100);
         let Ok(after) = flour::apply(&lines, &set(index, p)) else {
-            prop_assert!(p > 100_000 - u32::try_from(flours.len() - 1).unwrap());
+            prop_assert!(p > 100_000 - 100 * u32::try_from(flours.len() - 1).unwrap());
             return Ok(());
         };
+        prop_assert_eq!(after[index].thousandths(), p);
         let rest: u64 = flours.iter().filter(|&&i| i != index).map(|&i| u64::from(lines[i].pct.thousandths())).sum();
         let n = u64::try_from(flours.len()).unwrap();
         for &i in flours.iter().filter(|&&i| i != index) {
             let exact = u64::from(lines[i].pct.thousandths()) * u64::from(100_000 - p);
             let got = u64::from(after[i].thousandths()) * rest;
-            prop_assert!(got.abs_diff(exact) <= n * rest, "{} vs {}", got, exact);
+            prop_assert!(got.abs_diff(exact) <= 100 * n * rest, "{} vs {}", got, exact);
         }
     }
 
     /// Grams typed on a flour line, scaled back at the dough weight that follows, are what
-    /// was typed within the grams of 0.001% per flour line and one more, plus 2 g (whole
+    /// was typed within the grams of 0.1% per flour line and one more, plus 2 g (whole
     /// grams and the dough weight's rounding); the other flour lines keep their grams the same way.
     #[test]
     fn flour_grams_round_trip_within_the_rounding_bound(
@@ -507,11 +541,12 @@ proptest! {
         let n = u64::try_from(flours.len()).unwrap();
         let formula_after = formula(&next);
         let scaled = formula_after.scale(new_dough).unwrap();
-        // |grams − typed| ≤ new_dough · (n + 1) / new_sum + 2, in integers.
+        // |grams − typed| ≤ new_dough · 100 · (n + 1) / new_sum + 2, in integers: 0.1% is
+        // 100 thousandths.
         let bound = |got: u64, want_num: u128, want_den: u128| {
             let got = u128::from(got) * want_den * u128::from(new_sum);
             let want = want_num * u128::from(new_sum);
-            let slack = (u128::from(new_dough) * u128::from(n + 1) + 2 * u128::from(new_sum)) * want_den;
+            let slack = (u128::from(new_dough) * 100 * u128::from(n + 1) + 2 * u128::from(new_sum)) * want_den;
             got.abs_diff(want) <= slack
         };
         prop_assert!(bound(scaled[index].grams, u128::from(typed), 1), "{} vs {}", scaled[index].grams, typed);

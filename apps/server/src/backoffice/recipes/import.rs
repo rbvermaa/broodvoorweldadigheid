@@ -1717,10 +1717,8 @@ fn plan(
                 flour: line.flour,
             })
             .collect();
-        if !flour::is_hundred(&shares) {
-            for (line, pct) in recipe.lines.iter_mut().zip(flour::to_hundred(&shares)) {
-                line.pct = pct;
-            }
+        for (line, pct) in recipe.lines.iter_mut().zip(flour::round_tenths(&shares)) {
+            line.pct = pct;
         }
     }
     Ok(Plan {

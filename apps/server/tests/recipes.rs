@@ -2253,7 +2253,7 @@ async fn a_flour_edit_moves_the_other_flour_and_keeps_a_hundred_percent(pool: Pg
             .iter()
             .map(|l| l.pct.thousandths())
             .collect::<Vec<_>>(),
-        vec![72_727, 27_273, 70_000]
+        vec![72_700, 27_300, 70_000]
     );
 
     let too_high = baker
@@ -2262,10 +2262,7 @@ async fn a_flour_edit_moves_the_other_flour_and_keeps_a_hundred_percent(pool: Pg
             &[("part", &rye_part), ("pct", "100"), ("gewicht", "1870")],
         )
         .await;
-    too_high.shows(&english_with(
-        "recipe-flour-too-high",
-        &[("max", "99.999%")],
-    ));
+    too_high.shows(&english_with("recipe-flour-too-high", &[("max", "99.9%")]));
 
     let shown = store::stamp(&lines);
     baker
@@ -3306,4 +3303,58 @@ async fn a_draft_line_swaps_its_ingredient_in_place(pool: PgPool) {
             line(i(k.water), 70_000)
         ]
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let i = LinePart::Ingredient;
+    let older = vec![
+        line(i(k.flour), 89_178),
+        line(i(rye), 10_822),
+        line(i(k.water), 64_949),
+        line(i(k.salt), 2_000),
+    ];
+    let (bread, v1) = draft_with(&pool, "Landbrood", older.clone()).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+
+    let page = baker.get(&format!("{version}/edit?gewicht=1661")).await;
+    page.shows("id=\"pct-0\" name=\"pct\" value=\"89.2\"");
+    page.shows("id=\"pct-2\" name=\"pct\" value=\"64.9\"");
+    page.shows("id=\"pct-3\" name=\"pct\" value=\"2\"");
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        older,
+        "showing changes nothing"
+    );
+
+    let salt = format!("i{}", k.salt.get());
+    let typed = baker
+        .htmx_post(
+            &format!("{version}/lines/3"),
+            &[("part", &salt), ("pct", "2,25"), ("gewicht", "1661")],
+        )
+        .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text);
+    typed.shows("id=\"pct-3\" name=\"pct\" value=\"2.3\"");
+    let lines = stored_lines(&pool, v1).await;
+    assert_eq!(lines[3].pct.thousandths(), 2_300);
+    assert_eq!(&lines[..3], &older[..3], "other lines keep what they had");
+
+    let rye_part = format!("i{}", rye.get());
+    baker
+        .htmx_post(
+            &format!("{version}/lines/1"),
+            &[("part", &rye_part), ("gram", "180"), ("gewicht", "1661")],
+        )
+        .await;
+    let flour: Vec<u32> = stored_lines(&pool, v1).await[..2]
+        .iter()
+        .map(|l| l.pct.thousandths())
+        .collect();
+    assert_eq!(flour.iter().sum::<u32>(), 100_000);
+    assert!(flour.iter().all(|p| p % 100 == 0), "{flour:?}");
 }

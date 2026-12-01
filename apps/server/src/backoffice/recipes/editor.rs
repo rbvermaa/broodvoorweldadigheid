@@ -25,7 +25,7 @@ use recipes::{
 };
 use tower_sessions::Session;
 
-use super::super::form::{Fields, parse_pct, pct_value};
+use super::super::form::{Fields, bakers_pct_value, parse_pct, pct_value};
 use super::super::ingredients::{parse_hydration, role_label};
 use super::super::products::AllergenBox;
 use super::super::{
@@ -521,7 +521,7 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                 grams: scaled_line.map_or_else(|| t(state, "recipe-none"), |s| grams_text(s.grams)),
                 grams_value: scaled_line.map(|s| s.grams.to_string()).unwrap_or_default(),
                 pct: pct_text(line.pct),
-                pct_value: pct_value(line.pct),
+                pct_value: bakers_pct_value(line.pct),
                 warning,
                 open: scale.open.contains(&index),
                 children: kids,
