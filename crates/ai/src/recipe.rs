@@ -229,13 +229,6 @@ impl Output for RecipeExtract {
             if let Some(pct) = line.pct.as_deref().filter(|p| !is_decimal(p)) {
                 return Err(format!("line {index} pct {pct:?} is not a decimal"));
             }
-            if let Some(section) = line.section.as_deref().filter(|_| !titles.is_empty())
-                && !titles.contains(&title_key(section))
-            {
-                return Err(format!(
-                    "line {index} section {section:?} is not the title of one of the sections"
-                ));
-            }
             if line
                 .refers_to
                 .as_deref()
@@ -548,12 +541,16 @@ mod tests {
         };
         assert!(with(|v| v.sections[1].title = " ".to_owned()).is_err());
         assert!(with(|v| v.sections[1].title = "starter".to_owned()).is_err());
-        assert!(with(|v| v.lines[0].section = Some("Filling".to_owned())).is_err());
         assert!(with(|v| v.lines[0].refers_to = Some(String::new())).is_err());
         assert_eq!(
             with(|v| v.lines[0].refers_to = Some("Filling".to_owned())),
             Ok(()),
             "recipes::import warns about a reference it cannot place"
+        );
+        assert_eq!(
+            with(|v| v.lines[0].section = Some("Filling".to_owned())),
+            Ok(()),
+            "recipes::import makes a heading left out of sections one"
         );
     }
 

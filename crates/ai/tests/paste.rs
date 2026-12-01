@@ -167,16 +167,13 @@ fn an_answer_with_sections_and_references_is_read() {
 }
 
 #[test]
-fn a_line_under_a_heading_that_is_not_listed_is_refused() {
+fn a_line_under_a_heading_left_out_of_sections_is_accepted() {
     let answer = r#"{"name": "Kaneelbroodjes", "kind": null, "yield_text": null,
  "dough_weight_g": null,
  "sections": [{"title": "Deeg", "kind_hint": "dough", "text": null}],
  "lines": [{"text": "50 g bloem", "name": "bloem", "amount": "50", "unit": "g", "pct": null,
             "role_hint": "flour", "section": "Desem", "refers_to": null}],
  "steps": [], "notes": null}"#;
-    let refused = parse_pasted(answer).unwrap_err();
-    assert!(
-        matches!(&refused, PasteError::Invalid(reason) if reason.contains("\"Desem\"")),
-        "{refused:?}"
-    );
+    let pasted = parse_pasted(answer).unwrap();
+    assert_eq!(pasted.value.lines[0].section.as_deref(), Some("Desem"));
 }

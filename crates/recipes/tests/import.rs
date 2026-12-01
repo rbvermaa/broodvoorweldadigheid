@@ -1795,3 +1795,14 @@ fn a_section_without_grams_is_linked_without_a_percentage() {
     assert_eq!(link.pct, None);
     assert!(link.warnings.contains(&LineWarning::NoPct));
 }
+
+#[test]
+fn a_heading_left_out_of_the_sections_is_a_section_too() {
+    let mut read = kaneelbroodjes();
+    read.sections.retain(|section| section.title != "DESEM");
+    let proposal = propose_recipes(&read, &pantry());
+    let titles: Vec<&str> = proposal.sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["DEEG", "KANEELSUIKER", "KANEELBOTER", "DESEM"]);
+    assert_eq!(proposal.sections[3].kind, RecipeKind::Preferment);
+    assert_eq!(proposal.main().draft.lines[6].matched, Match::Section(3));
+}

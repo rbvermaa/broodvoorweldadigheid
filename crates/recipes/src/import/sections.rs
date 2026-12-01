@@ -132,9 +132,9 @@ impl Part {
     }
 }
 
-/// The headings of `extract` with their lines, and the lines under none of them. Without
-/// a list of sections, the headings the lines are under are the sections, so an answer
-/// from before sections were read gets them too.
+/// The headings of `extract` with their lines, and the lines under none of them. A heading
+/// a line is under that is not in the list of sections is one too: answers from before
+/// sections were read have no list, and a local model leaves headings out of it.
 fn parts(extract: &Extract) -> (Vec<Part>, Vec<usize>) {
     let mut parts: Vec<Part> = extract
         .sections
@@ -146,21 +146,19 @@ fn parts(extract: &Extract) -> (Vec<Part>, Vec<usize>) {
             lines: Vec::new(),
         })
         .collect();
-    if parts.is_empty() {
-        for title in extract
-            .lines
-            .iter()
-            .filter_map(|line| line.section.as_deref())
-        {
-            let title = title.trim();
-            if !title.is_empty() && find_part(&parts, title).is_none() {
-                parts.push(Part {
-                    title: title.to_owned(),
-                    hint: SectionHint::Other,
-                    text: None,
-                    lines: Vec::new(),
-                });
-            }
+    for title in extract
+        .lines
+        .iter()
+        .filter_map(|line| line.section.as_deref())
+    {
+        let title = title.trim();
+        if !title.is_empty() && find_part(&parts, title).is_none() {
+            parts.push(Part {
+                title: title.to_owned(),
+                hint: SectionHint::Other,
+                text: None,
+                lines: Vec::new(),
+            });
         }
     }
     let mut loose = Vec::new();
@@ -406,6 +404,7 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
             let grams_x1000 = drafts[s].as_ref().and_then(|d| d.dough_grams_x1000);
             main_lines.push((
                 ProposedLine {
+                    name: title.clone(),
                     text: title,
                     section: None,
                     matched: Match::Section(s),

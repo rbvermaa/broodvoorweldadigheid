@@ -122,6 +122,8 @@ pub struct DraftProposal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposedLine {
     pub text: String,
+    /// The ingredient name as read, or the title of the section a link uses.
+    pub name: String,
     pub section: Option<String>,
     pub matched: Match,
     /// An existing ingredient's role, or else the one read.
@@ -321,6 +323,7 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
     let read_pct = read_pct(line, &mut warnings);
     let proposed = ProposedLine {
         text: line.text.clone(),
+        name: line.name.trim().to_owned(),
         section: line.section.clone(),
         matched,
         role,
@@ -340,6 +343,7 @@ fn propose_reference(line: &ExtractLine, to: usize) -> (ProposedLine, Option<Pct
     let read_pct = read_pct(line, &mut warnings);
     let proposed = ProposedLine {
         text: line.text.clone(),
+        name: line.name.trim().to_owned(),
         section: line.section.clone(),
         matched: Match::Section(to),
         role: IngredientRole::Other,
