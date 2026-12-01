@@ -25,7 +25,7 @@ impl RelyingParty {
             Some(_) => return None,
             None => (authority, None),
         };
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host.to_ascii_lowercase();
         let label_ok = |label: &str| {
             !label.is_empty()
                 && label.len() <= 63
@@ -107,10 +107,6 @@ mod tests {
             rp("https://shop.example.org:8443"),
             pair("shop.example.org", "https://shop.example.org:8443")
         );
-        assert_eq!(
-            rp("https://shop.example.org."),
-            pair("shop.example.org", "https://shop.example.org")
-        );
     }
 
     #[test]
@@ -158,6 +154,7 @@ mod tests {
             "https://shop.example.org:x",
             "https://shop.example.org:0",
             "https://shop..example.org",
+            "https://shop.example.org.",
             "https://-shop.example.org",
             "https://shop_1.example.org",
         ] {
