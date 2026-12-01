@@ -60,8 +60,8 @@ line less but put every method step into `lines` and took twice as long. The big
 model fits in memory but did not follow the schema's intent. The memory difference does
 not matter on 48 GB.
 
-Two misreads are shared by most models, so Rust must catch them, not the model choice:
-"1.000 g" (a thousands separator) comes back as the decimal `1.000`, and a line without a
-number ("een snufje gist") can get amount 1. `recipes::import` must flag both for the baker:
-an amount with three decimals in g or ml, and an amount on a line whose `text` has no
-digit. `AI_HF_REPO` and `AI_MODEL` change the model without code changes.
+Two misreads are shared by most models, so Rust must catch them, not the model choice.
+"1.000 g" (a thousands separator) comes back as `1.000`; `recipes::import` already flags it
+as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount 1; nothing
+flags that yet (docs/open-questions.md). `AI_HF_REPO` and `AI_MODEL` change the model
+without code changes.
