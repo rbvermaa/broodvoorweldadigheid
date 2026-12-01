@@ -1583,8 +1583,10 @@
     display: block;
   }
 
+  /* --size-digits is in em: the row takes the inputs' font size so the number columns fit them. */
   .staff-shell .recipe-table-edit tr {
     display: grid;
+    font-size: var(--font-size-md);
     grid-template-columns:
       [grams] calc(var(--size-digits) + var(--space-4) + var(--space-2) + var(--border-thick))
       [name] minmax(0, auto)
@@ -1592,6 +1594,10 @@
       [actions] var(--size-target) [row-end];
     align-items: center;
     border-bottom: var(--border-thin) solid var(--color-staff-line);
+  }
+
+  .staff-shell .recipe-table-edit :is(tbody, tfoot) tr:not(.recipe-total) > :is(th, td) {
+    font-size: var(--font-size-sm);
   }
 
   .staff-shell .recipe-table-edit :is(tbody, tfoot) tr > :is(.recipe-grams, .recipe-pct, .recipe-actions) {
