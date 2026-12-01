@@ -1,0 +1,18 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% block title %}{{ layout.t("import-title")? }}{% endblock %}
+{% block page %}
+<a class="detail-back" href="/staff/recipes">{{ layout.icon("arrow-left")? }}{{ layout.t("staff-nav-recipes")? }}</a>
+{% call st::page_header(layout.t("import-title")?, layout.t("import-description")?) %}{% endcall %}
+{# htmx posts the upload: csrf.rs reads the token from a header or an urlencoded form, not from multipart. #}
+<form class="new-form" id="import-form" method="post" action="/staff/recipes/import" enctype="multipart/form-data" hx-post="/staff/recipes/import" hx-encoding="multipart/form-data" hx-target="#import-form" hx-select="#import-form" hx-swap="outerHTML" hx-disabled-elt="find button">
+{% if !models %}{% call fb::alert("info", layout.t("import-no-model")?) %}{% endcall %}{% endif %}
+{% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), hint = layout.t("import-read-with-hint")?, required = true) %}{% endcall %}
+{% call f::file("photos", layout.t("import-photos")?, accept, hint = hint, error = error, required = true) %}{% endcall %}
+{% call b::button(layout.t("import-read")?, kind = "submit") %}{% endcall %}
+<p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
+</form>
+{% endblock %}

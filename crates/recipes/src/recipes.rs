@@ -1470,6 +1470,8 @@ async fn reach_of(conn: &mut PgConnection, id: RecipeVersionId) -> Result<Vec<i6
 /// The `audit_log` entity and action that [`set_current`] records.
 pub const AUDIT_ENTITY: &str = "recipe";
 pub const AUDIT_TAKEN_INTO_USE: &str = "taken_into_use";
+/// A recipe made from photos (F20); `after` names the import and the draft.
+pub const AUDIT_IMPORTED: &str = "imported";
 
 /// Makes `id` the version production uses and records the change in `audit_log`, in the
 /// same transaction ([`taken_into_use`]). Choosing the current version again records

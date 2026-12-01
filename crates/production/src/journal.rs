@@ -73,6 +73,7 @@ pub enum Kind {
     RecipeVersionFrozen,
     RecipeVersionFromBatch,
     RecipeVersionInUse,
+    RecipeImported,
     IngredientPriceAdded,
     ProductApproved,
     KitchenMayContainApproved,
@@ -94,6 +95,7 @@ impl Kind {
             Self::RecipeVersionFrozen => "recipe-version-frozen",
             Self::RecipeVersionFromBatch => "recipe-version-from-batch",
             Self::RecipeVersionInUse => "recipe-version-in-use",
+            Self::RecipeImported => "recipe-imported",
             Self::IngredientPriceAdded => "ingredient-price-added",
             Self::ProductApproved => "product-approved",
             Self::KitchenMayContainApproved => "kitchen-may-contain-approved",
@@ -529,7 +531,8 @@ async fn latest_day_before(
             UNION ALL SELECT frozen_at FROM recipe_version
             UNION ALL SELECT at FROM audit_log
             WHERE (entity, action) IN (('batch', 'promote'), ('recipe', 'taken_into_use'),
-                    ('product', 'allergens_approved'), ('company', 'may_contain_approved'))
+                    ('recipe', 'imported'), ('product', 'allergens_approved'),
+                    ('company', 'may_contain_approved'))
                 OR entity = 'bake_day'
             UNION ALL SELECT created_at FROM ingredient_price
             UNION ALL SELECT allergens_approved_at FROM product
@@ -838,12 +841,12 @@ async fn recipe_events(
         });
     }
     for row in sqlx::query!(
-        r#"SELECT v.id, v.recipe_id, r.name, v.version,
+        r#"SELECT v.id, v.recipe_id, r.name, v.version, a.action,
             (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
         FROM audit_log a
         JOIN recipe_version v ON v.id = (a.after ->> 'version_id')::bigint
         JOIN recipe r ON r.id = v.recipe_id
-        WHERE a.entity = 'recipe' AND a.action = 'taken_into_use'
+        WHERE a.entity = 'recipe' AND a.action IN ('taken_into_use', 'imported')
             AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
             AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
         ORDER BY a.id"#,
@@ -853,10 +856,21 @@ async fn recipe_events(
     .fetch_all(conn)
     .await?
     {
+        let (kind, link) = if row.action == "imported" {
+            (
+                Kind::RecipeImported,
+                format!("/staff/recipes/{}", row.recipe_id),
+            )
+        } else {
+            (
+                Kind::RecipeVersionInUse,
+                format!("/staff/recipes/{}/versions/{}", row.recipe_id, row.id),
+            )
+        };
         events.push(Event {
             at: from_micros(row.at_us)?,
-            kind: Kind::RecipeVersionInUse,
-            link: format!("/staff/recipes/{}/versions/{}", row.recipe_id, row.id),
+            kind,
+            link,
             subject: Subject::RecipeVersion {
                 recipe_id: RecipeId::new(row.recipe_id),
                 version_id: RecipeVersionId::new(row.id),

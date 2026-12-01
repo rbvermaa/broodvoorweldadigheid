@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+#[cfg(feature = "ai")]
+pub mod ai_reader;
 pub mod alerts;
 pub mod assets;
 pub mod background;

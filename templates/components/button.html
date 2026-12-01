@@ -1,13 +1,21 @@
 {# variant: primary, secondary, danger or stamp (double ring, for the cart). kind: the button type.
    small: a compact button for a table row. form: the id of the form it submits, when the
-   button is outside it. id: needed when an htmx swap replaces the button, so focus returns. #}
-{% macro button(label, variant = "primary", kind = "button", disabled = false, loading = false, opens = "", small = false, form = "", id = "") %}
+   button is outside it. id: needed when an htmx swap replaces the button, so focus returns.
+   copies: the id of a field whose text the button copies (design/app.js). #}
+{% macro button(label, variant = "primary", kind = "button", disabled = false, loading = false, opens = "", small = false, form = "", id = "", copies = "") %}
 <button type="{{ kind }}" class="button {% if variant == "secondary" %}button-secondary{% else if variant == "danger" %}button-danger{% else if variant == "stamp" %}button-stamp{% else %}button-primary{% endif %}{% if small %} button-small{% endif %}"
 {%- if !id.is_empty() %} id="{{ id }}"{% endif %}
 {%- if !form.is_empty() %} form="{{ form }}"{% endif %}
 {%- if disabled || loading %} disabled{% endif %}
 {%- if loading %} aria-busy="true"{% endif %}
-{%- if !opens.is_empty() %} data-dialog-open="{{ opens }}" aria-haspopup="dialog"{% endif %}>
+{%- if !opens.is_empty() %} data-dialog-open="{{ opens }}" aria-haspopup="dialog"{% endif %}
+{%- if !copies.is_empty() %} data-copy="{{ copies }}" data-copied='{{ layout.t("button-copied")? }}'{% endif %}>
 {%- if loading %}<span class="button-spinner">{{ layout.icon_labelled("loader-circle", layout.t("button-loading")?.as_str())? }}</span>{% endif -%}
 <span class="button-label">{{ label }}</span></button>
 {% endmacro %}
+
+{# link_button: a link that looks like a button, such as one that opens another site in a
+   new tab (`new_tab`). #}
+{% macro link_button(label, href, variant = "secondary", new_tab = false) %}
+<a class="button {% if variant == "secondary" %}button-secondary{% else %}button-primary{% endif %}" href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}><span class="button-label">{{ label }}</span></a>
+{%- endmacro %}

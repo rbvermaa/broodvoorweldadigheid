@@ -517,6 +517,7 @@ settings-import-provider-local = Local model
 settings-import-provider-local2 = Second model server
 settings-import-provider-claude = Claude
 settings-import-provider-gemini = Gemini
+settings-import-provider-not-set-up = (not set up)
 # Search above a list (F24)
 search-label = Search
 search-submit = Search

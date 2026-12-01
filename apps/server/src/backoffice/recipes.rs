@@ -3,6 +3,8 @@
 
 mod editor;
 mod fields;
+#[cfg(feature = "ai")]
+mod import;
 pub mod method;
 
 use askama::Template;
@@ -33,6 +35,7 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(import_routes())
         .route(LIST, get(list))
         .route("/staff/recipes/new", get(new_form).post(create))
         .route("/staff/recipes/{id}", get(show))
@@ -106,6 +109,27 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+#[cfg(feature = "ai")]
+fn import_routes() -> Router<AppState> {
+    import::routes()
+}
+
+/// Recipe import from photos (F20) needs the `ai` feature (spec rule 6).
+#[cfg(not(feature = "ai"))]
+fn import_routes() -> Router<AppState> {
+    Router::new()
+}
+
+#[cfg(feature = "ai")]
+fn import_href(_: &AppState) -> &'static str {
+    import::UPLOAD
+}
+
+#[cfg(not(feature = "ai"))]
+fn import_href(_: &AppState) -> &'static str {
+    ""
+}
+
 const LIST: &str = "/staff/recipes";
 
 const fn kind_label(kind: RecipeKind) -> &'static str {
@@ -170,6 +194,8 @@ pub struct ListFlash {
 struct ListPage<'a> {
     layout: Layout<'a>,
     search: SearchBox,
+    /// "Import from photos"; empty without the `ai` feature.
+    import_href: &'static str,
     table: Table,
     saved: SavedRow,
 }
@@ -227,6 +253,7 @@ pub async fn list(
             &ListPage {
                 layout: layout(&state, &session).await?,
                 search: search.view(&state, LIST, table.rows.len()),
+                import_href: import_href(&state),
                 table,
                 saved,
             },
@@ -349,6 +376,18 @@ pub async fn create(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// A thumbnail that links to the original photo (F20).
+pub struct PhotoLink {
+    pub href: String,
+    pub alt: String,
+}
+
+/// One import on a recipe's "Source" card: when, who, which model, and its photos.
+pub struct Source {
+    pub text: String,
+    pub photos: Vec<PhotoLink>,
+}
+
 pub struct ProductRow {
     pub name: String,
     pub remove: String,
@@ -365,6 +404,8 @@ pub struct RecipeDetails {
     pub label_now: String,
     /// The wholegrain share of the current version's flour, or the newest version's.
     pub wholegrain: Option<String>,
+    /// The imports from photos the recipe was made from (F20).
+    pub sources: Vec<Source>,
 }
 
 const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
@@ -442,6 +483,8 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
         ),
         None => None,
     };
+    drop(conn);
+    let sources = sources(state, recipe.id).await?;
     let path = recipe_path(recipe.id);
     Ok(RecipeDetails {
         versions: Table {
@@ -494,6 +537,7 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
             .collect(),
         label_now: label_now(state, recipe),
         wholegrain: formula.as_ref().and_then(|f| wholegrain_text(state, f)),
+        sources,
     })
 }
 
@@ -506,6 +550,16 @@ fn wholegrain_text(state: &AppState, formula: &Formula) -> Option<String> {
         "recipe-wholegrain-value"
     };
     Some(t_with(state, id, &[("pct", share.percent.to_string())]))
+}
+
+#[cfg(feature = "ai")]
+async fn sources(state: &AppState, recipe: RecipeId) -> Step<Vec<Source>> {
+    import::sources(state, recipe).await
+}
+
+#[cfg(not(feature = "ai"))]
+async fn sources(_: &AppState, _: RecipeId) -> Step<Vec<Source>> {
+    Ok(Vec::new())
 }
 
 fn status_text(state: &AppState, version: &Version) -> String {

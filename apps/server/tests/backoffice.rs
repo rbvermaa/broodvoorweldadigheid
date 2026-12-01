@@ -6392,12 +6392,13 @@ async fn the_owner_picks_who_reads_recipe_photos(pool: PgPool) {
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let settings = owner.get("/staff/settings").await;
     settings.shows(&english("settings-import-provider"));
+    let not_set_up = english("settings-import-provider-not-set-up");
     settings.shows(&format!(
-        "<option value=\"local\" selected>{}</option>",
+        "<option value=\"local\" selected>{} {not_set_up}</option>",
         english("settings-import-provider-local")
     ));
     settings.shows(&format!(
-        "<option value=\"gemini\">{}</option>",
+        "<option value=\"gemini\">{} {not_set_up}</option>",
         english("settings-import-provider-gemini")
     ));
 

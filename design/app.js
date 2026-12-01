@@ -222,3 +222,19 @@ document.addEventListener("click", (event) => {
   toggle.setAttribute("aria-pressed", String(Boolean(compact)));
   document.cookie = `staff_nav=${compact ? "compact" : "wide"}; path=/staff; max-age=31536000; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`;
 });
+
+// A button with data-copy copies the text of that field, and says so on itself
+// (templates/components/button.html).
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-copy]");
+  const field = button && document.getElementById(button.dataset.copy);
+  if (!field || !navigator.clipboard) {
+    return;
+  }
+  navigator.clipboard.writeText(field.value).then(() => {
+    const label = button.querySelector(".button-label");
+    if (label) {
+      label.textContent = button.dataset.copied;
+    }
+  });
+});

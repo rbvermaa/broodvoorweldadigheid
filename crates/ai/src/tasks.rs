@@ -57,6 +57,9 @@ pub enum Error {
     /// The task is not in a status that allows the change.
     #[error("ai task is {0:?}")]
     Status(Status),
+    /// The task already made this recipe.
+    #[error("ai task already made recipe {}", .0.get())]
+    Linked(RecipeId),
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
     #[error("stored data is invalid: {0}")]
@@ -319,17 +322,20 @@ pub async fn fail(
     }
 }
 
-/// Links a done task to the recipe made from it.
+/// Links a done task to the recipe made from it. A task makes one recipe: once linked, it
+/// stays linked until that recipe is deleted.
 ///
 /// # Errors
-/// [`Error::Status`] unless the task is done, [`Error::NotFound`] or [`Error::Db`].
+/// [`Error::Linked`] when the task already made a recipe, [`Error::Status`] unless the
+/// task is done, [`Error::NotFound`] or [`Error::Db`].
 pub async fn set_recipe(
     conn: &mut PgConnection,
     id: AiTaskId,
     recipe_id: RecipeId,
 ) -> Result<(), Error> {
     let linked = sqlx::query!(
-        "UPDATE ai_task SET recipe_id = $2 WHERE id = $1 AND status = 'done'",
+        "UPDATE ai_task SET recipe_id = $2
+        WHERE id = $1 AND status = 'done' AND recipe_id IS NULL",
         id.get(),
         recipe_id.get(),
     )
@@ -337,9 +343,12 @@ pub async fn set_recipe(
     .await?
     .rows_affected();
     if linked == 1 {
-        Ok(())
-    } else {
-        Err(Error::Status(status(conn, id).await?))
+        return Ok(());
+    }
+    let task = get(conn, id).await?;
+    match task.recipe_id {
+        Some(made) if task.status == Status::Done => Err(Error::Linked(made)),
+        _ => Err(Error::Status(task.status)),
     }
 }
 
@@ -441,6 +450,21 @@ pub async fn image(
     .ok_or(Error::NotFound)
 }
 
+/// The images of a task without their bytes, in order.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn image_infos(conn: &mut PgConnection, id: AiTaskId) -> Result<Vec<ImageInfo>, Error> {
+    Ok(sqlx::query_as!(
+        ImageInfo,
+        r#"SELECT sort_order, filename, mime, octet_length(bytes)::bigint AS "size!"
+        FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order"#,
+        id.get(),
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
 /// The imports a recipe was made from, oldest first, with their images but not the bytes.
 ///
 /// # Errors
@@ -464,14 +488,7 @@ pub async fn for_recipe(
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let task = row.into_task()?;
-        let images = sqlx::query_as!(
-            ImageInfo,
-            r#"SELECT sort_order, filename, mime, octet_length(bytes)::bigint AS "size!"
-            FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order"#,
-            task.id.get(),
-        )
-        .fetch_all(&mut *conn)
-        .await?;
+        let images = image_infos(conn, task.id).await?;
         tasks.push(TaskImages { task, images });
     }
     Ok(tasks)

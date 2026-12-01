@@ -1,0 +1,100 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("import-title")? }}{% endblock %}
+{% block page %}
+{% call st::detail("/staff/recipes", layout.t("staff-nav-recipes")?, layout.t("import-title")?, "", chips) %}
+{% call st::detail_main() %}
+<div id="import-status"{% if polling %} hx-get="{{ path }}" hx-trigger="every 2s" hx-select="#import-status" hx-target="this" hx-swap="outerHTML"{% endif %}>
+{%- match state %}
+{%- when PageState::Reading %}
+<p class="import-reading" role="status">{{ layout.icon("loader-circle")? }}<span>{{ layout.t("import-reading")? }}</span></p>
+<p>{{ layout.t("import-reading-hint")? }}</p>
+{%- when PageState::Paste with { prompt, app_href, app_label, action, answer, refusal, fix } %}
+<h2>{{ layout.t("import-paste-title")? }}</h2>
+<p>{{ layout.t("import-paste-step-prompt")? }}</p>
+{% call f::field("textarea", "import-prompt", layout.t("import-paste-prompt")?, value = prompt) %}{% endcall %}
+<p class="import-actions">
+{% call b::button(layout.t("import-copy-prompt")?, variant = "secondary", copies = "import-prompt") %}{% endcall %}
+{% call b::link_button(app_label, app_href, new_tab = true) %}{% endcall %}
+</p>
+<p>{{ layout.t("import-paste-step-app")? }}</p>
+<p>{{ layout.t("import-paste-step-answer")? }}</p>
+<form method="post" action="{{ action }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("textarea", "answer", layout.t("import-paste-answer")?, value = answer, error = refusal, required = true) %}{% endcall %}
+{%- if !fix.is_empty() %}
+<p>{{ layout.t("import-paste-fix")? }}</p>
+{% call f::field("textarea", "import-fix", layout.t("import-paste-fix-label")?, value = fix) %}{% endcall %}
+<p class="import-actions">{% call b::button(layout.t("import-copy-fix")?, variant = "secondary", copies = "import-fix") %}{% endcall %}</p>
+{%- endif %}
+{% call b::button(layout.t("import-paste-submit")?, kind = "submit") %}{% endcall %}
+</form>
+{%- when PageState::Failed with { reason, retry, read_with } %}
+{% call fb::alert("error", layout.t("import-failed")?) %}{% endcall %}
+<p>{{ reason }}</p>
+<form method="post" action="{{ retry }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), required = true) %}{% endcall %}
+{% call b::button(layout.t("import-try-again")?, kind = "submit") %}{% endcall %}
+</form>
+<p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
+{%- when PageState::Made with { text, href } %}
+<p><a href="{{ href }}">{{ text }}</a></p>
+{%- when PageState::Review with { action, recipe_name, kinds, warnings, lines, method_text, notes_text } %}
+<h2>{{ layout.t("import-review")? }}</h2>
+<p>{{ layout.t("import-review-hint")? }}</p>
+{%- for warning in warnings %}
+{% call fb::alert("warning", warning) %}{% endcall %}
+{%- endfor %}
+{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+<form method="post" action="{{ action }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "name", layout.t("recipe-name")?, value = recipe_name, error = errors.get("name"), required = true) %}{% endcall %}
+{% call f::select("kind", layout.t("recipe-kind")?, kinds.iter(), error = errors.get("kind"), required = true) %}{% endcall %}
+<h3>{{ layout.t("import-lines")? }}</h3>
+{% if !errors.get("lines").is_empty() %}{% call fb::alert("error", errors.get("lines")) %}{% endcall %}{% endif %}
+{%- for line in lines %}
+<fieldset class="import-line">
+<legend>{{ line.text }}</legend>
+{%- if !line.section.is_empty() %}
+<p class="import-line-meta">{{ line.section }}</p>
+{%- endif %}
+{%- if !line.amount.is_empty() %}
+<p class="import-line-meta">{{ line.amount }}</p>
+{%- endif %}
+{%- if !line.warnings.is_empty() %}
+<ul class="import-warnings">
+{%- for warning in line.warnings %}
+<li>{{ layout.icon("triangle-alert")? }}<span>{{ warning }}</span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !line.left_out.is_empty() %}
+<p class="import-line-meta">{{ line.left_out }}</p>
+{%- else %}
+{% call f::select(line.choice, layout.t("import-line-ingredient")?, line.options.iter(), error = errors.get(line.choice), required = true) %}{% endcall %}
+{% call f::select(line.role, layout.t("import-line-role")?, line.roles.iter(), error = errors.get(line.role)) %}{% endcall %}
+{%- if !line.hydration.is_empty() %}
+{% call f::field("text", line.hydration, layout.t("import-line-hydration")?, value = line.hydration_value, error = errors.get(line.hydration)) %}{% endcall %}
+{%- endif %}
+{%- endif %}
+</fieldset>
+{%- endfor %}
+{% call f::field("textarea", "method", layout.t("import-method")?, value = method_text, error = errors.get("method")) %}{% endcall %}
+{% call f::field("textarea", "notes", layout.t("import-notes")?, value = notes_text) %}{% endcall %}
+{% call b::button(layout.t("import-create")?, kind = "submit") %}{% endcall %}
+</form>
+{%- endmatch %}
+</div>
+{% endcall %}
+{% call st::detail_aside() %}
+{% call st::aside_card(layout.t("import-photos")?) %}
+{% call st::photo_list(photos) %}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

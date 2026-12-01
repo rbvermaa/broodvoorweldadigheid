@@ -4,8 +4,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(feature = "ai")]
-use ai as _;
 use clap::{Parser, Subcommand};
 use i18n::Translator;
 use notify::subscribers::Links;
@@ -73,6 +71,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let payments = server::payment_provider::from_config(&config)?;
     let sender = mail_sender()?;
     let state = AppState::new(pool, Translator::dutch()?, config).with_payments(payments);
+    #[cfg(feature = "ai")]
+    let state = with_ai(state)?;
     let mail = jobs::Mail {
         sender,
         i18n: Arc::clone(&state.i18n),
@@ -111,4 +111,20 @@ fn mail_sender() -> Result<Option<Arc<dyn EmailSender>>, SmtpConfigError> {
         }
         Err(error) => Err(error),
     }
+}
+
+/// The models that read recipe photos, from `AI_*`, `AI2_*`, `ANTHROPIC_API_KEY` and
+/// `GEMINI_API_KEY` (F20, ADR 0061). Without any, import works only through a chat app.
+#[cfg(feature = "ai")]
+fn with_ai(state: AppState) -> Result<AppState, Box<dyn std::error::Error>> {
+    let providers = ai::Providers::from_env()?;
+    let configured = providers.configured();
+    if configured.is_empty() {
+        tracing::info!("no model is set up: recipe import works through a chat app only");
+        return Ok(state);
+    }
+    for choice in &configured {
+        tracing::info!(provider = choice.provider.slug(), model = %choice.model, "recipe import can read with");
+    }
+    Ok(state.with_ai(server::ai_reader::Reader::new(providers)))
 }

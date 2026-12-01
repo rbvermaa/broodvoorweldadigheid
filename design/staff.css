@@ -1650,3 +1650,73 @@
     padding: 0;
   }
 }
+
+/* Recipe import from photos (F20, ADR 0061): thumbnails that link to the original photos,
+   and one block per line that was read. */
+.staff-shell .photo-source {
+  margin: 0 0 var(--space-2);
+}
+
+.staff-shell .photo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .photo-thumb {
+  display: block;
+  width: var(--size-thumb);
+  height: var(--size-thumb);
+  object-fit: cover;
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-sm);
+}
+
+.staff-shell .import-reading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-shell .import-line {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+}
+
+.staff-shell .import-line legend {
+  padding: 0 var(--space-1);
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-shell .import-line-meta {
+  margin: 0 0 var(--space-2);
+  color: var(--color-staff-text-muted);
+}
+
+.staff-shell .import-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .import-warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.staff-shell .import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}

@@ -52,6 +52,14 @@
 {% endcall %}
 {%- endif %}
 {% call rf::label_now(details.label_now, false) %}{% endcall %}
+{% if !details.sources.is_empty() %}
+{% call st::aside_card(layout.t("recipe-source")?, "bron") %}
+{%- for source in details.sources %}
+<p class="photo-source">{{ source.text }}</p>
+{% call st::photo_list(source.photos) %}{% endcall %}
+{%- endfor %}
+{% endcall %}
+{% endif %}
 {% endcall %}
 {% endcall %}
 {% endblock %}

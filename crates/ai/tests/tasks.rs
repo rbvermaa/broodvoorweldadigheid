@@ -268,6 +268,16 @@ async fn a_recipe_lists_its_imports_and_they_outlive_it(pool: PgPool) {
         Err(Error::Status(Status::Pending))
     ));
     tasks::set_recipe(&mut conn, done, recipe).await.unwrap();
+    let spelt = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO recipe (name, kind) VALUES ('Spelt', 'dough') RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert!(matches!(
+        tasks::set_recipe(&mut conn, done, RecipeId::new(spelt)).await,
+        Err(Error::Linked(made)) if made == recipe
+    ));
 
     let imports = tasks::for_recipe(&mut conn, recipe).await.unwrap();
     assert_eq!(imports.len(), 1);

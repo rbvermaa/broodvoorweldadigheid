@@ -80,6 +80,8 @@ pub struct FieldsView {
     pub address: String,
     pub margin: String,
     pub import_provider: AiProvider,
+    /// The providers set up on this server; the others show as not set up.
+    set_up: Vec<AiProvider>,
     pub errors: Errors,
 }
 
@@ -103,6 +105,7 @@ impl FieldsView {
             import_provider: company::import_provider(conn)
                 .await
                 .map_err(|e| fail(state, &e))?,
+            set_up: set_up(state),
             errors: Errors::default(),
         })
     }
@@ -111,14 +114,22 @@ impl FieldsView {
         format!("{}/veld/{field}", self.path)
     }
 
-    /// Every provider, configured or not: the import page offers only the configured ones.
+    /// Every provider, the ones not set up marked: the import page offers only the others.
     pub fn import_providers(&self, layout: &Layout<'_>) -> askama::Result<Vec<SelectOption>> {
         AiProvider::ALL
             .into_iter()
             .map(|provider| {
                 Ok(SelectOption {
                     value: provider.slug().to_owned(),
-                    label: layout.t(provider_label(provider))?,
+                    label: if self.set_up.contains(&provider) {
+                        layout.t(provider_label(provider))?
+                    } else {
+                        format!(
+                            "{} {}",
+                            layout.t(provider_label(provider))?,
+                            layout.t("settings-import-provider-not-set-up")?
+                        )
+                    },
                     selected: provider == self.import_provider,
                 })
             })
@@ -126,7 +137,27 @@ impl FieldsView {
     }
 }
 
-const fn provider_label(provider: AiProvider) -> &'static str {
+#[cfg(feature = "ai")]
+fn set_up(state: &AppState) -> Vec<AiProvider> {
+    state
+        .ai
+        .as_deref()
+        .map(|reader| {
+            reader
+                .configured()
+                .into_iter()
+                .map(|c| c.provider)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(not(feature = "ai"))]
+fn set_up(_: &AppState) -> Vec<AiProvider> {
+    Vec::new()
+}
+
+pub(super) const fn provider_label(provider: AiProvider) -> &'static str {
     match provider {
         AiProvider::Local => "settings-import-provider-local",
         AiProvider::Local2 => "settings-import-provider-local2",

@@ -51,10 +51,14 @@
 {% endmacro %}
 
 {# list_toolbar: the search above a list (ADR 0051) and a round "+" to Nieuw, which the
-   key n opens (design/app.js). An empty new_href leaves the "+" out. #}
-{% macro list_toolbar(search, new_href = "", new_label = "") %}
+   key n opens (design/app.js). An empty new_href leaves the "+" out. extra_href: one more
+   round link before it, with the icon extra_icon, such as "Import from photos". #}
+{% macro list_toolbar(search, new_href = "", new_label = "", extra_href = "", extra_label = "", extra_icon = "") %}
 <div class="list-toolbar">
 {% call se::search(search) %}{% endcall %}
+{%- if !extra_href.is_empty() %}
+<a class="list-toolbar-new" href="{{ extra_href }}" title="{{ extra_label }}">{{ layout.icon(extra_icon)? }}<span class="visually-hidden">{{ extra_label }}</span></a>
+{%- endif %}
 {%- if !new_href.is_empty() %}
 <a class="list-toolbar-new" href="{{ new_href }}" title="{{ new_label }}" aria-keyshortcuts="n" data-new>{{ layout.icon("plus")? }}<span class="visually-hidden">{{ new_label }}</span></a>
 {%- endif %}
@@ -123,6 +127,15 @@
 
 {% macro derived_row(label, value) %}
 <div class="derived-row"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{% endmacro %}
+
+{# photo_list: thumbnails that each link to the full original photo (F20). #}
+{% macro photo_list(photos) %}
+<ul class="photo-list">
+{%- for photo in photos.iter() %}
+<li><a href="{{ photo.href }}"><img class="photo-thumb" src="{{ photo.href }}" alt="{{ photo.alt }}" loading="lazy"></a></li>
+{%- endfor %}
+</ul>
 {% endmacro %}
 
 {# autosave: one field, or fields that only make sense together, in a form of its own

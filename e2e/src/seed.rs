@@ -326,3 +326,28 @@ pub async fn flour_recipe(pool: &PgPool) -> Result<Recipe, Error> {
         seeds_name: rye_name,
     })
 }
+
+/// Two flours for a recipe import (F20): the photo names the wheat, the baker picks the
+/// spelt instead. `tag` makes the names of this run unique.
+pub struct ImportKitchen {
+    pub owner: i64,
+    pub tag: String,
+    pub wheat: i64,
+    pub spelt: i64,
+}
+
+/// # Errors
+/// What the database reports.
+pub async fn import_kitchen(pool: &PgPool) -> Result<ImportKitchen, Error> {
+    let basics = basics(pool).await?;
+    let mut conn = pool.acquire().await?;
+    let tag = unique();
+    let wheat = ingredient(&mut conn, &format!("Tarwebloem {tag}"), "flour").await?;
+    let spelt = ingredient(&mut conn, &format!("Speltbloem {tag}"), "flour").await?;
+    Ok(ImportKitchen {
+        owner: basics.owner,
+        tag,
+        wheat,
+        spelt,
+    })
+}

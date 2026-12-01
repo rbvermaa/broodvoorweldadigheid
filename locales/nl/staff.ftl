@@ -517,6 +517,7 @@ settings-import-provider-local = Lokaal model
 settings-import-provider-local2 = Tweede modelserver
 settings-import-provider-claude = Claude
 settings-import-provider-gemini = Gemini
+settings-import-provider-not-set-up = (niet ingesteld)
 # Search above a list (F24)
 search-label = Zoeken
 search-submit = Zoek
