@@ -11,9 +11,9 @@ use super::{
 use crate::formula::{IngredientRole, Pct, RecipeKind};
 use crate::ingredients::Ingredient;
 
-/// Words in a section title and the kind they stand for, checked in this order: "voordeeg"
-/// is a preferment before it is a dough. A title word that contains one counts, so
-/// "roggedesem" is a preferment and "hoofddeeg" a dough.
+/// Words in a section title and the kind they stand for. The word a title ends with decides,
+/// the longest one first ("voordeeg" before "deeg"); else the first in this order that a
+/// title word contains.
 const KIND_WORDS: &[(&str, RecipeKind)] = &[
     ("starter", RecipeKind::Preferment),
     ("levain", RecipeKind::Preferment),
@@ -96,10 +96,21 @@ impl Proposal {
 #[must_use]
 pub fn section_kind(title: &str, hint: SectionHint) -> Option<RecipeKind> {
     let words = words(title);
-    let by_title = KIND_WORDS
-        .iter()
-        .find(|(kind_word, _)| words.iter().any(|word| word.contains(kind_word)))
-        .map(|(_, kind)| *kind);
+    // The head of a compound is its end and the head of an English title its last word:
+    // "desemdeeg" is a dough, "sourdough starter" a starter.
+    let ending = words.iter().rev().find_map(|word| {
+        KIND_WORDS
+            .iter()
+            .filter(|(kind_word, _)| word.ends_with(kind_word))
+            .max_by_key(|(kind_word, _)| kind_word.len())
+            .map(|(_, kind)| *kind)
+    });
+    let by_title = ending.or_else(|| {
+        KIND_WORDS
+            .iter()
+            .find(|(kind_word, _)| words.iter().any(|word| word.contains(kind_word)))
+            .map(|(_, kind)| *kind)
+    });
     by_title.or(match hint {
         SectionHint::Starter => Some(RecipeKind::Preferment),
         SectionHint::Dough => Some(RecipeKind::Dough),
@@ -205,22 +216,34 @@ fn find_part(parts: &[Part], title: &str) -> Option<usize> {
 /// and none fits; `Ok(None)` for an ordinary line.
 fn reference(
     line: &super::ExtractLine,
-    candidates: &[(usize, Vec<String>)],
+    titles: &[(usize, Vec<String>)],
+    allowed: impl Fn(usize) -> bool,
 ) -> Result<Option<usize>, String> {
     if let Some(to) = &line.refers_to {
-        return resolve(to, candidates)
+        return resolve(to, titles)
+            .filter(|&index| allowed(index))
             .map(Some)
             .ok_or_else(|| to.trim().to_owned());
     }
     let name = words(&line.name);
-    if let Some(&(index, _)) = candidates.iter().find(|(_, title)| *title == name) {
-        return Ok(Some(index));
+    if let Some(&(index, _)) = titles.iter().find(|(_, title)| *title == name) {
+        return if allowed(index) {
+            Ok(Some(index))
+        } else {
+            Ok(None)
+        };
     }
     let above = words(&line.text)
         .iter()
         .chain(&name)
         .any(|word| ABOVE_WORDS.contains(&word.as_str()));
-    Ok(above.then(|| resolve(&line.name, candidates)).flatten())
+    if !above {
+        return Ok(None);
+    }
+    resolve(&line.name, titles)
+        .filter(|&index| allowed(index))
+        .map(Some)
+        .ok_or_else(|| line.name.trim().to_owned())
 }
 
 /// The one candidate whose title is `text`, or else is part of it, or else contains it,
@@ -334,6 +357,9 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
             })
         })
         .collect();
+    if let (Some(kind), [_], true) = (extract.kind, recipes.as_slice(), loose.is_empty()) {
+        kinds[0] = kind;
+    }
     let main = match kinds.iter().position(|kind| *kind == RecipeKind::Dough) {
         Some(dough) => dough,
         // Lines under no heading next to headings that are not a dough: the main dough.
@@ -362,17 +388,12 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
     let mut uses: Vec<(usize, usize)> = Vec::new();
     let mut read: Vec<Vec<(ProposedLine, Option<Pct>)>> = Vec::with_capacity(recipes.len());
     for (s, &p) in recipes.iter().enumerate() {
-        let candidates: Vec<(usize, Vec<String>)> = titles
-            .iter()
-            .filter(|(other, _)| *other != s && *other != main)
-            .cloned()
-            .collect();
         let lines = parts[p]
             .lines
             .iter()
             .map(|&i| {
                 let line = &extract.lines[i];
-                match reference(line, &candidates) {
+                match reference(line, &titles, |to| to != s && to != main) {
                     Ok(Some(to)) if !reaches(&uses, to, s) => {
                         uses.push((s, to));
                         propose_reference(line, to)
@@ -396,8 +417,18 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
             users
         })
         .collect();
+    // A starter line of its own in the main recipe most likely stands for an unused starter
+    // section; adding the section as well would count the starter twice.
+    let main_starter = read[main].iter().any(|(line, _)| {
+        line.role == IngredientRole::Starter && !matches!(line.matched, Match::Section(_))
+    });
     let add_to_main: Vec<Option<bool>> = (0..recipes.len())
-        .map(|s| (s != main && used_in[s].is_empty()).then_some(kinds[s] != RecipeKind::Dough))
+        .map(|s| {
+            (s != main && used_in[s].is_empty()).then_some(
+                kinds[s] != RecipeKind::Dough
+                    && !(main_starter && kinds[s] == RecipeKind::Preferment),
+            )
+        })
         .collect();
 
     let name = extract.name.trim();

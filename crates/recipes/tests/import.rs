@@ -1545,6 +1545,9 @@ fn section_kinds_come_from_the_title_then_the_hint() {
         ("Soaker", RecipeKind::Soaker),
         ("Broeiing", RecipeKind::Soaker),
         ("Weeking", RecipeKind::Soaker),
+        ("Desemdeeg", RecipeKind::Dough),
+        ("Sourdough starter", RecipeKind::Preferment),
+        ("Sourdough", RecipeKind::Dough),
     ];
     for (title, kind) in titles {
         assert_eq!(
@@ -1594,6 +1597,7 @@ fn without_flour_a_section_is_relative_to_its_line_printed_as_100() {
         under("Vulling", "100", "120", "boter", Other),
         under("Vulling", "5", "7", "kaneel", Other),
     ]);
+    read.kind = None;
     read.sections = vec![section("Vulling", SectionHint::Filling)];
     let proposal = propose_recipes(&read, &pantry());
     assert_eq!(
@@ -1829,4 +1833,72 @@ fn a_heading_titled_as_a_note_stays_out_of_the_recipes() {
         "{notes}"
     );
     assert!(notes.contains("Equipment\n1 st bakvorm"), "{notes}");
+}
+
+#[test]
+fn an_unused_starter_section_is_not_added_beside_a_starter_line() {
+    let mut read = extract(vec![
+        under("Levain", "100", "100", "tarwebloem", Flour),
+        under("Levain", "100", "100", "water", Water),
+        under("Deeg", "100", "1000", "tarwebloem", Flour),
+        under("Deeg", "20", "200", "rijpe desem", Starter),
+    ]);
+    read.sections = vec![
+        section("Levain", SectionHint::Starter),
+        section("Deeg", SectionHint::Dough),
+    ];
+    let proposal = propose_recipes(&read, &pantry());
+    assert_eq!(proposal.sections[0].add_to_main, Some(false));
+}
+
+#[test]
+fn one_heading_keeps_the_kind_read_for_the_recipe() {
+    let mut read = extract(vec![
+        under("Desem", "100", "500", "tarwebloem", Flour),
+        under("Desem", "70", "350", "water", Water),
+    ]);
+    read.kind = Some(RecipeKind::Dough);
+    assert_eq!(
+        propose_recipes(&read, &pantry()).main().kind,
+        RecipeKind::Dough
+    );
+    read.kind = None;
+    assert_eq!(
+        propose_recipes(&read, &pantry()).main().kind,
+        RecipeKind::Preferment
+    );
+}
+
+#[test]
+fn a_reference_to_the_main_recipe_is_not_taken_for_a_similar_title() {
+    let mut read = extract(vec![
+        under("Dough", "100", "500", "tarwebloem", Flour),
+        under("Rye dough", "100", "500", "volkoren roggemeel", Flour),
+        under("Filling", "100", "100", "boter", Other),
+        uses(under("Filling", "10", "10", "dough", Other), "Dough"),
+        under("Filling", "10", "10", "desem (hierboven)", Other),
+    ]);
+    read.sections = vec![
+        section("Dough", SectionHint::Dough),
+        section("Rye dough", SectionHint::Dough),
+        section("Filling", SectionHint::Filling),
+    ];
+    let proposal = propose_recipes(&read, &pantry());
+    let filling = &proposal.sections[2].draft;
+    assert!(!matches!(filling.lines[1].matched, Match::Section(_)));
+    assert!(
+        filling.lines[1]
+            .warnings
+            .contains(&LineWarning::UnresolvedReference {
+                to: "Dough".to_owned()
+            })
+    );
+    assert!(
+        filling.lines[2]
+            .warnings
+            .contains(&LineWarning::UnresolvedReference {
+                to: "desem (hierboven)".to_owned()
+            }),
+        "an \"above\" that fits no section says so"
+    );
 }
