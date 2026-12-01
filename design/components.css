@@ -983,7 +983,7 @@ textarea.field-input {
 }
 
 .recipe-input {
-  width: calc(var(--size-target) + var(--space-4));
+  width: calc(var(--size-digits) + var(--space-4) + var(--border-thin) + var(--border-thin));
   min-height: var(--size-target);
   padding: var(--space-1) var(--space-2);
   border: var(--border-thin) solid var(--color-grey-400);

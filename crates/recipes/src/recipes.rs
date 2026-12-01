@@ -1255,7 +1255,7 @@ pub async fn freeze(
 /// up by an old version.
 ///
 /// # Errors
-/// As for [`freeze`]; [`Error::FlourNotHundred`] with the flour's sum.
+/// As for [`freeze`]; [`Error::FlourNotHundred`] with the version that is off and its sum.
 pub async fn freeze_checked(
     conn: &mut PgConnection,
     recipe_id: RecipeId,
@@ -1292,7 +1292,10 @@ async fn freeze_if(
                     .filter(|share| share.flour)
                     .map(|share| share.pct.thousandths())
                     .fold(0, u32::saturating_add);
-                return Err(Error::FlourNotHundred(Pct::from_thousandths(sum)));
+                return Err(Error::FlourNotHundred {
+                    version: draft,
+                    sum: Pct::from_thousandths(sum),
+                });
             }
         }
     }

@@ -691,7 +691,8 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
-/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself.
+/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye at
+/// 24.706% leaves the wheat at 75.294%, and the inputs fit such values on a laptop and a phone.
 async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let recipe = seed::flour_recipe(&ctx.pool).await?;
     staff_sign_in(ctx, driver, recipe.owner).await?;
@@ -730,11 +731,65 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     }
     axe(ctx, driver, "recipe after a flour edit").await?;
 
+    set_value(driver, "#pct-1", "24.706").await?;
+    driver
+        .find(By::Css("#pct-1"))
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
+    wait_for("the wheat at 75.294%", || async {
+        let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
+        Ok((value.as_deref() == Some("75.294")).then_some(()))
+    })
+    .await?;
+    inputs_fit(driver, "on a laptop").await?;
+    driver.set_window_rect(0, 0, PHONE.0, PHONE.1).await?;
+    inputs_fit(driver, "on a phone").await?;
+    driver.set_window_rect(0, 0, LAPTOP.0, LAPTOP.1).await?;
+
     let weight = driver.find(By::Css("#gewicht")).await?;
     weight.clear().await?;
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
     wait_for_text(driver, "#receptuur tfoot", "2,000").await
+}
+
+/// Every recipe input shows its longest value, 100.000% or 99,999 g, whole, and the page does
+/// not scroll sideways (the table may, inside its wrapper).
+async fn inputs_fit(driver: &WebDriver, size: &str) -> Result<(), Error> {
+    let cut = driver
+        .execute(
+            "const cut = [];
+             for (const input of document.querySelectorAll('.recipe-input')) {
+               const style = getComputedStyle(input);
+               const room = input.getBoundingClientRect().width
+                 - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+                 - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+               for (const value of [input.value, '100.000', '99,999']) {
+                 const probe = document.createElement('span');
+                 probe.textContent = value;
+                 for (const p of ['fontFamily', 'fontSize', 'fontWeight',
+                   'fontVariantNumeric', 'letterSpacing']) probe.style[p] = style[p];
+                 probe.style.position = 'absolute';
+                 probe.style.whiteSpace = 'pre';
+                 input.parentElement.appendChild(probe);
+                 const width = probe.getBoundingClientRect().width;
+                 probe.remove();
+                 if (width > room) cut.push(`${input.id} ${value}: ${width} > ${room}`);
+               }
+             }
+             const page = document.documentElement;
+             if (page.scrollWidth > page.clientWidth) cut.push(`page ${page.scrollWidth}`);
+             return cut;",
+            Vec::new(),
+        )
+        .await?
+        .json()
+        .clone();
+    match cut.as_array() {
+        Some(cut) if cut.is_empty() => Ok(()),
+        _ => Err(format!("recipe inputs {size} cut off: {cut}").into()),
+    }
 }
 
 async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
