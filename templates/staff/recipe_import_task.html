@@ -90,7 +90,7 @@
 {%- let choice_error = errors.get(line.choice) %}
 {%- let role_error = errors.get(line.role) %}
 {%- let hydration_error = errors.get(line.hydration) %}
-<tbody class="import-line{% if !line.left_out.is_empty() %} import-line-out{% endif %}"{% if line.left_out.is_empty() %} data-import-line{% endif %}>
+<tbody class="import-line{% if !line.left_out.is_empty() %} import-line-out{% endif %}"{% if line.left_out.is_empty() && line.sub.is_empty() %} data-import-line{% endif %}>
 <tr class="import-row">
 <td class="import-read"><span id="import-read-{{ line.index }}">{{ line.text }}</span>
 {%- if !line.section.is_empty() %}<span class="import-section">{{ line.section }}</span>{% endif -%}

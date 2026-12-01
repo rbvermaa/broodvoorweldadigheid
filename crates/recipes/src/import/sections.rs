@@ -5,8 +5,8 @@
 use i18n::search_key;
 
 use super::{
-    DraftHead, DraftProposal, Extract, LineWarning, Match, ProposedLine, SectionHint, Warning,
-    draft, propose_line, propose_reference,
+    DraftHead, DraftProposal, Extract, HUNDRED, LineWarning, Match, ProposedLine, SectionHint,
+    Warning, draft, propose_line, propose_reference,
 };
 use crate::formula::{IngredientRole, Pct, RecipeKind};
 use crate::ingredients::Ingredient;
@@ -432,27 +432,14 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
         .collect();
 
     let name = extract.name.trim();
-    let mut drafts: Vec<Option<DraftProposal>> = vec![None; recipes.len()];
-    let mut main_read = None;
-    for (s, lines) in read.into_iter().enumerate() {
-        if s == main {
-            main_read = Some(lines);
-            continue;
-        }
-        let head = DraftHead {
-            name: format!("{name} – {}", tidy(&parts[recipes[s]].title)),
-            kind: Some(kinds[s]),
-            dough_weight: None,
-            steps: Vec::new(),
-            notes: None,
-        };
-        drafts[s] = Some(draft(head, lines));
-    }
-    let mut main_lines = main_read.unwrap_or_default();
+    let count = recipes.len();
+    let mut drafts: Vec<Option<DraftProposal>> = vec![None; count];
+    let mut flour: Vec<Option<Flour>> = vec![None; count];
+    let mut reads: Vec<Option<Vec<Read>>> = read.into_iter().map(Some).collect();
+    let mut main_lines = reads[main].take().unwrap_or_default();
     for (s, add) in add_to_main.iter().enumerate() {
         if add.is_some() {
             let title = tidy(&parts[recipes[s]].title);
-            let grams_x1000 = drafts[s].as_ref().and_then(|d| d.dough_grams_x1000);
             main_lines.push((
                 ProposedLine {
                     name: title.clone(),
@@ -461,7 +448,7 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
                     matched: Match::Section(s),
                     role: IngredientRole::Other,
                     hydration: None,
-                    grams_x1000,
+                    grams_x1000: None,
                     pct: None,
                     warnings: Vec::new(),
                 },
@@ -469,14 +456,57 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
             ));
         }
     }
-    let head = DraftHead {
-        name: name.to_owned(),
-        kind: Some(kinds[main]),
-        dough_weight: extract.dough_weight_g.as_deref(),
-        steps: extract.steps.clone(),
-        notes: notes(extract, &parts),
-    };
-    drafts[main] = Some(draft(head, main_lines));
+    reads[main] = Some(main_lines);
+    // A section is drafted after the sections it uses, so their flour is known; the main
+    // recipe, which nothing uses, comes last.
+    let mut left: Vec<usize> = (0..count).filter(|&s| s != main).collect();
+    left.push(main);
+    while !left.is_empty() {
+        let next = left
+            .iter()
+            .position(|&s| {
+                s != main
+                    && uses
+                        .iter()
+                        .filter(|(user, _)| *user == s)
+                        .all(|(_, used)| drafts[*used].is_some())
+            })
+            .unwrap_or(0);
+        let s = left.remove(next);
+        let mut lines = reads[s].take().unwrap_or_default();
+        let mut sub_flour = Vec::with_capacity(lines.len());
+        for (line, _) in &mut lines {
+            sub_flour.push(match line.matched {
+                Match::Section(to) => {
+                    if s == main && add_to_main[to].is_some() {
+                        line.grams_x1000 = drafts[to].as_ref().and_then(|d| d.dough_grams_x1000);
+                    }
+                    flour[to].and_then(|f| f.in_grams(line.grams_x1000?))
+                }
+                _ => None,
+            });
+        }
+        let head = if s == main {
+            DraftHead {
+                name: name.to_owned(),
+                kind: Some(kinds[main]),
+                dough_weight: extract.dough_weight_g.as_deref(),
+                steps: extract.steps.clone(),
+                notes: notes(extract, &parts),
+            }
+        } else {
+            DraftHead {
+                name: format!("{name} – {}", tidy(&parts[recipes[s]].title)),
+                kind: Some(kinds[s]),
+                dough_weight: None,
+                steps: Vec::new(),
+                notes: None,
+            }
+        };
+        let made = draft(head, lines, &sub_flour);
+        flour[s] = Flour::of(&made, &sub_flour);
+        drafts[s] = Some(made);
+    }
 
     let sections = drafts
         .into_iter()
@@ -512,4 +542,48 @@ fn unresolved(
         .warnings
         .push(LineWarning::UnresolvedReference { to });
     (proposed, read)
+}
+
+/// A proposed line and the percentage that was read.
+type Read = (ProposedLine, Option<Pct>);
+
+/// The flour in a drafted section and its whole weight, in thousandths of a gram.
+#[derive(Debug, Clone, Copy)]
+struct Flour {
+    flour: u64,
+    total: u64,
+}
+
+impl Flour {
+    /// `None` when a line has no grams, or a starter or sub-recipe line has flour that is
+    /// not known.
+    fn of(draft: &DraftProposal, sub_flour: &[Option<u64>]) -> Option<Self> {
+        let mut flour = 0u64;
+        for (i, line) in draft.lines.iter().enumerate() {
+            let grams = line.grams_x1000?;
+            let in_line = match (&line.matched, line.role) {
+                (Match::Section(_), _) => sub_flour.get(i).copied().flatten()?,
+                (_, IngredientRole::Flour) => grams,
+                (_, IngredientRole::Starter) => {
+                    let whole = HUNDRED + u64::from(line.hydration?.thousandths());
+                    (u128::from(grams) * u128::from(HUNDRED) * 2 + u128::from(whole))
+                        .checked_div(u128::from(whole) * 2)
+                        .and_then(|f| u64::try_from(f).ok())?
+                }
+                _ => 0,
+            };
+            flour = flour.checked_add(in_line)?;
+        }
+        Some(Self {
+            flour,
+            total: draft.dough_grams_x1000?,
+        })
+    }
+
+    /// The flour in `grams` of this section, rounded half up.
+    fn in_grams(self, grams: u64) -> Option<u64> {
+        let scaled = (u128::from(grams) * u128::from(self.flour) * 2 + u128::from(self.total))
+            .checked_div(u128::from(self.total) * 2)?;
+        u64::try_from(scaled).ok()
+    }
 }

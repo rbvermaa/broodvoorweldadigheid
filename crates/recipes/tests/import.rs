@@ -681,7 +681,11 @@ fn lines_under_no_heading_beside_a_starter_heading_are_the_main_dough() {
     assert_eq!(main.draft.name, "Tarwedesem");
     assert_eq!(main.kind, RecipeKind::Dough);
     assert_eq!(main.draft.lines[1].matched, Match::Section(0));
-    assert_eq!(pcts(&main.draft), vec![Some(2_439), Some(97_561)]);
+    assert_eq!(
+        pcts(&main.draft),
+        vec![Some(5_000), Some(200_000)],
+        "the poolish flour is the base"
+    );
     assert_eq!(main.draft.warnings, vec![Warning::NoMainFlour]);
 }
 
@@ -1900,5 +1904,31 @@ fn a_reference_to_the_main_recipe_is_not_taken_for_a_similar_title() {
                 to: "desem (hierboven)".to_owned()
             }),
         "an \"above\" that fits no section says so"
+    );
+}
+
+#[test]
+fn a_dough_without_flour_of_its_own_is_relative_to_its_starter_flour() {
+    let mut read = extract(vec![
+        under("Desem", "100", "100", "tarwebloem", Flour),
+        under("Desem", "100", "100", "water", Water),
+        uses(
+            under("Deeg", "200", "200", "desem (hierboven)", Starter),
+            "Desem",
+        ),
+        under("Deeg", "50", "50", "water", Water),
+    ]);
+    let mut salt = line("2", Unit::Pct, "zout", Other);
+    salt.section = Some("Deeg".to_owned());
+    read.lines.push(salt);
+    read.sections = vec![
+        section("Desem", SectionHint::Starter),
+        section("Deeg", SectionHint::Dough),
+    ];
+    let proposal = propose_recipes(&read, &pantry());
+    assert_eq!(
+        pcts(&proposal.main().draft),
+        vec![Some(200_000), Some(50_000), Some(2_000)],
+        "the 100 g of flour in the starter is the base"
     );
 }

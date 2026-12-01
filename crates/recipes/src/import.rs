@@ -225,6 +225,7 @@ pub fn propose(extract: &Extract, ingredients: &[Ingredient]) -> DraftProposal {
             notes: extract.notes.clone(),
         },
         read,
+        &[],
     )
 }
 
@@ -238,9 +239,14 @@ struct DraftHead<'a> {
 }
 
 /// The draft proposal for `read`: each line with the percentage that was read.
-fn draft(head: DraftHead<'_>, read: Vec<(ProposedLine, Option<Pct>)>) -> DraftProposal {
+/// `sub_flour` is the flour in each sub-recipe line, by index; missing for other lines.
+fn draft(
+    head: DraftHead<'_>,
+    read: Vec<(ProposedLine, Option<Pct>)>,
+    sub_flour: &[Option<u64>],
+) -> DraftProposal {
     let (mut lines, read_pcts): (Vec<ProposedLine>, Vec<Option<Pct>>) = read.into_iter().unzip();
-    let mut warnings = percentages(&read_pcts, &mut lines);
+    let mut warnings = percentages(&read_pcts, &mut lines, sub_flour);
 
     let dough_grams_x1000 = match head.dough_weight {
         Some(text) => match parse(text).and_then(|number| Some((number.thousandths(1)?, number))) {
@@ -442,12 +448,16 @@ fn read_pct(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Pct> 
 /// Sets every line's percentage and returns the proposal-level warnings.
 ///
 /// The base is the flour lines' grams when every one has grams. Without flour it is the
-/// flour in the starter lines, from their hydration (ADR 0053); without those, the grams
+/// flour in the starter lines, from their hydration, and in the sub-recipe lines (ADR 0053); without those, the grams
 /// of the line printed as 100%. Without any of these the grams are shares of the weight
 /// of the lines with grams. Every line with grams is a percentage of the base; a
 /// percentage that was read only fills in a line without grams. Without a base the
 /// percentages read are taken as given. The flour ends at exactly 100%.
-fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<Warning> {
+fn percentages(
+    read_pcts: &[Option<Pct>],
+    lines: &mut [ProposedLine],
+    sub_flour: &[Option<u64>],
+) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let main: Vec<bool> = lines
         .iter()
@@ -457,6 +467,14 @@ fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<War
     let main_starter = lines
         .iter()
         .any(|line| line.role == IngredientRole::Starter);
+    // The flour in the sub-recipe lines; `None` when one of them is not known.
+    let in_subs = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| matches!(line.matched, Match::Section(_)))
+        .try_fold(0u64, |sum, (i, _)| {
+            sum.checked_add(sub_flour.get(i).copied().flatten()?)
+        });
     let marked = lines
         .iter()
         .zip(read_pcts)
@@ -472,13 +490,15 @@ fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<War
                 .filter(|(_, main)| **main)
                 .map(|(line, _)| line),
         )
-    } else if main_starter {
+    } else if main_starter || in_subs.is_some_and(|grams| grams > 0) {
         starter_flour(lines)
+            .zip(in_subs)
+            .and_then(|(a, b)| a.checked_add(b))
     } else {
         marked
     }
     .filter(|grams| *grams > 0);
-    let shares_of_weight = no_main && !main_starter;
+    let shares_of_weight = no_main && !main_starter && !in_subs.is_some_and(|grams| grams > 0);
     let total_grams = lines
         .iter()
         .filter_map(|line| line.grams_x1000)
