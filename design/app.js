@@ -246,8 +246,11 @@ const importLine = (line) => {
   const role = line.querySelector("[data-import-role]");
   const fresh = choice.value === "new";
   line.querySelector("[data-import-role-text]").textContent = fresh ? "" : choice.selectedOptions[0]?.dataset.role ?? "";
-  role.hidden = !fresh;
-  line.querySelector("[data-import-hydration]").hidden = !(fresh && role.value === "starter");
+  const hydration = line.querySelector("[data-import-hydration]");
+  for (const [field, shown] of [[role, fresh], [hydration, fresh && role.value === "starter"]]) {
+    field.hidden = !shown;
+    line.querySelector(`label[for="${field.id}"]`).hidden = !shown;
+  }
 };
 document.addEventListener("change", (event) => {
   const line = event.target.closest?.("[data-import-line]");

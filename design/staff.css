@@ -1745,6 +1745,10 @@
   display: block;
 }
 
+.staff-shell .import-cell-label {
+  display: none;
+}
+
 .staff-shell .import-table .field-input {
   min-height: var(--size-control);
   padding: var(--space-1) var(--space-2);
@@ -1885,6 +1889,16 @@
 
   .staff-shell .import-table .import-notes td {
     padding: 0 var(--space-2) var(--space-2);
+  }
+
+  .staff-shell .import-cell-label:not([hidden]) {
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--color-staff-text-muted);
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-medium);
+    letter-spacing: var(--letter-spacing-label);
+    text-transform: uppercase;
   }
 }
 

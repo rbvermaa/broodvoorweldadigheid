@@ -84,13 +84,13 @@
 <option value="{{ option.value }}"{% if !option.role.is_empty() %} data-role="{{ option.role }}"{% endif %}{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
 {%- endfor %}
 </select></td>
-<td class="import-role{% if !role_error.is_empty() %} field-invalid{% endif %}"><span data-import-role-text>{{ line.role_text }}</span><select class="field-input" id="{{ line.role }}" name="{{ line.role }}" aria-labelledby="import-col-role import-read-{{ line.index }}" data-import-role{% if !line.new %} hidden{% endif %}{% call f::described(line.role, "", role_error, false, false) %}{% endcall %}>
+<td class="import-role{% if !role_error.is_empty() %} field-invalid{% endif %}"><span data-import-role-text>{{ line.role_text }}</span><label class="import-cell-label" for="{{ line.role }}"{% if !line.new %} hidden{% endif %}>{{ layout.t("import-line-role")? }}</label><select class="field-input" id="{{ line.role }}" name="{{ line.role }}" aria-labelledby="import-col-role import-read-{{ line.index }}" data-import-role{% if !line.new %} hidden{% endif %}{% call f::described(line.role, "", role_error, false, false) %}{% endcall %}>
 <option value="">{{ layout.t("select-placeholder")? }}</option>
 {%- for option in line.roles %}
 <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
 {%- endfor %}
 </select></td>
-<td class="import-hydration{% if !hydration_error.is_empty() %} field-invalid{% endif %}"><input class="field-input import-hydration-input" type="text" inputmode="decimal" autocomplete="off" id="{{ line.hydration }}" name="{{ line.hydration }}" value="{{ line.hydration_value }}" aria-labelledby="import-col-hydration import-read-{{ line.index }}" data-import-hydration{% if !line.starter %} hidden{% endif %}{% call f::described(line.hydration, "", hydration_error, false, false) %}{% endcall %}></td>
+<td class="import-hydration{% if !hydration_error.is_empty() %} field-invalid{% endif %}"><label class="import-cell-label" for="{{ line.hydration }}"{% if !line.starter %} hidden{% endif %}>{{ layout.t("import-line-hydration")? }}</label><input class="field-input import-hydration-input" type="text" inputmode="decimal" autocomplete="off" id="{{ line.hydration }}" name="{{ line.hydration }}" value="{{ line.hydration_value }}" aria-labelledby="import-col-hydration import-read-{{ line.index }}" data-import-hydration{% if !line.starter %} hidden{% endif %}{% call f::described(line.hydration, "", hydration_error, false, false) %}{% endcall %}></td>
 {%- else %}
 <td class="import-choice"></td><td class="import-role"></td><td class="import-hydration"></td>
 {%- endif %}
