@@ -163,7 +163,9 @@ impl AccountDetails {
 }
 
 impl BusinessAccount {
-    fn details(&self) -> AccountDetails {
+    /// The details as stored, to change one of them ([`change_account`]).
+    #[must_use]
+    pub fn details(&self) -> AccountDetails {
         AccountDetails {
             company_name: self.company_name.clone(),
             kvk: self.kvk.clone(),
@@ -289,7 +291,22 @@ pub async fn update_account(
     id: BusinessAccountId,
     details: &AccountDetails,
 ) -> Result<BusinessAccount, Error> {
-    let details = details.checked()?;
+    change_account(conn, clock, actor, id, |_| details.clone()).await
+}
+
+/// Changes an account's details as `edit` makes them from what is stored now, read under
+/// a row lock, so two details saved at once never undo each other. Otherwise as
+/// [`update_account`].
+///
+/// # Errors
+/// As [`update_account`].
+pub async fn change_account(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    actor: Actor,
+    id: BusinessAccountId,
+    edit: impl FnOnce(&BusinessAccount) -> AccountDetails + Send,
+) -> Result<BusinessAccount, Error> {
     let mut tx = conn.begin().await?;
     let before = sqlx::query_scalar!(
         "SELECT customer_id FROM business_account WHERE id = $1 FOR UPDATE",
@@ -299,6 +316,10 @@ pub async fn update_account(
     .await?
     .ok_or(Error::NotFound)?;
     let before = account(&mut tx, CustomerId::new(before)).await?;
+    let details = edit(&before).checked()?;
+    if details == before.details() {
+        return Ok(before);
+    }
     orderable(&before.contact_email, &details.company_name)?;
     sqlx::query!(
         "UPDATE business_account SET company_name = $2, kvk = $3, btw_id = $4,
@@ -330,6 +351,70 @@ pub async fn update_account(
     let changed = account(&mut tx, before.customer_id).await?;
     tx.commit().await?;
     Ok(changed)
+}
+
+/// Whether the account's customer has orders on account or recorded invoices, so the
+/// account cannot be deleted.
+///
+/// # Errors
+/// [`Error::NotFound`]; [`Error::Db`].
+pub async fn account_in_use(conn: &mut PgConnection, id: BusinessAccountId) -> Result<bool, Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM "order" o
+                WHERE o.customer_id = a.customer_id AND o.payment_mode = 'on_account')
+            OR EXISTS (SELECT 1 FROM manual_invoice i WHERE i.customer_id = a.customer_id)
+            AS "used!"
+        FROM business_account a WHERE a.id = $1"#,
+        id.get(),
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)
+}
+
+/// Deletes an account that was never used ([`account_in_use`]), with an audit entry. The
+/// customer stays.
+///
+/// # Errors
+/// [`Error::NotFound`], [`Error::InUse`]; [`Error::Db`].
+pub async fn delete_account(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    actor: Actor,
+    id: BusinessAccountId,
+) -> Result<(), Error> {
+    let mut tx = conn.begin().await?;
+    // Checkout holds a share lock on the row until its order on account is in, so this
+    // waits for it and then sees the order.
+    let customer = sqlx::query_scalar!(
+        "SELECT customer_id FROM business_account WHERE id = $1 FOR UPDATE",
+        id.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
+    if account_in_use(&mut tx, id).await? {
+        return Err(Error::InUse);
+    }
+    let before = account(&mut tx, CustomerId::new(customer)).await?;
+    sqlx::query!("DELETE FROM business_account WHERE id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    audit::record(
+        &mut tx,
+        &Entry {
+            entity: "business_account",
+            entity_id: id.get(),
+            action: "deleted",
+            before: Some(before.details().snapshot()),
+            after: None,
+            actor,
+            at: clock.now(),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// # Errors

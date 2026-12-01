@@ -145,12 +145,18 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "business.rs",
         "/staff/business-accounts/new",
         "create",
-        List("/staff/business-accounts"),
+        Detail,
     ),
     (
         "business.rs",
-        "/staff/business-accounts/{id}",
-        "update",
+        "/staff/business-accounts/{id}/veld/{field}",
+        "save_field",
+        Autosave,
+    ),
+    (
+        "business.rs",
+        "/staff/business-accounts/{id}/verwijderen",
+        "delete",
         List("/staff/business-accounts"),
     ),
     (
@@ -302,18 +308,20 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "record",
         Hub,
     ),
+    ("polls.rs", "/staff/polls/new", "create", Detail),
     (
         "polls.rs",
-        "/staff/polls/new",
-        "create",
-        List("/staff/polls"),
+        "/staff/polls/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     (
         "polls.rs",
-        "/staff/polls/{id}",
-        "update",
+        "/staff/polls/{id}/verwijderen",
+        "delete",
         List("/staff/polls"),
     ),
+    ("polls.rs", "/staff/polls/{id}/close", "close", Hub),
     (
         "product_labels.rs",
         "/staff/products/{id}/etiket",
@@ -610,6 +618,32 @@ fn locking_a_recipe_version_putting_it_in_use_and_rebalancing_stay_buttons() {
         assert_eq!(
             listed.3, Hub,
             "{route} is a decision with its own button (ADR 0056)"
+        );
+    }
+}
+
+#[test]
+fn invoicing_ordering_on_account_and_closing_a_poll_never_autosave() {
+    for (file, route, handler) in [
+        (
+            "business.rs",
+            "/staff/business-accounts/{id}/invoices",
+            "mark_invoiced",
+        ),
+        (
+            "business.rs",
+            "/staff/business-accounts/{id}/order",
+            "place_order",
+        ),
+        ("polls.rs", "/staff/polls/{id}/close", "close"),
+    ] {
+        let listed = ROUTES
+            .iter()
+            .find(|(f, r, h, _)| *f == file && *r == route && *h == handler)
+            .unwrap_or_else(|| panic!("{file} {route} is listed"));
+        assert_ne!(
+            listed.3, Autosave,
+            "{file} {handler}: {route} is a decision with its own button (ADR 0056)"
         );
     }
 }
