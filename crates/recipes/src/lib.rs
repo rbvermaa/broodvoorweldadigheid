@@ -17,6 +17,7 @@ pub mod prices;
 pub mod recipes;
 pub mod rollup;
 pub mod schedule;
+pub mod wholegrain;
 
 pub use error::Error;
 pub use flour::{Amount, Share};

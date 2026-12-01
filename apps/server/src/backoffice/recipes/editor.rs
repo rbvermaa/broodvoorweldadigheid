@@ -39,7 +39,7 @@ use super::method::{
 };
 use super::{
     Link, Message, date_text, grams_text, load_version, pct_text, recipe_error, recipe_path,
-    status_text, sub_label, version_path,
+    status_text, sub_label, version_path, wholegrain_text,
 };
 use crate::components::{Cell, SelectOption, Table};
 use crate::pages::{self, Layout};
@@ -928,6 +928,7 @@ struct VersionPage<'a> {
     current: Option<String>,
     new_version: String,
     facts: Table,
+    wholegrain: Option<String>,
     editor: Editor,
     notes: String,
     method: MethodView,
@@ -1084,6 +1085,7 @@ async fn render_version(
                 .then(|| format!("{path}/current")),
             new_version: format!("{}/versions", recipe_path(recipe.id)),
             facts: facts(state, loaded),
+            wholegrain: wholegrain_text(state, &loaded.formula),
             editor,
             notes: version.notes.clone(),
             method,
