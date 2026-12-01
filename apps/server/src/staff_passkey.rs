@@ -211,8 +211,7 @@ pub struct PageQuery {
 }
 
 fn when(state: &AppState, at: jiff::Timestamp) -> String {
-    let local =
-        at.to_zoned(jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap_or(jiff::tz::TimeZone::UTC));
+    let local = domain::in_bakery_time(at);
     format!(
         "{}, {}",
         state.staff_i18n.short_date_with_year(local.date()),
