@@ -311,9 +311,10 @@ document.addEventListener("htmx:oobBeforeSwap", (event) => {
 const clipPhotos = [];
 let clipPasted = 0;
 let clipQueue = Promise.resolve();
+// While the upload is under way the photos stay as they were sent.
 const clipArea = () => {
   const area = document.querySelector("[data-import-clip]");
-  return area && !area.hidden ? area : null;
+  return area && !area.hidden && !area.closest(".htmx-request") ? area : null;
 };
 const clipShow = (area, message = "") => {
   const files = new DataTransfer();
@@ -399,7 +400,7 @@ const clipLater = (work) => {
   clipSubmit(true);
   const done = () => {
     clipBusy -= 1;
-    if (clipBusy === 0) {
+    if (clipBusy === 0 && !document.querySelector("#import-form.htmx-request")) {
       clipSubmit(false);
     }
   };
@@ -422,6 +423,7 @@ const clipStart = () => {
       clipPhotos.push(...[...document.getElementById("photos").files].slice(0, Number(area.dataset.max)));
     }
     area.hidden = false;
+    clipSubmit(clipBusy > 0);
     clipShow(area);
   }
 };
@@ -477,12 +479,12 @@ document.addEventListener("change", (event) => {
     clipLater(() => clipAdd(picked, "pick"));
   }
 });
-// The photo is chosen at the click, so a double tap never removes the next page as well.
+// A double tap removes one page, not the next one too.
 document.addEventListener("click", (event) => {
   const area = clipArea();
   const remove = event.target.closest("[data-import-clip-remove]");
   const clear = event.target.closest("[data-import-clip-clear]");
-  if (!area || (!remove && !clear)) {
+  if (!area || (!remove && !clear) || event.detail > 1) {
     return;
   }
   const photo = remove && clipPhotos[[...area.querySelectorAll("[data-import-clip-page]")].indexOf(remove.closest("[data-import-clip-page]"))];
