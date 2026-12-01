@@ -29,6 +29,7 @@ pub mod session;
 pub mod shop;
 pub mod site;
 pub mod staff;
+pub mod staff_email;
 pub mod staff_login;
 pub mod staff_session;
 pub mod state;
@@ -56,7 +57,8 @@ struct Health {
     db: &'static str,
 }
 
-/// Ten login attempts at once per client, then one more every six seconds.
+/// Ten login requests at once per client, then one more every six seconds: the sign-in
+/// page, asking for and using an email link, and the Kanidm redirect and callback.
 const LOGIN_BURST: u32 = 10;
 const LOGIN_PERIOD: Duration = Duration::from_secs(6);
 
@@ -95,7 +97,15 @@ pub fn router(state: AppState) -> Router {
     let staff_login = rate_limit::apply(
         sessioned(
             Router::new()
-                .route(staff::LOGIN_PATH, get(staff::login))
+                .route(
+                    staff::LOGIN_PATH,
+                    get(staff::login).post(staff_email::request_link),
+                )
+                .route(staff::KANIDM_PATH, get(staff::kanidm))
+                .route(
+                    &format!("{}/{{token}}", staff_email::LINK_PATH),
+                    get(staff_email::link_page).post(staff_email::use_link),
+                )
                 .route(staff::CALLBACK_PATH, get(staff::callback)),
             &state,
         ),

@@ -79,7 +79,7 @@ impl From<sqlx::Error> for Error {
 
 /// Serializes bootstrap sign-ins, so two people matching the bootstrap setting cannot both
 /// become owner. The `keep_last_owner` trigger takes the same lock.
-const BOOTSTRAP_LOCK: i64 = 0x6276_775f_6f77_6e72;
+pub(crate) const BOOTSTRAP_LOCK: i64 = 0x6276_775f_6f77_6e72;
 
 pub(crate) struct Row {
     pub id: i64,
@@ -149,6 +149,40 @@ pub async fn find_by_sub(pool: &PgPool, sub: &str) -> Result<Option<StaffUser>, 
     .await?
     .map(StaffUser::try_from)
     .transpose()
+}
+
+/// Every staff member, oldest first.
+///
+/// # Errors
+/// A database error, or a role the code does not know.
+pub async fn list(pool: &PgPool) -> Result<Vec<StaffUser>, Error> {
+    sqlx::query_as!(
+        Row,
+        "SELECT id, oidc_sub, name, email, role, active FROM staff_user ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(StaffUser::try_from)
+    .collect()
+}
+
+/// Sets the address that sign-in links go to (ADR 0062); blank clears it. Links already
+/// sent to the old address stop working. `false` when there is no such staff member.
+///
+/// # Errors
+/// A database error.
+pub async fn set_email(pool: &PgPool, id: StaffUserId, email: Option<&str>) -> Result<bool, Error> {
+    let email = email.map(str::trim).filter(|email| !email.is_empty());
+    let updated = sqlx::query!(
+        "UPDATE staff_user SET email = $2 WHERE id = $1",
+        id.get(),
+        email,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(updated == 1)
 }
 
 /// Gives a staff member another role. Takes effect on their next request.

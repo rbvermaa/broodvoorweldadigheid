@@ -15,5 +15,7 @@ pub enum Error {
     #[error(transparent)]
     Customers(#[from] auth::customer::Error),
     #[error(transparent)]
+    Staff(#[from] auth::staff::Error),
+    #[error(transparent)]
     Polls(#[from] notify::polls::PollError),
 }

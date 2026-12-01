@@ -38,7 +38,7 @@ To use and test the back office on a developer's own machine without Kanidm,
 | The config refuses `DEV_STAFF_LOGIN=true` unless `BIND_ADDR` is a loopback address and `TRUSTED_PROXY` is unset | The image binds `0.0.0.0` behind Caddy with a trusted proxy, so it cannot start with dev login on |
 | The login form and `POST /staff/dev-login` also refuse any request whose TCP peer is not loopback, that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`, or whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` (any port) | A loopback bind alone is not enough: a reverse proxy on the same machine would make it public, and such a proxy adds one of these headers. A web page on a name that resolves to 127.0.0.1 (DNS rebinding) still sends its own `Host` |
 | `deploy/compose.yaml` sets `DEV_STAFF_LOGIN: "false"` | Says so explicitly in the prod-like config |
-| Without dev login, `/staff/login` answers 503 and `/staff/dev-login` is not routed (404) | |
+| Without dev login, `/staff/login` has no dev login form and `/staff/dev-login` is not routed (404). Amended by ADR 0062: the page always offers the email link | |
 | Tests do not use the dev login to get a session; `tests/support::signed_in` creates a login and writes a signed-in session to the store directly | Tests do not depend on how staff sign in |
 
 ## Login
@@ -62,9 +62,10 @@ To use and test the back office on a developer's own machine without Kanidm,
 | `/staff/login` and `/staff/oidc/callback` share a rate limit: 10 at once, one more every 6 s per client, outside their session layer | Spec: rate limits on login. Same placement as the other login routes (ADR 0007) |
 | Kanidm's scope map gives `openid email` to the group `bvw_staff` only | Kanidm decides who may log in at all; someone outside the group never gets a code. Inside the group, an unknown `sub` still gets the Dutch "no access" page and is never added |
 
-The callback ends in `staff_session::sign_in`, like the dev login. Without `OIDC_ISSUER`,
-`/staff/login` falls back to the dev login, or 503. A provider that cannot be reached
-also gives 503, with a "try again in a few minutes" text.
+The callback ends in `staff_session::sign_in`, like the dev login. Since ADR 0062 the
+Kanidm redirect is `/staff/login/kanidm`, a button on the sign-in page; without
+`OIDC_ISSUER` it is not offered (404). A provider that cannot be reached also gives 503,
+with a "try again in a few minutes" text.
 
 ## Local stack
 

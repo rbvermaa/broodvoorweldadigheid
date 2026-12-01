@@ -15,7 +15,8 @@
 #   make backup-schedule        run `make backup` every hour through a LaunchAgent (macOS); backup-unschedule stops it
 #   make backup-list            list the backup runs
 #   make restore-local SNAPSHOT=<run> CONFIRM=yes   put a backup run back into the running stack (default: latest)
-#   make staff-add SUB=<uuid> NAME="Bas van 't Hof" ROLE=baker   let a person into the back office (stack must be up)
+#   make staff-add NAME="Bas van 't Hof" ROLE=baker EMAIL=bas@example.org   let a person into the back office (stack must be up)
+#   make staff-list; make staff-email ID=1 EMAIL=bas@example.org   list the staff; set where sign-in links go
 #   make kanidm-setup           register the staff login client in a stack started with KANIDM=1 (once)
 #   make kanidm-person NAME=bas DISPLAY_NAME="Bas" MAIL=bas@example.org   a person + passkey link
 #   make smoke                  throwaway stack: health, Kanidm, backup and restore test
@@ -265,10 +266,18 @@ backup-unschedule: ## Stop the hourly backups and remove the LaunchAgent
 
 # The values reach the cli as environment variables, never spliced into the command line,
 # so names like "Bas van 't Hof" survive.
-staff-add: ## Let a person into the back office: SUB (their Kanidm UUID), NAME, ROLE (owner, baker, counter), EMAIL
-	@test -n "$$SUB" -a -n "$$NAME" -a -n "$$ROLE" || { echo "usage: make staff-add SUB=<uuid> NAME=\"Bas van 't Hof\" ROLE=baker [EMAIL=...]"; exit 2; }
+.PHONY: staff-list staff-email
+staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links) and/or SUB (Kanidm UUID)
+	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL$$SUB" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org [SUB=<kanidm uuid>]"; exit 2; }
 	STAFF_SUB="$$SUB" STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
-		$(COMPOSE) run --rm --no-deps -e STAFF_SUB -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
+		$(COMPOSE) run --rm --no-deps $${SUB:+-e STAFF_SUB} -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
+
+staff-list: ## List the staff with their id, role and email (stack must be up)
+	$(COMPOSE) run --rm --no-deps migrate staff list
+
+staff-email: ## Set where a staff member's sign-in links go: ID (from staff-list), EMAIL (empty clears it)
+	@test -n "$$ID" || { echo "usage: make staff-email ID=1 EMAIL=bas@example.org"; exit 2; }
+	STAFF_ID="$$ID" STAFF_EMAIL="$$EMAIL" $(COMPOSE) run --rm --no-deps -e STAFF_ID -e STAFF_EMAIL migrate staff set-email
 
 kanidm-setup: ## Register the staff OAuth2 client in Kanidm; writes deploy/secrets/oidc/client-secret (stack must be up)
 	@mkdir -p $(OIDC_DIR) && chmod 755 $(OIDC_DIR)

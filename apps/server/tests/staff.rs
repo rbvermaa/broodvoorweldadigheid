@@ -275,16 +275,11 @@ async fn logout_needs_the_csrf_token_and_ends_the_session(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn without_dev_login_there_is_no_way_in(pool: PgPool) {
+async fn without_dev_login_there_is_no_dev_form(pool: PgPool) {
     let baker = add(&pool, "uuid-baker", "Bas", Role::Baker).await;
     let app = app(pool.clone(), &[]);
     let reply = get_with(&app, staff::LOGIN_PATH, None).await;
-    assert_page(
-        &reply,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "staff-unavailable-title",
-        "staff-unavailable-text",
-    );
+    assert_email_form_only(&reply);
 
     let other = add(&pool, "uuid-other", "Ander", Role::Counter).await;
     let (cookie, token) = signed_in_at(&pool, &other, Timestamp::now()).await;
@@ -297,6 +292,20 @@ async fn without_dev_login_there_is_no_way_in(pool: PgPool) {
     .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
     assert!(reply.cookie().is_none_or(|after| after == cookie));
+}
+
+/// The sign-in page with the email form and without the dev login form.
+fn assert_email_form_only(reply: &Reply) {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(reply.body.contains(&english("staff-login-title")));
+    assert!(reply.body.contains("name=\"email\""), "{}", reply.body);
+    assert!(!reply.body.contains("name=\"staff_id\""), "{}", reply.body);
+    assert!(
+        !reply.body.contains(staff::DEV_LOGIN_PATH),
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains(&english("staff-dev-login-title")));
 }
 
 /// Opens the dev login page; the session cookie and the form's CSRF token.
@@ -401,29 +410,18 @@ async fn dev_login_refuses_requests_from_elsewhere_or_through_a_proxy(pool: PgPo
         .body(Body::empty())
         .expect("request");
     request.extensions_mut().insert(ConnectInfo(remote));
-    assert_eq!(
-        send(&app, request).await.status,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    assert_email_form_only(&send(&app, request).await);
     let request = Request::get(staff::LOGIN_PATH)
         .header(HOST, "evil.example:8080")
         .body(Body::empty())
         .expect("request");
-    assert_eq!(
-        send(&app, request).await.status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "DNS rebinding"
-    );
+    assert_email_form_only(&send(&app, request).await);
     for header in ["x-forwarded-for", "forwarded", "x-real-ip"] {
         let request = Request::get(staff::LOGIN_PATH)
             .header(header, "192.0.2.10")
             .body(Body::empty())
             .expect("request");
-        assert_eq!(
-            send(&app, request).await.status,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{header}"
-        );
+        assert_email_form_only(&send(&app, request).await);
     }
 
     let (cookie, token) = dev_login_page(&app).await;

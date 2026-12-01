@@ -222,7 +222,7 @@ async fn request_link(
 }
 
 /// The same loose check checkout makes, so every customer it stored can ask for a link.
-fn looks_like_email(email: &str) -> bool {
+pub(crate) fn looks_like_email(email: &str) -> bool {
     email.len() <= 254
         && !email.chars().any(|c| c.is_whitespace() || c.is_control())
         && email.split_once('@').is_some_and(|(local, domain)| {

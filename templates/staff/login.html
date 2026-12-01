@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "components/button.html" as b %}
+{% import "components/field.html" as f %}
+{% block title %}{{ layout.t("staff-login-title")? }}{% endblock %}
+{% block content %}
+<h1>{{ layout.t("staff-login-title")? }}</h1>
+<p>{{ layout.t("staff-login-intro")? }}</p>
+<form method="post" action="{{ action }}" novalidate>
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+{% call f::field("email", "email", layout.t("staff-login-email")?, value = email, error = error, required = true) %}{% endcall %}
+{% call b::button(layout.t("staff-login-submit")?, kind = "submit") %}{% endcall %}
+</form>
+{%- if let Some(kanidm) = kanidm %}
+<p>{{ layout.t("staff-login-kanidm-intro")? }}</p>
+<p>{% call b::link_button(layout.t("staff-login-kanidm")?, kanidm) %}{% endcall %}</p>
+{%- endif %}
+{%- if let Some(dev_login) = dev_login %}
+<h2>{{ layout.t("staff-dev-login-title")? }}</h2>
+<p>{{ layout.t("staff-dev-login-text")? }}</p>
+<form method="post" action="{{ dev_login }}">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+{% call f::field("number", "staff_id", layout.t("staff-dev-login-id")?, required = true) %}{% endcall %}
+{% call b::button(layout.t("staff-dev-login-submit")?, kind = "submit") %}{% endcall %}
+</form>
+{%- endif %}
+{% endblock %}

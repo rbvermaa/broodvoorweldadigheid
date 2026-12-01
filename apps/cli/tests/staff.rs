@@ -19,7 +19,7 @@ fn database_url(pool: &PgPool) -> String {
 fn add(pool: &PgPool, sub: &str, role: Role) -> Command {
     Command::Staff(StaffCommand::Add {
         database_url: database_url(pool),
-        sub: sub.to_string(),
+        sub: Some(sub.to_string()),
         name: "Bakker Bas".to_string(),
         email: Some("bas@example.org".to_string()),
         role,
@@ -71,7 +71,7 @@ async fn an_empty_email_from_make_staff_add_means_none(pool: PgPool) {
         };
         let command = Command::Staff(StaffCommand::Add {
             database_url,
-            sub: sub.to_string(),
+            sub: Some(sub.to_string()),
             name,
             email: Some(email.to_string()),
             role,
@@ -86,4 +86,116 @@ async fn an_empty_email_from_make_staff_add_means_none(pool: PgPool) {
             .expect("added");
         assert_eq!(staff.email, None, "{email:?}");
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_without_kanidm_get_a_random_sub_and_need_an_email(pool: PgPool) {
+    let without = |email: Option<&str>| {
+        Command::Staff(StaffCommand::Add {
+            database_url: database_url(&pool),
+            sub: None,
+            name: "Tineke".to_string(),
+            email: email.map(str::to_string),
+            role: Role::Counter,
+        })
+    };
+    for email in [None, Some(""), Some("  ")] {
+        let error = execute(without(email), jiff::Timestamp::UNIX_EPOCH)
+            .await
+            .expect_err("no way to sign in");
+        assert!(matches!(error, Error::NoWayToSignIn), "{error}");
+    }
+    let code = execute(
+        without(Some(" tineke@example.org ")),
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("add");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let staff = auth::staff::list(&pool).await.expect("list");
+    assert_eq!(staff.len(), 1);
+    assert_eq!(staff[0].email.as_deref(), Some("tineke@example.org"));
+    assert!(auth::identity::canonical_uuid(&staff[0].oidc_sub).is_some());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn set_email_changes_where_links_go_and_refuses_an_unknown_id(pool: PgPool) {
+    let code = execute(
+        add(&pool, "0d2f1f9e-1c2b-4e3a-9f00-000000000003", Role::Owner),
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("add");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let owner = auth::staff::list(&pool).await.expect("list")[0].clone();
+    let set = |id: i64, email: &str| {
+        Command::Staff(StaffCommand::SetEmail {
+            database_url: database_url(&pool),
+            id,
+            email: email.to_string(),
+        })
+    };
+    let code = execute(
+        set(owner.id.get(), " baas@example.org "),
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("set");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let after = auth::staff::find(&pool, owner.id)
+        .await
+        .expect("find")
+        .expect("there");
+    assert_eq!(after.email.as_deref(), Some("baas@example.org"));
+    let code = execute(set(owner.id.get(), ""), jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .expect("clear");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let after = auth::staff::find(&pool, owner.id)
+        .await
+        .expect("find")
+        .expect("there");
+    assert_eq!(after.email, None);
+
+    let error = execute(
+        set(owner.id.get() + 100, "x@example.org"),
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect_err("unknown id");
+    assert!(matches!(error, Error::NoSuchStaff(_)), "{error}");
+}
+
+#[test]
+fn the_staff_table_shows_one_line_per_person() {
+    let staff = [auth::StaffUser {
+        id: domain::StaffUserId::new(7),
+        oidc_sub: "0d2f1f9e-1c2b-4e3a-9f00-000000000004".to_string(),
+        name: "Bas".to_string(),
+        email: None,
+        role: Role::Baker,
+        active: false,
+    }];
+    assert_eq!(
+        cli::staff_table(&staff),
+        "id\trole\tactive\tname\temail\n7\tbaker\tno\tBas\t-\n"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_mistyped_email_is_refused(pool: PgPool) {
+    for email in ["bas.example.org", "bas@example", "bas @example.org"] {
+        let command = Command::Staff(StaffCommand::Add {
+            database_url: database_url(&pool),
+            sub: None,
+            name: "Bas".to_string(),
+            email: Some(email.to_string()),
+            role: Role::Baker,
+        });
+        let error = execute(command, jiff::Timestamp::UNIX_EPOCH)
+            .await
+            .expect_err(email);
+        assert!(matches!(error, Error::BadEmail(_)), "{error}");
+    }
+    assert!(auth::staff::list(&pool).await.expect("list").is_empty());
 }

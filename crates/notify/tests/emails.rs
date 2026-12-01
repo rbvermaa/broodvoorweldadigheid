@@ -499,6 +499,38 @@ fn login_link() {
 }
 
 #[test]
+fn staff_login_link_is_english_and_needs_only_the_company_name() {
+    let link = LoginLink {
+        to: "bas@example.org".to_owned(),
+        login_url: "https://broodvoorweldadigheid.nl/staff/login/link/tok3n".to_owned(),
+        valid_minutes: 15,
+    };
+    let english = Translator::english().expect("English texts");
+    let only_a_name = Company {
+        address: String::new(),
+        kvk: String::new(),
+        ..company()
+    };
+    let email = Composer::new(&english, &only_a_name)
+        .staff_login_link(&link)
+        .expect("compose");
+    assert_eq!(email.kind, EmailKind::StaffLoginLink);
+    assert_eq!(email.list_unsubscribe, None);
+    assert!(email.text.contains("15 minutes"), "{}", email.text);
+    assert!(!email.text.contains("KvK"), "{}", email.text);
+    snapshot("staff-login-link", &email);
+
+    let nameless = Company {
+        name: " ".to_owned(),
+        ..company()
+    };
+    assert!(matches!(
+        Composer::new(&english, &nameless).staff_login_link(&link),
+        Err(ComposeError::Company)
+    ));
+}
+
+#[test]
 fn donation_moved() {
     let email = compose(|c| {
         c.donation_moved(&DonationMoved {

@@ -1,17 +1,16 @@
 //! Customer login by email magic link (spec, Security; ADR 0029). A link is 32 random
 //! bytes, base64url; only its SHA-256 is stored. It works once, for [`LINK_VALID`].
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use db::PgPool;
 use db::time::to_micros;
 use domain::CustomerId;
 use jiff::{SignedDuration, Timestamp};
-use rand::Rng;
-use sha2::{Digest, Sha256};
 use sqlx::{Acquire, PgConnection};
 
 use crate::LoginId;
+use crate::token::{new_token, token_hash};
+
+pub use crate::token::LinkToken;
 
 /// How long a link in the email works.
 pub const LINK_VALID: SignedDuration = SignedDuration::from_mins(30);
@@ -24,30 +23,10 @@ pub const IDLE_TIMEOUT: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub const ABSOLUTE_TIMEOUT: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const MAX_EMAIL_LEN: usize = 254;
-const TOKEN_BYTES: usize = 32;
-/// base64url without padding of [`TOKEN_BYTES`].
-const TOKEN_LEN: usize = 43;
 
 #[derive(Debug, thiserror::Error)]
 #[error("database error: {0}")]
 pub struct Error(#[from] sqlx::Error);
-
-/// The secret in a login link. Whoever holds it can sign in once, so it is never logged.
-#[derive(Clone, PartialEq, Eq)]
-pub struct LinkToken(String);
-
-impl LinkToken {
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for LinkToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LinkToken(<redacted>)")
-    }
-}
 
 /// A new link, to email to `email`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,28 +53,6 @@ pub struct Customer {
     pub id: CustomerId,
     pub email: String,
     pub name: String,
-}
-
-fn hash(token: &str) -> Vec<u8> {
-    Sha256::digest(token.as_bytes()).to_vec()
-}
-
-/// `None` for anything that cannot be one of our tokens, so junk never reaches the
-/// database.
-fn token_hash(token: &str) -> Option<Vec<u8>> {
-    (token.len() == TOKEN_LEN
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-    .then(|| hash(token))
-}
-
-fn new_token() -> (LinkToken, Vec<u8>) {
-    let mut bytes = [0_u8; TOKEN_BYTES];
-    rand::rng().fill(&mut bytes);
-    let token = URL_SAFE_NO_PAD.encode(bytes);
-    let hash = hash(&token);
-    (LinkToken(token), hash)
 }
 
 fn since(now: Timestamp, span: SignedDuration) -> i64 {
@@ -337,27 +294,4 @@ pub async fn delete_expired(conn: &mut PgConnection, now: Timestamp) -> Result<E
     .await?
     .rows_affected();
     Ok(Expired { links, logins })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokens_are_43_url_safe_characters_and_hash_to_32_bytes() {
-        let (token, stored) = new_token();
-        assert_eq!(token.as_str().len(), TOKEN_LEN);
-        assert_eq!(stored.len(), 32);
-        assert_eq!(token_hash(token.as_str()), Some(stored));
-        assert_ne!(new_token().0, token);
-    }
-
-    #[test]
-    fn junk_tokens_never_reach_the_database() {
-        assert_eq!(token_hash(""), None);
-        assert_eq!(token_hash(&"a".repeat(42)), None);
-        assert_eq!(token_hash(&"a".repeat(44)), None);
-        assert_eq!(token_hash(&format!("{}!", "a".repeat(42))), None);
-        assert!(token_hash(&"a".repeat(43)).is_some());
-    }
 }

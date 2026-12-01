@@ -73,6 +73,7 @@ pub enum Flow {
     BuyALoaf,
     StaffBakeDay,
     CustomerLogin,
+    StaffEmailLogin,
     ChooseCharity,
     SickDayCancel,
     PickupList,
@@ -87,10 +88,11 @@ pub enum Flow {
 }
 
 impl Flow {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
+        Self::StaffEmailLogin,
         Self::ChooseCharity,
         Self::SickDayCancel,
         Self::PickupList,
@@ -110,6 +112,9 @@ impl Flow {
             Self::BuyALoaf => "buy a loaf, pay and get the confirmation (F4, F5, F9)",
             Self::StaffBakeDay => "staff plan a bake day and open it for ordering (F1)",
             Self::CustomerLogin => "a customer signs in with a magic link and out again",
+            Self::StaffEmailLogin => {
+                "a staff member signs in with an emailed link on a phone (F13)"
+            }
             Self::ChooseCharity => "save a donation and choose its charity by link (F4d)",
             Self::SickDayCancel => "a sick-day cancel refunds and emails the customer (F2)",
             Self::PickupList => "tick an order off the pickup list on a phone, and undo (F8)",
@@ -138,9 +143,11 @@ impl Flow {
 
     fn window(self) -> (u32, u32) {
         match self {
-            Self::PickupList | Self::RecipeEditor | Self::Logboek | Self::RecipeImportPaste => {
-                PHONE
-            }
+            Self::PickupList
+            | Self::RecipeEditor
+            | Self::Logboek
+            | Self::RecipeImportPaste
+            | Self::StaffEmailLogin => PHONE,
             _ => LAPTOP,
         }
     }
@@ -156,6 +163,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::BuyALoaf => buy_a_loaf(ctx, &driver).await,
         Flow::StaffBakeDay => staff_bake_day(ctx, &driver).await,
         Flow::CustomerLogin => customer_login(ctx, &driver).await,
+        Flow::StaffEmailLogin => staff_email_login(ctx, &driver).await,
         Flow::ChooseCharity => choose_charity(ctx, &driver).await,
         Flow::SickDayCancel => sick_day_cancel(ctx, &driver).await,
         Flow::PickupList => pickup_list(ctx, &driver).await,
@@ -314,7 +322,7 @@ fn link_in(server: &str, text: &str, path_prefix: &str) -> Result<String, Error>
 
 async fn staff_sign_in(ctx: &Ctx, driver: &WebDriver, staff: i64) -> Result<(), Error> {
     driver.goto(ctx.url("/staff/login")).await?;
-    wait_for_text(driver, "h1", &ctx.staff_t("staff-dev-login-title")?).await?;
+    wait_for_text(driver, "h2", &ctx.staff_t("staff-dev-login-title")?).await?;
     fill(driver, "#staff_id", &staff.to_string()).await?;
     click(
         driver,
@@ -439,6 +447,44 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
 
     driver.goto(ctx.url(&format!("/drops/{day}"))).await?;
     wait_for_text(driver, ".product-name", &basics.product_name).await
+}
+
+async fn staff_email_login(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let tag = seed::unique();
+    let email = format!("bakker-{tag}@example.org");
+    sqlx::query(
+        "INSERT INTO staff_user (oidc_sub, name, email, role) VALUES ($1, $2, $3, 'baker')",
+    )
+    .bind(format!("e2e-email-{tag}"))
+    .bind(format!("Bakker {tag}"))
+    .bind(&email)
+    .execute(&ctx.pool)
+    .await?;
+
+    driver.goto(ctx.url("/staff/login")).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-login-title")?).await?;
+    axe(ctx, driver, "staff sign-in").await?;
+    fill(driver, "#email", &email).await?;
+    click(driver, "form[action=\"/staff/login\"] button[type=submit]").await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-login-sent-title")?).await?;
+
+    let body: String = wait_for("the staff sign-in email", || async {
+        Ok(sqlx::query_scalar(
+            "SELECT text_body FROM email_outbox
+             WHERE kind = 'staff_login_link' AND to_address = $1",
+        )
+        .bind(&email)
+        .fetch_optional(&ctx.pool)
+        .await?)
+    })
+    .await?;
+    driver
+        .goto(link_in(&ctx.server, &body, "/staff/login/link/")?)
+        .await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-login-link-title")?).await?;
+    axe(ctx, driver, "staff sign-in link").await?;
+    click(driver, "main form button[type=submit]").await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("vandaag-title")?).await
 }
 
 async fn customer_login(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {

@@ -22,6 +22,8 @@ use crate::state::AppState;
 pub const LOGIN_PATH: &str = "/staff/login";
 pub const DEV_LOGIN_PATH: &str = "/staff/dev-login";
 pub const CALLBACK_PATH: &str = "/staff/oidc/callback";
+/// Starts a sign-in through Kanidm; 404 without OIDC.
+pub const KANIDM_PATH: &str = "/staff/login/kanidm";
 
 /// Headers a reverse proxy adds; a request carrying one did not come straight from the
 /// developer's own machine.
@@ -163,10 +165,43 @@ fn is_port(suffix: &str) -> bool {
 }
 
 #[derive(Template)]
-#[template(path = "staff/dev_login.html")]
-struct DevLoginPage<'a> {
+#[template(path = "staff/login.html")]
+struct LoginPage<'a> {
     layout: Layout<'a>,
     action: &'static str,
+    email: String,
+    error: String,
+    kanidm: Option<&'static str>,
+    dev_login: Option<&'static str>,
+}
+
+/// The sign-in page: the email form (ADR 0062), the Kanidm button when OIDC is configured,
+/// and the dev login form only where [`dev_login_allowed`] lets it in.
+pub(crate) async fn login_page(
+    state: &AppState,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+    session: &Session,
+    status: StatusCode,
+    email: String,
+    error: String,
+) -> Response {
+    let token = match csrf::token(session).await {
+        Ok(token) => token,
+        Err(error) => return server_error(state, &error),
+    };
+    pages::render(
+        state,
+        status,
+        &LoginPage {
+            layout: Layout::new(state).with_csrf_token(token),
+            action: LOGIN_PATH,
+            email,
+            error,
+            kanidm: state.staff_login.is_some().then_some(KANIDM_PATH),
+            dev_login: dev_login_allowed(state, peer, headers).then_some(DEV_LOGIN_PATH),
+        },
+    )
 }
 
 const PENDING_KEY: &str = "staff_login_pending";
@@ -199,16 +234,29 @@ fn login_failed(state: &AppState, status: StatusCode, reason: &str) -> Response 
     )
 }
 
-/// Sends the browser to Kanidm with a fresh state, nonce and PKCE challenge. Without
-/// `OIDC_ISSUER` it falls back to the dev login, or 503.
 pub async fn login(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     session: Session,
 ) -> Response {
+    login_page(
+        &state,
+        peer,
+        &headers,
+        &session,
+        StatusCode::OK,
+        String::new(),
+        String::new(),
+    )
+    .await
+}
+
+/// Sends the browser to Kanidm with a fresh state, nonce and PKCE challenge. Without
+/// `OIDC_ISSUER` there is no Kanidm sign-in: 404.
+pub async fn kanidm(State(state): State<AppState>, session: Session) -> Response {
     let Some(login) = state.staff_login.as_deref() else {
-        return dev_login_page(&state, peer, &headers, &session).await;
+        return pages::error(&state, StatusCode::NOT_FOUND);
     };
     let provider = match login.provider(state.clock.now()).await {
         Ok(provider) => provider,
@@ -297,29 +345,6 @@ pub async fn callback(
     }
     tracing::info!(staff = user.id.get(), role = %user.role, "staff logged in");
     Redirect::to("/staff").into_response()
-}
-
-async fn dev_login_page(
-    state: &AppState,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: &HeaderMap,
-    session: &Session,
-) -> Response {
-    if !dev_login_allowed(state, peer, headers) {
-        return unavailable(state);
-    }
-    let token = match csrf::token(session).await {
-        Ok(token) => token,
-        Err(error) => return server_error(state, &error),
-    };
-    pages::render(
-        state,
-        StatusCode::OK,
-        &DevLoginPage {
-            layout: Layout::new(state).with_csrf_token(token),
-            action: DEV_LOGIN_PATH,
-        },
-    )
 }
 
 #[derive(Debug, Deserialize)]

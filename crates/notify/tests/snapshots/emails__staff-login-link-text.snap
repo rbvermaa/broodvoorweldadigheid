@@ -1,0 +1,21 @@
+---
+source: crates/notify/tests/emails.rs
+expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
+---
+To: bas@example.org
+Subject: Your sign-in link
+
+Sign in to the back office
+
+Hi,
+
+You asked for a link to sign in to the back office. It works for 15 minutes, once.
+
+Sign in: https://broodvoorweldadigheid.nl/staff/login/link/tok3n
+
+Didn’t ask for this? Then you can ignore this email; nothing happens.
+
+See you in the bakery
+
+-- 
+Brood voor Weldadigheid
