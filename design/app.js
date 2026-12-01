@@ -518,4 +518,8 @@ const uploadingText = (event, on) => {
   }
 };
 document.addEventListener("htmx:beforeRequest", (event) => uploadingText(event, true));
-document.addEventListener("htmx:afterRequest", (event) => uploadingText(event, false));
+document.addEventListener("htmx:afterRequest", (event) => {
+  if (!event.detail.xhr?.getResponseHeader("HX-Redirect")) {
+    uploadingText(event, false);
+  }
+});
