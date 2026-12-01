@@ -185,14 +185,12 @@
 <p class="field-hint">{{ layout.t("method-error-steps")? }}</p>
 {%- endif %}
 {%- endif %}
-{% call switches(m, false) %}{% endcall %}
+{% call switches(m) %}{% endcall %}
 </section>
 {% endmacro %}
 
-{# The switches to another kind; they post the stamp of the instructions shown. `oob`
-   swaps them after the free text saved on its own, so they carry its new stamp. #}
-{% macro switches(m, oob) %}
-<div id="werkwijze-wissel"{% if oob %} hx-swap-oob="true"{% endif %}>
+{# The switches to another kind; they post the stamp of the instructions shown. #}
+{% macro switches(m) %}
 {% call l::cluster() %}
 {%- for sw in m.switches %}
 {%- if m.asks %}
@@ -208,8 +206,15 @@
 {% endcall %}
 {%- if m.asks %}
 {%- for sw in m.switches %}
-{% call d::confirm_dialog(sw.dialog, sw.label, sw.text, sw.confirm, m.kind_action) %}<input type="hidden" name="kind" value="{{ sw.kind }}"><input type="hidden" name="seen" value="{{ m.stamp }}"><input type="hidden" name="gewicht" value="{{ m.grams }}">{% endcall %}
+{% call d::confirm_dialog(sw.dialog, sw.label, sw.text, sw.confirm, m.kind_action) %}<input type="hidden" name="kind" value="{{ sw.kind }}"><input type="hidden" id="{{ sw.dialog }}-seen" name="seen" value="{{ m.stamp }}"><input type="hidden" name="gewicht" value="{{ m.grams }}">{% endcall %}
 {%- endfor %}
 {%- endif %}
-</div>
+{% endmacro %}
+
+{# After the free text saved on its own: the new stamp for each switch dialog, out of band,
+   so an open dialog stays open. Text always asks first, so nothing else changes. #}
+{% macro switch_stamps(m) %}
+{%- for sw in m.switches %}
+<input type="hidden" id="{{ sw.dialog }}-seen" name="seen" value="{{ m.stamp }}" hx-swap-oob="true">
+{%- endfor %}
 {% endmacro %}

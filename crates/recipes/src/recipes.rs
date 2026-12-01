@@ -1109,6 +1109,13 @@ pub async fn delete(conn: &mut PgConnection, id: RecipeId) -> Result<(), Error> 
     if !usage(&mut tx, id).await?.is_empty() {
         return Err(Error::InUse);
     }
+    // Versions before their steps and lines, in the order the method and line edits lock.
+    sqlx::query!(
+        "SELECT id FROM recipe_version WHERE recipe_id = $1 ORDER BY id FOR NO KEY UPDATE",
+        id.get(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     sqlx::query!(
         "UPDATE recipe SET current_version_id = NULL WHERE id = $1",
         id.get()

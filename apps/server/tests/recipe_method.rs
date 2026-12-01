@@ -881,7 +881,7 @@ async fn a_kind_switch_after_the_text_saved_on_its_own_is_not_stale(pool: PgPool
         .post(&format!("{path}/method"), &[("kind", "text"), ("seen", &s)])
         .await;
     let page = baker.get(&format!("{path}/edit?gewicht=1500")).await;
-    page.shows("id=\"werkwijze-wissel\"");
+    page.shows("id=\"werkwijze-text-steps-seen\"");
     page.shows("<input type=\"hidden\" name=\"gewicht\" value=\"1500\">");
     let saved = baker
         .post_htmx(
@@ -894,10 +894,12 @@ async fn a_kind_switch_after_the_text_saved_on_its_own_is_not_stale(pool: PgPool
         )
         .await;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
-    saved.shows("<div id=\"werkwijze-wissel\" hx-swap-oob=\"true\">");
     let fresh = seen(&pool, v1).await;
     assert_ne!(fresh, s);
-    saved.shows(&format!("name=\"seen\" value=\"{fresh}\""));
+    saved.shows(&format!(
+        "<input type=\"hidden\" id=\"werkwijze-text-steps-seen\" name=\"seen\" value=\"{fresh}\" hx-swap-oob=\"true\">"
+    ));
+    saved.lacks("<dialog");
     saved.shows("name=\"gewicht\" value=\"1500\"");
     let switched = baker
         .post(

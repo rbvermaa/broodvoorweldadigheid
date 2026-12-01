@@ -341,7 +341,8 @@ pub struct MethodEditor {
     pub add: Option<StepFields>,
     pub add_action: String,
     pub switches: Vec<Switch>,
-    /// Content would go on a switch, so each switch asks first.
+    /// Content would go on a switch, so each switch asks first. Text always asks: it saves
+    /// as you type, after the page was made.
     pub asks: bool,
     pub notice: Option<Message>,
     pub saved: bool,
@@ -507,7 +508,7 @@ pub fn editor(
             .filter(|to| *to != kind)
             .map(|to| switch(state, kind, to))
             .collect(),
-        asks: !method.is_empty(),
+        asks: !method.is_empty() || kind == MethodKind::Text,
         notice,
         saved,
     }
