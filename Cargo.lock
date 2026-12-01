@@ -3397,6 +3397,7 @@ dependencies = [
  "catalog",
  "db",
  "domain",
+ "i18n",
  "jiff",
  "proptest",
  "serde_json",

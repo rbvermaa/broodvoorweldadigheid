@@ -1,0 +1,751 @@
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeSet;
+
+use domain::IngredientId;
+use proptest::prelude::*;
+use recipes::import::{
+    DraftProposal, Extract, ExtractLine, LineWarning, Match, Unit, Warning, propose,
+};
+use recipes::{Formula, Ingredient, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind};
+
+use IngredientRole::{Flour, Other, Starter, Water};
+
+fn pct(thousandths: u32) -> Pct {
+    Pct::from_thousandths(thousandths)
+}
+
+fn ingredient(id: i64, name: &str, role: IngredientRole, hydration: Option<u32>) -> Ingredient {
+    Ingredient {
+        id: IngredientId::new(id),
+        name: name.to_owned(),
+        label_name: String::new(),
+        role,
+        hydration: hydration.map(pct),
+        supplier_name: String::new(),
+        allergens: BTreeSet::new(),
+    }
+}
+
+fn pantry() -> Vec<Ingredient> {
+    vec![
+        ingredient(1, "Tarwebloem", Flour, None),
+        ingredient(2, "Water", Water, None),
+        ingredient(3, "Desem", Starter, Some(100_000)),
+        ingredient(4, "Zout", Other, None),
+        ingredient(5, "Volkoren roggemeel", Flour, None),
+    ]
+}
+
+fn line(amount: &str, unit: Unit, name: &str, role: IngredientRole) -> ExtractLine {
+    let unit_text = match unit {
+        Unit::G => "g",
+        Unit::Kg => "kg",
+        Unit::Ml => "ml",
+        Unit::L => "l",
+        Unit::Pct => "%",
+        Unit::Pcs => "st",
+        Unit::El => "el",
+        Unit::Tl => "tl",
+        Unit::Other => "snufje",
+    };
+    ExtractLine {
+        text: format!("{amount} {unit_text} {name}"),
+        name: name.to_owned(),
+        amount: Some(amount.to_owned()),
+        unit,
+        pct: None,
+        role_hint: role,
+        section: None,
+        hydration_pct: None,
+    }
+}
+
+fn extract(lines: Vec<ExtractLine>) -> Extract {
+    Extract {
+        name: "Tarwedesem".to_owned(),
+        kind: Some(RecipeKind::Dough),
+        dough_weight_g: None,
+        lines,
+        steps: vec!["Meng alles".to_owned(), "Bak 40 minuten".to_owned()],
+        notes: Some("Oven op 240 graden".to_owned()),
+    }
+}
+
+/// 1000 g tarwebloem, 700 g water, 200 g desem (100% hydration), 20 g zout.
+fn tarwedesem() -> Extract {
+    let mut desem = line("200", Unit::G, "desem", Other);
+    desem.hydration_pct = Some("100".to_owned());
+    extract(vec![
+        line("1000", Unit::G, "tarwebloem", Flour),
+        line("700", Unit::G, "water", Water),
+        desem,
+        line("20", Unit::G, "zout", Other),
+    ])
+}
+
+fn pcts(proposal: &DraftProposal) -> Vec<Option<u32>> {
+    proposal
+        .lines
+        .iter()
+        .map(|line| line.pct.map(Pct::thousandths))
+        .collect()
+}
+
+fn grams(proposal: &DraftProposal) -> Vec<Option<u64>> {
+    proposal.lines.iter().map(|line| line.grams_x1000).collect()
+}
+
+fn one(
+    amount: &str,
+    unit: Unit,
+    name: &str,
+    role: IngredientRole,
+) -> recipes::import::ProposedLine {
+    propose(&extract(vec![line(amount, unit, name, role)]), &pantry())
+        .lines
+        .remove(0)
+}
+
+#[test]
+fn grams_become_bakers_percentages_against_the_flour() {
+    let proposal = propose(&tarwedesem(), &pantry());
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(70_000), Some(20_000), Some(2_000)]
+    );
+    assert_eq!(
+        grams(&proposal),
+        vec![Some(1_000_000), Some(700_000), Some(200_000), Some(20_000)]
+    );
+    assert_eq!(proposal.dough_grams_x1000, Some(1_920_000));
+    assert!(proposal.warnings.is_empty());
+    for line in &proposal.lines {
+        assert!(line.warnings.is_empty(), "{line:?}");
+    }
+    assert_eq!(proposal.name, "Tarwedesem");
+    assert_eq!(proposal.kind, Some(RecipeKind::Dough));
+    assert_eq!(proposal.steps.len(), 2);
+    assert_eq!(proposal.notes.as_deref(), Some("Oven op 240 graden"));
+    assert_eq!(proposal.lines[0].text, "1000 g tarwebloem");
+}
+
+#[test]
+fn every_flour_line_of_the_main_dough_is_part_of_the_base() {
+    let proposal = propose(
+        &extract(vec![
+            line("800", Unit::G, "tarwebloem", Flour),
+            line("200", Unit::G, "volkoren roggemeel", Flour),
+            line("750", Unit::G, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(80_000), Some(20_000), Some(75_000)]
+    );
+}
+
+#[test]
+fn rounding_in_grams_ends_at_exactly_hundred_without_a_warning() {
+    let proposal = propose(
+        &extract(vec![
+            line("100", Unit::G, "tarwebloem", Flour),
+            line("100", Unit::G, "speltbloem", Flour),
+            line("100", Unit::G, "volkoren roggemeel", Flour),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(33_334), Some(33_333), Some(33_333)]
+    );
+    assert!(proposal.warnings.is_empty());
+}
+
+#[test]
+fn kilograms_and_litres_become_grams() {
+    let proposal = propose(
+        &extract(vec![
+            line("1,5", Unit::Kg, "tarwebloem", Flour),
+            line("1", Unit::L, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(grams(&proposal), vec![Some(1_500_000), Some(1_000_000)]);
+    assert_eq!(pcts(&proposal), vec![Some(100_000), Some(66_667)]);
+}
+
+#[test]
+fn millilitres_count_as_grams_only_for_water_and_milk() {
+    assert_eq!(
+        one("250", Unit::Ml, "water", Water).grams_x1000,
+        Some(250_000)
+    );
+    let milk = one("250", Unit::Ml, "volle melk", Other);
+    assert_eq!(milk.grams_x1000, Some(250_000));
+    assert_eq!(
+        one("0,5", Unit::L, "karnemelk", Other).grams_x1000,
+        Some(500_000)
+    );
+
+    let oil = one("50", Unit::Ml, "olijfolie", Other);
+    assert_eq!(oil.grams_x1000, None);
+    assert!(oil.warnings.contains(&LineWarning::NotAWeight(Unit::Ml)));
+    let oil = one("1", Unit::L, "olijfolie", Other);
+    assert!(oil.warnings.contains(&LineWarning::NotAWeight(Unit::L)));
+}
+
+#[test]
+fn spoons_pieces_and_other_units_are_flagged_not_guessed() {
+    for unit in [Unit::El, Unit::Tl, Unit::Pcs, Unit::Other] {
+        let line = one("2", unit, "honing", Other);
+        assert_eq!(line.grams_x1000, None);
+        assert_eq!(line.pct, None);
+        assert!(line.warnings.contains(&LineWarning::NotAWeight(unit)));
+        assert!(line.warnings.contains(&LineWarning::NoPct));
+    }
+    let proposal = propose(
+        &extract(vec![
+            line("1000", Unit::G, "tarwebloem", Flour),
+            line("1", Unit::El, "honing", Other),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![Some(100_000), None]);
+    assert_eq!(proposal.dough_grams_x1000, None);
+}
+
+#[test]
+fn percentages_only_are_taken_as_given() {
+    let mut desem = line("20", Unit::Pct, "desem", Starter);
+    desem.hydration_pct = Some("100".to_owned());
+    let proposal = propose(
+        &extract(vec![
+            line("100", Unit::Pct, "tarwebloem", Flour),
+            line("72,5", Unit::Pct, "water", Water),
+            desem,
+            line("2,2", Unit::Pct, "zout", Other),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(72_500), Some(20_000), Some(2_200)]
+    );
+    assert_eq!(grams(&proposal), vec![None; 4]);
+    assert!(proposal.warnings.is_empty());
+    assert_eq!(proposal.dough_grams_x1000, None);
+}
+
+#[test]
+fn read_flour_percentages_off_hundred_are_rescaled_with_a_warning() {
+    let proposal = propose(
+        &extract(vec![
+            line("80", Unit::Pct, "tarwebloem", Flour),
+            line("30", Unit::Pct, "volkoren roggemeel", Flour),
+            line("70", Unit::Pct, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(72_727), Some(27_273), Some(70_000)]
+    );
+    assert_eq!(
+        proposal.warnings,
+        vec![Warning::FlourRescaled { from: pct(110_000) }]
+    );
+}
+
+#[test]
+fn with_grams_and_percentages_the_grams_win() {
+    let mut water = line("700", Unit::G, "water", Water);
+    water.pct = Some("70".to_owned());
+    let mut salt = line("20", Unit::G, "zout", Other);
+    salt.pct = Some("3,5".to_owned());
+    let mut close = line("35", Unit::G, "honing", Other);
+    close.pct = Some("2,5".to_owned());
+    let proposal = propose(
+        &extract(vec![
+            line("1000", Unit::G, "tarwebloem", Flour),
+            water,
+            salt,
+            close,
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(70_000), Some(2_000), Some(3_500)]
+    );
+    assert!(proposal.lines[1].warnings.is_empty());
+    assert_eq!(
+        proposal.lines[2].warnings,
+        vec![LineWarning::PctDiffers {
+            read: pct(3_500),
+            computed: pct(2_000)
+        }]
+    );
+    assert!(
+        !proposal.lines[3]
+            .warnings
+            .iter()
+            .any(|w| matches!(w, LineWarning::PctDiffers { .. }))
+    );
+}
+
+#[test]
+fn a_read_percentage_fills_in_a_line_without_grams() {
+    let mut honey = line("1", Unit::El, "honing", Other);
+    honey.pct = Some("3".to_owned());
+    let proposal = propose(
+        &extract(vec![line("500", Unit::G, "tarwebloem", Flour), honey]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![Some(100_000), Some(3_000)]);
+}
+
+#[test]
+fn flour_without_grams_leaves_the_grams_without_percentages() {
+    let proposal = propose(
+        &extract(vec![
+            line("2", Unit::Other, "tarwebloem", Flour),
+            line("700", Unit::G, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![None, None]);
+    assert!(proposal.lines[1].warnings.contains(&LineWarning::NoPct));
+}
+
+#[test]
+fn without_main_flour_the_grams_are_shares_of_the_weight() {
+    let proposal = propose(
+        &extract(vec![
+            line("300", Unit::G, "boter", Other),
+            line("100", Unit::G, "suiker", Other),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![Some(75_000), Some(25_000)]);
+    assert_eq!(proposal.warnings, vec![Warning::NoMainFlour]);
+}
+
+#[test]
+fn starter_sections_are_not_part_of_the_base() {
+    let mut levain_flour = line("100", Unit::G, "tarwebloem", Flour);
+    levain_flour.section = Some("Levain".to_owned());
+    let mut levain_water = line("100", Unit::G, "water", Water);
+    levain_water.section = Some("Levain".to_owned());
+    let mut main = line("900", Unit::G, "tarwebloem", Flour);
+    main.section = Some("Hoofddeeg".to_owned());
+    let proposal = propose(&extract(vec![levain_flour, levain_water, main]), &pantry());
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(11_111), Some(11_111), Some(100_000)]
+    );
+    assert!(
+        proposal.lines[0]
+            .warnings
+            .contains(&LineWarning::InStarterSection)
+    );
+    assert_eq!(proposal.lines[2].section.as_deref(), Some("Hoofddeeg"));
+    assert!(proposal.lines[2].warnings.is_empty());
+}
+
+#[test]
+fn starter_names_get_the_starter_role() {
+    for name in ["levain", "Zuurdesem", "roggedesem", "Starter", "poolish"] {
+        let mut read = line("200", Unit::G, name, Other);
+        read.hydration_pct = Some("80".to_owned());
+        let proposal = propose(&extract(vec![read]), &[]);
+        let line = &proposal.lines[0];
+        assert_eq!(line.role, Starter, "{name}");
+        assert_eq!(line.hydration, Some(pct(80_000)), "{name}");
+        assert_eq!(line.warnings, vec![LineWarning::NoMatch], "{name}");
+    }
+}
+
+#[test]
+fn a_new_starter_without_hydration_is_flagged() {
+    let line = &propose(&extract(vec![line("200", Unit::G, "levain", Starter)]), &[]).lines[0];
+    assert_eq!(line.hydration, None);
+    assert!(line.warnings.contains(&LineWarning::StarterNoHydration));
+
+    let mut bad = self::line("200", Unit::G, "levain", Starter);
+    bad.hydration_pct = Some("600".to_owned());
+    let line = &propose(&extract(vec![bad]), &[]).lines[0];
+    assert_eq!(line.hydration, None);
+    assert!(line.warnings.contains(&LineWarning::HydrationUnreadable));
+    assert!(line.warnings.contains(&LineWarning::StarterNoHydration));
+}
+
+#[test]
+fn an_existing_starter_keeps_its_hydration() {
+    let plain = one("200", Unit::G, "desem", Starter);
+    assert_eq!(plain.hydration, Some(pct(100_000)));
+    assert!(plain.warnings.is_empty());
+
+    let mut read = line("200", Unit::G, "desem", Starter);
+    read.hydration_pct = Some("80".to_owned());
+    let line = &propose(&extract(vec![read]), &pantry()).lines[0];
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::HydrationDiffers {
+            read: pct(80_000),
+            ingredient: pct(100_000)
+        }]
+    );
+
+    let stored_without = ingredient(9, "Levain", Starter, None);
+    let mut read = self::line("200", Unit::G, "levain", Starter);
+    read.hydration_pct = Some("75".to_owned());
+    let line = &propose(&extract(vec![read]), &[stored_without]).lines[0];
+    assert_eq!(line.hydration, Some(pct(75_000)));
+}
+
+#[test]
+fn hydration_is_only_kept_for_starters() {
+    let mut water = line("700", Unit::G, "water", Water);
+    water.hydration_pct = Some("100".to_owned());
+    let line = &propose(&extract(vec![water]), &pantry()).lines[0];
+    assert_eq!(line.hydration, None);
+}
+
+#[test]
+fn names_match_exactly_ignoring_case_accents_and_spacing() {
+    let pantry = vec![ingredient(7, "Crème fraîche", Other, None)];
+    let line = &propose(
+        &extract(vec![line("50", Unit::G, "  creme   FRAICHE ", Other)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(7)));
+    assert!(line.warnings.is_empty());
+}
+
+#[test]
+fn names_match_the_same_words_in_any_order() {
+    let line = one("200", Unit::G, "roggemeel volkoren", Flour);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(5)));
+}
+
+#[test]
+fn other_names_become_new_ingredients_as_read() {
+    let line = one("200", Unit::G, " Tarwebloem type 550 ", Flour);
+    assert_eq!(
+        line.matched,
+        Match::New {
+            name: "Tarwebloem type 550".to_owned()
+        }
+    );
+    assert!(line.warnings.contains(&LineWarning::NoMatch));
+    for near in ["tarwebloemm", "volkoren", "bloem"] {
+        assert!(matches!(
+            one("200", Unit::G, near, Flour).matched,
+            Match::New { .. }
+        ));
+    }
+    assert!(matches!(
+        one("200", Unit::G, "  ", Other).matched,
+        Match::New { .. }
+    ));
+}
+
+#[test]
+fn two_ingredients_with_the_same_words_are_not_chosen_between() {
+    let pantry = vec![
+        ingredient(1, "spelt bloem", Flour, None),
+        ingredient(2, "bloem spelt", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("1", Unit::Kg, "Bloem  Spelt", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
+    let line = &propose(
+        &extract(vec![self::line("1", Unit::Kg, "spelt bloem", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(1)));
+
+    let pantry = vec![
+        ingredient(1, "spelt bloem", Flour, None),
+        ingredient(2, "Spelt  Bloem", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![self::line("1", Unit::Kg, "bloem spelt", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert!(matches!(line.matched, Match::New { .. }));
+    assert!(line.warnings.contains(&LineWarning::AmbiguousMatch));
+}
+
+#[test]
+fn an_existing_ingredient_brings_its_role() {
+    let line = one("1000", Unit::G, "tarwebloem", Other);
+    assert_eq!(line.role, Flour);
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::RoleDiffers {
+            read: Other,
+            ingredient: Flour
+        }]
+    );
+}
+
+#[test]
+fn amounts_are_read_the_dutch_way() {
+    let cases: [(&str, Option<u64>, bool); 18] = [
+        ("1000", Some(1_000_000), false),
+        ("2,5", Some(2_500), false),
+        ("2.5", Some(2_500), false),
+        ("0.250", Some(250), false),
+        (".5", Some(500), false),
+        ("1.000", Some(1_000_000), true),
+        ("1,250", Some(1_250), true),
+        ("1.000,5", Some(1_000_500), false),
+        ("1,000.5", Some(1_000_500), false),
+        ("12.500.000", Some(12_500_000_000), false),
+        ("1,000,000", Some(1_000_000_000), false),
+        ("1,2345", Some(1_235), false),
+        ("1,2344", Some(1_234), false),
+        (" 7 ", Some(7_000), false),
+        ("1/2", None, false),
+        ("", None, false),
+        ("1.00.0", None, false),
+        ("99999999999999999999", None, false),
+    ];
+    for (amount, expected, ambiguous) in cases {
+        let line = one(amount, Unit::G, "zout", Other);
+        assert_eq!(line.grams_x1000, expected, "{amount:?}");
+        assert_eq!(
+            line.warnings.contains(&LineWarning::AmbiguousNumber),
+            ambiguous,
+            "{amount:?}"
+        );
+        assert_eq!(
+            line.warnings.contains(&LineWarning::AmountUnreadable),
+            expected.is_none(),
+            "{amount:?}"
+        );
+    }
+    for amount in ["1.000.0", "1234.567,8", ",", "1,0,0.5", "1..5", "12345.678"] {
+        assert_eq!(
+            one(amount, Unit::G, "zout", Other).grams_x1000,
+            None,
+            "{amount:?}"
+        );
+    }
+    let mut missing = line("0", Unit::G, "zout", Other);
+    missing.amount = None;
+    let line = &propose(&extract(vec![missing]), &pantry()).lines[0];
+    assert!(line.warnings.contains(&LineWarning::AmountUnreadable));
+}
+
+#[test]
+fn a_percentage_a_draft_cannot_hold_is_flagged() {
+    let proposal = propose(
+        &extract(vec![
+            line("10", Unit::G, "tarwebloem", Flour),
+            line("200", Unit::G, "rozijnen", Other),
+            line("0", Unit::G, "zout", Other),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(2_000_000), Some(0)]
+    );
+    assert!(
+        proposal.lines[1]
+            .warnings
+            .contains(&LineWarning::PctOutOfRange)
+    );
+    assert!(
+        proposal.lines[2]
+            .warnings
+            .contains(&LineWarning::PctOutOfRange)
+    );
+}
+
+#[test]
+fn the_dough_weight_read_is_kept() {
+    let mut read = tarwedesem();
+    read.dough_weight_g = Some("1.900".to_owned());
+    assert_eq!(propose(&read, &pantry()).dough_grams_x1000, Some(1_900_000));
+    read.dough_weight_g = Some("ca. 2 kg".to_owned());
+    let proposal = propose(&read, &pantry());
+    assert_eq!(proposal.dough_grams_x1000, None);
+    assert_eq!(proposal.warnings, vec![Warning::DoughWeightUnreadable]);
+}
+
+#[test]
+fn an_empty_extract_proposes_nothing() {
+    let proposal = propose(&extract(Vec::new()), &pantry());
+    assert!(proposal.lines.is_empty());
+    assert_eq!(proposal.dough_grams_x1000, None);
+    assert!(proposal.warnings.is_empty());
+}
+
+fn role() -> impl Strategy<Value = IngredientRole> {
+    prop_oneof![Just(Flour), Just(Water), Just(Starter), Just(Other)]
+}
+
+fn unit() -> impl Strategy<Value = Unit> {
+    prop_oneof![
+        Just(Unit::G),
+        Just(Unit::Kg),
+        Just(Unit::Ml),
+        Just(Unit::L),
+        Just(Unit::Pct),
+        Just(Unit::Pcs),
+        Just(Unit::El),
+        Just(Unit::Tl),
+        Just(Unit::Other),
+    ]
+}
+
+/// A number as a recipe prints it: whole, or with a decimal comma.
+fn amount() -> impl Strategy<Value = (String, u64)> {
+    prop_oneof![
+        (1u64..5_000).prop_map(|n| (n.to_string(), n * 1_000)),
+        (0u64..500, 1u64..10).prop_map(|(n, d)| (format!("{n},{d}"), n * 1_000 + d * 100)),
+    ]
+}
+
+fn extract_line() -> impl Strategy<Value = (ExtractLine, u64)> {
+    (
+        amount(),
+        unit(),
+        role(),
+        prop::sample::select(vec![
+            "tarwebloem",
+            "water",
+            "desem",
+            "zout",
+            "speltbloem",
+            "melk",
+            "olijfolie",
+        ]),
+        proptest::option::of(amount()),
+        proptest::option::of(amount()),
+    )
+        .prop_map(|((text, value), unit, role, name, pct, hydration)| {
+            let mut read = line(&text, unit, name, role);
+            read.pct = pct.map(|p| p.0);
+            read.hydration_pct = hydration.map(|h| h.0);
+            (read, value)
+        })
+}
+
+proptest! {
+    #[test]
+    fn main_flour_with_a_percentage_always_ends_at_exactly_hundred(
+        lines in prop::collection::vec(extract_line(), 0..10)
+    ) {
+        let read: Vec<ExtractLine> = lines.into_iter().map(|(line, _)| line).collect();
+        let proposal = propose(&extract(read), &pantry());
+        let flour: Vec<u32> = proposal
+            .lines
+            .iter()
+            .filter(|line| line.role == Flour)
+            .filter_map(|line| line.pct.map(Pct::thousandths))
+            .collect();
+        prop_assert!(flour.is_empty() || flour.iter().sum::<u32>() == 100_000);
+    }
+
+    #[test]
+    fn every_number_comes_from_what_was_read(
+        lines in prop::collection::vec(extract_line(), 0..10)
+    ) {
+        let read: Vec<ExtractLine> = lines.iter().map(|(line, _)| line.clone()).collect();
+        let proposal = propose(&extract(read.clone()), &pantry());
+        prop_assert_eq!(&proposal, &propose(&extract(read.clone()), &pantry()));
+        prop_assert_eq!(proposal.lines.len(), read.len());
+        for ((line, value), proposed) in lines.iter().zip(&proposal.lines) {
+            let water = proposed.role == Water || ["water", "melk"].contains(&line.name.as_str());
+            let expected = match line.unit {
+                Unit::G => Some(*value),
+                Unit::Kg => Some(value * 1_000),
+                Unit::Ml if water => Some(*value),
+                Unit::L if water => Some(value * 1_000),
+                _ => None,
+            };
+            prop_assert_eq!(proposed.grams_x1000, expected);
+            if proposed.role != Starter {
+                prop_assert_eq!(proposed.hydration, None);
+            }
+            if proposed.grams_x1000.is_none() && line.pct.is_none() && line.unit != Unit::Pct {
+                prop_assert_eq!(proposed.pct, None);
+            }
+            prop_assert_eq!(&proposed.text, &line.text);
+        }
+        let all: Option<u64> = proposal.lines.iter().map(|line| line.grams_x1000).sum();
+        prop_assert_eq!(proposal.dough_grams_x1000, all.filter(|_| !read.is_empty()));
+    }
+
+    #[test]
+    fn a_read_hydration_is_used_as_read(whole in 0u32..=500, tenths in 0u32..10) {
+        let mut read = line("200", Unit::G, "levain", Starter);
+        read.hydration_pct = Some(format!("{whole},{tenths}"));
+        let proposal = propose(&extract(vec![read]), &[]);
+        let expected = whole * 1_000 + tenths * 100;
+        prop_assert_eq!(
+            proposal.lines[0].hydration,
+            (expected <= 500_000).then_some(pct(expected))
+        );
+    }
+
+    #[test]
+    fn grams_to_percentages_and_back_round_trips(
+        flour in prop::collection::vec(1u64..3_000, 1..4),
+        rest in prop::collection::vec((1u64..2_000, prop_oneof![Just(Water), Just(Other)]), 0..6),
+    ) {
+        let names = ["tarwebloem", "volkoren roggemeel", "speltbloem"];
+        let mut read: Vec<ExtractLine> = flour
+            .iter()
+            .zip(names)
+            .map(|(grams, name)| line(&grams.to_string(), Unit::G, name, Flour))
+            .collect();
+        read.extend(rest.iter().enumerate().map(|(i, (grams, role))| {
+            line(&grams.to_string(), Unit::G, &format!("ingredient {i}"), *role)
+        }));
+        let proposal = propose(&extract(read), &pantry());
+
+        let formula = Formula {
+            lines: proposal
+                .lines
+                .iter()
+                .enumerate()
+                .map(|(i, line)| Line {
+                    pct: line.pct.unwrap(),
+                    part: Part::Ingredient(IngredientRef {
+                        id: IngredientId::new(i64::try_from(i).unwrap()),
+                        name: String::new(),
+                        role: line.role,
+                        hydration: None,
+                    }),
+                })
+                .collect(),
+        };
+        let typed: Vec<u64> = flour.iter().chain(rest.iter().map(|(g, _)| g)).copied().collect();
+        let total: u64 = typed.iter().sum();
+        let flour_total: u64 = flour.iter().sum();
+        let lines = u64::try_from(typed.len()).unwrap();
+        // ADR 0053: within (n + 1) times the grams of 0.001% of the flour, plus 2 g.
+        let bound = ((lines + 1) * flour_total).div_ceil(100_000) + 2;
+        let scaled = formula.scale(total).unwrap();
+        for (back, grams) in scaled.iter().zip(&typed) {
+            prop_assert!(
+                back.grams.abs_diff(*grams) <= bound,
+                "{} g back for {} g, bound {}", back.grams, grams, bound
+            );
+        }
+    }
+}
