@@ -3331,6 +3331,21 @@ async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
         "showing changes nothing"
     );
 
+    let wheat = format!("i{}", k.flour.get());
+    let enter = baker
+        .htmx_post(
+            &format!("{version}/lines/0"),
+            &[("part", &wheat), ("pct", "89.2"), ("gewicht", "1661")],
+        )
+        .await;
+    assert_eq!(enter.status, StatusCode::OK, "{}", enter.text);
+    enter.shows("id=\"pct-0\" name=\"pct\" value=\"89.2\"");
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        older,
+        "Enter on a field as shown changes nothing"
+    );
+
     let salt = format!("i{}", k.salt.get());
     let typed = baker
         .htmx_post(

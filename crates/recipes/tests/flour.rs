@@ -99,6 +99,11 @@ fn typed_and_worked_out_percentages_are_rounded_to_a_tenth() {
         thousandths(&flour::round_tenths(&lines)),
         vec![89_200, 10_800, 64_900, 0]
     );
+    let zero_flour = vec![flour(100_000), flour(0), other(65_000)];
+    assert_eq!(
+        thousandths(&flour::round_tenths(&zero_flour)),
+        vec![100_000, 0, 65_000]
+    );
 }
 
 #[test]
@@ -503,11 +508,13 @@ proptest! {
         let flours: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].flour).collect();
         prop_assume!(flours.len() >= 2);
         let index = flours[index % flours.len()];
+        let typed = p;
         let p = ((p + 50) / 100 * 100).max(100);
-        let Ok(after) = flour::apply(&lines, &set(index, p)) else {
+        let Ok(after) = flour::apply(&lines, &set(index, typed)) else {
             prop_assert!(p > 100_000 - 100 * u32::try_from(flours.len() - 1).unwrap());
             return Ok(());
         };
+        prop_assert_eq!(after[index], flour::step(pct(typed)));
         prop_assert_eq!(after[index].thousandths(), p);
         let rest: u64 = flours.iter().filter(|&&i| i != index).map(|&i| u64::from(lines[i].pct.thousandths())).sum();
         let n = u64::try_from(flours.len()).unwrap();

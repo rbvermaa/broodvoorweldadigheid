@@ -78,13 +78,20 @@ pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
 }
 
 /// The percentages rounded to 0.1%, as a recipe read from photos is stored: the flour lines
-/// scaled to exactly 100% ([`to_hundred`]), every other line half up and at least 0.1%. A
-/// line at 0% stays 0%.
+/// above 0% scaled to exactly 100% ([`to_hundred`]), every other line [`step`]ped. A line
+/// at 0% stays 0%, so it is still flagged rather than made part of the recipe.
 #[must_use]
 pub fn round_tenths(lines: &[Share]) -> Vec<Pct> {
-    let mut pcts = to_hundred(lines);
-    for (pct, line) in pcts.iter_mut().zip(lines) {
-        if !line.flour && pct.thousandths() > 0 {
+    let counted: Vec<Share> = lines
+        .iter()
+        .map(|line| Share {
+            flour: line.flour && line.pct.thousandths() > 0,
+            ..*line
+        })
+        .collect();
+    let mut pcts = to_hundred(&counted);
+    for (pct, line) in pcts.iter_mut().zip(&counted) {
+        if !line.flour {
             *pct = step(*pct);
         }
     }
@@ -296,8 +303,10 @@ fn flour_at(lines: &[Share], index: Option<usize>, amount: Amount) -> Result<Vec
     }
 }
 
-/// `pct` half up to 0.1%; anything above 0% is at least 0.1%.
-fn step(pct: Pct) -> Pct {
+/// `pct` half up to 0.1%; anything above 0% is at least 0.1%: how every baker's percentage
+/// that is typed or worked out is stored (ADR 0053, "Rounding").
+#[must_use]
+pub fn step(pct: Pct) -> Pct {
     if pct.thousandths() == 0 {
         pct
     } else {

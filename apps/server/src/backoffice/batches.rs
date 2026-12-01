@@ -1034,7 +1034,7 @@ pub async fn add_line(
             errors.add("ingredient", t(&state, "batch-add-error-ingredient"));
         }
         let pct = parse_pct(&form.pct)
-            .map(recipes::Pct::round_tenths)
+            .map(recipes::flour::step)
             .filter(|p| p.thousandths() > 0 && *p <= recipes::recipes::MAX_LINE_PCT);
         if pct.is_none() {
             errors.add("add_pct", t(&state, "batch-add-error-pct"));
