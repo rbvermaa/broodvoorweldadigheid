@@ -26,3 +26,42 @@ The upload route (slice 3) checks the image type before calling the model: llama
 
 Privacy: imports hold recipes and staff ids, never customer data. The F12 export and
 erase (ADR 0031) do not touch them.
+
+## Model
+
+`make ai-server` runs llama.cpp's `llama-server` from the pinned nixpkgs (Metal on the Mac)
+with **Qwen3-VL-8B-Instruct, Q4_K_M** (`Qwen/Qwen3-VL-8B-Instruct-GGUF`, about 6 GB with its
+mmproj), alias `qwen3-vl-8b`, context 32768, one slot. It downloads into the Hugging Face
+cache in `~/.cache/huggingface` on the first start. It binds to 127.0.0.1:8081: Docker
+Desktop sends `host.docker.internal` to the Mac's loopback, so the stack reaches it without
+opening it to the network (checked from a container). `make ai-check` sends a synthetic
+recipe through `ai::recipe::extract` and prints the JSON. llama-server enforces the strict
+`json_schema` (checked with an enum the true answer is not in).
+
+Test on 2026-12-01, M4 Pro 48 GB, llama.cpp build 12359, with `RECIPE_PROMPT` and the
+`RecipeExtract` schema. Three synthetic recipes from `crates/ai/testdata/`: a clean table
+screenshot (6 ingredient lines), a list in grams with a levain section (11), and the same
+list as a turned, blurred, unevenly lit photo (11). A line is correct when name, amount,
+unit and role are right. Extra lines are method steps or headings put in `lines`. Memory is
+the process footprint with the weights loaded (not memory-mapped) after one image.
+
+| Model (Q4_K_M) | Correct lines (table, list, photo) | Extra lines | Numbers copied exactly | Seconds per image | Memory |
+|---|---|---|---|---|---|
+| Qwen2.5-VL-7B-Instruct | 5/6, 9/11, 8/11 | 0, 6, 6 | No: made up a dough weight (2600, 1300) from "2 broden van ca. 1,3 kg"; "een snufje" became 1 | 15, 30, 30 | 8.0 GB |
+| **Qwen3-VL-8B-Instruct** | 6/6, 9/11, 8/11 | 0, 0, 0 | No: kept "1.000 g" as `1.000`; "een snufje" became 1 | 16, 23, 23 | 11 GB |
+| Qwen3.5-9B (reasoning off) | 6/6, 10/11, 10/11 | 6, 6, 7 | No: kept "1.000 g" as `1.000` | 34, 44, 42 | 8.7 GB |
+| Qwen3-VL-30B-A3B-Instruct | 5/6, 0/11, 0/11 | 7, 10, 10 | No: left every list amount empty and put the whole line in `name` | 18, 25, 25 | 22 GB |
+
+Qwen3-VL-8B at Q8_0 read the same as Q4_K_M, with more extra lines, at 40–55 s per image.
+
+Qwen3-VL-8B is the default: the only model that kept `lines` to the ingredients on every
+image, the fastest on the lists, and it never calculated a number. Qwen3.5-9B misread one
+line less but put every method step into `lines` and took twice as long. The bigger MoE
+model fits in memory but did not follow the schema's intent. The memory difference does
+not matter on 48 GB.
+
+Two misreads are shared by most models, so Rust must catch them, not the model choice:
+"1.000 g" (a thousands separator) comes back as the decimal `1.000`, and a line without a
+number ("een snufje gist") can get amount 1. `recipes::import` must flag both for the baker:
+an amount with three decimals in g or ml, and an amount on a line whose `text` has no
+digit. `AI_HF_REPO` and `AI_MODEL` change the model without code changes.
