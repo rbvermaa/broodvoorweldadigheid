@@ -1594,11 +1594,11 @@
     border-bottom: var(--border-thin) solid var(--color-staff-line);
   }
 
-  .staff-shell .recipe-table-edit tbody tr:not(.recipe-sub-row) > :is(.recipe-grams, .recipe-pct, .recipe-actions) {
+  .staff-shell .recipe-table-edit :is(tbody, tfoot) tr > :is(.recipe-grams, .recipe-pct, .recipe-actions) {
     order: 1;
   }
 
-  .staff-shell .recipe-table-edit tbody tr:not(.recipe-sub-row) > .recipe-name {
+  .staff-shell .recipe-table-edit :is(tbody, tfoot) tr > .recipe-name {
     grid-column: grams / row-end;
   }
 

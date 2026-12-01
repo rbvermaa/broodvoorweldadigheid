@@ -772,7 +772,7 @@ async fn fits_a_phone(driver: &WebDriver, what: &str) -> Result<(), Error> {
              const page = document.documentElement;
              if (page.scrollWidth > page.clientWidth) problems.push(`page ${page.scrollWidth}`);
              for (const el of document.querySelectorAll('main *')) {
-               if (getComputedStyle(el).position !== 'absolute') continue;
+               if (getComputedStyle(el).position !== 'absolute' || !el.offsetParent) continue;
                let box = el.parentElement;
                while (box && box !== document.body && getComputedStyle(box).overflowX === 'visible') {
                  box = box.parentElement;
@@ -784,10 +784,9 @@ async fn fits_a_phone(driver: &WebDriver, what: &str) -> Result<(), Error> {
              return problems;",
             Vec::new(),
         )
-        .await?
-        .json()
-        .clone();
+        .await;
     driver.set_window_rect(0, 0, LAPTOP.0, LAPTOP.1).await?;
+    let problems = problems?.json().clone();
     match problems.as_array() {
         Some(problems) if problems.is_empty() => Ok(()),
         _ => Err(format!("{what} scrolls sideways on a phone: {problems}").into()),
