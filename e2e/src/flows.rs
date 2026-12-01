@@ -1375,11 +1375,12 @@ async fn recipe_import_paste(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error>
     shown(driver, ".import-clip-page:nth-child(3)", false).await?;
     wait_for_text(driver, ".import-clip-page:nth-child(2)", "pasted-3.png").await?;
 
-    // Cmd-V or Ctrl-V outside the box: several files at once, up to the limit.
+    // Cmd-V or Ctrl-V with the "Read with" choice in focus: several files at once, up to the
+    // limit.
     let more: Vec<(&str, &str, Vec<u8>)> = (4..=8)
         .map(|n| ("image.png", "image/png", screenshot(&format!("page {n}"))))
         .collect();
-    paste(driver, "body", &more).await?;
+    paste(driver, "#read_with", &more).await?;
     wait_for_text(
         driver,
         "#import-clip-status",

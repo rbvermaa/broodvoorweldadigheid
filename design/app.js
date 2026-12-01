@@ -350,35 +350,60 @@ const clipKind = async (file) => {
   }
   return null;
 };
-const clipAdd = async (area, files, pasted) => {
+// `how` is "paste", "drop" or "pick"; the picker already offers only the types the
+// server takes. Each step looks the box up again: an error answer replaces the form.
+const clipAdd = async (files, how) => {
+  const area = clipArea();
+  if (!area) {
+    return;
+  }
   const pages = area.querySelectorAll("[data-import-clip-page]");
-  let message = "";
+  let added = "";
+  let refused = "";
   for (const file of files) {
     if (clipPhotos.length >= Number(area.dataset.max)) {
-      message = area.dataset.full;
+      refused = area.dataset.full;
       break;
     }
     if (file.size > Number(area.dataset.maxBytes)) {
-      message = area.dataset.tooLarge;
+      refused = area.dataset.tooLarge;
       continue;
     }
     let photo = file;
-    if (pasted) {
+    if (how !== "pick") {
       const kind = await clipKind(file);
       if (!kind) {
-        message = file.type.startsWith("image/") ? area.dataset.wrongType : area.dataset.notPhoto;
+        refused = file.type.startsWith("image/") ? area.dataset.wrongType : area.dataset.notPhoto;
         continue;
       }
-      clipPasted += 1;
-      photo = new File([file], `pasted-${clipPasted}.${kind[1]}`, { type: kind[0], lastModified: file.lastModified });
+      if (how === "paste") {
+        clipPasted += 1;
+        photo = new File([file], `pasted-${clipPasted}.${kind[1]}`, { type: kind[0], lastModified: file.lastModified });
+      }
     }
     clipPhotos.push(photo);
-    message = pages[clipPhotos.length - 1].dataset.added;
+    added = pages[clipPhotos.length - 1].dataset.added;
   }
-  clipShow(area, message);
+  clipShow(area, [added, refused].filter(Boolean).join(" "));
+};
+// The upload waits until every queued photo is in the input.
+let clipBusy = 0;
+const clipSubmit = (disabled) => {
+  const submit = document.querySelector("#import-form button[type=submit]");
+  if (submit) {
+    submit.disabled = disabled;
+  }
 };
 const clipLater = (work) => {
-  clipQueue = clipQueue.then(work, work);
+  clipBusy += 1;
+  clipSubmit(true);
+  const done = () => {
+    clipBusy -= 1;
+    if (clipBusy === 0) {
+      clipSubmit(false);
+    }
+  };
+  clipQueue = clipQueue.then(work, work).then(done, done);
 };
 // Safari before 14.1 has DataTransfer but cannot construct one.
 const clipCanAdd = () => {
@@ -412,11 +437,13 @@ const clipFiles = (data) => {
   }
   return [...(data.items ?? [])].filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter(Boolean);
 };
-const clipTake = (event, data) => {
+// A paste with focus on the select or the file input still adds the photo.
+const clipTextField = (target) => target.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type=file], [type=checkbox], [type=radio], [type=button], [type=submit])');
+const clipTake = (event, data, how) => {
   const area = clipArea();
   const box = event.target.closest?.("[data-import-clip-box]");
   const files = clipFiles(data);
-  if (!area || (!box && (typing(event) || files.length === 0))) {
+  if (!area || (!box && (clipTextField(event.target) || files.length === 0))) {
     return;
   }
   event.preventDefault();
@@ -424,12 +451,12 @@ const clipTake = (event, data) => {
     area.querySelector("[data-import-clip-status]").textContent = area.dataset.notPhoto;
     return;
   }
-  clipLater(() => clipAdd(area, files, true));
+  clipLater(() => clipAdd(files, how));
 };
-document.addEventListener("paste", (event) => clipTake(event, event.clipboardData));
+document.addEventListener("paste", (event) => clipTake(event, event.clipboardData, "paste"));
 document.addEventListener("drop", (event) => {
   if (event.target.closest?.("[data-import-clip-box]")) {
-    clipTake(event, event.dataTransfer);
+    clipTake(event, event.dataTransfer, "drop");
   }
 });
 document.addEventListener("dragover", (event) => {
@@ -445,12 +472,12 @@ document.addEventListener("input", (event) => {
   }
 });
 document.addEventListener("change", (event) => {
-  const area = clipArea();
-  if (area && event.target.id === "photos") {
+  if (clipArea() && event.target.id === "photos") {
     const picked = [...event.target.files];
-    clipLater(() => clipAdd(area, picked, false));
+    clipLater(() => clipAdd(picked, "pick"));
   }
 });
+// The photo is chosen at the click, so a double tap never removes the next page as well.
 document.addEventListener("click", (event) => {
   const area = clipArea();
   const remove = event.target.closest("[data-import-clip-remove]");
@@ -458,13 +485,21 @@ document.addEventListener("click", (event) => {
   if (!area || (!remove && !clear)) {
     return;
   }
+  const photo = remove && clipPhotos[[...area.querySelectorAll("[data-import-clip-page]")].indexOf(remove.closest("[data-import-clip-page]"))];
   clipLater(() => {
+    const shown = clipArea();
+    if (!shown) {
+      return;
+    }
     if (remove) {
-      clipPhotos.splice([...area.querySelectorAll("[data-import-clip-page]")].indexOf(remove.closest("[data-import-clip-page]")), 1);
+      const at = clipPhotos.indexOf(photo);
+      if (at >= 0) {
+        clipPhotos.splice(at, 1);
+      }
     } else {
       clipPhotos.length = 0;
     }
-    clipShow(area, remove ? area.dataset.removed : area.dataset.cleared);
-    area.querySelector("[data-import-clip-box]").focus();
+    clipShow(shown, remove ? shown.dataset.removed : shown.dataset.cleared);
+    shown.querySelector("[data-import-clip-box]").focus();
   });
 });
