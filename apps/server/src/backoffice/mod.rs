@@ -13,6 +13,7 @@ pub mod customers;
 pub mod extras;
 pub mod form;
 pub mod ingredients;
+pub mod journal;
 pub mod kitchen;
 pub mod label_files;
 pub mod lists;
@@ -58,6 +59,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     customers::routes,
     extras::routes,
     ingredients::routes,
+    journal::routes,
     kitchen::routes,
     label_files::routes,
     lists::routes,

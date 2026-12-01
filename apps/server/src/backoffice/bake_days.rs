@@ -1467,18 +1467,30 @@ pub async fn repeat(
 struct AlertFragment<'a> {
     layout: Layout<'a>,
     text: String,
+    /// Where the problem can be fixed and the link's text.
+    link: Option<(String, String)>,
 }
 
 /// A refused action from a confirmation dialog: htmx gets the alert in the dialog's
 /// result region, a plain post gets the page with the alert.
 /// The alert alone, for a confirmation dialog's result region.
 pub fn alert_fragment(state: &AppState, text: String) -> Response {
+    alert_fragment_linked(state, text, None)
+}
+
+/// [`alert_fragment`] with a link after the text.
+pub fn alert_fragment_linked(
+    state: &AppState,
+    text: String,
+    link: Option<(String, String)>,
+) -> Response {
     pages::render(
         state,
         StatusCode::OK,
         &AlertFragment {
             layout: Layout::new(state),
             text,
+            link,
         },
     )
 }

@@ -24,7 +24,7 @@ taken, no code.
 | Per product one query (`production::progress::for_day`): ordered as on the production list (paid, confirmed, picked up), extras, planned pieces in batches not baked, actual pieces of baked batches (waste included). The bar is "gebakken" then "in een batch", scaled to what is to bake, or to what is made when that is more. The text says "N / M" with N baked and M to bake | One read for the whole card; the same orders the production list counts |
 | The bar is an inline SVG with widths in attributes, styled by classes | No inline styles (design rules), like the chart component |
 | Quick note: `POST /staff/vandaag/notitie`, `Production` permission, CSRF as every form. It writes `production::journal::add` for today in Europe/Amsterdam (the injected clock) and goes back to `/staff?opgeslagen=1`. The temperature takes one decimal with a comma or a dot. Mistakes come back with 422 and the values as typed | The logboek is a production record; today is the bakery's date, also around the clock change |
-| Today's notes are listed under the form, without a link | The logboek screens come with task D; link the day page once it exists |
+| Today's notes are listed under the form; the heading and each note link to today's logboek page (ADR 0058) | The day page shows the notes with the rest of the day |
 | The tile markup lives in `templates/staff/home.html` and `design/staff.css` (`.tile`, `.progress-*`), not in a shared macro | Page patterns are being built elsewhere (ADR 0056); this page can adopt `page_header` later |
 
 Deviations and follow-ups:

@@ -74,7 +74,10 @@ stamp, so a line change clears the allergen approval as before.
 Not changed: `save_draft` and promoting a batch (F14b) store the lines they get; a draft
 saved that way, or one whose ingredient became flour, shows the warning and the action.
 
-Follow-ups from review: the refusal on "Vastzetten" gives the sum but not which draft
-sub-recipe is off; "Bloem herverdelen naar 100%" also shows on a frozen version whose
-recipe already has a draft, where it can only say so; and the percentage inputs are too
-narrow for three decimals (75,294), which proportional shares often have.
+Follow-ups from review (amended 2026-11-30):
+
+| Change | What happens |
+|---|---|
+| Refusal of "Vastzetten" | Names the recipe or draft sub-recipe whose own flour is off, with its version and sum, and links to its edit page (`Error::FlourNotHundred` carries the version) |
+| A frozen version whose recipe has a draft | Shows "Open het concept (versie N)", a link to the draft at the same scale, instead of "Bloem herverdelen naar 100%". A post to rebalance it is still refused |
+| Gram and percentage inputs | As wide as seven characters, such as 100.000 or 99,999 (`--size-digits`, in em so it follows the input's font). On a phone the table scrolls inside its wrapper as before; the page does not |

@@ -1,0 +1,89 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
+{% import "components/staff.html" as s %}
+{#- One day of the logboek (F26, ADR 0058): activity and notes in one timeline, oldest
+   first. The layout follows choc-collab's Log day page (MIT). #}
+{% block title %}{{ date }} · {{ layout.t("logboek-title")? }}{% endblock %}
+{% block page %}
+<p class="log-back"><a href="/staff/logboek">{{ layout.t("logboek-back")? }}</a></p>
+<header class="log-header">
+<div>
+<h1 class="log-day-title">{{ date }}{% if !relative.is_empty() %} {% call s::pill(relative.clone(), "ok") %}{% endcall %}{% endif %}</h1>
+<p class="log-muted">{{ summary }}</p>
+</div>
+{%- let days_label = layout.t("logboek-days-label")? %}
+<nav class="log-pager" aria-label="{{ days_label }}">
+{% if !previous.is_empty() %}<a href="{{ previous }}">{{ layout.icon("chevron-left")? }}<span>{{ layout.t("logboek-previous-day")? }}</span></a>{% endif %}
+{% if !today_href.is_empty() %}<a href="{{ today_href }}">{{ layout.t("logboek-today")? }}</a>{% endif %}
+{% if !next.is_empty() %}<a href="{{ next }}"><span>{{ layout.t("logboek-next-day")? }}</span>{{ layout.icon("chevron-right")? }}</a>{% endif %}
+</nav>
+</header>
+<div role="status">{% if saved %}{% call fb::saved() %}{% endcall %}{% endif %}</div>
+{% call l::split() %}
+<section class="card" aria-labelledby="log-lines-title">
+<h2 id="log-lines-title">{{ layout.t("logboek-lines-title")? }}</h2>
+{% if lines.is_empty() %}
+<p class="log-muted">{{ layout.t("logboek-day-quiet")? }}</p>
+{% else %}
+<ol class="log-lines">
+{% for line in lines %}
+<li class="log-line{% if line.note.is_some() %} log-line-note{% endif %}" id="{{ line.id }}">
+<span class="log-time">{{ line.time }}</span>
+<span class="log-icon">{{ layout.icon(line.icon)? }}</span>
+<div class="log-body">
+{% if let Some(note) = line.note %}
+<span class="visually-hidden">{{ line.text }}</span>
+{% if let Some(form) = note.form %}
+<form method="post" action="{{ note.action }}">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+{% call f::field("textarea", "note", layout.t("vandaag-note-label")?, form.note, layout.t("vandaag-note-hint")?, form.errors.get("note")) %}{% endcall %}
+<div class="today-measure">
+{% call f::field("text", "temp", layout.t("vandaag-note-temp")?, form.temp, "", form.errors.get("temp")) %}{% endcall %}
+{% call f::field("whole", "humidity", layout.t("vandaag-note-humidity")?, form.humidity, "", form.errors.get("humidity")) %}{% endcall %}
+</div>
+{% call l::cluster() %}
+{% call b::button(layout.t("logboek-note-save")?, kind = "submit") %}{% endcall %}
+<a href="{{ action }}#{{ line.id }}">{{ layout.t("logboek-note-cancel")? }}</a>
+{% endcall %}
+</form>
+{% else %}
+{% if !note.text.is_empty() %}<p class="log-note-text">{{ note.text }}</p>{% endif %}
+{% if !note.measured.is_empty() %}<p class="log-note-measured">{{ note.measured }}</p>{% endif %}
+<p class="log-muted">{{ note.author }}{% if note.edited %} · {{ layout.t("logboek-note-edited")? }}{% endif %}
+{%- if !note.edit_href.is_empty() %} · <a href="{{ note.edit_href }}" aria-label="{{ note.edit_label }}">{{ layout.t("logboek-note-edit")? }}</a>{% endif %}</p>
+{% endif %}
+{% else %}
+<p class="log-event"><a href="{{ line.href }}">{{ line.text }}</a>{% if line.scheduled %} {% call s::pill(layout.t("logboek-scheduled")?) %}{% endcall %}{% endif %}{% if line.automatic %} {% call s::pill(layout.t("logboek-automatic")?) %}{% endcall %}{% endif %}</p>
+{% endif %}
+</div>
+</li>
+{% endfor %}
+</ol>
+{% endif %}
+</section>
+{% if can_write && !editing %}
+<section class="card" aria-labelledby="log-add-title">
+<h2 id="log-add-title">{{ layout.t("logboek-add-title")? }}</h2>
+{% if !form.errors.get("day").is_empty() %}{% call fb::alert("error", form.errors.get("day").to_owned()) %}{% endcall %}{% endif %}
+<form method="post" action="{{ action }}">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+{% call f::field("textarea", "note", layout.t("vandaag-note-label")?, form.note, layout.t("vandaag-note-hint")?, form.errors.get("note")) %}{% endcall %}
+<div class="today-measure">
+{% call f::field("text", "temp", layout.t("vandaag-note-temp")?, form.temp, "", form.errors.get("temp")) %}{% endcall %}
+{% call f::field("whole", "humidity", layout.t("vandaag-note-humidity")?, form.humidity, "", form.errors.get("humidity")) %}{% endcall %}
+</div>
+{% call b::button(layout.t("vandaag-note-submit")?, kind = "submit") %}{% endcall %}
+</form>
+</section>
+{% else if !can_write %}
+{% if !form.errors.get("day").is_empty() %}{% call fb::alert("error", form.errors.get("day").to_owned()) %}{% endcall %}{% endif %}
+{% endif %}
+{% endcall %}
+{% endblock %}

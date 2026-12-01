@@ -11,6 +11,7 @@
 {% block page %}
 <h1>{{ heading }}</h1>
 <p><a href="{{ back }}">{{ layout.t("batch-back")? }}</a></p>
+<p><a href="{{ journal }}">{{ layout.t("logboek-batch-link")? }}</a></p>
 {% call s::status(saved) %}{% endcall %}
 {% call tb::table(facts) %}{% endcall %}
 {%- for (href, text) in label_links %}

@@ -171,6 +171,7 @@ async fn render_list(
             "batches-unbatched",
             &[("product", name), ("n", n.to_string())],
         ),
+        link: None,
     }));
     let batches = (!list.is_empty()).then(|| Table {
         id: "batches".to_owned(),
@@ -348,6 +349,7 @@ struct BatchPage<'a> {
     layout: Layout<'a>,
     heading: String,
     back: String,
+    journal: String,
     saved: bool,
     locked: bool,
     editable: bool,
@@ -483,6 +485,7 @@ async fn grams(
             let message = Message {
                 kind: "info",
                 text: t(state, "batch-no-lines"),
+                link: None,
             };
             return Ok((None, None, vec![message]));
         }
@@ -724,7 +727,14 @@ async fn render_batch(
     let locked = stored.status.is_locked();
     if locked {
         let text = t(state, "batch-locked");
-        messages.insert(0, Message { kind: "info", text });
+        messages.insert(
+            0,
+            Message {
+                kind: "info",
+                text,
+                link: None,
+            },
+        );
     }
     if let Some(text) = refused {
         messages.insert(
@@ -732,6 +742,7 @@ async fn render_batch(
             Message {
                 kind: "error",
                 text,
+                link: None,
             },
         );
     }
@@ -773,6 +784,7 @@ async fn render_batch(
             layout: layout(state, session).await?,
             heading: t_with(state, "batch-heading", &[("code", code.clone())]),
             back: list_path(day),
+            journal: super::journal::day_path(day.date),
             saved,
             locked,
             editable: !locked && !day.status.is_final(),

@@ -1,2 +1,2 @@
 {% import "components/feedback.html" as fb %}
-{% call fb::alert("error", text) %}{% endcall %}
+{% call fb::alert("error", text) %}{% if let Some((href, label)) = link %} <a href="{{ href }}">{{ label }}</a>{% endif %}{% endcall %}

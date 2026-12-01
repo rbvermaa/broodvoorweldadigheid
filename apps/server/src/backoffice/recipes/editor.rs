@@ -20,8 +20,8 @@ use recipes::recipes::{self as store, MAX_LEAD_TIME_HOURS, MAX_LINE_PCT};
 use recipes::schedule::default_start;
 use recipes::{
     Amount, Base, FlourWater, Formula, Ingredient, IngredientInput, IngredientRole, Line, LineEdit,
-    LineInput, LinePart, Part, Pct, Recipe, ScaleError, Scaled, Share, SubChoice, Version,
-    ingredients, leaf_grams,
+    LineInput, LinePart, Part, Pct, Recipe, ScaleError, Scaled, Share, SubChoice, SubRecipe,
+    Version, ingredients, leaf_grams,
 };
 use tower_sessions::Session;
 
@@ -36,8 +36,8 @@ use super::method::{
     MethodEditor, MethodState, MethodView, Shown, editor as method_editor, load_view, start_on_page,
 };
 use super::{
-    Message, date_text, grams_text, load_version, pct_text, recipe_path, status_text, sub_label,
-    version_path,
+    Link, Message, date_text, grams_text, load_version, pct_text, recipe_path, status_text,
+    sub_label, version_path,
 };
 use crate::components::{Cell, SelectOption, Table};
 use crate::pages::{self, Layout};
@@ -180,6 +180,8 @@ pub struct FlourRow {
     pub warning: String,
     /// Where "Bloem herverdelen naar 100%" posts; empty for none.
     pub rebalance: String,
+    /// The recipe's draft, offered instead of rebalancing a frozen version.
+    pub draft: Option<Link>,
 }
 
 pub struct Footer {
@@ -291,6 +293,8 @@ pub(super) struct Loaded {
     frozen_subs: HashMap<RecipeVersionId, bool>,
     subs: Vec<SubChoice>,
     products: Vec<PieceProduct>,
+    /// The recipe's draft when this version is frozen.
+    draft: Option<Version>,
 }
 
 pub(super) async fn load(state: &AppState, raw_id: &str, raw_version: &str) -> Step<Loaded> {
@@ -305,6 +309,15 @@ pub(super) async fn load(state: &AppState, raw_id: &str, raw_version: &str) -> S
     let linked = store::products(&mut conn, recipe.id)
         .await
         .map_err(|e| fail(state, &e))?;
+    let draft = if version.is_frozen() {
+        store::versions(&mut conn, recipe.id)
+            .await
+            .map_err(|e| fail(state, &e))?
+            .into_iter()
+            .find(|v| !v.is_frozen())
+    } else {
+        None
+    };
     let all = catalog_products::list_all(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
@@ -329,6 +342,7 @@ pub(super) async fn load(state: &AppState, raw_id: &str, raw_version: &str) -> S
         version,
         formula,
         products,
+        draft,
     })
 }
 
@@ -509,7 +523,60 @@ fn off_text(pct: Pct) -> String {
     }
 }
 
-fn footer(state: &AppState, formula: &Formula, grams: u64, rebalance: &str) -> Option<Footer> {
+/// The refusal of "Vastzetten" for `off`, this version or a draft sub-recipe in its formula,
+/// with a link to where its flour can be fixed.
+fn flour_off_notice(state: &AppState, loaded: &Loaded, off: RecipeVersionId, sum: Pct) -> Message {
+    let found = if off == loaded.version.id {
+        Some((
+            loaded.recipe.id,
+            loaded.recipe.name.as_str(),
+            loaded.version.version,
+        ))
+    } else {
+        find_sub(&loaded.formula, off).map(|sub| (sub.recipe_id, sub.name.as_str(), sub.version))
+    };
+    let Some((recipe_id, name, n)) = found else {
+        return Message {
+            kind: "error",
+            text: t_with(
+                state,
+                "recipe-freeze-flour-off-sub",
+                &[("pct", off_text(sum))],
+            ),
+            link: None,
+        };
+    };
+    let args = [("name", name.to_owned()), ("n", n.to_string())];
+    Message {
+        kind: "error",
+        text: t_with(
+            state,
+            "recipe-freeze-flour-off",
+            &[args[0].clone(), args[1].clone(), ("pct", off_text(sum))],
+        ),
+        link: Some(Link {
+            href: format!("{}/edit", version_path(recipe_id, off)),
+            label: t_with(state, "recipe-freeze-flour-open", &args),
+        }),
+    }
+}
+
+fn find_sub(formula: &Formula, id: RecipeVersionId) -> Option<&SubRecipe> {
+    formula.lines.iter().find_map(|line| match &line.part {
+        Part::Sub(sub) if sub.version_id == id => Some(sub),
+        Part::Sub(sub) => find_sub(&sub.formula, id),
+        Part::Ingredient(_) => None,
+    })
+}
+
+/// What the main-flour warning offers: where "Bloem herverdelen naar 100%" posts, or, for a
+/// frozen version whose recipe has a draft, a link to that draft.
+enum FlourFix {
+    Rebalance(String),
+    Draft(Link),
+}
+
+fn footer(state: &AppState, formula: &Formula, grams: u64, fix: FlourFix) -> Option<Footer> {
     let scaled = formula.scale(grams).ok()?;
     let analysis = formula.analysis().ok()?;
     let leaves = leaf_grams(&scaled);
@@ -531,10 +598,13 @@ fn footer(state: &AppState, formula: &Formula, grams: u64, rebalance: &str) -> O
         } else {
             String::new()
         },
-        rebalance: if main_off {
-            rebalance.to_owned()
-        } else {
-            String::new()
+        rebalance: match &fix {
+            FlourFix::Rebalance(path) if main_off => path.clone(),
+            _ => String::new(),
+        },
+        draft: match fix {
+            FlourFix::Draft(link) if main_off => Some(link),
+            _ => None,
         },
     });
     // Off by less than what the screen shows is not off: a version without own flour can
@@ -557,6 +627,7 @@ fn footer(state: &AppState, formula: &Formula, grams: u64, rebalance: &str) -> O
                 String::new()
             },
             rebalance: String::new(),
+            draft: None,
         });
     Some(Footer {
         main_flour,
@@ -582,6 +653,31 @@ fn footer(state: &AppState, formula: &Formula, grams: u64, rebalance: &str) -> O
             u32::try_from(formula.line_sum()).unwrap_or(u32::MAX),
         )),
     })
+}
+
+fn flour_fix(state: &AppState, loaded: &Loaded, scale: &Scale) -> FlourFix {
+    loaded.draft.as_ref().map_or_else(
+        || {
+            FlourFix::Rebalance(format!(
+                "{}/flour",
+                version_path(loaded.recipe.id, loaded.version.id)
+            ))
+        },
+        |draft| {
+            FlourFix::Draft(Link {
+                href: format!(
+                    "{}/edit?{}",
+                    version_path(loaded.recipe.id, draft.id),
+                    scale.query()
+                ),
+                label: t_with(
+                    state,
+                    "recipe-flour-open-draft",
+                    &[("n", draft.version.to_string())],
+                ),
+            })
+        },
+    )
 }
 
 /// What an editor shows besides the formula.
@@ -611,12 +707,14 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
         notice = Some(Message {
             kind: "error",
             text: error.clone(),
+            link: None,
         });
     }
     if loaded.formula.lines.is_empty() && notice.is_none() {
         notice = Some(Message {
             kind: "info",
             text: t(state, "recipe-no-lines"),
+            link: None,
         });
     }
     let (switch_href, switch_label) = switch.unwrap_or_default();
@@ -635,10 +733,7 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
             state,
             &loaded.formula,
             scale.grams,
-            &format!(
-                "{}/flour",
-                version_path(loaded.recipe.id, loaded.version.id)
-            ),
+            flour_fix(state, loaded, scale),
         ),
         notice,
         saved,
@@ -1007,19 +1102,26 @@ pub async fn freeze(
     session: Session,
     headers: HeaderMap,
     uri: Uri,
-    Path((id, version)): Path<(String, String)>,
+    Path((id, raw_version)): Path<(String, String)>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let loaded = load(&state, &id, &version).await?;
+        let loaded = load(&state, &id, &raw_version).await?;
         let (recipe, version) = (&loaded.recipe, &loaded.version);
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         match store::freeze_checked(&mut conn, recipe.id, version.id, state.clock.as_ref()).await {
             Ok(_) => Ok(saved(&headers, &version_path(recipe.id, version.id))),
-            Err(error @ recipes::Error::FlourNotHundred(_)) => {
+            Err(error @ recipes::Error::FlourNotHundred { version: off, sum }) => {
+                drop(conn);
+                let loaded = load(&state, &id, &raw_version).await?;
+                let notice = flour_off_notice(&state, &loaded, off, sum);
                 if is_htmx(&headers) {
-                    let text = error_text(&state, &error).unwrap_or_default();
-                    return Ok(super::super::bake_days::alert_fragment(&state, text));
+                    let link = notice.link.map(|link| (link.href, link.label));
+                    return Ok(super::super::bake_days::alert_fragment_linked(
+                        &state,
+                        notice.text,
+                        link,
+                    ));
                 }
                 let asked = Asked {
                     state: &state,
@@ -1027,12 +1129,8 @@ pub async fn freeze(
                     headers: &headers,
                     uri: &uri,
                 };
-                let notice = error_text(&state, &error).map(|text| Message {
-                    kind: "error",
-                    text,
-                });
                 let status = refused_status(&headers, Some(&error));
-                render_version(&asked, &loaded, Fields::default(), notice, status).await
+                render_version(&asked, &loaded, Fields::default(), Some(notice), status).await
             }
             Err(recipes::Error::NotFound) => Err(not_found(&state).into()),
             Err(other) => Err(fail(&state, &other).into()),
@@ -1088,6 +1186,7 @@ pub async fn rebalance_flour(
         let notice = Some(Message {
             kind: "error",
             text,
+            link: None,
         });
         let status = refused_status(&headers, Some(&error));
         let current = load(&state, &id, &version).await?;
@@ -1165,6 +1264,7 @@ impl EditView {
             notice: Some(Message {
                 kind: "error",
                 text,
+                link: None,
             }),
             add,
             ..Self::new(scale)
@@ -1298,13 +1398,6 @@ fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
                 &[("max", format!("{}%", pct_value(*max)))],
             ));
         }
-        recipes::Error::FlourNotHundred(sum) => {
-            return Some(t_with(
-                state,
-                "recipe-freeze-flour-off",
-                &[("pct", off_text(*sum))],
-            ));
-        }
         recipes::Error::FlourOnly => "recipe-flour-only",
         recipes::Error::Invalid("grams") => "recipe-line-error-grams",
         recipes::Error::Frozen => "recipe-error-frozen",
@@ -1366,6 +1459,7 @@ pub async fn save_details(
             view.notice = Some(Message {
                 kind: "error",
                 text,
+                link: None,
             });
         }
         view.lead_time = Some(lead_time);

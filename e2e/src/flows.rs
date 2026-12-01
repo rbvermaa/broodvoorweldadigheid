@@ -69,12 +69,13 @@ pub enum Flow {
     PickupList,
     GalleryAxe,
     RecipeEditor,
+    Logboek,
     RecipeFlour,
     IngredientAutosave,
 }
 
 impl Flow {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -83,6 +84,7 @@ impl Flow {
         Self::PickupList,
         Self::GalleryAxe,
         Self::RecipeEditor,
+        Self::Logboek,
         Self::RecipeFlour,
         Self::IngredientAutosave,
     ];
@@ -100,6 +102,7 @@ impl Flow {
             Self::RecipeEditor => {
                 "edit a recipe line, add one by name and add a step on a phone (F14)"
             }
+            Self::Logboek => "open the logboek from Vandaag and add a note on a phone (F26)",
             Self::RecipeFlour => {
                 "a flour percentage moves the other flour lines; the flour stays at 100% (F14)"
             }
@@ -111,7 +114,7 @@ impl Flow {
 
     fn window(self) -> (u32, u32) {
         match self {
-            Self::PickupList | Self::RecipeEditor => PHONE,
+            Self::PickupList | Self::RecipeEditor | Self::Logboek => PHONE,
             _ => LAPTOP,
         }
     }
@@ -132,6 +135,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::PickupList => pickup_list(ctx, &driver).await,
         Flow::GalleryAxe => gallery_is_accessible(ctx, &driver).await,
         Flow::RecipeEditor => recipe_editor(ctx, &driver).await,
+        Flow::Logboek => logboek(ctx, &driver).await,
         Flow::RecipeFlour => recipe_flour(ctx, &driver).await,
         Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
     };
@@ -691,7 +695,8 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
-/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself.
+/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye at
+/// 24.706% leaves the wheat at 75.294%, and the inputs fit such values on a laptop and a phone.
 async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let recipe = seed::flour_recipe(&ctx.pool).await?;
     staff_sign_in(ctx, driver, recipe.owner).await?;
@@ -730,11 +735,65 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     }
     axe(ctx, driver, "recipe after a flour edit").await?;
 
+    set_value(driver, "#pct-1", "24.706").await?;
+    driver
+        .find(By::Css("#pct-1"))
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
+    wait_for("the wheat at 75.294%", || async {
+        let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
+        Ok((value.as_deref() == Some("75.294")).then_some(()))
+    })
+    .await?;
+    inputs_fit(driver, "on a laptop").await?;
+    driver.set_window_rect(0, 0, PHONE.0, PHONE.1).await?;
+    inputs_fit(driver, "on a phone").await?;
+    driver.set_window_rect(0, 0, LAPTOP.0, LAPTOP.1).await?;
+
     let weight = driver.find(By::Css("#gewicht")).await?;
     weight.clear().await?;
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
     wait_for_text(driver, "#receptuur tfoot", "2,000").await
+}
+
+/// Every recipe input shows its longest value, 100.000% or 99,999 g, whole, and the page does
+/// not scroll sideways (the table may, inside its wrapper).
+async fn inputs_fit(driver: &WebDriver, size: &str) -> Result<(), Error> {
+    let cut = driver
+        .execute(
+            "const cut = [];
+             for (const input of document.querySelectorAll('.recipe-input')) {
+               const style = getComputedStyle(input);
+               const room = input.getBoundingClientRect().width
+                 - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+                 - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+               for (const value of [input.value, '100.000', '99,999']) {
+                 const probe = document.createElement('span');
+                 probe.textContent = value;
+                 for (const p of ['fontFamily', 'fontSize', 'fontWeight',
+                   'fontVariantNumeric', 'letterSpacing']) probe.style[p] = style[p];
+                 probe.style.position = 'absolute';
+                 probe.style.whiteSpace = 'pre';
+                 input.parentElement.appendChild(probe);
+                 const width = probe.getBoundingClientRect().width;
+                 probe.remove();
+                 if (width > room) cut.push(`${input.id} ${value}: ${width} > ${room}`);
+               }
+             }
+             const page = document.documentElement;
+             if (page.scrollWidth > page.clientWidth) cut.push(`page ${page.scrollWidth}`);
+             return cut;",
+            Vec::new(),
+        )
+        .await?
+        .json()
+        .clone();
+    match cut.as_array() {
+        Some(cut) if cut.is_empty() => Ok(()),
+        _ => Err(format!("recipe inputs {size} cut off: {cut}").into()),
+    }
 }
 
 async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
@@ -833,6 +892,51 @@ async fn ingredient_autosave(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error>
     fill(driver, "#zoek-overal-q", &recipe.seeds_name).await?;
     wait_for_text(driver, "#zoek-overal-resultaten", &recipe.seeds_name).await?;
     axe(ctx, driver, "search everywhere").await
+}
+
+/// On a phone: Vandaag links to today's logboek page, where a note is added (F26).
+async fn logboek(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let basics = seed::basics(&ctx.pool).await?;
+    let text = format!("Logboek {}", seed::unique());
+    staff_sign_in(ctx, driver, basics.owner).await?;
+    click(driver, ".today-notes-title a").await?;
+    wait_for_text(driver, "#log-add-title", &ctx.staff_t("logboek-add-title")?).await?;
+    if !path(driver).await?.starts_with("/staff/logboek/") {
+        return Err("the Vandaag link did not open a logboek day".into());
+    }
+    axe(ctx, driver, "logboek day").await?;
+
+    fill(driver, "#note", &text).await?;
+    fill(driver, "#temp", "21.5").await?;
+    click(
+        driver,
+        "section[aria-labelledby=\"log-add-title\"] button[type=submit]",
+    )
+    .await?;
+    wait_for_text(driver, ".log-lines", &text).await?;
+    wait_for_text(driver, "[role=status]", &ctx.staff_t("saved")?).await?;
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM journal_entry WHERE note = $1 AND kitchen_temp_tenths_c = 215",
+    )
+    .bind(&text)
+    .fetch_one(&ctx.pool)
+    .await?;
+    if stored != 1 {
+        return Err(format!("{stored} entries saved for the note").into());
+    }
+    axe(ctx, driver, "logboek day with a note").await?;
+
+    driver.goto(ctx.url("/staff/logboek")).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("logboek-title")?).await?;
+    wait_for("a day in the logboek list", || async {
+        Ok(driver
+            .find(By::Css(".log-days .log-day"))
+            .await
+            .ok()
+            .map(|_| ()))
+    })
+    .await?;
+    axe(ctx, driver, "logboek").await
 }
 
 /// Runs axe-core's WCAG 2.2 AA rules on the current page; any violation fails the flow.

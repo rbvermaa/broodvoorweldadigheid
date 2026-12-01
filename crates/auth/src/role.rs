@@ -63,7 +63,7 @@ permissions! {
     Polls => [Owner, Baker],
     /// Exporting and erasing a customer's data on their request (F12, ADR 0031).
     Privacy => [Owner],
-    /// Production list, recipes, batches, labels.
+    /// Production list, recipes, batches, labels, logboek.
     Production => [Owner, Baker],
     /// Cancelling a paid order with its refund, retrying a refund (F6, ADR 0028).
     Refund => [Owner, Baker],

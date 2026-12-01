@@ -5,7 +5,7 @@
 {%- else if kind == "warning" %}{{ layout.icon_labelled("triangle-alert", layout.t("alert-warning")?.as_str())? }}
 {%- else if kind == "error" %}{{ layout.icon_labelled("circle-alert", layout.t("alert-error")?.as_str())? }}
 {%- else %}{{ layout.icon_labelled("info", layout.t("alert-info")?.as_str())? }}{% endif -%}
-<p class="alert-text">{{ text }}</p>
+<p class="alert-text">{{ text }}{{ caller() }}</p>
 </div>
 {% endmacro %}
 

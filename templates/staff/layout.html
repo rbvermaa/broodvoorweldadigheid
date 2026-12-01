@@ -14,7 +14,7 @@
 <a class="staff-nav-link staff-rail-search" href="/staff/zoeken" title="{{ search_title }}" aria-keyshortcuts="Meta+K Control+K" data-search-open>{{ layout.icon("search")? }}<span class="staff-rail-label">{{ layout.t("quick-search-open")? }}</span></a>
 <h2 class="visually-hidden" id="staff-nav-title">{{ layout.t("staff-nav-label")? }}</h2>
 <ul class="staff-nav">
-{% for entry in crate::backoffice::nav::entries() -%}
+{% for entry in layout.staff_nav() -%}
 {%- let label = layout.t(entry.label)? %}
 <li><a class="staff-nav-link" href="{{ entry.path }}" title="{{ label }}"{% let current = layout.nav_current(entry.path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.icon(entry.icon)? }}<span class="staff-rail-label">{{ label }}</span></a></li>
 {% endfor -%}

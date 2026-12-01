@@ -10,13 +10,14 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use bakedays::BakeDay;
 use jiff::Timestamp;
-use production::journal::{self, Author, Entry, EntryInput};
+use production::journal::{self, Entry, EntryInput};
 use production::progress::{self, ProductProgress};
 use recipes::margin::Health;
 use tower_sessions::Session;
 
 use super::costing;
-use super::form::{Errors, Fields};
+use super::form::Fields;
+use super::journal::{self as logboek, NoteForm, read_note};
 use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, layout, saved, t, t_count, t_with,
 };
@@ -65,15 +66,7 @@ pub struct NoteView {
     pub text: String,
     pub measured: String,
     pub byline: String,
-}
-
-/// What the quick-note form shows: the values as typed and their errors.
-#[derive(Default)]
-pub struct NoteForm {
-    pub note: String,
-    pub temp: String,
-    pub humidity: String,
-    pub errors: Errors,
+    pub href: String,
 }
 
 #[derive(Template)]
@@ -90,6 +83,7 @@ struct Page<'a> {
     drop: Option<DropCard>,
     can_note: bool,
     note_action: &'static str,
+    journal_href: String,
     form: NoteForm,
     notes: Vec<NoteView>,
     saved: bool,
@@ -199,42 +193,22 @@ fn invoices_text(state: &AppState, orders: u32, total: domain::Money) -> String 
         })
 }
 
-fn measured(state: &AppState, entry: &Entry) -> String {
-    let temp = entry.kitchen_temp_tenths_c.map(|tenths| {
-        t_with(
-            state,
-            "vandaag-note-temp-value",
-            &[("temp", crate::backoffice::decimal(i64::from(tenths), 1))],
-        )
-    });
-    let humidity = entry.humidity_pct.map(|pct| {
-        t_with(
-            state,
-            "vandaag-note-humidity-value",
-            &[("humidity", pct.to_string())],
-        )
-    });
-    temp.into_iter()
-        .chain(humidity)
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
 fn note_view(state: &AppState, entry: &Entry) -> NoteView {
-    let author = match &entry.author {
-        Author::Staff { name, .. } => name.clone(),
-        Author::Removed => t(state, "vandaag-note-removed-author"),
-    };
     NoteView {
         text: entry.note.clone(),
-        measured: measured(state, entry),
+        measured: logboek::measured(state, entry.kitchen_temp_tenths_c, entry.humidity_pct),
         byline: t_with(
             state,
             "vandaag-note-byline",
             &[
-                ("name", author),
+                ("name", logboek::author(state, entry)),
                 ("time", i18n::Amsterdam::new().time(entry.created_at)),
             ],
+        ),
+        href: format!(
+            "{}#notitie-{}",
+            logboek::day_path(entry.day),
+            entry.id.get()
         ),
     }
 }
@@ -476,6 +450,7 @@ async fn render(
             drop: drop_card,
             can_note,
             note_action: NOTE_PATH,
+            journal_href: logboek::day_path(today),
             form,
             notes,
             saved,
@@ -501,78 +476,6 @@ pub async fn page(
     .unwrap_or_else(Rejection::into_response)
 }
 
-/// Tenths of a degree from `21`, `21,5` or `21.5`; one decimal at most.
-fn parse_tenths(input: &str) -> Option<i32> {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let (whole, tenths) = match input.split_once([',', '.']) {
-        None => (input, 0),
-        Some((whole, fraction)) if fraction.len() == 1 && digits(fraction) => {
-            (whole, fraction.parse().ok()?)
-        }
-        Some(_) => return None,
-    };
-    if !digits(whole) {
-        return None;
-    }
-    whole
-        .parse::<i32>()
-        .ok()?
-        .checked_mul(10)?
-        .checked_add(tenths)
-}
-
-fn read_note(
-    state: &AppState,
-    fields: &Fields,
-    today: jiff::civil::Date,
-) -> Result<EntryInput, NoteForm> {
-    let mut form = NoteForm {
-        note: fields.raw("note").to_owned(),
-        temp: fields.text("temp").to_owned(),
-        humidity: fields.text("humidity").to_owned(),
-        errors: Errors::default(),
-    };
-    let temp = match form.temp.as_str() {
-        "" => None,
-        typed => match parse_tenths(typed) {
-            Some(tenths) if tenths <= journal::MAX_KITCHEN_TEMP_TENTHS_C => Some(tenths),
-            _ => {
-                form.errors
-                    .add("temp", t(state, "vandaag-note-temp-invalid"));
-                None
-            }
-        },
-    };
-    let humidity = match form.humidity.as_str() {
-        "" => None,
-        typed => match typed.parse::<u8>() {
-            Ok(pct) if pct <= journal::MAX_HUMIDITY_PCT => Some(pct),
-            _ => {
-                form.errors
-                    .add("humidity", t(state, "vandaag-note-humidity-invalid"));
-                None
-            }
-        },
-    };
-    let note = form.note.trim();
-    if note.chars().count() > journal::MAX_NOTE_CHARS {
-        form.errors.add("note", t(state, "vandaag-note-too-long"));
-    } else if note.contains('\0') {
-        form.errors.add("note", t(state, "vandaag-note-invalid"));
-    } else if note.is_empty() && temp.is_none() && humidity.is_none() && form.errors.is_empty() {
-        form.errors.add("note", t(state, "vandaag-note-empty"));
-    }
-    if !form.errors.is_empty() {
-        return Err(form);
-    }
-    Ok(EntryInput {
-        day: today,
-        note: note.to_owned(),
-        kitchen_temp_tenths_c: temp,
-        humidity_pct: humidity,
-    })
-}
-
 /// Adds a logboek entry for today, as the bakery's clock reads it.
 pub async fn add_note(
     State(state): State<AppState>,
@@ -584,7 +487,7 @@ pub async fn add_note(
     let run = async {
         super::require(&state, &staff, Permission::Production)?;
         let today = state.clock.now_in_bakery().date();
-        let input = match read_note(&state, &fields, today) {
+        let input = match read_note(&state, &fields, today, today) {
             Ok(input) => input,
             Err(form) => {
                 return render(
@@ -615,17 +518,6 @@ async fn add(state: &AppState, staff: &Staff, input: &EntryInput) -> Step<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn temperatures_take_one_decimal_with_a_comma_or_a_dot() {
-        assert_eq!(parse_tenths("21"), Some(210));
-        assert_eq!(parse_tenths("21,5"), Some(215));
-        assert_eq!(parse_tenths("21.5"), Some(215));
-        assert_eq!(parse_tenths("0"), Some(0));
-        for bad in ["", "21,55", "-3", "21,", ",5", "abc", "99999999999"] {
-            assert_eq!(parse_tenths(bad), None, "{bad}");
-        }
-    }
 
     #[test]
     fn bars_never_overflow() {

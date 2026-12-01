@@ -701,6 +701,13 @@ pub async fn unlink_product(
 pub struct Message {
     pub kind: &'static str,
     pub text: String,
+    /// A link after the text, to where the problem can be fixed.
+    pub link: Option<Link>,
+}
+
+pub struct Link {
+    pub href: String,
+    pub label: String,
 }
 
 fn grams_text(grams: u64) -> String {
