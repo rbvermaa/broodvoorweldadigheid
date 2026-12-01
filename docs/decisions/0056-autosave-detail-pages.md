@@ -94,3 +94,19 @@ the rule stays simple.
 | The closing time autosaves only to a time in the future. Closing now is an explicit "Close poll" button (`POST /staff/polls/{id}/close`) | A closed poll never opens again. A date typed half-way into a field that saves on change must not close it by accident |
 | A closed poll's page shows no closing time field; title, drop and the public switch still save | Only reopening is refused |
 | Delete in place only for a poll nobody voted in, confirmed or not; otherwise the page says to close it | Votes are what the poll is for. A vote being cast holds a lock on the poll row, so a delete never slips in between |
+
+## Charities (F4g)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the name and the website | The store needs both |
+| No delete: archiving uses the inline two-step, and an archived charity's page has "Restore" as its undo | Charities are archived, never deleted (spec, database trigger) |
+| The IBAN is stored without spaces and in capitals, and the field shows it that way after a save | As before; the saved value is the confirmation |
+
+## Pickup locations (F4a)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the name and the address | The store needs both |
+| Delete in place only for a location no Bread Drop uses; its pickup windows go with it | A Bread Drop's pickup slots keep their location |
+| The pickup windows keep their own form and go back to the location | A window is its own object with several fields that are checked together (start before end) |

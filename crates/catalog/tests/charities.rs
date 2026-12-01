@@ -229,3 +229,86 @@ async fn the_database_refuses_to_truncate_charities(mut conn: PoolConnection<Pos
     );
     assert_eq!(charities::list_all(&mut conn).await.unwrap().len(), 1);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn change_edits_the_charity_as_stored_now(mut conn: PoolConnection<Postgres>) {
+    let created = charities::create(&mut conn, &charity("Voedselbank"))
+        .await
+        .unwrap();
+    charities::update(
+        &mut conn,
+        created.id,
+        &CharityInput {
+            description: "Ook in Steenwijk".to_owned(),
+            ..charity("Voedselbank")
+        },
+    )
+    .await
+    .unwrap();
+
+    let changed = charities::change(&mut conn, created.id, |current| CharityInput {
+        url: "https://voedselbank.example".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.url, "https://voedselbank.example");
+    assert_eq!(
+        changed.description, "Ook in Steenwijk",
+        "read inside the change"
+    );
+    assert_eq!(changed.iban.as_deref(), Some("NL91ABNA0417164300"));
+
+    let refused = charities::change(&mut conn, created.id, |current| CharityInput {
+        name: " ".to_owned(),
+        ..current.input()
+    })
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("name"))),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        charities::change(&mut conn, CharityId::new(999), catalog::Charity::input).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn input_round_trips_through_update(mut conn: PoolConnection<Postgres>) {
+    let input = CharityInput {
+        logo_path: Some("logo.png".to_owned()),
+        ..charity("Voedselbank")
+    };
+    let created = charities::create(&mut conn, &input).await.unwrap();
+    assert_eq!(created.input(), input);
+    let updated = charities::update(&mut conn, created.id, &created.input())
+        .await
+        .unwrap();
+    assert_eq!(updated, created);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn restore_undoes_an_archive(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-11-30T12:00:00Z"));
+    let created = charities::create(&mut conn, &charity("Voedselbank"))
+        .await
+        .unwrap();
+    charities::archive(&mut conn, created.id, &clock)
+        .await
+        .unwrap();
+    let restored = charities::restore(&mut conn, created.id).await.unwrap();
+    assert!(restored.is_active());
+    assert_eq!(charities::list_active(&mut conn).await.unwrap().len(), 1);
+    assert!(
+        charities::restore(&mut conn, created.id)
+            .await
+            .unwrap()
+            .is_active(),
+        "restoring an active charity changes nothing"
+    );
+    assert!(matches!(
+        charities::restore(&mut conn, CharityId::new(999)).await,
+        Err(Error::NotFound)
+    ));
+}

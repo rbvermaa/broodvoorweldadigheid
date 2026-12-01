@@ -1102,65 +1102,257 @@ async fn an_unused_product_is_deleted_in_place(pool: PgPool) {
     stored_product(&pool, bread.get()).await;
 }
 
+/// Nieuw for a charity (ADR 0056): its name and website. Returns its id.
+async fn new_charity(owner: &Client<'_>, name: &str) -> i64 {
+    owner
+        .post(
+            "/staff/charities/new",
+            &[("name", name), ("url", "https://voedselbank.example")],
+        )
+        .await
+        .opens_new("/staff/charities")
+}
+
+/// Where one field of a charity's page saves (ADR 0056).
+fn charity_field(id: i64, field: &str) -> String {
+    format!("/staff/charities/{id}/veld/{field}")
+}
+
+async fn stored_charity(pool: &PgPool, id: i64) -> catalog::Charity {
+    let mut conn = pool.acquire().await.expect("conn");
+    charities::get(&mut conn, CharityId::new(id))
+        .await
+        .expect("charity")
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn owner_adds_edits_and_archives_a_charity(pool: PgPool) {
+async fn a_new_charity_asks_only_the_name_and_website(pool: PgPool) {
     let app = app(pool.clone());
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    owner.get("/staff/charities").await.shows(
+        "href=\"/staff/charities/new\" title=\"New charity\" aria-keyshortcuts=\"n\" data-new",
+    );
+
+    let form = owner.get("/staff/charities/new").await;
+    assert_eq!(form.status, StatusCode::OK);
+    form.shows("name=\"name\"");
+    form.shows("name=\"url\"");
+    form.lacks("name=\"iban\"");
+    form.lacks("name=\"description\"");
 
     let wrong = owner
         .post(
             "/staff/charities/new",
-            &[("name", "Voedselbank"), ("url", "voedselbank.nl")],
+            &[("name", ""), ("url", "voedselbank.nl")],
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english("form-has-errors"));
+    wrong.shows(&english("charity-error-name"));
     wrong.shows(&english("charity-error-url"));
+    wrong.shows("value=\"voedselbank.nl\"");
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        charities::list_all(&mut conn)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    drop(conn);
 
-    let created = owner
-        .post(
-            "/staff/charities/new",
-            &[
-                ("name", "Voedselbank"),
-                ("description", "Eten voor wie het nodig heeft"),
-                ("url", "https://voedselbank.example"),
-                ("iban", "nl00 test 0000 0000 00"),
-            ],
-        )
-        .await;
-    let path = created.added_path("/staff/charities");
-    let edited = owner
-        .post(
-            &path,
-            &[
-                ("name", "Voedselbank Frederiksoord"),
-                ("url", "https://voedselbank.example"),
-            ],
-        )
-        .await;
-    let id = path.trim_start_matches("/staff/charities/");
-    edited.redirects_to(&format!("/staff/charities?opgeslagen={id}"));
+    let id = new_charity(&owner, "Voedselbank").await;
+    let page = owner.get(&format!("/staff/charities/{id}?nieuw=1")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.text.matches(" autofocus").count(), 1, "{}", page.text);
+    page.shows("id=\"description\" name=\"description\" rows=\"3\" autofocus");
+    owner
+        .get(&format!("/staff/charities/{id}"))
+        .await
+        .lacks(" autofocus");
+    let fresh = stored_charity(&pool, id).await;
+    assert_eq!(fresh.name, "Voedselbank");
+    assert_eq!(fresh.url, "https://voedselbank.example");
+    assert!(fresh.is_active());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_charity_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let id = new_charity(&owner, "Voedselbank").await;
+    let path = format!("/staff/charities/{id}");
 
     let page = owner.get(&path).await;
-    page.shows(&english("charity-archive"));
-    page.shows(&english_with(
-        "charity-archive-text",
-        &[("name", "Voedselbank Frederiksoord")],
-    ));
+    for field in ["name", "description", "url", "iban", "anbi_rsin"] {
+        page.shows(&format!("action=\"{}\"", charity_field(id, field)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+    page.shows("hx-trigger=\"keyup changed delay:600ms, change, submit\"");
 
-    let archived = owner.htmx(&format!("{path}/archive"), &[]).await;
-    assert_eq!(archived.status, StatusCode::OK);
-    let back = format!("/staff/charities?gearchiveerd={id}");
-    assert_eq!(archived.header("hx-redirect"), back);
-
-    let list = owner.get(&back).await;
-    list.shows(&english("charity-archived"));
-    list.names_saved_row(
-        &english_with("archived-row", &[("name", "Voedselbank Frederiksoord")]),
-        &path,
+    let typing = owner
+        .htmx(
+            &charity_field(id, "description"),
+            &[("description", "Eten voor wie het nodig heeft ")],
+        )
+        .await;
+    assert_eq!(typing.status, StatusCode::OK, "{}", typing.text);
+    typing.shows("<form class=\"autosave\" id=\"veld-description\"");
+    typing.shows("Eten voor wie het nodig heeft </textarea>");
+    typing.lacks("<html");
+    typing.lacks("role=\"alert\"");
+    assert_eq!(
+        stored_charity(&pool, id).await.description,
+        "Eten voor wie het nodig heeft",
+        "stored trimmed"
     );
+
+    let renamed = owner
+        .htmx(
+            &charity_field(id, "name"),
+            &[("name", " Voedselbank Frederiksoord ")],
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("value=\"Voedselbank Frederiksoord\"");
+    renamed.shows("<h1 id=\"detail-titel\">Voedselbank Frederiksoord</h1>");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    assert_eq!(renamed.header("hx-redirect"), "");
+
+    let iban = owner
+        .htmx(
+            &charity_field(id, "iban"),
+            &[("iban", "nl00 test 0000 0000 00")],
+        )
+        .await;
+    assert_eq!(iban.status, StatusCode::OK, "{}", iban.text);
+    iban.shows("value=\"NL00TEST0000000000\"");
+    for (field, value) in [
+        ("url", "https://voedselbank-frederiksoord.example"),
+        ("anbi_rsin", "123456789"),
+    ] {
+        let reply = owner
+            .htmx(&charity_field(id, field), &[(field, value)])
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+        reply.shows(&format!("id=\"veld-{field}\""));
+    }
+    let saved = stored_charity(&pool, id).await;
+    assert_eq!(saved.name, "Voedselbank Frederiksoord");
+    assert_eq!(saved.url, "https://voedselbank-frederiksoord.example");
+    assert_eq!(saved.iban.as_deref(), Some("NL00TEST0000000000"));
+    assert_eq!(saved.anbi_rsin.as_deref(), Some("123456789"));
+    assert_eq!(saved.description, "Eten voor wie het nodig heeft");
+
+    let cleared = owner
+        .htmx(&charity_field(id, "iban"), &[("iban", " ")])
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_charity(&pool, id).await.iban, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn wrong_charity_input_stays_with_an_error_toast(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let id = new_charity(&owner, "Voedselbank").await;
+    let path = format!("/staff/charities/{id}");
+    let before = stored_charity(&pool, id).await;
+
+    for (field, value, message) in [
+        ("name", "", "charity-error-name"),
+        ("url", "voedselbank.nl", "charity-error-url"),
+        ("url", "https://voedsel bank.nl", "charity-error-url"),
+    ] {
+        let reply = owner
+            .htmx(&charity_field(id, field), &[(field, value)])
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        reply.shows(&english(message));
+        reply.shows(&format!("value=\"{value}\""));
+        reply.shows("hx-swap-oob=\"beforeend:#toasts\"");
+        reply.shows(&format!(
+            "<div class=\"toast toast-error\" id=\"toast-veld-{field}\" role=\"alert\">"
+        ));
+    }
+    assert_eq!(stored_charity(&pool, id).await, before);
+
+    let plain = owner.post(&charity_field(id, "url"), &[("url", "")]).await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("charity-error-url"));
+    plain.shows("id=\"veld-name\"");
+    owner
+        .post(
+            &charity_field(id, "description"),
+            &[("description", "Eten voor iedereen")],
+        )
+        .await
+        .redirects_to(&path);
+    assert_eq!(
+        stored_charity(&pool, id).await.description,
+        "Eten voor iedereen"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn charity_field_saves_need_the_role_and_a_known_field(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let id = new_charity(&owner, "Voedselbank").await;
+    assert_eq!(
+        baker
+            .htmx(&charity_field(id, "name"), &[("name", "Gestolen")])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/staff/charities/999/veld/name".to_owned(),
+        "/staff/charities/x/veld/name".to_owned(),
+        charity_field(id, "logo_path"),
+        charity_field(id, "archived_at"),
+        charity_field(id, "archive"),
+    ] {
+        assert_eq!(
+            owner.htmx(&path, &[("name", "Gestolen")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    let stored = stored_charity(&pool, id).await;
+    assert_eq!(stored.name, "Voedselbank");
+    assert!(stored.is_active(), "no field archives");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_charity_is_archived_in_place_and_can_be_restored(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let id = new_charity(&owner, "Voedselbank").await;
+    let path = format!("/staff/charities/{id}");
+    let archive = format!("{path}/archive");
+    let restore = format!("{path}/restore");
+
+    let quiet = owner.get(&path).await;
+    quiet.shows(&format!("href=\"{path}?archiveren=1\""));
+    quiet.shows(&english("charity-archive"));
+    quiet.lacks(&format!("action=\"{archive}\""));
+    quiet.lacks(&format!("action=\"{restore}\""));
+    let asked = owner.get(&format!("{path}?archiveren=1")).await;
+    asked.shows(&english("charity-archive-ask"));
+    asked.shows(&format!("action=\"{archive}\""));
+
+    assert_eq!(
+        baker.post(&archive, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    owner.post(&archive, &[]).await.redirects_to(&path);
     let after = owner.get(&path).await;
     after.shows(&english("charity-is-archived"));
-    after.lacks(&english("charity-archive-confirm"));
+    after.shows(&english("charity-archived"));
+    after.shows(&format!("action=\"{restore}\""));
+    after.lacks(&format!("href=\"{path}?archiveren=1\""));
 
     let mut conn = pool.acquire().await.expect("conn");
     assert!(
@@ -1172,6 +1364,35 @@ async fn owner_adds_edits_and_archives_a_charity(pool: PgPool) {
     let all = charities::list_all(&mut conn).await.expect("list");
     assert_eq!(all.len(), 1, "archived, never deleted");
     assert_eq!(all[0].archived_at, Some(app.clock.now()));
+    drop(conn);
+    owner
+        .get("/staff/charities")
+        .await
+        .shows(&english("charity-archived"));
+
+    let renamed = owner
+        .htmx(&charity_field(id, "name"), &[("name", "Voedselbank oud")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    assert!(
+        !stored_charity(&pool, id).await.is_active(),
+        "stays archived"
+    );
+
+    assert_eq!(
+        baker.post(&restore, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    owner.post(&restore, &[]).await.redirects_to(&path);
+    assert!(stored_charity(&pool, id).await.is_active());
+    owner
+        .get(&path)
+        .await
+        .shows(&format!("href=\"{path}?archiveren=1\""));
+    assert_eq!(
+        owner.post("/staff/charities/999/archive", &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1191,13 +1412,14 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
         &[("days", "2"), ("time", "20:00")],
     ));
 
-    let created = baker
+    let id = baker
         .post(
             "/staff/locations/new",
             &[("name", "Markt"), ("address", "Plein 1, Frederiksoord")],
         )
-        .await;
-    let path = created.added_path("/staff/locations");
+        .await
+        .opens_new("/staff/locations");
+    let path = format!("/staff/locations/{id}");
 
     let wrong = baker
         .post(
@@ -1242,6 +1464,181 @@ async fn locations_and_pickup_windows_are_edited(pool: PgPool) {
         .await;
     assert_eq!(check.status, StatusCode::OK);
     check.shows(&english("form-error-time"));
+}
+
+/// Nieuw for a pickup location (ADR 0056): its name and address. Returns its id.
+async fn new_location(baker: &Client<'_>, name: &str) -> i64 {
+    baker
+        .post(
+            "/staff/locations/new",
+            &[("name", name), ("address", "Plein 1, Frederiksoord")],
+        )
+        .await
+        .opens_new("/staff/locations")
+}
+
+/// Where one field of a pickup location's page saves (ADR 0056).
+fn location_field(id: i64, field: &str) -> String {
+    format!("/staff/locations/{id}/veld/{field}")
+}
+
+async fn stored_location(pool: &PgPool, id: i64) -> bakedays::PickupLocation {
+    let mut conn = pool.acquire().await.expect("conn");
+    bakedays::pickup::get_location(&mut conn, PickupLocationId::new(id))
+        .await
+        .expect("location")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_location_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let form = baker.get("/staff/locations/new").await;
+    assert_eq!(form.status, StatusCode::OK);
+    form.shows("name=\"name\"");
+    form.shows("name=\"address\"");
+    form.lacks("name=\"notes\"");
+    let wrong = baker
+        .post(
+            "/staff/locations/new",
+            &[("name", "Markt"), ("address", " ")],
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english("location-error-address"));
+    wrong.shows("value=\"Markt\"");
+
+    let id = new_location(&baker, "Markt").await;
+    let path = format!("/staff/locations/{id}");
+    let page = baker.get(&format!("{path}?nieuw=1")).await;
+    assert_eq!(page.text.matches(" autofocus").count(), 1, "{}", page.text);
+    page.shows("id=\"notes\" name=\"notes\" rows=\"3\" autofocus");
+    for field in ["name", "address", "notes"] {
+        page.shows(&format!("action=\"{}\"", location_field(id, field)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+    page.shows(&format!("href=\"{path}/windows/new\""));
+
+    let typing = baker
+        .htmx(&location_field(id, "notes"), &[("notes", "Achterom ")])
+        .await;
+    assert_eq!(typing.status, StatusCode::OK, "{}", typing.text);
+    typing.shows("<form class=\"autosave\" id=\"veld-notes\"");
+    typing.shows("Achterom </textarea>");
+    typing.lacks("<html");
+    assert_eq!(stored_location(&pool, id).await.notes, "Achterom");
+
+    let moved = baker
+        .htmx(
+            &location_field(id, "address"),
+            &[("address", "Markt 2\r\nSteenwijk ")],
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text);
+    moved.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    assert_eq!(
+        stored_location(&pool, id).await.address,
+        "Markt 2\r\nSteenwijk"
+    );
+    let before = stored_location(&pool, id).await;
+
+    for (field, message) in [
+        ("name", "location-error-name"),
+        ("address", "location-error-address"),
+    ] {
+        let reply = baker.htmx(&location_field(id, field), &[(field, "")]).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        reply.shows(&english(message));
+        reply.shows(&format!(
+            "<div class=\"toast toast-error\" id=\"toast-veld-{field}\" role=\"alert\">"
+        ));
+    }
+    let plain = baker
+        .post(&location_field(id, "name"), &[("name", "")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("location-error-name"));
+    plain.shows("id=\"veld-notes\"");
+    assert_eq!(stored_location(&pool, id).await, before);
+
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    assert_eq!(
+        counter
+            .htmx(&location_field(id, "name"), &[("name", "Gestolen")])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/staff/locations/999/veld/name".to_owned(),
+        "/staff/locations/x/veld/name".to_owned(),
+        location_field(id, "windows"),
+        location_field(id, "id"),
+    ] {
+        assert_eq!(
+            baker.htmx(&path, &[("name", "Gestolen")]).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(stored_location(&pool, id).await, before);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unused_location_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let id = new_location(&baker, "Markt").await;
+    let page = format!("/staff/locations/{id}");
+    let delete = format!("{page}/verwijderen");
+    baker
+        .post(
+            &format!("{page}/windows/new"),
+            &[
+                ("weekday", "5"),
+                ("starts", "16:00"),
+                ("ends", "17:30"),
+                ("days_before", "1"),
+                ("deadline_time", "12:00"),
+                ("active", "ja"),
+            ],
+        )
+        .await
+        .back_to_list(&page, "toegevoegd");
+
+    let quiet = baker.get(&page).await;
+    quiet.shows(&format!("href=\"{page}?verwijderen=1\""));
+    quiet.lacks(&format!("action=\"{delete}\""));
+    let asked = baker.get(&format!("{page}?verwijderen=1")).await;
+    asked.shows(&english("inline-delete-ask"));
+    asked.shows(&format!("action=\"{delete}\""));
+
+    assert_eq!(
+        counter.post(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    baker
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/locations?verwijderd=1");
+    baker
+        .get("/staff/locations?verwijderd=1")
+        .await
+        .shows(&english("location-deleted"));
+    assert_eq!(baker.get(&page).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(baker.post(&delete, &[]).await.status, StatusCode::NOT_FOUND);
+
+    saturday(&pool).await;
+    let used = format!("/staff/locations/{}", DE_PROEF.get());
+    let shown = baker.get(&used).await;
+    shown.shows(&english("location-delete-in-use"));
+    shown.lacks(&format!("href=\"{used}?verwijderen=1\""));
+    let refused = baker.post(&format!("{used}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&english("location-delete-in-use"));
+    stored_location(&pool, DE_PROEF.get()).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4841,62 +5238,27 @@ async fn a_new_product_opens_its_page_where_each_field_stays_in_place(pool: PgPo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_charity_form_goes_back_to_the_charity_list(pool: PgPool) {
-    let app = app(pool);
-    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
-    let list = "/staff/charities";
-    let fields = |name| [("name", name), ("url", "https://voedselbank.example")];
-
-    let id = owner
-        .post("/staff/charities/new", &fields("Voedselbank"))
-        .await
-        .back_to_list(list, "toegevoegd");
-    let path = format!("{list}/{id}");
-    owner
-        .get(&format!("{list}?toegevoegd={id}"))
-        .await
-        .names_saved_row(&added("Voedselbank"), &path);
-
-    let edited = owner
-        .htmx(&path, &fields("Voedselbank Frederiksoord"))
-        .await;
-    assert_eq!(edited.status, StatusCode::OK);
-    assert_eq!(
-        edited.header("hx-redirect"),
-        format!("{list}?opgeslagen={id}")
-    );
-    owner
-        .get(&format!("{list}?opgeslagen={id}"))
-        .await
-        .names_saved_row(&saved_row("Voedselbank Frederiksoord"), &path);
-
-    let refused = owner.post(&path, &fields("")).await;
-    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    refused.shows("value=\"https://voedselbank.example\"");
-}
-
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn location_and_window_forms_go_back_one_level(pool: PgPool) {
+async fn a_new_location_opens_its_page_and_windows_go_back_to_it(pool: PgPool) {
     let app = app(pool);
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
     let list = "/staff/locations";
-    let fields = |name| [("name", name), ("address", "Plein 1, Frederiksoord")];
+    baker.get(list).await.shows(
+        "href=\"/staff/locations/new\" title=\"New pickup location\" aria-keyshortcuts=\"n\" data-new",
+    );
 
-    let id = baker
-        .post("/staff/locations/new", &fields("Markt"))
-        .await
-        .back_to_list(list, "toegevoegd");
+    let id = new_location(&baker, "Markt").await;
     let path = format!("{list}/{id}");
     baker
-        .get(&format!("{list}?toegevoegd={id}"))
+        .post(&location_field(id, "name"), &[("name", "Markt Steenwijk")])
         .await
-        .names_saved_row(&added("Markt"), &path);
-    let edited = baker.post(&path, &fields("Markt Steenwijk")).await;
-    assert_eq!(edited.back_to_list(list, "opgeslagen"), id);
-    baker
-        .get(&format!("{list}?opgeslagen={id}"))
-        .await
-        .names_saved_row(&saved_row("Markt Steenwijk"), &path);
+        .redirects_to(&path);
+    let renamed = baker
+        .htmx(&location_field(id, "name"), &[("name", "Markt Meppel")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    assert_eq!(renamed.header("hx-redirect"), "");
+    renamed.shows("<h1 id=\"detail-titel\">Markt Meppel</h1>");
+    baker.get(list).await.lacks("table-row-saved");
 
     let window = |starts| {
         [

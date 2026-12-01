@@ -10,7 +10,8 @@ use std::path::Path;
 enum After {
     /// An object's own create or edit form: back to this list, row named and highlighted.
     List(&'static str),
-    /// A section of a hub page (Bread Drop, batch, order, recipe, version, product).
+    /// A section of a hub page (Bread Drop, batch, order, recipe, version, product), or an
+    /// action on a detail page that returns to it (archiving a charity).
     Hub,
     /// An inline htmx edit in a table, or a live check or preview of one field.
     Inline,
@@ -170,24 +171,24 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "place_order",
         Action,
     ),
+    ("charities.rs", "/staff/charities/new", "create", Detail),
     (
         "charities.rs",
-        "/staff/charities/new",
-        "create",
-        List("/staff/charities"),
-    ),
-    ("charities.rs", "/staff/charities/check", "check", Inline),
-    (
-        "charities.rs",
-        "/staff/charities/{id}",
-        "update",
-        List("/staff/charities"),
+        "/staff/charities/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     (
         "charities.rs",
         "/staff/charities/{id}/archive",
         "archive",
-        List("/staff/charities"),
+        Hub,
+    ),
+    (
+        "charities.rs",
+        "/staff/charities/{id}/restore",
+        "restore",
+        Hub,
     ),
     (
         "costing.rs",
@@ -256,16 +257,17 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "undo",
         Inline,
     ),
+    ("locations.rs", "/staff/locations/new", "create", Detail),
     (
         "locations.rs",
-        "/staff/locations/new",
-        "create",
-        List("/staff/locations"),
+        "/staff/locations/{id}/veld/{field}",
+        "save_field",
+        Autosave,
     ),
     (
         "locations.rs",
-        "/staff/locations/{id}",
-        "update",
+        "/staff/locations/{id}/verwijderen",
+        "delete",
         List("/staff/locations"),
     ),
     (

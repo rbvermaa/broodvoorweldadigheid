@@ -1,32 +1,31 @@
 {% extends "staff/layout.html" %}
-{% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
-{% import "components/field.html" as f %}
-{% import "components/layout.html" as l %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
+{% import "staff/location_fields.html" as lf %}
 {% import "staff/macros.html" as s %}
-{% block title %}{{ heading }}{% endblock %}
+{% block title %}{{ head.title }}{% endblock %}
 {% block page %}
-<h1>{{ heading }}</h1>
-{% call s::saved_row(saved) %}{% endcall %}
-{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-<form method="post" action="{{ action }}">
-{% call s::csrf() %}{% endcall %}
-{% call l::form_grid() %}
-{% call f::field("text", "name", layout.t("location-name")?, value = form.name, error = errors.get("name"), required = true) %}{% endcall %}
-{% call f::field("textarea", "address", layout.t("location-address")?, value = form.address, error = errors.get("address"), required = true) %}{% endcall %}
-{% call f::field("textarea", "notes", layout.t("location-notes")?, value = form.notes) %}{% endcall %}
-{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
-{% endcall %}
-</form>
-{% if let Some((table, new_window)) = windows %}
+{% call st::detail("/staff/locations", layout.t("staff-nav-locations")?, head.title, head.subtitle, head.chips) %}
+{% call st::detail_main() %}
+{% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+{% call lf::name() %}{% endcall %}
+{% call lf::address() %}{% endcall %}
+{% call lf::notes() %}{% endcall %}
+<section>
 <h2>{{ layout.t("windows-caption")? }}</h2>
 <p>{{ layout.t("windows-intro")? }}</p>
+{% call s::saved_row(saved) %}{% endcall %}
 <p><a href="{{ new_window }}">{{ layout.t("window-new")? }}</a></p>
-{% if table.rows.is_empty() %}
+{% if windows.rows.is_empty() %}
 {% call fb::empty_state(layout.t("windows-empty-title")?, layout.t("windows-empty-text")?) %}{% endcall %}
 {% else %}
-{% call tb::table(table, saved.href) %}{% endcall %}
+{% call tb::table(windows, saved.href) %}{% endcall %}
 {% endif %}
-{% endif %}
+</section>
+<div class="detail-quiet">
+{% call st::inline_delete(delete) %}{% endcall %}
+</div>
+{% endcall %}
+{% endcall %}
 {% endblock %}
