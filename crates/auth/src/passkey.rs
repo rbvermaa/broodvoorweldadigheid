@@ -7,6 +7,7 @@ use domain::StaffUserId;
 use jiff::Timestamp;
 use sqlx::PgConnection;
 
+use crate::login::LoginId;
 use crate::staff::{Error as StaffError, Row, StaffUser};
 use crate::webauthn::{self, Assertion, NewPasskey, Pending, RelyingParty, StoredPasskey};
 
@@ -119,7 +120,7 @@ pub async fn credential_ids(
 }
 
 /// Stores a verified passkey for an active staff member. Credential ids are unique across
-/// all staff (§7.1 step 24).
+/// all staff (§7.1 step 24). Call it in a transaction: it locks the staff row until the end.
 ///
 /// # Errors
 /// `DuplicateCredential`, `UnknownCredential` when the staff member is gone or inactive, or
@@ -131,6 +132,19 @@ pub async fn add(
     name: &str,
     now: Timestamp,
 ) -> Result<i64, Error> {
+    // Locks the staff row, so a passkey reset waits for this transaction or this waits for
+    // the reset, which clears the user handle.
+    let owner = sqlx::query_scalar!(
+        r#"SELECT id FROM staff_user
+         WHERE id = $1 AND active AND webauthn_user_handle = $2 FOR UPDATE"#,
+        staff.get(),
+        passkey.user_handle,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    if owner.is_none() {
+        return Err(Error::UnknownCredential);
+    }
     let id = sqlx::query_scalar!(
         "INSERT INTO staff_passkey (staff_id, credential_id, public_key, alg, sign_count,
             backup_eligible, backup_state, transports, name, created_at)
@@ -191,7 +205,9 @@ pub fn clean_name(name: &str) -> String {
 }
 
 /// Signs in with a passkey: finds it by the credential id the answer names, checks it
-/// (§7.2) and stores the new counter. Only an active staff member's passkey counts.
+/// (§7.2), stores the new counter and starts the login, in one transaction: a passkey reset
+/// that deletes the passkey either waits for it, and then ends the login, or makes it fail.
+/// Only an active staff member's passkey counts.
 ///
 /// # Errors
 /// `UnknownCredential`, `WebAuthn` for a failed check, `Raced` when another sign-in with
@@ -202,7 +218,7 @@ pub async fn sign_in(
     pending: Pending,
     assertion: &Assertion,
     now: Timestamp,
-) -> Result<StaffUser, Error> {
+) -> Result<(StaffUser, LoginId), Error> {
     let found = sqlx::query!(
         r#"SELECT p.id, p.public_key, p.sign_count, p.backup_eligible,
             s.webauthn_user_handle AS "handle!"
@@ -221,6 +237,7 @@ pub async fn sign_in(
         user_handle: found.handle,
     };
     let signed = webauthn::finish_sign_in(rp, pending, assertion, &stored, now)?;
+    let mut tx = pool.begin().await?;
     let row = sqlx::query_as!(
         Row,
         r#"WITH used AS (
@@ -238,10 +255,13 @@ pub async fn sign_in(
         signed.backup_state,
         to_micros(now),
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::Raced)?;
-    Ok(StaffUser::try_from(row)?)
+    let staff = StaffUser::try_from(row)?;
+    let login = crate::login::start_in(&mut tx, staff.id, now).await?;
+    tx.commit().await?;
+    Ok((staff, login))
 }
 
 /// `false` when the staff member has no passkey with this id.
@@ -314,11 +334,18 @@ pub async fn remove(
 }
 
 /// Removes all of a staff member's passkeys and ends every login they have, since the
-/// device may be lost or stolen (`cli staff passkey-reset`); gives how many passkeys.
+/// device may be lost or stolen (`cli staff passkey-reset`); gives how many passkeys. A new
+/// user handle is made on the next registration, so options handed out before do not work.
 ///
 /// # Errors
 /// A database error.
 pub async fn remove_all(conn: &mut PgConnection, staff: StaffUserId) -> Result<u64, Error> {
+    sqlx::query!(
+        "UPDATE staff_user SET webauthn_user_handle = NULL WHERE id = $1",
+        staff.get()
+    )
+    .execute(&mut *conn)
+    .await?;
     let removed = sqlx::query!("DELETE FROM staff_passkey WHERE staff_id = $1", staff.get())
         .execute(&mut *conn)
         .await?

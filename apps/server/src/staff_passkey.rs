@@ -141,8 +141,8 @@ pub async fn sign_in(
             passkey::sign_in(&state.pool, &rp, pending, &assertion, now).await
         }
     };
-    let user = match result {
-        Ok(user) => user,
+    let (user, login) = match result {
+        Ok(signed_in) => signed_in,
         Err(PasskeyError::Staff(error)) => return json_server_error(&state, &error),
         Err(error) => {
             tracing::warn!(%error, "staff passkey sign-in refused");
@@ -158,7 +158,7 @@ pub async fn sign_in(
             };
         }
     };
-    if let Err(error) = staff_session::sign_in(&state, &session, &user).await {
+    if let Err(error) = staff_session::adopt(&state, &session, &login).await {
         return json_server_error(&state, &error);
     }
     tracing::info!(staff = user.id.get(), role = %user.role, "staff signed in with a passkey");

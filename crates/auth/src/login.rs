@@ -2,6 +2,7 @@ use db::PgPool;
 use db::time::to_micros;
 use domain::StaffUserId;
 use jiff::{SignedDuration, Timestamp};
+use sqlx::PgConnection;
 
 use crate::staff::{Error, Row, StaffUser};
 
@@ -38,6 +39,20 @@ impl std::fmt::Debug for LoginId {
 /// # Errors
 /// A database error.
 pub async fn start(pool: &PgPool, staff: StaffUserId, now: Timestamp) -> Result<LoginId, Error> {
+    let mut conn = pool.acquire().await?;
+    start_in(&mut conn, staff, now).await
+}
+
+/// [`start`] on a connection, so a sign-in can create the login in the transaction that
+/// checked the person.
+///
+/// # Errors
+/// A database error.
+pub async fn start_in(
+    conn: &mut PgConnection,
+    staff: StaffUserId,
+    now: Timestamp,
+) -> Result<LoginId, Error> {
     let (now, idle, absolute) = bounds(now);
     sqlx::query!(
         "DELETE FROM staff_login
@@ -46,7 +61,7 @@ pub async fn start(pool: &PgPool, staff: StaffUserId, now: Timestamp) -> Result<
         absolute,
         idle,
     )
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     let id = sqlx::query_scalar!(
         "INSERT INTO staff_login (staff_id, created_at, last_seen_at)
@@ -56,7 +71,7 @@ pub async fn start(pool: &PgPool, staff: StaffUserId, now: Timestamp) -> Result<
         staff.get(),
         now,
     )
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await?;
     Ok(LoginId(id))
 }

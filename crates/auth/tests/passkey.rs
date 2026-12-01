@@ -66,7 +66,9 @@ async fn sign_in(
     let (options, pending) = webauthn::start_sign_in(&rp(), at).expect("options");
     let response = fake.get_with(&options, tamper);
     let assertion = Assertion::from_json(&response.to_string())?;
-    passkey::sign_in(pool, &rp(), pending, &assertion, at).await
+    passkey::sign_in(pool, &rp(), pending, &assertion, at)
+        .await
+        .map(|(staff, _)| staff)
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -355,4 +357,52 @@ fn names_are_trimmed_and_capped() {
 fn names_lose_control_and_bidi_characters() {
     assert_eq!(passkey::clean_name("Work\nphone\u{202e}"), "Workphone");
     assert_eq!(passkey::clean_name("\u{2066}\t"), "Passkey");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_passkey_sign_in_starts_the_login(pool: PgPool) {
+    let bas = staff(&pool, "Bas", None).await;
+    let mut fake = FakeAuthenticator::new("bakery.test", ORIGIN);
+    register(&pool, &mut fake, &bas, "Key")
+        .await
+        .expect("added");
+    let (options, pending) = webauthn::start_sign_in(&rp(), now()).expect("options");
+    let assertion = Assertion::from_json(&fake.get(&options).to_string()).expect("parsed");
+    let (signed_in, login) = passkey::sign_in(&pool, &rp(), pending, &assertion, now())
+        .await
+        .expect("signed in");
+    assert_eq!(signed_in.id, bas.id);
+    let current = auth::login::current(&pool, &login, now())
+        .await
+        .expect("current");
+    assert_eq!(current.map(|s| s.id), Some(bas.id));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reset_voids_registrations_started_before_it(pool: PgPool) {
+    let bas = staff(&pool, "Bas", None).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let handle = passkey::user_handle(&mut conn, bas.id)
+        .await
+        .expect("handle");
+    let user = User {
+        handle: &handle,
+        name: "Bas",
+        display_name: "Bas",
+    };
+    let (options, pending) =
+        webauthn::start_registration(&rp(), &user, &[], now()).expect("options");
+    passkey::remove_all(&mut conn, bas.id).await.expect("reset");
+    let mut fake = FakeAuthenticator::new("bakery.test", ORIGIN);
+    let response = fake.create(&options, Alg::Es256);
+    let new = webauthn::finish_registration(&rp(), pending, &response.to_string(), now())
+        .expect("verified");
+    assert!(matches!(
+        passkey::add(&mut conn, bas.id, &new, "Late", now()).await,
+        Err(Error::UnknownCredential)
+    ));
+    let fresh = passkey::user_handle(&mut conn, bas.id)
+        .await
+        .expect("handle");
+    assert_ne!(fresh, handle);
 }
