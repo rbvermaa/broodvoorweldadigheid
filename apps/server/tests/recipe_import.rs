@@ -630,6 +630,11 @@ async fn the_paste_box_waits_for_the_script(pool: PgPool) {
         "contenteditable=\"true\" role=\"textbox\" inputmode=\"none\" aria-labelledby=\"import-clip-label\"",
     );
     form.shows("hx-disabled-elt=\"find button[type=submit]\"");
+    form.shows(&format!(
+        "<p class=\"import-uploading htmx-indicator\" role=\"status\" data-import-uploading='{}'>",
+        escaped(&english("import-uploading"))
+    ));
+    form.shows("<span data-import-uploading-text></span></p>");
     form.shows_text(&english("import-clip"));
     form.shows_text(&english("import-clip-hint"));
     form.shows_text(&english("import-clip-remove-all"));

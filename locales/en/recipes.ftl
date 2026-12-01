@@ -209,6 +209,7 @@ import-error-too-many = Choose at most { $max } photos.
 import-error-too-large = { $name } is larger than { $mb } MB.
 import-error-type = { $name } is not a JPEG, PNG or WebP photo. On an iPhone, choose the photo again: it is then sent as JPEG.
 import-error-upload = The photos could not be received. Try fewer or smaller photos.
+import-uploading = Uploading photos…
 import-reading = Reading photos…
 import-reading-hint = This takes about a minute. You can leave this page; the import keeps going.
 import-failed = The photos could not be read.

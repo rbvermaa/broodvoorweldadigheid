@@ -209,6 +209,7 @@ import-error-too-many = Kies hoogstens { $max } foto's.
 import-error-too-large = { $name } is groter dan { $mb } MB.
 import-error-type = { $name } is geen JPEG-, PNG- of WebP-foto. Kies de foto op een iPhone opnieuw: hij gaat dan als JPEG.
 import-error-upload = De foto's kwamen niet goed binnen. Probeer minder of kleinere foto's.
+import-uploading = Foto's uploaden…
 import-reading = Foto's lezen…
 import-reading-hint = Dit duurt ongeveer een minuut. Je kunt deze pagina verlaten; het importeren gaat door.
 import-failed = De foto's konden niet gelezen worden.
