@@ -2,14 +2,13 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("b2b-title")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("b2b-title")? }}</h1>
+{% call st::page_header(layout.t("b2b-title")?, layout.t("b2b-intro")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
-<p>{{ layout.t("b2b-intro")? }}</p>
-{% if invoicing %}<p><a href="/staff/business-accounts/new">{{ layout.t("b2b-new")? }}</a></p>{% endif %}
-{% call se::search(search) %}{% endcall %}
+{% if invoicing %}{% call st::list_toolbar(search, "/staff/business-accounts/new", layout.t("b2b-new")?) %}{% endcall %}{% else %}{% call se::search(search) %}{% endcall %}{% endif %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("b2b-empty-title")?, layout.t("b2b-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}

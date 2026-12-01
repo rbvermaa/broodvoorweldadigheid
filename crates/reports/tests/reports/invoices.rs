@@ -1,7 +1,9 @@
 use domain::{StaffUserId, VatRate};
 use i18n::Translator;
 use orders::audit::{self, Actor};
-use reports::invoices::{self, AccountDetails, Contact, NewBusinessAccount, NewInvoice};
+use reports::invoices::{
+    self, AccountDetails, BusinessAccount, Contact, NewBusinessAccount, NewInvoice,
+};
 use reports::{Error, Period};
 use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
@@ -501,4 +503,146 @@ async fn totals_per_rate_add_up_the_lines_of_drops_in_the_period(
     assert_eq!(made[0].invoice_number, "2026-010");
     assert_eq!(made[0].total, overview.totals.gross().unwrap());
     assert_eq!(made[0].orders, 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_account_changes_one_detail_at_a_time(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let opened = invoices::open_account(
+        &mut conn,
+        &clock,
+        STAFF,
+        &contact("inkoop@dehoek.example"),
+        &details(),
+    )
+    .await
+    .unwrap();
+    let changed = invoices::change_account(&mut conn, &clock, STAFF, opened.id, |account| {
+        AccountDetails {
+            kvk: "87654321".into(),
+            ..account.details()
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.kvk, "87654321");
+    assert_eq!(changed.company_name, opened.company_name);
+    assert_eq!(changed.invoice_email, opened.invoice_email);
+    assert!(matches!(
+        invoices::change_account(&mut conn, &clock, STAFF, opened.id, |account| {
+            AccountDetails {
+                invoice_address: " ".into(),
+                ..account.details()
+            }
+        })
+        .await,
+        Err(Error::Invalid("invoice address"))
+    ));
+    assert!(matches!(
+        invoices::change_account(
+            &mut conn,
+            &clock,
+            STAFF,
+            domain::BusinessAccountId::new(999),
+            BusinessAccount::details
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    let same = invoices::change_account(
+        &mut conn,
+        &clock,
+        STAFF,
+        opened.id,
+        BusinessAccount::details,
+    )
+    .await
+    .unwrap();
+    assert_eq!(same, changed, "saving what is stored changes nothing");
+    let actions: Vec<_> = audit::history(&mut conn, "business_account", opened.id.get())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|h| h.action)
+        .collect();
+    assert_eq!(actions, ["created", "changed"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_account_without_orders_on_account_is_deleted(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let unused = invoices::open_account(
+        &mut conn,
+        &clock,
+        STAFF,
+        &contact("inkoop@dehoek.example"),
+        &details(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !invoices::account_in_use(&mut conn, unused.id)
+            .await
+            .unwrap()
+    );
+    invoices::delete_account(&mut conn, &clock, STAFF, unused.id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        invoices::account_by_id(&mut conn, unused.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        invoices::delete_account(&mut conn, &clock, STAFF, unused.id).await,
+        Err(Error::NotFound)
+    ));
+    let customers: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM customer WHERE email = 'inkoop@dehoek.example'")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(customers, 1, "the customer stays");
+    let actions: Vec<_> = audit::history(&mut conn, "business_account", unused.id.get())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|h| h.action)
+        .collect();
+    assert_eq!(actions, ["created", "deleted"]);
+    assert!(
+        matches!(
+            orders::privacy::erase(
+                &mut conn,
+                unused.customer_id,
+                STAFF,
+                ts("2026-10-20T10:00:00Z")
+            )
+            .await
+            .unwrap(),
+            orders::privacy::Erase::Business
+        ),
+        "the audit log still holds the account's details"
+    );
+
+    let first = drop_on(&mut conn, &clock, "2026-10-31", None).await;
+    let bread = product(&mut conn, &BREAD).await;
+    sell(&mut conn, &first, &[bread]).await;
+    let c = customer(&mut conn, "zaak@example.org").await;
+    let used = invoices::create_account(&mut conn, &account(c))
+        .await
+        .unwrap();
+    on_account_order(
+        &mut conn,
+        c,
+        &first,
+        &[(bread, 1, 545, 9)],
+        "2026-10-21T09:00:00Z",
+    )
+    .await;
+    assert!(invoices::account_in_use(&mut conn, used.id).await.unwrap());
+    assert!(matches!(
+        invoices::delete_account(&mut conn, &clock, STAFF, used.id).await,
+        Err(Error::InUse)
+    ));
+    invoices::account_by_id(&mut conn, used.id).await.unwrap();
 }

@@ -1348,6 +1348,6 @@ fn reviewed(fields: &Fields) -> AllergenInfo {
 }
 
 /// Browsers send line breaks as CRLF; the catalogue keeps LF, so an approval compares equal.
-fn one_newline(text: &str) -> String {
+pub(super) fn one_newline(text: &str) -> String {
     text.replace("\r\n", "\n")
 }

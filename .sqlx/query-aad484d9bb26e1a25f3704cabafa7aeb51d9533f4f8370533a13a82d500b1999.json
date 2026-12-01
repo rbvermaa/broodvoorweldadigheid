@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM \"order\" o\n                WHERE o.customer_id = a.customer_id AND o.payment_mode = 'on_account')\n            OR EXISTS (SELECT 1 FROM manual_invoice i WHERE i.customer_id = a.customer_id)\n            AS \"used!\"\n        FROM business_account a WHERE a.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aad484d9bb26e1a25f3704cabafa7aeb51d9533f4f8370533a13a82d500b1999"
+}

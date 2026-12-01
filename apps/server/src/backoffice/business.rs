@@ -1,6 +1,7 @@
 //! Business customers (F11a): their accounts, staff orders on account, and the overview of
 //! on-account orders to invoice by hand, with its CSV and PDF and the form that records an
-//! invoice.
+//! invoice. An account's page saves each field on its own (ADR 0056); recording an invoice
+//! and placing an order stay explicit buttons on their own pages.
 
 use std::collections::BTreeMap;
 
@@ -26,12 +27,13 @@ use tower_sessions::Session;
 use super::form::{Errors, Fields, parse_count, parse_date};
 use super::lists::pdf_response;
 use super::orders::{order_path, queue_email};
+use super::products::one_newline;
 use super::reports::{Chosen, PeriodForm, PeriodQuery, choose, csv_response, money, report_error};
 use super::{
-    Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
-    layout, not_found, path_id, require, saved, saved_to_list, t, t_with,
+    Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, is_htmx,
+    layout, not_found, path_id, redirect, require, saved, t, t_with,
 };
-use crate::components::{Cell, SelectOption, Table};
+use crate::components::{Cell, InlineDelete, Pill, SelectOption, Table};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -40,7 +42,12 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/staff/business-accounts", get(list))
         .route("/staff/business-accounts/new", get(new_form).post(create))
-        .route("/staff/business-accounts/{id}", get(show).post(update))
+        .route("/staff/business-accounts/{id}", get(show))
+        .route(
+            "/staff/business-accounts/{id}/veld/{field}",
+            post(save_field),
+        )
+        .route("/staff/business-accounts/{id}/verwijderen", post(delete))
         .route("/staff/business-accounts/{id}/invoice", get(invoice_page))
         .route(
             "/staff/business-accounts/{id}/invoice.csv",
@@ -61,7 +68,6 @@ pub fn routes() -> Router<AppState> {
 }
 
 const LIST: &str = "/staff/business-accounts";
-const NEW: &str = "/staff/business-accounts/new";
 /// How far ahead the order form offers bake days.
 const DAYS_AHEAD: i64 = 90;
 
@@ -95,10 +101,17 @@ struct ListPage<'a> {
     table: Table,
 }
 
+/// `?verwijderd=1` after an inline delete.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListFlash {
+    verwijderd: Option<String>,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     staff: Staff,
     Query(flash): Query<Flash>,
+    Query(deleted): Query<ListFlash>,
     Query(search): Query<Search>,
 ) -> Response {
     let run = async {
@@ -157,9 +170,16 @@ pub async fn list(
             head,
             rows,
         };
-        let saved = flash.row(&state, &table, |id| {
-            account_path(BusinessAccountId::new(id))
-        });
+        let saved = if deleted.verwijderd.is_some() {
+            SavedRow {
+                text: t(&state, "b2b-deleted"),
+                href: String::new(),
+            }
+        } else {
+            flash.row(&state, &table, |id| {
+                account_path(BusinessAccountId::new(id))
+            })
+        };
         Ok(pages::render(
             &state,
             StatusCode::OK,
@@ -175,6 +195,81 @@ pub async fn list(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// One field of an account's page, with its own form and route (ADR 0056). The contact is
+/// not a field: it is the customer the account belongs to, fixed when it is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    CompanyName,
+    Kvk,
+    BtwId,
+    InvoiceAddress,
+    InvoiceEmail,
+    OnAccount,
+}
+
+impl Field {
+    const ALL: [Self; 6] = [
+        Self::CompanyName,
+        Self::Kvk,
+        Self::BtwId,
+        Self::InvoiceAddress,
+        Self::InvoiceEmail,
+        Self::OnAccount,
+    ];
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::CompanyName => "company_name",
+            Self::Kvk => "kvk",
+            Self::BtwId => "btw_id",
+            Self::InvoiceAddress => "invoice_address",
+            Self::InvoiceEmail => "invoice_email",
+            Self::OnAccount => "on_account_allowed",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.slug() == slug)
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::CompanyName => "b2b-company",
+            Self::Kvk => "b2b-kvk",
+            Self::BtwId => "b2b-btw-id",
+            Self::InvoiceAddress => "b2b-invoice-address",
+            Self::InvoiceEmail => "b2b-invoice-email",
+            Self::OnAccount => "b2b-on-account",
+        }
+    }
+}
+
+/// What a valid field changes on the account as stored.
+enum Change {
+    CompanyName(String),
+    Kvk(String),
+    BtwId(Option<String>),
+    InvoiceAddress(String),
+    InvoiceEmail(String),
+    OnAccount(bool),
+}
+
+impl Change {
+    fn apply(self, current: &BusinessAccount) -> AccountDetails {
+        let mut details = current.details();
+        match self {
+            Self::CompanyName(name) => details.company_name = name,
+            Self::Kvk(kvk) => details.kvk = kvk,
+            Self::BtwId(id) => details.btw_id = id,
+            Self::InvoiceAddress(address) => details.invoice_address = address,
+            Self::InvoiceEmail(email) => details.invoice_email = email,
+            Self::OnAccount(on) => details.on_account_allowed = on,
+        }
+        details
+    }
+}
+
+/// What the account's fields show, as stored or as typed.
 pub struct AccountForm {
     pub contact_email: String,
     pub contact_name: String,
@@ -193,8 +288,8 @@ fn plausible_email(email: &str) -> bool {
             .is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.'))
 }
 
-/// The field and message for details the crate refused after the form's own checks.
-fn refused_field(state: &AppState, error: &reports::Error) -> Option<Errors> {
+/// The errors a store refusal means; anything else is a 404 or 500.
+fn refused(state: &AppState, error: reports::Error) -> Step<Errors> {
     let (field, id) = match error {
         reports::Error::Invalid("customer already has a business account") => {
             ("contact_email", "b2b-error-exists")
@@ -202,11 +297,38 @@ fn refused_field(state: &AppState, error: &reports::Error) -> Option<Errors> {
         reports::Error::Invalid("contact email") => ("contact_email", "b2b-error-email"),
         reports::Error::Invalid("contact name") => ("contact_name", "b2b-error-text"),
         reports::Error::Invalid("company name") => ("company_name", "b2b-error-text"),
-        _ => return None,
+        reports::Error::Invalid("KvK number") => ("kvk", "b2b-error-kvk"),
+        reports::Error::Invalid("invoice address") => ("invoice_address", "b2b-error-required"),
+        reports::Error::Invalid("invoice email") => ("invoice_email", "b2b-error-email"),
+        reports::Error::NotFound => return Err(not_found(state).into()),
+        other => return Err(report_error(state, &other)),
     };
     let mut errors = Errors::default();
     errors.add(field, t(state, id));
-    Some(errors)
+    Ok(errors)
+}
+
+fn check_required(state: &AppState, errors: &mut Errors, field: &str, value: &str) -> bool {
+    if value.trim().is_empty() {
+        errors.add(field, t(state, "b2b-error-required"));
+        false
+    } else {
+        true
+    }
+}
+
+fn check_kvk(state: &AppState, errors: &mut Errors, kvk: &str) {
+    if check_required(state, errors, "kvk", kvk)
+        && (kvk.len() != 8 || !kvk.bytes().all(|b| b.is_ascii_digit()))
+    {
+        errors.add("kvk", t(state, "b2b-error-kvk"));
+    }
+}
+
+fn check_email(state: &AppState, errors: &mut Errors, field: &str, email: &str) {
+    if check_required(state, errors, field, email) && !plausible_email(email) {
+        errors.add(field, t(state, "b2b-error-email"));
+    }
 }
 
 impl AccountForm {
@@ -236,56 +358,75 @@ impl AccountForm {
         }
     }
 
-    fn posted(fields: &Fields) -> Self {
-        Self {
-            contact_email: fields.text("contact_email").to_owned(),
-            contact_name: fields.text("contact_name").to_owned(),
-            company_name: fields.text("company_name").to_owned(),
-            kvk: fields.text("kvk").replace(' ', ""),
-            btw_id: fields.text("btw_id").to_owned(),
-            invoice_address: fields.raw("invoice_address").trim().to_owned(),
-            invoice_email: fields.text("invoice_email").to_owned(),
-            on_account_allowed: fields.checked("on_account_allowed"),
+    /// Replaces `field` with what was posted for it, as typed.
+    fn take(&mut self, field: Field, fields: &Fields) {
+        match field {
+            Field::CompanyName => self.company_name = fields.text("company_name").to_owned(),
+            Field::Kvk => self.kvk = fields.text("kvk").replace(' ', ""),
+            Field::BtwId => self.btw_id = fields.text("btw_id").to_owned(),
+            Field::InvoiceAddress => {
+                self.invoice_address = one_newline(fields.raw("invoice_address"));
+            }
+            Field::InvoiceEmail => self.invoice_email = fields.text("invoice_email").to_owned(),
+            Field::OnAccount => self.on_account_allowed = fields.checked("on_account_allowed"),
         }
     }
 
-    /// The details, and for a new account also the contact.
-    fn validate(&self, state: &AppState, new: bool) -> Result<(Contact, AccountDetails), Errors> {
-        let mut errors = Errors::default();
-        let mut required = |field: &str, value: &str| {
-            if value.is_empty() {
-                errors.add(field, t(state, "b2b-error-required"));
-                false
-            } else {
-                true
-            }
-        };
-        let mut wanted = vec![
-            ("company_name", self.company_name.as_str()),
-            ("kvk", self.kvk.as_str()),
-            ("invoice_address", self.invoice_address.as_str()),
-            ("invoice_email", self.invoice_email.as_str()),
-        ];
-        if new {
-            wanted.push(("contact_email", self.contact_email.as_str()));
-            wanted.push(("contact_name", self.contact_name.as_str()));
-        }
-        let filled: BTreeMap<&str, bool> = wanted
-            .into_iter()
-            .map(|(field, value)| (field, required(field, value)))
-            .collect();
-        let filled = |field: &str| filled.get(field).copied().unwrap_or(false);
-        if filled("kvk") && (self.kvk.len() != 8 || !self.kvk.bytes().all(|b| b.is_ascii_digit())) {
-            errors.add("kvk", t(state, "b2b-error-kvk"));
-        }
-        for (field, value) in [
-            ("invoice_email", &self.invoice_email),
-            ("contact_email", &self.contact_email),
+    /// Nieuw: the contact, who is fixed from then on, and the details the store needs.
+    fn posted_new(fields: &Fields) -> Self {
+        let mut form = Self::empty();
+        form.contact_email = fields.text("contact_email").to_owned();
+        form.contact_name = fields.text("contact_name").to_owned();
+        for field in [
+            Field::CompanyName,
+            Field::Kvk,
+            Field::InvoiceAddress,
+            Field::InvoiceEmail,
         ] {
-            if filled(field) && !plausible_email(value) {
-                errors.add(field, t(state, "b2b-error-email"));
-            }
+            form.take(field, fields);
         }
+        form
+    }
+
+    /// `field` checked, as the change it makes.
+    fn change(&self, field: Field, state: &AppState) -> Result<Change, Errors> {
+        let mut errors = Errors::default();
+        let change = match field {
+            Field::CompanyName => {
+                check_required(state, &mut errors, "company_name", &self.company_name);
+                Change::CompanyName(self.company_name.clone())
+            }
+            Field::Kvk => {
+                check_kvk(state, &mut errors, &self.kvk);
+                Change::Kvk(self.kvk.clone())
+            }
+            Field::BtwId => Change::BtwId((!self.btw_id.is_empty()).then(|| self.btw_id.clone())),
+            Field::InvoiceAddress => {
+                let address = self.invoice_address.trim();
+                check_required(state, &mut errors, "invoice_address", address);
+                Change::InvoiceAddress(address.to_owned())
+            }
+            Field::InvoiceEmail => {
+                check_email(state, &mut errors, "invoice_email", &self.invoice_email);
+                Change::InvoiceEmail(self.invoice_email.clone())
+            }
+            Field::OnAccount => Change::OnAccount(self.on_account_allowed),
+        };
+        if errors.is_empty() {
+            Ok(change)
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn validate_new(&self, state: &AppState) -> Result<(Contact, AccountDetails), Errors> {
+        let mut errors = Errors::default();
+        check_email(state, &mut errors, "contact_email", &self.contact_email);
+        check_required(state, &mut errors, "contact_name", &self.contact_name);
+        check_required(state, &mut errors, "company_name", &self.company_name);
+        check_kvk(state, &mut errors, &self.kvk);
+        check_required(state, &mut errors, "invoice_address", &self.invoice_address);
+        check_email(state, &mut errors, "invoice_email", &self.invoice_email);
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -297,67 +438,142 @@ impl AccountForm {
             AccountDetails {
                 company_name: self.company_name.clone(),
                 kvk: self.kvk.clone(),
-                btw_id: (!self.btw_id.is_empty()).then(|| self.btw_id.clone()),
-                invoice_address: self.invoice_address.clone(),
+                btw_id: None,
+                invoice_address: self.invoice_address.trim().to_owned(),
                 invoice_email: self.invoice_email.clone(),
                 on_account_allowed: self.on_account_allowed,
             },
         ))
     }
+
+    /// The id of the input that gets `autofocus` after Nieuw: the VAT ID, the one detail
+    /// Nieuw does not ask, while it is empty.
+    fn first_empty(&self) -> String {
+        if self.btw_id.is_empty() {
+            "btw_id".to_owned()
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// What the field macros in templates/staff/business_account_fields.html read.
+pub struct FieldsView {
+    path: String,
+    pub form: AccountForm,
+    pub errors: Errors,
+    /// The id of the input that gets `autofocus`, or empty.
+    pub focus: String,
+}
+
+impl FieldsView {
+    fn new(id: BusinessAccountId, form: AccountForm, errors: Errors) -> Self {
+        Self {
+            path: account_path(id),
+            form,
+            errors,
+            focus: String::new(),
+        }
+    }
+
+    pub fn action(&self, field: &str) -> String {
+        format!("{}/veld/{field}", self.path)
+    }
+}
+
+/// The header of the detail page.
+pub struct Head {
+    pub title: String,
+    pub subtitle: String,
+    pub chips: Vec<Pill>,
+}
+
+/// The aside: the contact, and the links to invoicing and ordering on account.
+pub struct Aside {
+    pub contact: String,
+    pub invoice_href: String,
+    /// Empty while the account may not order on account.
+    pub order_href: String,
+}
+
+#[derive(Template)]
+#[template(path = "staff/business_account_new.html")]
+struct NewPage<'a> {
+    layout: Layout<'a>,
+    form: AccountForm,
+    errors: Errors,
 }
 
 #[derive(Template)]
 #[template(path = "staff/business_account.html")]
-struct AccountPage<'a> {
+struct DetailPage<'a> {
     layout: Layout<'a>,
-    heading: String,
-    action: String,
-    /// The account's own links; `None` for a new account.
-    links: Option<(String, String)>,
-    new: bool,
-    contact: String,
-    form: AccountForm,
-    errors: Errors,
-    saved: bool,
+    head: Head,
+    v: FieldsView,
+    aside: Aside,
+    delete: InlineDelete,
 }
 
-async fn render_account(
+/// One field after a save: the field, and on success the header and the aside out of
+/// band; on a refusal the field as typed with its error and a toast.
+#[derive(Template)]
+#[template(path = "staff/business_account_field.html")]
+struct FieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: FieldsView,
+    saved: Option<(Head, Aside)>,
+    toast: String,
+    toast_id: String,
+    toast_href: String,
+}
+
+fn head(state: &AppState, account: &BusinessAccount) -> Head {
+    let chip = if account.on_account_allowed {
+        Pill {
+            text: t(state, "b2b-chip-on-account"),
+            tone: "ok",
+        }
+    } else {
+        Pill {
+            text: t(state, "b2b-chip-no-account"),
+            tone: "",
+        }
+    };
+    Head {
+        title: account.company_name.clone(),
+        subtitle: t_with(state, "b2b-subtitle-kvk", &[("kvk", account.kvk.clone())]),
+        chips: vec![chip],
+    }
+}
+
+fn aside(account: &BusinessAccount) -> Aside {
+    let path = account_path(account.id);
+    Aside {
+        contact: account.contact_email.clone(),
+        invoice_href: format!("{path}/invoice"),
+        order_href: if account.on_account_allowed {
+            format!("{path}/order")
+        } else {
+            String::new()
+        },
+    }
+}
+
+async fn render_new(
     state: &AppState,
     session: &Session,
     status: StatusCode,
-    account: Option<&BusinessAccount>,
     form: AccountForm,
     errors: Errors,
-    saved: bool,
 ) -> Outcome {
-    let (heading, action, links) = match account {
-        Some(a) => {
-            let path = account_path(a.id);
-            (
-                a.company_name.clone(),
-                path.clone(),
-                Some((format!("{path}/invoice"), format!("{path}/order"))),
-            )
-        }
-        None => (t(state, "b2b-new"), NEW.to_owned(), None),
-    };
     Ok(pages::render(
         state,
         status,
-        &AccountPage {
+        &NewPage {
             layout: layout(state, session).await?,
-            heading,
-            action,
-            new: links.is_none(),
-            contact: t_with(
-                state,
-                "b2b-contact-fixed",
-                &[("email", form.contact_email.clone())],
-            ),
-            links,
             form,
             errors,
-            saved,
         },
     ))
 }
@@ -365,20 +581,19 @@ async fn render_account(
 pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
     let run = async {
         require(&state, &staff, Permission::Invoicing)?;
-        render_account(
+        render_new(
             &state,
             &session,
             StatusCode::OK,
-            None,
             AccountForm::empty(),
             Errors::default(),
-            false,
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// Nieuw: opens the account and its page, which focuses the VAT ID.
 pub async fn create(
     State(state): State<AppState>,
     staff: Staff,
@@ -388,13 +603,11 @@ pub async fn create(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Invoicing)?;
-        let form = AccountForm::posted(&fields);
+        let form = AccountForm::posted_new(&fields);
         let status = invalid_status(&headers);
-        let (contact, details) = match form.validate(&state, true) {
+        let (contact, details) = match form.validate_new(&state) {
             Ok(valid) => valid,
-            Err(errors) => {
-                return render_account(&state, &session, status, None, form, errors, false).await;
-            }
+            Err(errors) => return render_new(&state, &session, status, form, errors).await,
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let result = invoices::open_account(
@@ -407,21 +620,66 @@ pub async fn create(
         .await;
         drop(conn);
         match result {
-            Ok(account) => Ok(saved_to_list(
+            Ok(account) => Ok(redirect(
                 &headers,
-                LIST,
-                RowChange::Added,
-                account.id.get(),
+                format!("{}?nieuw=1", account_path(account.id)),
             )),
-            Err(error) => match refused_field(&state, &error) {
-                Some(errors) => {
-                    render_account(&state, &session, status, None, form, errors, false).await
-                }
-                None => Err(report_error(&state, &error)),
-            },
+            Err(error) => {
+                let errors = refused(&state, error)?;
+                render_new(&state, &session, status, form, errors).await
+            }
         }
     };
     run.await.unwrap_or_else(Rejection::into_response)
+}
+
+async fn in_use(state: &AppState, id: BusinessAccountId) -> Step<bool> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    invoices::account_in_use(&mut conn, id)
+        .await
+        .map_err(|e| report_error(state, &e))
+}
+
+/// `?nieuw=1` after Nieuw, `?verwijderen=1` with the delete question open.
+#[derive(Debug, Default, Deserialize)]
+pub struct DetailQuery {
+    nieuw: Option<String>,
+    verwijderen: Option<String>,
+}
+
+/// The detail page; `v` holds what the fields show (as stored, or as typed with errors).
+async fn render_detail(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    account: &BusinessAccount,
+    v: FieldsView,
+    query: &DetailQuery,
+) -> Outcome {
+    let path = account_path(account.id);
+    let refused = if in_use(state, account.id).await? {
+        vec![t(state, "b2b-delete-in-use")]
+    } else {
+        Vec::new()
+    };
+    Ok(pages::render(
+        state,
+        status,
+        &DetailPage {
+            layout: layout(state, session).await?,
+            head: head(state, account),
+            aside: aside(account),
+            delete: InlineDelete {
+                label: t(state, "b2b-delete"),
+                action: format!("{path}/verwijderen"),
+                ask_href: format!("{path}?verwijderen=1"),
+                cancel_href: path,
+                confirming: query.verwijderen.is_some(),
+                refused,
+            },
+            v,
+        },
+    ))
 }
 
 pub async fn show(
@@ -429,88 +687,153 @@ pub async fn show(
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
-    Query(flash): Query<Flash>,
+    Query(query): Query<DetailQuery>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Invoicing)?;
         let account = load(&state, &id).await?;
-        let form = AccountForm::of(&account);
-        render_account(
-            &state,
-            &session,
-            StatusCode::OK,
-            Some(&account),
-            form,
-            Errors::default(),
-            flash.saved(),
-        )
-        .await
+        let mut v = FieldsView::new(account.id, AccountForm::of(&account), Errors::default());
+        if query.nieuw.is_some() {
+            v.focus = v.form.first_empty();
+        }
+        render_detail(&state, &session, StatusCode::OK, &account, v, &query).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn update(
+/// One field of an account's page (ADR 0056): checked, then stored on its own with an
+/// audit entry. htmx gets the field back, 200 or 422 with a toast; a plain post goes back
+/// to the page, or shows it with the error.
+pub async fn save_field(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path((id, field)): Path<(String, String)>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Invoicing)?;
+        let before = load(&state, &id).await?;
+        let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
+        let mut form = AccountForm::of(&before);
+        form.take(field, &fields);
+        let outcome = match form.change(field, &state) {
+            Err(errors) => Err(errors),
+            Ok(change) => {
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+                let changed = invoices::change_account(
+                    &mut conn,
+                    state.clock.as_ref(),
+                    Actor::Staff(staff.0.id),
+                    before.id,
+                    |current| change.apply(current),
+                )
+                .await;
+                match changed {
+                    Ok(saved) => Ok(saved),
+                    Err(error) => Err(refused(&state, error)?),
+                }
+            }
+        };
+        match (outcome, is_htmx(&headers)) {
+            (Ok(after), false) => Ok(redirect(&headers, account_path(after.id))),
+            (Ok(after), true) => {
+                let mut shown = AccountForm::of(&after);
+                // The address saves while you type: answer with it as typed, so a space or
+                // line break at the end is not taken away mid-word. It is stored trimmed.
+                if field == Field::InvoiceAddress {
+                    shown.invoice_address = form.invoice_address;
+                }
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    v: FieldsView::new(after.id, shown, Errors::default()),
+                    saved: Some((head(&state, &after), aside(&after))),
+                    toast: String::new(),
+                    toast_id: String::new(),
+                    toast_href: String::new(),
+                };
+                Ok(pages::render(&state, StatusCode::OK, &page))
+            }
+            (Err(errors), true) => {
+                let error = match errors.get(field.slug()) {
+                    "" => t(&state, "form-has-errors"),
+                    own => own.to_owned(),
+                };
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    toast: t_with(
+                        &state,
+                        "toast-not-saved",
+                        &[("field", t(&state, field.label())), ("error", error)],
+                    ),
+                    toast_id: format!("toast-veld-{}", field.slug()),
+                    toast_href: format!("#veld-{}", field.slug()),
+                    v: FieldsView::new(before.id, form, errors),
+                    saved: None,
+                };
+                Ok(pages::render(
+                    &state,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &page,
+                ))
+            }
+            (Err(errors), false) => {
+                let v = FieldsView::new(before.id, form, errors);
+                render_detail(
+                    &state,
+                    &session,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &before,
+                    v,
+                    &DetailQuery::default(),
+                )
+                .await
+            }
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Ja" of the inline delete: only an account without orders on account or invoices;
+/// otherwise the page with the reason (409). The customer stays.
+pub async fn delete(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Invoicing)?;
         let account = load(&state, &id).await?;
-        let mut form = AccountForm::posted(&fields);
-        form.contact_email.clone_from(&account.contact_email);
-        let details = match form.validate(&state, false) {
-            Ok((_, details)) => details,
-            Err(errors) => {
-                let status = invalid_status(&headers);
-                return render_account(
-                    &state,
-                    &session,
-                    status,
-                    Some(&account),
-                    form,
-                    errors,
-                    false,
-                )
-                .await;
-            }
-        };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        let result = invoices::update_account(
+        let deleted = invoices::delete_account(
             &mut conn,
             state.clock.as_ref(),
             Actor::Staff(staff.0.id),
             account.id,
-            &details,
         )
         .await;
         drop(conn);
-        match result {
-            Ok(_) => Ok(saved_to_list(
-                &headers,
-                LIST,
-                RowChange::Saved,
-                account.id.get(),
-            )),
-            Err(error) => match refused_field(&state, &error) {
-                Some(errors) => {
-                    let status = invalid_status(&headers);
-                    render_account(
-                        &state,
-                        &session,
-                        status,
-                        Some(&account),
-                        form,
-                        errors,
-                        false,
-                    )
-                    .await
-                }
-                None => Err(report_error(&state, &error)),
-            },
+        match deleted {
+            Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
+            Err(reports::Error::InUse) => {
+                let v = FieldsView::new(account.id, AccountForm::of(&account), Errors::default());
+                render_detail(
+                    &state,
+                    &session,
+                    StatusCode::CONFLICT,
+                    &account,
+                    v,
+                    &DetailQuery::default(),
+                )
+                .await
+            }
+            Err(reports::Error::NotFound) => Err(not_found(&state).into()),
+            Err(other) => Err(report_error(&state, &other)),
         }
     };
     run.await.unwrap_or_else(Rejection::into_response)

@@ -1,0 +1,22 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("b2b-new")? }}{% endblock %}
+{% block page %}
+<a class="detail-back" href="/staff/business-accounts">{{ layout.icon("arrow-left")? }}{{ layout.t("b2b-title")? }}</a>
+{% call st::page_header(layout.t("b2b-new")?, layout.t("b2b-new-hint")?) %}{% endcall %}
+{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+<form class="new-form" method="post" action="/staff/business-accounts/new">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "company_name", layout.t("b2b-company")?, value = form.company_name, error = errors.get("company_name"), required = true, autofocus = true) %}{% endcall %}
+{% call f::field("email", "contact_email", layout.t("b2b-contact-email")?, value = form.contact_email, hint = layout.t("b2b-contact-email-hint")?, error = errors.get("contact_email"), required = true) %}{% endcall %}
+{% call f::field("text", "contact_name", layout.t("b2b-contact-name")?, value = form.contact_name, error = errors.get("contact_name"), required = true) %}{% endcall %}
+{% call f::field("text", "kvk", layout.t("b2b-kvk")?, value = form.kvk, hint = layout.t("b2b-kvk-hint")?, error = errors.get("kvk"), required = true) %}{% endcall %}
+{% call f::field("textarea", "invoice_address", layout.t("b2b-invoice-address")?, value = form.invoice_address, error = errors.get("invoice_address"), required = true) %}{% endcall %}
+{% call f::field("email", "invoice_email", layout.t("b2b-invoice-email")?, value = form.invoice_email, error = errors.get("invoice_email"), required = true) %}{% endcall %}
+{% call b::button(layout.t("b2b-create")?, kind = "submit") %}{% endcall %}
+</form>
+{% endblock %}
