@@ -3,6 +3,7 @@
 //! straight from the tap (design/app.js); the answer comes back as JSON.
 
 use askama::Template;
+use auth::StaffUser;
 use auth::passkey::{self, Error as PasskeyError, Passkey};
 use auth::webauthn::{self, Assertion, Pending, RelyingParty, User};
 use axum::Router;
@@ -243,6 +244,39 @@ fn rows(state: &AppState, passkeys: Vec<Passkey>) -> Vec<Row> {
         .collect()
 }
 
+/// A fresh registration challenge for `staff`, kept in the session; the options for the
+/// browser.
+async fn start_registration(
+    state: &AppState,
+    rp: &RelyingParty,
+    session: &Session,
+    staff: &StaffUser,
+) -> Result<Value, String> {
+    let mut conn = state.pool.acquire().await.map_err(|e| e.to_string())?;
+    let handle = passkey::user_handle(&mut conn, staff.id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let exclude = passkey::credential_ids(&mut conn, staff.id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let user = User {
+        handle: &handle,
+        name: staff.email.as_deref().unwrap_or(&staff.name),
+        display_name: &staff.name,
+    };
+    let (options, pending) = webauthn::start_registration(rp, &user, &exclude, state.clock.now())
+        .map_err(|e| e.to_string())?;
+    let registration = Registration {
+        staff: staff.id.get(),
+        pending,
+    };
+    session
+        .insert(REGISTER_KEY, &registration)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(options)
+}
+
 /// `GET /staff/passkeys`: every staff member's own passkeys, whatever their role.
 pub async fn page(
     State(state): State<AppState>,
@@ -256,36 +290,15 @@ pub async fn page(
         let passkeys = passkey::list(&mut conn, staff.id)
             .await
             .map_err(|e| fail(&state, &e))?;
+        drop(conn);
         let options = match relying_party(&state) {
             None => None,
-            Some(rp) => {
-                let handle = passkey::user_handle(&mut conn, staff.id)
+            Some(rp) => Some(
+                start_registration(&state, &rp, &session, &staff)
                     .await
-                    .map_err(|e| fail(&state, &e))?;
-                let exclude = passkey::credential_ids(&mut conn, staff.id)
-                    .await
-                    .map_err(|e| fail(&state, &e))?;
-                let name = staff.email.as_deref().unwrap_or(&staff.name);
-                let user = User {
-                    handle: &handle,
-                    name,
-                    display_name: &staff.name,
-                };
-                let (options, pending) =
-                    webauthn::start_registration(&rp, &user, &exclude, state.clock.now())
-                        .map_err(|e| fail(&state, &e))?;
-                session
-                    .insert(
-                        REGISTER_KEY,
-                        &Registration {
-                            staff: staff.id.get(),
-                            pending,
-                        },
-                    )
-                    .await
-                    .map_err(|e| fail(&state, &e))?;
-                Some(options.to_string())
-            }
+                    .map_err(|e| fail(&state, &e))?
+                    .to_string(),
+            ),
         };
         let page = Page {
             layout: layout(&state, &session).await?,
@@ -318,13 +331,12 @@ pub async fn register(
         Ok(registration) => registration,
         Err(error) => return json_server_error(&state, &error),
     };
+    let refused = async |text: &str| match start_registration(&state, &rp, &session, &staff).await {
+        Ok(options) => json_error(&state, StatusCode::BAD_REQUEST, text, Some(options)),
+        Err(error) => json_server_error(&state, &error),
+    };
     let Some(registration) = registration.filter(|r| r.staff == staff.id.get()) else {
-        return json_error(
-            &state,
-            StatusCode::BAD_REQUEST,
-            "staff-passkey-expired",
-            None,
-        );
+        return refused("staff-passkey-expired").await;
     };
     let now = state.clock.now();
     let new = match webauthn::finish_registration(
@@ -341,7 +353,7 @@ pub async fn register(
             } else {
                 "staff-passkey-failed"
             };
-            return json_error(&state, StatusCode::BAD_REQUEST, text, None);
+            return refused(text).await;
         }
     };
     let name = passkey::clean_name(&answer.name);
@@ -359,6 +371,12 @@ pub async fn register(
         }
         Err(ChangeError::Passkey(PasskeyError::DuplicateCredential)) => {
             redirect_json(&format!("{PATH}?duplicate=1"))
+        }
+        Err(ChangeError::Passkey(
+            error @ (PasskeyError::UnknownCredential | PasskeyError::WebAuthn(_)),
+        )) => {
+            tracing::warn!(%error, staff = staff.id.get(), "passkey not stored");
+            refused("staff-passkey-failed").await
         }
         Err(error) => json_server_error(&state, &error),
     }

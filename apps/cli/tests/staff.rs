@@ -238,6 +238,15 @@ async fn passkey_reset_removes_one_persons_passkeys_and_tells_the_owners(pool: P
         .await
         .expect("passkey");
     }
+    let login = auth::login::start(
+        &pool,
+        domain::StaffUserId::new(ids[1]),
+        "2026-12-01T09:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .expect("time"),
+    )
+    .await
+    .expect("login");
     let reset = |id| {
         Command::Staff(StaffCommand::PasskeyReset {
             database_url: database_url(&pool),
@@ -253,6 +262,19 @@ async fn passkey_reset_removes_one_persons_passkeys_and_tells_the_owners(pool: P
         .await
         .expect("left");
     assert_eq!(left, [ids[0]]);
+    assert!(
+        auth::login::current(
+            &pool,
+            &login,
+            "2026-12-01T09:00:00Z"
+                .parse::<jiff::Timestamp>()
+                .expect("time")
+        )
+        .await
+        .expect("current")
+        .is_none(),
+        "the reset ends their logins"
+    );
     let notices: Vec<(String, String)> = sqlx::query_as(
         "SELECT to_address, subject FROM email_outbox WHERE kind = 'staff_passkey_changed'",
     )

@@ -350,3 +350,9 @@ fn names_are_trimmed_and_capped() {
     assert_eq!(passkey::clean_name(""), "Passkey");
     assert_eq!(passkey::clean_name(&"é".repeat(150)).chars().count(), 100);
 }
+
+#[test]
+fn names_lose_control_and_bidi_characters() {
+    assert_eq!(passkey::clean_name("Work\nphone\u{202e}"), "Workphone");
+    assert_eq!(passkey::clean_name("\u{2066}\t"), "Passkey");
+}

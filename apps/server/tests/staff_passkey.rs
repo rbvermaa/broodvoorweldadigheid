@@ -561,3 +561,37 @@ fn app_state(pool: &PgPool) -> AppState {
         .unwrap(),
     )
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failed_registration_gets_a_fresh_challenge(pool: PgPool) {
+    let bas = add(&pool, "Bas", Some("bas@example.org"), Role::Baker).await;
+    let app = app(&pool);
+    let (cookie, csrf) = support::signed_in_at(&pool, &bas, start()).await;
+    let page = get(&app, PATH, Some(&cookie)).await;
+    let options = options_of(&page.body).unwrap();
+    app.clock.advance(SignedDuration::from_mins(5));
+    let mut fake = fake();
+    let late = fake.create(&options, Alg::Es256);
+    let reply = post_json(
+        &app,
+        PATH,
+        &cookie,
+        Some(&csrf),
+        &json!({ "credential": late }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let answer = reply.json();
+    assert_eq!(answer["error"], english("staff-passkey-expired"));
+    let fresh = fake.create(&answer["options"], Alg::Es256);
+    let ok = post_json(
+        &app,
+        PATH,
+        &cookie,
+        Some(&csrf),
+        &json!({ "credential": fresh }),
+    )
+    .await;
+    assert_eq!(ok.json()["redirect"], format!("{PATH}?opgeslagen=1"));
+    assert_eq!(passkeys(&pool).await, 1);
+}

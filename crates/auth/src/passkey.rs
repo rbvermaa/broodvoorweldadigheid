@@ -50,6 +50,16 @@ pub struct Passkey {
 /// # Errors
 /// A database error, or no random bytes.
 pub async fn user_handle(conn: &mut PgConnection, staff: StaffUserId) -> Result<Vec<u8>, Error> {
+    let existing = sqlx::query_scalar!(
+        "SELECT webauthn_user_handle FROM staff_user WHERE id = $1",
+        staff.get(),
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    if let Some(handle) = existing {
+        return Ok(handle);
+    }
     let fresh = webauthn::new_user_handle()?;
     let handle = sqlx::query_scalar!(
         "UPDATE staff_user SET webauthn_user_handle = COALESCE(webauthn_user_handle, $2)
@@ -159,10 +169,19 @@ pub async fn add(
     })
 }
 
-/// Trimmed, at most [`MAX_NAME`] characters, never empty.
+/// Trimmed, without control or bidi-override characters, at most [`MAX_NAME`] characters,
+/// never empty. The name goes into the owners' notice, where it must read as typed.
 #[must_use]
 pub fn clean_name(name: &str) -> String {
-    let name: String = name.trim().chars().take(MAX_NAME).collect();
+    let bidi = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !bidi(*c))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_NAME)
+        .collect();
     let name = name.trim();
     if name.is_empty() {
         "Passkey".to_string()
@@ -208,6 +227,7 @@ pub async fn sign_in(
             UPDATE staff_passkey SET sign_count = $3, backup_state = $4,
                 last_used_at = timestamptz 'epoch' + $5::bigint * interval '1 microsecond'
             WHERE id = $1 AND sign_count = $2
+                AND EXISTS (SELECT 1 FROM staff_user WHERE id = staff_id AND active)
             RETURNING staff_id)
          SELECT s.id, s.oidc_sub, s.name, s.email, s.role, s.active
          FROM staff_user s JOIN used ON used.staff_id = s.id
@@ -258,44 +278,55 @@ pub async fn remove(
     passkey: i64,
 ) -> Result<Option<String>, Error> {
     let mut tx = sqlx::Acquire::begin(conn).await?;
-    let others = sqlx::query!(
-        r#"SELECT
-            (SELECT count(*) FROM staff_passkey WHERE staff_id = s.id AND id <> $2) AS "others!",
-            COALESCE(btrim(s.email), '') <> '' AS "has_email!"
-         FROM staff_user s WHERE s.id = $1 FOR UPDATE"#,
+    // Lock the staff row first; the count below then runs on a snapshot taken after the
+    // lock, so two removals at once cannot both see the other passkey.
+    let has_email = sqlx::query_scalar!(
+        r#"SELECT COALESCE(btrim(email), '') <> '' AS "has_email!"
+         FROM staff_user WHERE id = $1 FOR UPDATE"#,
         staff.get(),
-        passkey,
     )
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(others) = others else {
+    let Some(has_email) = has_email else {
         return Ok(None);
     };
-    let name = sqlx::query_scalar!(
+    let Some(name) = sqlx::query_scalar!(
         "DELETE FROM staff_passkey WHERE id = $2 AND staff_id = $1 RETURNING name",
         staff.get(),
         passkey,
     )
     .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let left = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "left!" FROM staff_passkey WHERE staff_id = $1"#,
+        staff.get(),
+    )
+    .fetch_one(&mut *tx)
     .await?;
-    if name.is_some() && others.others == 0 && !others.has_email {
+    if left == 0 && !has_email {
         return Err(Error::LastSignInMethod);
     }
     tx.commit().await?;
-    Ok(name)
+    Ok(Some(name))
 }
 
-/// Removes all of a staff member's passkeys (`cli staff passkey-reset`); gives how many.
+/// Removes all of a staff member's passkeys and ends every login they have, since the
+/// device may be lost or stolen (`cli staff passkey-reset`); gives how many passkeys.
 ///
 /// # Errors
 /// A database error.
 pub async fn remove_all(conn: &mut PgConnection, staff: StaffUserId) -> Result<u64, Error> {
-    Ok(
-        sqlx::query!("DELETE FROM staff_passkey WHERE staff_id = $1", staff.get())
-            .execute(conn)
-            .await?
-            .rows_affected(),
-    )
+    let removed = sqlx::query!("DELETE FROM staff_passkey WHERE staff_id = $1", staff.get())
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+    sqlx::query!("DELETE FROM staff_login WHERE staff_id = $1", staff.get())
+        .execute(conn)
+        .await?;
+    Ok(removed)
 }
 
 /// The addresses of the active owners, for notices about passkey changes.
