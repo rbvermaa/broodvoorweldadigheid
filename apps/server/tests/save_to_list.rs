@@ -407,6 +407,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     (
         "recipes.rs",
+        "/staff/recipes/{id}/versions/{version}/lines/{position}/swap",
+        "editor::swap_line",
+        Inline,
+    ),
+    (
+        "recipes.rs",
         "/staff/recipes/{id}/versions/{version}/method",
         "method::set_kind",
         Inline,

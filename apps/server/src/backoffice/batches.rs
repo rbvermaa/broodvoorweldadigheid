@@ -17,7 +17,9 @@ use recipes::{Part, ScaleError, Scaled, ingredient_totals, ingredients};
 use tower_sessions::Session;
 
 use super::bake_days::{self, day_path};
-use super::form::{Errors, Fields, parse_count, parse_pct, pct_text, pct_value};
+use super::form::{
+    Errors, Fields, bakers_pct_value, kept_or_rounded, parse_count, parse_pct, pct_text,
+};
 use super::recipes::method::{MethodView, Shown, load_view};
 use super::recipes::{Message, version_path};
 use super::{
@@ -404,7 +406,7 @@ fn apply(state: &AppState, mut batch: Batch, fields: &Fields) -> Posted {
         let name = line_field(line.id);
         let value = fields.text(&name);
         match parse_pct(value).filter(|p| *p <= recipes::recipes::MAX_LINE_PCT) {
-            Some(pct) => line.actual_pct = pct,
+            Some(pct) => line.actual_pct = kept_or_rounded(pct, line.actual_pct),
             None => errors.add(&name, t(state, "batch-error-pct")),
         }
         raw.push((name, value.to_owned()));
@@ -591,7 +593,7 @@ fn adjust_fields(
                     "batch-line-pct",
                     &[("name", ref_name(state, &line.part))],
                 ),
-                value: posted_or(raw, &name, pct_value(line.actual_pct)),
+                value: posted_or(raw, &name, bakers_pct_value(line.actual_pct)),
                 error: error(&name),
                 name,
             }
@@ -1032,6 +1034,7 @@ pub async fn add_line(
             errors.add("ingredient", t(&state, "batch-add-error-ingredient"));
         }
         let pct = parse_pct(&form.pct)
+            .map(recipes::flour::step)
             .filter(|p| p.thousandths() > 0 && *p <= recipes::recipes::MAX_LINE_PCT);
         if pct.is_none() {
             errors.add("add_pct", t(&state, "batch-add-error-pct"));

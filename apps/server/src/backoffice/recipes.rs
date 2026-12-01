@@ -68,6 +68,10 @@ pub fn routes() -> Router<AppState> {
             post(editor::remove_line),
         )
         .route(
+            "/staff/recipes/{id}/versions/{version}/lines/{position}/swap",
+            post(editor::swap_line),
+        )
+        .route(
             "/staff/recipes/{id}/versions/{version}/search",
             get(editor::search),
         )
@@ -400,6 +404,8 @@ pub struct RecipeDetails {
     pub products: Vec<ProductRow>,
     pub link_action: String,
     pub product_options: Vec<SelectOption>,
+    /// Nieuw for a product made from this recipe, for those who may add products; else empty.
+    pub new_product: String,
     /// What the ingredient list of a recipe using this one shows now.
     pub label_now: String,
     /// The wholegrain share of the current version's flour, or the newest version's.
@@ -461,7 +467,7 @@ struct DetailPage<'a> {
     delete: InlineDelete,
 }
 
-async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
+async fn details(state: &AppState, staff: &Staff, recipe: &Recipe) -> Step<RecipeDetails> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let versions = store::versions(&mut conn, recipe.id)
         .await
@@ -526,6 +532,11 @@ async fn details(state: &AppState, recipe: &Recipe) -> Step<RecipeDetails> {
             })
             .collect(),
         link_action: format!("{path}/products"),
+        new_product: if staff.0.role.can(Permission::EditAllergens) {
+            format!("/staff/products/new?recept={}", recipe.id.get())
+        } else {
+            String::new()
+        },
         product_options: all_products
             .iter()
             .filter(|p| !linked.iter().any(|l| l.id == p.id))
@@ -605,6 +616,7 @@ fn refusals(state: &AppState, usage: &RecipeUsage) -> Vec<String> {
 
 async fn render_detail(
     state: &AppState,
+    staff: &Staff,
     session: &Session,
     status: StatusCode,
     recipe: &Recipe,
@@ -623,7 +635,7 @@ async fn render_detail(
         &DetailPage {
             layout: layout(state, session).await?,
             head: head(state, recipe),
-            details: details(state, recipe).await?,
+            details: details(state, staff, recipe).await?,
             delete: InlineDelete {
                 label: t(state, "recipe-delete"),
                 action: format!("{path}/verwijderen"),
@@ -656,6 +668,7 @@ pub async fn show(
         let v = FieldsView::of(&state, &recipe);
         render_detail(
             &state,
+            &staff,
             &session,
             StatusCode::OK,
             &recipe,
@@ -685,7 +698,16 @@ pub async fn delete(
             Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
             Err(recipes::Error::InUse) => {
                 let v = FieldsView::of(&state, &recipe);
-                render_detail(&state, &session, StatusCode::CONFLICT, &recipe, v, false).await
+                render_detail(
+                    &state,
+                    &staff,
+                    &session,
+                    StatusCode::CONFLICT,
+                    &recipe,
+                    v,
+                    false,
+                )
+                .await
             }
             Err(other) => Err(recipe_error(&state, &other)),
         }

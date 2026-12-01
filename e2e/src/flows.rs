@@ -85,10 +85,11 @@ pub enum Flow {
     RecipeImport,
     RecipeImportSections,
     RecipeImportPaste,
+    RecipeLineSwap,
 }
 
 impl Flow {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -104,6 +105,7 @@ impl Flow {
         Self::RecipeImport,
         Self::RecipeImportSections,
         Self::RecipeImportPaste,
+        Self::RecipeLineSwap,
     ];
 
     #[must_use]
@@ -138,6 +140,9 @@ impl Flow {
             Self::RecipeImportPaste => {
                 "paste screenshots in order, remove one and upload them byte for byte (F20)"
             }
+            Self::RecipeLineSwap => {
+                "swap the ingredient of a draft line on a phone; the percentage stays (F14)"
+            }
         }
     }
 
@@ -147,6 +152,7 @@ impl Flow {
             | Self::RecipeEditor
             | Self::Logboek
             | Self::RecipeImportPaste
+            | Self::RecipeLineSwap
             | Self::StaffEmailLogin => PHONE,
             _ => LAPTOP,
         }
@@ -175,6 +181,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::RecipeImport => recipe_import(ctx, &driver).await,
         Flow::RecipeImportSections => recipe_import_sections(ctx, &driver).await,
         Flow::RecipeImportPaste => recipe_import_paste(ctx, &driver).await,
+        Flow::RecipeLineSwap => recipe_line_swap(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -812,8 +819,9 @@ async fn weights_in_sync(driver: &WebDriver, grams: &str) -> Result<(), Error> {
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
-/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye at
-/// 24.706% leaves the wheat at 75.294%, and the inputs fit such values on a laptop and a phone.
+/// "Uitrekenen" is not there with JavaScript on: the table recalculates by itself. Rye typed
+/// as 24.75% is saved as 24.8% and leaves the wheat at 75.2%; the inputs fit such values
+/// on a laptop and a phone.
 async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let recipe = seed::flour_recipe(&ctx.pool).await?;
     staff_sign_in(ctx, driver, recipe.owner).await?;
@@ -852,15 +860,15 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     }
     axe(ctx, driver, "recipe after a flour edit").await?;
 
-    set_value(driver, "#pct-1", "24.706").await?;
+    set_value(driver, "#pct-1", "24.75").await?;
     driver
         .find(By::Css("#pct-1"))
         .await?
         .send_keys(Key::Enter)
         .await?;
-    wait_for("the wheat at 75.294%", || async {
+    wait_for("the wheat at 75.2%", || async {
         let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
-        Ok((value.as_deref() == Some("75.294")).then_some(()))
+        Ok((value.as_deref() == Some("75.2")).then_some(()))
     })
     .await?;
     inputs_fit(driver, "on a laptop").await?;
@@ -887,6 +895,54 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     Ok(())
 }
 
+/// On a phone: the rye line's pencil opens by keyboard, the type-ahead finds the wholemeal
+/// rye and choosing it swaps the line in place at the same percentage and grams (F14).
+async fn recipe_line_swap(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let recipe = seed::flour_recipe(&ctx.pool).await?;
+    let (wholemeal, wholemeal_name) = seed::flour(&ctx.pool, "Roggevolkorenmeel").await?;
+    staff_sign_in(ctx, driver, recipe.owner).await?;
+    driver
+        .goto(ctx.url(&format!("{}/edit?gewicht=1700", recipe.path)))
+        .await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,700").await?;
+    driver
+        .find(By::Css("details:has(#wissel-1) > summary"))
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
+    fill(driver, "#wissel-1", &wholemeal_name).await?;
+    let suggestion = format!("#wissel-1-suggesties button[value=\"i{wholemeal}\"]");
+    wait_for("the swap suggestion", || async {
+        Ok(driver.find(By::Css(&suggestion)).await.ok().map(|_| ()))
+    })
+    .await?;
+    axe(ctx, driver, "recipe line swap open").await?;
+    fits_a_phone(driver, "the recipe edit page with a swap open").await?;
+    driver.set_window_rect(0, 0, PHONE.0, PHONE.1).await?;
+    click(driver, &suggestion).await?;
+    wait_for_text(
+        driver,
+        "#receptuur tbody:nth-of-type(2) .recipe-name-line",
+        &wholemeal_name,
+    )
+    .await?;
+    let stored: Vec<(Option<i64>, i32)> = sqlx::query_as(
+        "SELECT ingredient_id, bakers_pct_x1000 FROM recipe_line
+         WHERE recipe_version_id = $1 ORDER BY position",
+    )
+    .bind(recipe.version)
+    .fetch_all(&ctx.pool)
+    .await?;
+    if stored.get(1) != Some(&(Some(wholemeal), 20_000)) {
+        return Err(format!("stored {stored:?} after the swap").into());
+    }
+    let grams = driver.find(By::Css("#gram-1")).await?.prop("value").await?;
+    if grams.as_deref() != Some("200") {
+        return Err(format!("the swapped line shows {grams:?} g").into());
+    }
+    wait_for_text(driver, "#receptuur tfoot", "1,700").await?;
+    axe(ctx, driver, "recipe after a swap").await
+}
 /// On a phone the page does not scroll sideways; tables may, inside their wrapper. Headless
 /// Firefox keeps its window at least 500px wide, so the page width alone misses a table
 /// that only gets too wide at 390px. The second check finds that at any width: an

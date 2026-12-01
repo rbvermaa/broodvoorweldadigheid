@@ -1,6 +1,7 @@
 {#- The fields of a product's page, each saving on its own (ADR 0056). They read
    `v`: backoffice::products::FieldsView. Approving the allergens is not a field: it is a
    button on its own page. #}
+{% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
 {% import "components/staff.html" as st %}
@@ -82,6 +83,31 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro recipe() %}
+{% call st::autosave("recipe", v.action("recipe"), layout.t("product-recipe")?) %}
+{% call f::select("recipe", layout.t("product-recipe")?, v.recipe_options, error = v.errors.get("recipe")) %}{% endcall %}
+{%- if let Some(linked) = v.linked %}
+<p class="field-hint"><a href="{{ linked.href }}">{{ layout.t("product-recipe-open")? }}</a>
+{%- if !linked.version.is_empty() %} · {{ linked.version }}{% endif %}</p>
+{%- if linked.version.is_empty() %}{% call fb::alert("warning", layout.t("product-recipe-no-version")?) %}{% endcall %}{% endif %}
+<p class="field-hint">{{ layout.t("product-recipe-hint-linked")? }}</p>
+{%- else %}
+<p class="field-hint">{{ layout.t("product-recipe-hint-none")? }}</p>
+{%- endif %}
+{% endcall %}
+{% endmacro %}
+
+{# What the stored recipe and weights mean: the bake loss, and a warning when a recipe has
+   no dough per piece. `oob` swaps it after a save. #}
+{% macro recipe_weight(oob) %}
+<div id="recept-gewicht"{% if oob %} hx-swap-oob="true"{% endif %}>
+{%- if !v.bake_loss.is_empty() %}
+<p class="field-hint">{{ v.bake_loss }}</p>
+{%- endif %}
+{%- if v.dough_missing %}{% call fb::alert("warning", layout.t("product-recipe-no-dough")?) %}{% endcall %}{% endif %}
+</div>
+{% endmacro %}
+
 {# One field by its slug, for the answer to a save. #}
 {% macro field(which) %}
 {%- if which == "name" %}{% call name() %}{% endcall %}
@@ -94,6 +120,7 @@
 {%- else if which == "active" %}{% call active() %}{% endcall %}
 {%- else if which == "allergens" %}{% call allergens() %}{% endcall %}
 {%- else if which == "ingredient_text" %}{% call ingredient_text() %}{% endcall %}
+{%- else if which == "recipe" %}{% call recipe() %}{% endcall %}
 {%- endif %}
 {% endmacro %}
 

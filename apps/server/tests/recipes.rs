@@ -1318,6 +1318,10 @@ async fn a_frozen_version_is_read_only_and_opens_a_new_draft(pool: PgPool) {
             vec![("part", salt.as_str())],
         ),
         (
+            format!("{version}/lines/2/swap"),
+            vec![("part", salt.as_str()), ("q", "Water")],
+        ),
+        (
             recipe_field(k.dough, "lead_time"),
             vec![("versie", frozen.as_str()), ("lead_time", "3")],
         ),
@@ -1445,6 +1449,7 @@ async fn line_edits_need_production_and_the_csrf_token(pool: PgPool) {
         format!("{version}/lines"),
         format!("{version}/lines/2"),
         format!("{version}/lines/2/remove"),
+        format!("{version}/lines/2/swap"),
     ];
     for path in &paths {
         assert_eq!(
@@ -2248,7 +2253,7 @@ async fn a_flour_edit_moves_the_other_flour_and_keeps_a_hundred_percent(pool: Pg
             .iter()
             .map(|l| l.pct.thousandths())
             .collect::<Vec<_>>(),
-        vec![72_727, 27_273, 70_000]
+        vec![72_700, 27_300, 70_000]
     );
 
     let too_high = baker
@@ -2257,10 +2262,7 @@ async fn a_flour_edit_moves_the_other_flour_and_keeps_a_hundred_percent(pool: Pg
             &[("part", &rye_part), ("pct", "100"), ("gewicht", "1870")],
         )
         .await;
-    too_high.shows(&english_with(
-        "recipe-flour-too-high",
-        &[("max", "99.999%")],
-    ));
+    too_high.shows(&english_with("recipe-flour-too-high", &[("max", "99.9%")]));
 
     let shown = store::stamp(&lines);
     baker
@@ -3133,4 +3135,241 @@ async fn the_recipe_pages_show_the_wholegrain_share(pool: PgPool) {
     ] {
         baker.get(&path).await.lacks(&english("recipe-wholegrain"));
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_draft_line_swaps_its_ingredient_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let wholemeal = ingredient(&pool, "Roggevolkorenmeel", IngredientRole::Flour).await;
+    let i = LinePart::Ingredient;
+    let (bread, v1) = draft_with(
+        &pool,
+        "Landbrood",
+        vec![
+            line(i(k.flour), 80_000),
+            line(i(rye), 20_000),
+            line(i(k.water), 70_000),
+        ],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+    let rye_part = format!("i{}", rye.get());
+    let wholemeal_part = format!("i{}", wholemeal.get());
+
+    let edit = baker.get(&format!("{version}/edit?gewicht=1700")).await;
+    edit.shows(&format!("action=\"{version}/lines/1/swap\""));
+    edit.shows(&english_with("recipe-swap", &[("name", "Roggebloem")]));
+    edit.shows(&format!(
+        "<label class=\"field-label\" for=\"wissel-1\">{}</label>",
+        english_with("recipe-swap-label", &[("name", "Roggebloem")])
+    ));
+    edit.shows(&format!("hx-get=\"{version}/search?wissel=1\""));
+    edit.lacks("class=\"recipe-swap\" open");
+    baker
+        .get(&version)
+        .await
+        .lacks(&english_with("recipe-swap", &[("name", "Roggebloem")]));
+
+    let found = baker
+        .htmx_get(&format!("{version}/search?wissel=1&q=volkoren"))
+        .await;
+    found.shows(&format!("name=\"to\" value=\"{wholemeal_part}\""));
+    found.lacks("name=\"part\"");
+    found.lacks(&english_with("recipe-add-new", &[("name", "volkoren")]));
+
+    let swapped = baker
+        .htmx_post(
+            &format!("{version}/lines/1/swap"),
+            &[
+                ("part", &rye_part),
+                ("to", &wholemeal_part),
+                ("q", "volkoren"),
+                ("gewicht", "1700"),
+            ],
+        )
+        .await;
+    assert_eq!(swapped.status, StatusCode::OK, "{}", swapped.text);
+    swapped.shows("Roggevolkorenmeel");
+    swapped.shows("id=\"pct-1\" name=\"pct\" value=\"20\"");
+    swapped.shows(&grams_input("gram-1", "200"));
+    swapped.lacks("class=\"recipe-swap\" open");
+    assert_eq!(
+        swapped.replace_url(),
+        format!("{version}/edit?gewicht=1700")
+    );
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        vec![
+            line(i(k.flour), 80_000),
+            line(i(wholemeal), 20_000),
+            line(i(k.water), 70_000)
+        ]
+    );
+
+    // The flour line becomes a levain: its share goes back to the wheat, the levain keeps
+    // its 200 g and the dough grows by the wheat's 200 g.
+    let levain = baker
+        .htmx_post(
+            &format!("{version}/lines/1/swap"),
+            &[
+                ("part", &wholemeal_part),
+                ("q", "desem"),
+                ("gewicht", "1700"),
+            ],
+        )
+        .await;
+    assert_eq!(levain.status, StatusCode::OK, "{}", levain.text);
+    levain.shows("id=\"pct-0\" name=\"pct\" value=\"100\"");
+    levain.shows(&grams_input("gram-0", "1000"));
+    levain.shows(&grams_input("gram-1", "200"));
+    assert_eq!(levain.replace_url(), format!("{version}/edit?gewicht=1900"));
+    assert_eq!(
+        stored_lines(&pool, v1).await[1],
+        line(LinePart::Sub(k.levain_v1), 20_000)
+    );
+
+    let unknown = baker
+        .htmx_post(
+            &format!("{version}/lines/2/swap"),
+            &[
+                ("part", &format!("i{}", k.water.get())),
+                ("q", "Spelt"),
+                ("gewicht", "1900"),
+            ],
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::OK);
+    unknown.shows(&english_with(
+        "recipe-swap-error-choose",
+        &[("name", "Water")],
+    ));
+    unknown.shows("<details class=\"recipe-swap\" open>");
+    unknown.shows("id=\"wissel-2\" name=\"q\" value=\"Spelt\"");
+    let form = &unknown.text[unknown.text.find("id=\"wissel-2\"").expect("swap input")..];
+    let submit = form.find(&english("recipe-swap-submit")).expect("submit");
+    let matches = form.find("id=\"wissel-2-suggesties\"").expect("matches");
+    assert!(submit < matches, "Enter must not pick the first match");
+
+    let itself = baker
+        .htmx_post(
+            &format!("{version}/lines/2/swap"),
+            &[
+                ("part", &format!("i{}", k.water.get())),
+                ("to", &format!("v{}", v1.get())),
+                ("gewicht", "1900"),
+            ],
+        )
+        .await;
+    itself.shows(&english("recipe-error-nesting"));
+    let plain = baker
+        .post(
+            &format!("{version}/lines/2/swap"),
+            &[
+                ("part", &format!("i{}", k.water.get())),
+                ("to", &format!("v{}", v1.get())),
+                ("gewicht", "1900"),
+            ],
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let gone = baker
+        .htmx_post(
+            &format!("{version}/lines/2/swap"),
+            &[("part", &rye_part), ("to", &rye_part), ("gewicht", "1900")],
+        )
+        .await;
+    gone.shows(&english("recipe-error-line-gone"));
+    assert_eq!(stored_lines(&pool, v1).await[2], line(i(k.water), 70_000));
+
+    let back = baker
+        .post(
+            &format!("{version}/lines/1/swap"),
+            &[
+                ("part", &format!("v{}", k.levain_v1.get())),
+                ("q", "roggebloem"),
+                ("gewicht", "1900"),
+            ],
+        )
+        .await;
+    back.redirects_to(&format!("{version}/edit?gewicht=1700&opgeslagen=1"));
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        vec![
+            line(i(k.flour), 80_000),
+            line(i(rye), 20_000),
+            line(i(k.water), 70_000)
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let i = LinePart::Ingredient;
+    let older = vec![
+        line(i(k.flour), 89_178),
+        line(i(rye), 10_822),
+        line(i(k.water), 64_949),
+        line(i(k.salt), 2_000),
+    ];
+    let (bread, v1) = draft_with(&pool, "Landbrood", older.clone()).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+
+    let page = baker.get(&format!("{version}/edit?gewicht=1661")).await;
+    page.shows("id=\"pct-0\" name=\"pct\" value=\"89.2\"");
+    page.shows("id=\"pct-2\" name=\"pct\" value=\"64.9\"");
+    page.shows("id=\"pct-3\" name=\"pct\" value=\"2\"");
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        older,
+        "showing changes nothing"
+    );
+
+    let wheat = format!("i{}", k.flour.get());
+    let enter = baker
+        .htmx_post(
+            &format!("{version}/lines/0"),
+            &[("part", &wheat), ("pct", "89.2"), ("gewicht", "1661")],
+        )
+        .await;
+    assert_eq!(enter.status, StatusCode::OK, "{}", enter.text);
+    enter.shows("id=\"pct-0\" name=\"pct\" value=\"89.2\"");
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        older,
+        "Enter on a field as shown changes nothing"
+    );
+
+    let salt = format!("i{}", k.salt.get());
+    let typed = baker
+        .htmx_post(
+            &format!("{version}/lines/3"),
+            &[("part", &salt), ("pct", "2,25"), ("gewicht", "1661")],
+        )
+        .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text);
+    typed.shows("id=\"pct-3\" name=\"pct\" value=\"2.3\"");
+    let lines = stored_lines(&pool, v1).await;
+    assert_eq!(lines[3].pct.thousandths(), 2_300);
+    assert_eq!(&lines[..3], &older[..3], "other lines keep what they had");
+
+    let rye_part = format!("i{}", rye.get());
+    baker
+        .htmx_post(
+            &format!("{version}/lines/1"),
+            &[("part", &rye_part), ("gram", "180"), ("gewicht", "1661")],
+        )
+        .await;
+    let flour: Vec<u32> = stored_lines(&pool, v1).await[..2]
+        .iter()
+        .map(|l| l.pct.thousandths())
+        .collect();
+    assert_eq!(flour.iter().sum::<u32>(), 100_000);
+    assert!(flour.iter().all(|p| p % 100 == 0), "{flour:?}");
 }

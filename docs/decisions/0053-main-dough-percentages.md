@@ -81,3 +81,33 @@ Follow-ups from review (amended 2026-11-30):
 | Refusal of "Vastzetten" | Names the recipe or draft sub-recipe whose own flour is off, with its version and sum, and links to its edit page (`Error::FlourNotHundred` carries the version) |
 | A frozen version whose recipe has a draft | Shows "Open het concept (versie N)", a link to the draft at the same scale, instead of "Bloem herverdelen naar 100%". A post to rebalance it is still refused |
 | Gram and percentage inputs | As wide as seven characters, such as 100.000 or 99,999 (`--size-digits`, in em so it follows the input's font). On a phone the table scrolls inside its wrapper as before; the page does not |
+
+**Swapping a line (F14, amended 2026-12-01).** Owner: switch the ingredient of a draft
+line, such as "Rye Flour" to "Rye Wholemeal Flour", without removing and adding it.
+
+| Choice | Why |
+|---|---|
+| On a draft each line's name has a pencil (`<details>`): it opens the same type-ahead as the add row, whose matches submit as `to`; Enter takes an exact name. `POST …/lines/{position}/swap` with the line's `part` and the `seen` stamp, through `recipes::edit_line` (`LineEdit::Swap`). A frozen version shows no pencil and refuses the post | The add row's picker and the line edit's stamp check already exist; works without JavaScript and on a phone |
+| The line keeps its percentage. Flour to flour, or not flour to not flour, changes no percentage, so the grams stay | What the owner asked for, and the common case |
+| A flour line swapped for something else gives its share back to the other flour lines, as removing it does; a line swapped for flour takes its share from them, as adding a flour line at its percentage does (the first flour line is 100%, too high a share is refused with the highest allowed). The dough weight keeps the grams per percent | The flour stays at exactly 100% (`flour::apply`, `Edit::Swap`, property-tested with the other edits) |
+| No rebase when a starter comes or goes | Same as any role change of a line: the baker sees the percentages typed |
+| A sub-recipe of the recipe itself, a loop or nesting deeper than three levels is refused (`Error::Nesting`), as for an added line. An ingredient may be in a recipe twice, so a swap to one already there is allowed | Same write and nesting check as every line change; the allergen triggers fire as for any line change |
+| No audit entry | Line edits are not logged; the version's lines are the record |
+
+**Rounding (F14, F20, amended 2026-12-01).** Owner: "Baker's percentages are usually whole
+percentages, at best one decimal — always round them."
+
+| Choice | Why |
+|---|---|
+| Storage stays in thousandths (`Pct`); what the editor and the import work out is a multiple of 0.1% | No migration, and older values keep their meaning |
+| A typed percentage is rounded half up to 0.1%, not refused; more than three decimals is still refused as before. Anything above 0% is at least 0.1%, so 0.4 g of yeast in 1 kg of flour is 0.1% | Typing 24.75 is not a mistake worth an error; the field shows what was saved, so the rounding is visible |
+| Grams typed on a line become a percentage half up to 0.1%; the grams then follow from that percentage at the dough weight | The owner reasons in percentages; the grams are the result |
+| Every edit that moves the flour spreads it in steps of 0.1% with the largest-remainder rule, so the flour lines sum to exactly 100.0%, each at least 0.1%. A flour line can be at most 100% minus 0.1% per other flour line | Same rule as before at a coarser step (`flour::apply`, `to_hundred`, property-tested) |
+| A recipe read from photos is rounded the same way (`flour::round_tenths`): flour to exactly 100.0%, every other line half up | The review page and the draft show what the baker would have written |
+| Inputs show at most one decimal (`bakers_pct_value`); screens, PDFs and CSVs already did (`pct_text`). Stored values are not rewritten: a recipe such as the owner's Landbrood keeps its lines (line sum 205000) until a line of it is saved. A batch saves all its lines at once, so a batch line posted back as shown keeps its stored value (`kept_or_rounded`) | Nothing changes silently; an untouched recipe gives the same grams as before |
+| Saving one line of an older version that touches the flour rounds all of its flour lines to 0.1% | Consequence of the flour rule above; the change is visible on the line the baker just saved |
+
+Scaling back, grams typed on a flour line land within (n + 1) times the grams of 0.1% plus
+2 g of what was typed, for n flour lines; an imported line within (n + 1) times the grams
+of 0.1% of the flour plus 2 g (property tests). Starter hydration stays in thousandths: it
+is not a baker's percentage.

@@ -1003,6 +1003,11 @@ async fn a_frozen_version_refuses_line_edits(mut conn: PoolConnection<Postgres>)
             amount: Amount::Pct(pct(90)),
         },
         add_line(LinePart::Ingredient(k.salt), 2),
+        store::LineEdit::Swap {
+            position: 0,
+            part: flour,
+            to: LinePart::Ingredient(k.salt),
+        },
         store::LineEdit::Remove {
             position: 0,
             part: flour,
@@ -1442,7 +1447,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     edit_now(&mut conn, v1.id, &remove_wheat).await.unwrap();
     let lines = store::lines(&mut conn, v1.id).await.unwrap();
-    assert_eq!(thousandths(&lines), vec![72_973, 70_000, 27_027]);
+    assert_eq!(thousandths(&lines), vec![73_000, 70_000, 27_000]);
 
     // 1000 g of flour at a dough of 1700 g; spelt 270 g → 400 g makes 1130 g of flour.
     let spelt_grams = store::LineEdit::Set {
@@ -1455,7 +1460,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     edit_now(&mut conn, v1.id, &spelt_grams).await.unwrap();
     let lines = store::lines(&mut conn, v1.id).await.unwrap();
-    assert_eq!(thousandths(&lines), vec![64_593, 70_000, 35_407]);
+    assert_eq!(thousandths(&lines), vec![64_600, 70_000, 35_400]);
 
     let too_high = store::LineEdit::Set {
         position: 0,
@@ -1464,7 +1469,7 @@ async fn flour_line_edits_keep_the_flour_at_a_hundred(mut conn: PoolConnection<P
     };
     let refused = edit_now(&mut conn, v1.id, &too_high).await;
     assert!(
-        matches!(refused, Err(Error::FlourTooHigh(max)) if max.thousandths() == 99_999),
+        matches!(refused, Err(Error::FlourTooHigh(max)) if max.thousandths() == 99_900),
         "{refused:?}"
     );
     let remove_spelt = store::LineEdit::Remove {
@@ -1885,5 +1890,156 @@ async fn only_an_unused_recipe_can_be_deleted(mut conn: PoolConnection<Postgres>
     assert_eq!(
         store::get(&mut conn, levain_id).await.unwrap().name,
         "Desem"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_swap_keeps_the_percentage_and_the_flour_at_a_hundred(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let k = kitchen(&mut conn).await;
+    let rye = ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await;
+    let wholemeal = ingredient(&mut conn, "Roggevolkorenmeel", IngredientRole::Flour).await;
+    let (_, levain_v1) = levain(&mut conn, &k).await;
+    let (_, v1) = recipe(&mut conn, "Landbrood", RecipeKind::Dough).await;
+    let (wheat, rye, wholemeal) = (
+        LinePart::Ingredient(k.flour),
+        LinePart::Ingredient(rye),
+        LinePart::Ingredient(wholemeal),
+    );
+    let (water, salt) = (LinePart::Ingredient(k.water), LinePart::Ingredient(k.salt));
+    store::save_draft(
+        &mut conn,
+        v1.id,
+        &draft(vec![line(wheat, 80), line(rye, 20), line(water, 70)]),
+    )
+    .await
+    .unwrap();
+
+    let same_role = store::LineEdit::Swap {
+        position: 1,
+        part: rye,
+        to: wholemeal,
+    };
+    edit_now(&mut conn, v1.id, &same_role).await.unwrap();
+    assert_eq!(
+        store::lines(&mut conn, v1.id).await.unwrap(),
+        vec![line(wheat, 80), line(wholemeal, 20), line(water, 70)]
+    );
+
+    let to_levain = store::LineEdit::Swap {
+        position: 1,
+        part: wholemeal,
+        to: LinePart::Sub(levain_v1.id),
+    };
+    edit_now(&mut conn, v1.id, &to_levain).await.unwrap();
+    assert_eq!(
+        store::lines(&mut conn, v1.id).await.unwrap(),
+        vec![
+            line(wheat, 100),
+            line(LinePart::Sub(levain_v1.id), 20),
+            line(water, 70)
+        ]
+    );
+
+    let to_flour = store::LineEdit::Swap {
+        position: 1,
+        part: LinePart::Sub(levain_v1.id),
+        to: rye,
+    };
+    edit_now(&mut conn, v1.id, &to_flour).await.unwrap();
+    assert_eq!(
+        thousandths(&store::lines(&mut conn, v1.id).await.unwrap()),
+        vec![80_000, 20_000, 70_000]
+    );
+
+    let gone = store::LineEdit::Swap {
+        position: 2,
+        part: salt,
+        to: rye,
+    };
+    let refused = edit_now(&mut conn, v1.id, &gone).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("line"))),
+        "{refused:?}"
+    );
+    let unknown = store::LineEdit::Swap {
+        position: 2,
+        part: water,
+        to: LinePart::Ingredient(IngredientId::new(999)),
+    };
+    let refused = edit_now(&mut conn, v1.id, &unknown).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("line"))),
+        "{refused:?}"
+    );
+    let unknown_sub = store::LineEdit::Swap {
+        position: 2,
+        part: water,
+        to: LinePart::Sub(RecipeVersionId::new(999)),
+    };
+    let refused = edit_now(&mut conn, v1.id, &unknown_sub).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("line"))),
+        "{refused:?}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_swap_cannot_make_a_loop_or_nest_too_deep(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (_, levain_v1) = levain(&mut conn, &k).await;
+    let salt = LinePart::Ingredient(k.salt);
+    let flour = LinePart::Ingredient(k.flour);
+    let (_, d1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::save_draft(
+        &mut conn,
+        d1.id,
+        &draft(vec![
+            line(flour, 100),
+            line(LinePart::Sub(levain_v1.id), 20),
+            line(salt, 2),
+        ]),
+    )
+    .await
+    .unwrap();
+
+    let itself = store::LineEdit::Swap {
+        position: 2,
+        part: salt,
+        to: LinePart::Sub(d1.id),
+    };
+    let refused = edit_now(&mut conn, d1.id, &itself).await;
+    assert!(matches!(refused, Err(Error::Nesting)), "{refused:?}");
+    let back = store::LineEdit::Swap {
+        position: 1,
+        part: LinePart::Ingredient(k.water),
+        to: LinePart::Sub(d1.id),
+    };
+    let refused = edit_now(&mut conn, levain_v1.id, &back).await;
+    assert!(matches!(refused, Err(Error::Nesting)), "{refused:?}");
+
+    let mut inner = levain_v1.id;
+    for name in ["Voordeeg 1", "Voordeeg 2", "Voordeeg 3"] {
+        let (_, v) = recipe(&mut conn, name, RecipeKind::Preferment).await;
+        store::save_draft(
+            &mut conn,
+            v.id,
+            &draft(vec![line(flour, 100), line(LinePart::Sub(inner), 10)]),
+        )
+        .await
+        .unwrap();
+        inner = v.id;
+    }
+    let deep = store::LineEdit::Swap {
+        position: 2,
+        part: salt,
+        to: LinePart::Sub(inner),
+    };
+    let refused = edit_now(&mut conn, d1.id, &deep).await;
+    assert!(matches!(refused, Err(Error::Nesting)), "{refused:?}");
+    assert_eq!(
+        store::lines(&mut conn, d1.id).await.unwrap()[2],
+        line(salt, 2)
     );
 }

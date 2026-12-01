@@ -1047,6 +1047,308 @@ async fn product_field_saves_need_the_role_and_a_known_field(pool: PgPool) {
     assert_eq!(stored_product(&pool, id).await.name_nl, "Desembrood wit");
 }
 
+async fn new_recipe(pool: &PgPool, name: &str) -> recipes::Recipe {
+    let mut conn = pool.acquire().await.expect("conn");
+    recipes::recipes::create(
+        &mut conn,
+        &recipes::RecipeInput {
+            name: name.to_owned(),
+            kind: recipes::RecipeKind::Dough,
+        },
+    )
+    .await
+    .expect("recipe")
+    .0
+}
+
+/// The recipe a product is made from, as stored.
+async fn product_recipe(pool: &PgPool, id: i64) -> Option<domain::RecipeId> {
+    let mut conn = pool.acquire().await.expect("conn");
+    recipes::needs::product_recipes(&mut conn, &[ProductId::new(id)])
+        .await
+        .expect("recipe")
+        .first()
+        .and_then(|p| p.recipe.as_ref())
+        .map(|r| r.recipe_id)
+}
+
+async fn approve_by_hand(pool: &PgPool, id: i64) {
+    sqlx::query(
+        "UPDATE product SET allergens_approved_by = (SELECT id FROM staff_user LIMIT 1),
+            allergens_approved_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .expect("approve");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_product_chooses_its_recipe_on_its_page(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let wit = new_recipe(&pool, "Desembrood wit").await;
+    let spelt = new_recipe(&pool, "Speltbrood").await;
+    let path = format!("/staff/products/{id}");
+    let field = product_field(id, "recipe");
+
+    let page = baker.get(&path).await;
+    page.shows(&english("product-recipe-group"));
+    page.shows(&format!("action=\"{field}\""));
+    page.shows(&format!(
+        "<option value=\"\">{}</option>",
+        english("select-placeholder")
+    ));
+    page.shows(&format!(
+        "<option value=\"{}\">Desembrood wit</option>",
+        wit.id.get()
+    ));
+    page.shows(&english("product-recipe-hint-none"));
+    let recipe_at = page.text.find("id=\"veld-recipe\"").expect("recipe field");
+    let dough_at = page
+        .text
+        .find("id=\"veld-dough_weight\"")
+        .expect("dough field");
+    let weight_at = page
+        .text
+        .find("id=\"veld-unit_weight\"")
+        .expect("weight field");
+    assert!(
+        recipe_at < dough_at && dough_at < weight_at,
+        "Recipe, dough, weight"
+    );
+
+    approve_by_hand(&pool, id).await;
+    let chosen = baker
+        .htmx(&field, &[("recipe", &wit.id.get().to_string())])
+        .await;
+    assert_eq!(chosen.status, StatusCode::OK, "{}", chosen.text);
+    chosen.shows("<form class=\"autosave\" id=\"veld-recipe\"");
+    chosen.shows(&format!(
+        "<option value=\"{}\" selected>Desembrood wit</option>",
+        wit.id.get()
+    ));
+    chosen.shows(&format!("href=\"/staff/recipes/{}\"", wit.id.get()));
+    chosen.shows(&english_with("product-recipe-version", &[("n", "1")]));
+    chosen.shows(&english("product-recipe-hint-linked"));
+    chosen.shows(&english("product-recheck-recipe"));
+    chosen.shows("id=\"recept-gewicht\" hx-swap-oob=\"true\"");
+    chosen.shows("id=\"goedkeuring\" hx-swap-oob=\"true\"");
+    chosen.lacks("role=\"alert\"");
+    assert_eq!(product_recipe(&pool, id).await, Some(wit.id));
+    let stored = stored_product(&pool, id).await;
+    assert_eq!(stored.approval, None, "a new recipe clears the approval");
+    assert_eq!(
+        stored.approval_cleared,
+        Some(catalog::ApprovalCleared::Recipe)
+    );
+
+    let changed = baker
+        .htmx(&field, &[("recipe", &spelt.id.get().to_string())])
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(product_recipe(&pool, id).await, Some(spelt.id));
+    changed.lacks(&english("product-recheck-recipe"));
+
+    for typed in ["999", "brood"] {
+        let refused = baker.htmx(&field, &[("recipe", typed)]).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
+        refused.shows(&english("product-error-recipe"));
+        refused.shows("id=\"toast-veld-recipe\" role=\"alert\"");
+        assert_eq!(product_recipe(&pool, id).await, Some(spelt.id), "{typed}");
+    }
+
+    let cleared = baker.htmx(&field, &[("recipe", "")]).await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    cleared.shows(&english("product-recipe-hint-none"));
+    assert_eq!(product_recipe(&pool, id).await, None);
+
+    approve_by_hand(&pool, id).await;
+    baker
+        .post(&field, &[("recipe", &wit.id.get().to_string())])
+        .await
+        .redirects_to(&format!("{path}?herkeuren=recept"));
+    let after = baker.get(&format!("{path}?herkeuren=recept")).await;
+    after.shows(&english("product-recheck-recipe"));
+    after.lacks(&english("product-recheck"));
+    assert_eq!(product_recipe(&pool, id).await, Some(wit.id));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_recipe_group_shows_the_version_bake_loss_and_missing_dough(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let wit = new_recipe(&pool, "Desembrood wit").await;
+    let path = format!("/staff/products/{id}");
+
+    let page = baker.get(&path).await;
+    page.shows(&english_with("product-bake-loss", &[("pct", "11")]));
+    page.lacks(&english("product-recipe-no-dough"));
+
+    let dough = baker
+        .htmx(&product_field(id, "dough_weight"), &[("dough_weight", "")])
+        .await;
+    assert_eq!(dough.status, StatusCode::OK, "{}", dough.text);
+    dough.shows("id=\"recept-gewicht\" hx-swap-oob=\"true\"");
+    dough.lacks(&english_with("product-bake-loss", &[("pct", "11")]));
+    dough.lacks(&english("product-recipe-no-dough"));
+
+    let chosen = baker
+        .htmx(
+            &product_field(id, "recipe"),
+            &[("recipe", &wit.id.get().to_string())],
+        )
+        .await;
+    assert_eq!(chosen.status, StatusCode::OK, "{}", chosen.text);
+    chosen.shows(&english("product-recipe-no-dough"));
+
+    sqlx::query("UPDATE recipe SET current_version_id = NULL WHERE id = $1")
+        .bind(wit.id.get())
+        .execute(&pool)
+        .await
+        .expect("no version in use");
+    let page = baker.get(&path).await;
+    page.shows(&english("product-recipe-no-version"));
+
+    let weighed = baker
+        .htmx(
+            &product_field(id, "dough_weight"),
+            &[("dough_weight", "1000")],
+        )
+        .await;
+    assert_eq!(weighed.status, StatusCode::OK, "{}", weighed.text);
+    weighed.shows(&english_with("product-bake-loss", &[("pct", "20")]));
+    weighed.lacks(&english("product-recipe-no-dough"));
+
+    let heavier = baker
+        .htmx(
+            &product_field(id, "unit_weight"),
+            &[("unit_weight", "1200")],
+        )
+        .await;
+    assert_eq!(heavier.status, StatusCode::OK, "{}", heavier.text);
+    heavier.lacks("Bake loss");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn choosing_a_recipe_needs_the_role(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let wit = new_recipe(&pool, "Desembrood wit").await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let reply = counter
+        .htmx(
+            &product_field(id, "recipe"),
+            &[("recipe", &wit.id.get().to_string())],
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(product_recipe(&pool, id).await, None);
+    let new = counter
+        .get(&format!("/staff/products/new?recept={}", wit.id.get()))
+        .await;
+    assert_eq!(new.status, StatusCode::FORBIDDEN);
+    let create = counter
+        .post(
+            "/staff/products/new",
+            &[
+                ("name", "Gestolen"),
+                ("unit_weight", "800"),
+                ("recept", &wit.id.get().to_string()),
+            ],
+        )
+        .await;
+    assert_eq!(create.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_product_is_made_from_a_recipe_page(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let wit = new_recipe(&pool, "Desembrood wit").await;
+    let new_href = format!("/staff/products/new?recept={}", wit.id.get());
+
+    baker
+        .get(&format!("/staff/recipes/{}", wit.id.get()))
+        .await
+        .shows(&format!("href=\"{new_href}\""));
+
+    let form = baker.get(&new_href).await;
+    assert_eq!(form.status, StatusCode::OK);
+    form.shows("value=\"Desembrood wit\"");
+    form.shows(&format!("name=\"recept\" value=\"{}\"", wit.id.get()));
+    form.shows("name=\"dough_weight\"");
+    form.shows(&english_with(
+        "product-new-from-recipe",
+        &[("recipe", "Desembrood wit")],
+    ));
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        products::list_all(&mut conn)
+            .await
+            .expect("list")
+            .is_empty(),
+        "nothing is made yet"
+    );
+    drop(conn);
+
+    assert_eq!(
+        baker.get("/staff/products/new?recept=999").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let bad_dough = baker
+        .post(
+            "/staff/products/new",
+            &[
+                ("name", "Desembrood wit"),
+                ("unit_weight", "800"),
+                ("dough_weight", "veel"),
+                ("recept", &wit.id.get().to_string()),
+            ],
+        )
+        .await;
+    assert_eq!(bad_dough.status, StatusCode::UNPROCESSABLE_ENTITY);
+    bad_dough.shows(&english("product-error-dough-weight"));
+    bad_dough.shows(&format!("name=\"recept\" value=\"{}\"", wit.id.get()));
+
+    let id = baker
+        .post(
+            "/staff/products/new",
+            &[
+                ("name", "Desembrood wit"),
+                ("unit_weight", "800"),
+                ("dough_weight", "900"),
+                ("recept", &wit.id.get().to_string()),
+            ],
+        )
+        .await
+        .opens_new("/staff/products");
+    assert_eq!(product_recipe(&pool, id).await, Some(wit.id));
+    let stored = stored_product(&pool, id).await;
+    assert_eq!(stored.dough_g_per_piece, 900);
+    assert_eq!(stored.unit_weight_g, 800);
+    assert_eq!(stored.approval, None);
+    assert!(!stored.sold_online);
+
+    let gone = baker
+        .post(
+            "/staff/products/new",
+            &[("name", "Weg"), ("unit_weight", "800"), ("recept", "999")],
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::UNPROCESSABLE_ENTITY);
+    gone.shows(&english("product-error-recipe-gone"));
+    gone.lacks("name=\"recept\"");
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        products::list_all(&mut conn).await.expect("list").len(),
+        1,
+        "no product without its recipe"
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_unused_product_is_deleted_in_place(pool: PgPool) {
     let app = app(pool.clone());

@@ -7,6 +7,8 @@ use crate::formula::{Pct, pct_for_grams};
 use crate::recipes::MAX_LINE_PCT;
 
 const HUNDRED: u32 = Pct::HUNDRED.thousandths();
+/// The step every percentage this module works out is a multiple of: 0.1%.
+const TENTH: u32 = 100;
 
 /// One line of a version as the flour rules see it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +40,11 @@ pub enum Edit {
     Remove {
         index: usize,
     },
+    /// The line holds another ingredient or sub-recipe, flour or not, at its percentage.
+    Swap {
+        index: usize,
+        flour: bool,
+    },
 }
 
 /// Whether the own flour lines add up to exactly 100%; true without flour lines, whose
@@ -52,8 +59,8 @@ pub fn is_hundred(lines: &[Share]) -> bool {
     flour.is_empty() || flour.iter().sum::<u64>() == u64::from(HUNDRED)
 }
 
-/// The percentages with the flour lines scaled in proportion to exactly 100%, each at
-/// least 0.001%; the other lines as they are.
+/// The percentages with the flour lines scaled in proportion to exactly 100%, each a
+/// multiple of 0.1% and at least 0.1%; the other lines as they are.
 #[must_use]
 pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
     let flour: Vec<usize> = flour_indexes(lines, None);
@@ -62,9 +69,30 @@ pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
         .map(|&i| u128::from(lines[i].pct.thousandths()))
         .collect();
     let mut pcts: Vec<Pct> = lines.iter().map(|line| line.pct).collect();
-    if let Some(parts) = spread(HUNDRED, &weights) {
+    if let Some(parts) = spread_tenths(HUNDRED, &weights) {
         for (index, part) in flour.into_iter().zip(parts) {
             pcts[index] = Pct::from_thousandths(part);
+        }
+    }
+    pcts
+}
+
+/// The percentages rounded to 0.1%, as a recipe read from photos is stored: the flour lines
+/// above 0% scaled to exactly 100% ([`to_hundred`]), every other line [`step`]ped. A line
+/// at 0% stays 0%, so it is still flagged rather than made part of the recipe.
+#[must_use]
+pub fn round_tenths(lines: &[Share]) -> Vec<Pct> {
+    let counted: Vec<Share> = lines
+        .iter()
+        .map(|line| Share {
+            flour: line.flour && line.pct.thousandths() > 0,
+            ..*line
+        })
+        .collect();
+    let mut pcts = to_hundred(&counted);
+    for (pct, line) in pcts.iter_mut().zip(&counted) {
+        if !line.flour {
+            *pct = step(*pct);
         }
     }
     pcts
@@ -73,11 +101,16 @@ pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
 /// The percentages of every line after `edit`, in order.
 ///
 /// A flour line set to p%: the other flour lines share 100% − p% in proportion to what
-/// they had, at least 0.001% each, so p% can be at most 100% minus 0.001% per other
+/// they had, at least 0.1% each, so p% can be at most 100% minus 0.1% per other
 /// flour line. Grams typed on a flour line: the flour shares follow the grams, the other
 /// flour lines keeping theirs. An added flour line takes its share from the others the
 /// same way; the first flour line is 100%. A removed flour line's share goes back to the
-/// others in proportion. Every flour edit brings the flour back to exactly 100%.
+/// others in proportion. Every flour edit brings the flour back to exactly 100%, every
+/// flour line a multiple of 0.1%, and a percentage worked out or typed is rounded half up
+/// to 0.1% (ADR 0053, "Rounding"). A swap
+/// keeps the line's percentage; a line that stops being flour gives its share back to the
+/// other flour lines, and one that becomes flour takes its share from them, as an added
+/// flour line does.
 ///
 /// # Errors
 /// [`Error::Invalid`] (`"pct"` or `"grams"`) for an amount of zero or one that does not
@@ -112,6 +145,25 @@ pub fn apply(lines: &[Share], edit: &Edit) -> Result<Vec<Pct>, Error> {
             } else {
                 rest.iter().map(|line| line.pct).collect()
             })
+        }
+        Edit::Swap { index, flour } => {
+            let line = lines.get(index).ok_or(Error::Invalid("line"))?;
+            match (line.flour, flour) {
+                (true, false) => {
+                    let mut after = lines.to_vec();
+                    after[index].flour = false;
+                    Ok(to_hundred(&after))
+                }
+                (false, true) => {
+                    let mut rest = lines.to_vec();
+                    rest.remove(index);
+                    let mut after = flour_at(&rest, None, Amount::Pct(line.pct))?;
+                    let swapped = after.pop().unwrap_or(line.pct);
+                    after.insert(index, swapped);
+                    Ok(after)
+                }
+                _ => Ok(pcts),
+            }
         }
     }
 }
@@ -165,7 +217,7 @@ fn flour_indexes(lines: &[Share], except: Option<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// The percentage for a line that is not flour.
+/// The percentage for a line that is not flour, in steps of 0.1% ([`step`]).
 fn plain(lines: &[Share], amount: Amount) -> Result<Pct, Error> {
     let (pct, field) = match amount {
         Amount::Pct(pct) => (Some(pct), "pct"),
@@ -180,13 +232,19 @@ fn plain(lines: &[Share], amount: Amount) -> Result<Pct, Error> {
             )
         }
     };
-    pct.filter(|pct| pct.thousandths() > 0 && *pct <= MAX_LINE_PCT)
+    pct.filter(|pct| *pct <= MAX_LINE_PCT)
+        .map(step)
+        .filter(|pct| pct.thousandths() > 0)
         .ok_or(Error::Invalid(field))
 }
 
 /// The percentages once flour line `index` (or a new flour line at the end, for `None`)
 /// gets `amount` and the other flour lines move to keep 100%.
 fn flour_at(lines: &[Share], index: Option<usize>, amount: Amount) -> Result<Vec<Pct>, Error> {
+    let amount = match amount {
+        Amount::Pct(pct) if pct <= MAX_LINE_PCT => Amount::Pct(step(pct)),
+        grams => grams,
+    };
     let others = flour_indexes(lines, index);
     let mut pcts: Vec<Pct> = lines.iter().map(|line| line.pct).collect();
     let at = index.unwrap_or_else(|| {
@@ -221,11 +279,11 @@ fn flour_at(lines: &[Share], index: Option<usize>, amount: Amount) -> Result<Vec
         }
         Amount::Pct(pct) => {
             let room = u32::try_from(others.len()).unwrap_or(u32::MAX);
-            let max = HUNDRED.saturating_sub(room);
+            let max = HUNDRED.saturating_sub(room.saturating_mul(TENTH));
             if pct.thousandths() > max {
                 return Err(Error::FlourTooHigh(Pct::from_thousandths(max)));
             }
-            let parts = spread(HUNDRED - pct.thousandths(), &other_weights(1))
+            let parts = spread_tenths(HUNDRED - pct.thousandths(), &other_weights(1))
                 .ok_or(Error::Invalid("pct"))?;
             place(&mut pcts, parts);
             pcts[at] = pct;
@@ -238,11 +296,28 @@ fn flour_at(lines: &[Share], index: Option<usize>, amount: Amount) -> Result<Vec
                 .sum();
             let mut weights = other_weights(u128::from(dough_grams));
             weights.push(u128::from(grams) * line_sum);
-            let parts = spread(HUNDRED, &weights).ok_or(Error::Invalid("grams"))?;
+            let parts = spread_tenths(HUNDRED, &weights).ok_or(Error::Invalid("grams"))?;
             pcts[at] = Pct::from_thousandths(place(&mut pcts, parts).unwrap_or_default());
             Ok(pcts)
         }
     }
+}
+
+/// `pct` half up to 0.1%; anything above 0% is at least 0.1%: how every baker's percentage
+/// that is typed or worked out is stored (ADR 0053, "Rounding").
+#[must_use]
+pub fn step(pct: Pct) -> Pct {
+    if pct.thousandths() == 0 {
+        pct
+    } else {
+        Pct::from_thousandths(pct.round_tenths().thousandths().max(TENTH))
+    }
+}
+
+/// [`spread`] in steps of 0.1%: `total` thousandths, a multiple of 0.1%, split into parts
+/// that are multiples of 0.1% too.
+fn spread_tenths(total: u32, weights: &[u128]) -> Option<Vec<u32>> {
+    spread(total / TENTH, weights).map(|parts| parts.into_iter().map(|part| part * TENTH).collect())
 }
 
 /// Splits `total` thousandths over `weights` in proportion, in whole thousandths that add

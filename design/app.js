@@ -551,3 +551,21 @@ document.addEventListener("click", async (event) => {
   }
   say(answer?.error ?? button.dataset.failed);
 });
+
+// "Uploading photos…" on the import page: the status line gets its text only while the
+// upload runs, so a screen reader announces it then and not on page load.
+const uploadingText = (event, on) => {
+  if (event.detail.elt.id !== "import-form") {
+    return;
+  }
+  const status = event.detail.elt.querySelector("[data-import-uploading]");
+  if (status) {
+    status.querySelector("[data-import-uploading-text]").textContent = on ? status.dataset.importUploading : "";
+  }
+};
+document.addEventListener("htmx:beforeRequest", (event) => uploadingText(event, true));
+document.addEventListener("htmx:afterRequest", (event) => {
+  if (!event.detail.xhr?.getResponseHeader("HX-Redirect")) {
+    uploadingText(event, false);
+  }
+});

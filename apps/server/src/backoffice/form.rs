@@ -178,6 +178,26 @@ pub fn pct_value(pct: recipes::Pct) -> String {
     }
 }
 
+/// A baker's percentage in an input: in steps of 0.1% ([`recipes::flour::step`]), no
+/// trailing `.0`: `89.2`, `5`, and `0.1` for 0.04. A value posted back unchanged keeps what
+/// is stored ([`kept_or_rounded`]).
+pub fn bakers_pct_value(pct: recipes::Pct) -> String {
+    pct_text(recipes::flour::step(pct))
+        .trim_end_matches('%')
+        .to_owned()
+}
+
+/// What a baker's percentage input posted: `stored` when the input showed it and was left
+/// as it was, so an older value in thousandths is never rounded by a save of another
+/// field; otherwise the typed percentage in steps of 0.1% ([`recipes::flour::step`]).
+pub fn kept_or_rounded(typed: recipes::Pct, stored: recipes::Pct) -> recipes::Pct {
+    if typed == recipes::flour::step(stored) {
+        stored
+    } else {
+        recipes::flour::step(typed)
+    }
+}
+
 /// A percentage as shown on screens and PDFs: at most one decimal, rounded half up, with
 /// no trailing `.0`: `113.3%`, `2.2%`, `100%`. Inputs keep [`pct_value`].
 pub fn pct_text(pct: recipes::Pct) -> String {
@@ -256,6 +276,21 @@ mod tests {
             assert_eq!(parse_money(input), None, "{input}");
         }
         assert_eq!(parse_money(&money_value(123_456)), Some(123_456));
+    }
+
+    #[test]
+    fn bakers_percentages_show_one_decimal_and_keep_an_untouched_value() {
+        let pct = recipes::Pct::from_thousandths;
+        assert_eq!(bakers_pct_value(pct(89_178)), "89.2");
+        assert_eq!(bakers_pct_value(pct(5_000)), "5");
+        assert_eq!(bakers_pct_value(pct(5_450)), "5.5");
+        assert_eq!(kept_or_rounded(pct(89_200), pct(89_178)), pct(89_178));
+        assert_eq!(kept_or_rounded(pct(89_250), pct(89_178)), pct(89_300));
+        assert_eq!(kept_or_rounded(pct(2_000), pct(2_000)), pct(2_000));
+        assert_eq!(kept_or_rounded(pct(40), pct(2_000)), pct(100));
+        assert_eq!(bakers_pct_value(pct(40)), "0.1");
+        assert_eq!(kept_or_rounded(pct(100), pct(40)), pct(40));
+        assert_eq!(kept_or_rounded(pct(0), pct(40)), pct(0));
     }
 
     #[test]

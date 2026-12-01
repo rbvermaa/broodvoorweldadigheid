@@ -30,6 +30,7 @@
 <button type="button" class="button button-secondary button-small" hidden data-import-clip-clear><span class="button-label">{{ layout.t("import-clip-remove-all")? }}</span></button>
 </div>
 {% call b::button(layout.t("import-read")?, kind = "submit") %}{% endcall %}
+<p class="import-uploading htmx-indicator" role="status" data-import-uploading='{{ layout.t("import-uploading")? }}'>{{ layout.icon("loader-circle")? }}<span data-import-uploading-text></span></p>
 <p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
 </form>
 {% endblock %}
