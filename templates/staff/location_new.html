@@ -1,0 +1,18 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("location-new")? }}{% endblock %}
+{% block page %}
+<a class="detail-back" href="/staff/locations">{{ layout.icon("arrow-left")? }}{{ layout.t("staff-nav-locations")? }}</a>
+{% call st::page_header(layout.t("location-new")?, layout.t("location-new-hint")?) %}{% endcall %}
+{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+<form class="new-form" method="post" action="/staff/locations/new">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "name", layout.t("location-name")?, value = form.name, error = errors.get("name"), required = true, autofocus = true) %}{% endcall %}
+{% call f::field("textarea", "address", layout.t("location-address")?, value = form.address, error = errors.get("address"), required = true) %}{% endcall %}
+{% call b::button(layout.t("location-create")?, kind = "submit") %}{% endcall %}
+</form>
+{% endblock %}

@@ -24,6 +24,9 @@ pub enum Error {
     NoPickupSlot,
     #[error("orders use this pickup slot")]
     SlotHasOrders,
+    /// Something still names the object, so it cannot be deleted.
+    #[error("still in use")]
+    InUse,
     #[error(transparent)]
     Transition(#[from] TransitionRefused),
     #[error("only {remaining} left of product {product_id:?}")]

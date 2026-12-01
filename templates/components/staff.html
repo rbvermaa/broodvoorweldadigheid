@@ -133,20 +133,21 @@
 
 {# inline_delete: components::InlineDelete. A quiet link; htmx swaps it for "Verwijderen?
    Ja / Annuleren" in place, without htmx the link opens the page with the question. When
-   something still uses the object, the reasons show instead. #}
-{% macro inline_delete(d) %}
+   something still uses the object, the reasons show instead. The same two steps archive:
+   `ask` replaces the question and `icon` the bin. #}
+{% macro inline_delete(d, ask = "", icon = "trash-2") %}
 <div class="inline-delete" id="verwijderen">
 {%- if !d.refused.is_empty() %}
 {% for reason in d.refused %}<p class="inline-delete-refused">{{ reason }}</p>{% endfor %}
 {%- else if d.confirming %}
 <form class="inline-delete-ask" method="post" action="{{ d.action }}">
 {%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
-<span>{{ layout.t("inline-delete-ask")? }}</span>
+<span>{% if ask.is_empty() %}{{ layout.t("inline-delete-ask")? }}{% else %}{{ ask }}{% endif %}</span>
 <button class="inline-delete-yes" type="submit" autofocus>{{ layout.t("inline-delete-yes")? }}</button>
 <a class="inline-delete-cancel" href="{{ d.cancel_href }}" hx-get="{{ d.cancel_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.t("inline-delete-cancel")? }}</a>
 </form>
 {%- else %}
-<a class="inline-delete-link" href="{{ d.ask_href }}" hx-get="{{ d.ask_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.icon("trash-2")? }}{{ d.label }}</a>
+<a class="inline-delete-link" href="{{ d.ask_href }}" hx-get="{{ d.ask_href }}" hx-select="#verwijderen" hx-target="#verwijderen" hx-swap="outerHTML">{{ layout.icon(icon)? }}{{ d.label }}</a>
 {%- endif %}
 </div>
 {% endmacro %}

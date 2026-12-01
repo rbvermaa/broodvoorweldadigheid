@@ -1,7 +1,7 @@
 use db::time::{from_seconds_of_day, to_seconds_of_day};
 use domain::{PickupLocationId, PickupWindowId};
 use jiff::civil::{Time, Weekday};
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
 
@@ -20,6 +20,18 @@ pub struct PickupLocation {
     pub name: String,
     pub address: String,
     pub notes: String,
+}
+
+impl PickupLocation {
+    /// The editable fields as stored, for an edit that changes only some of them.
+    #[must_use]
+    pub fn input(&self) -> PickupLocationInput {
+        PickupLocationInput {
+            name: self.name.clone(),
+            address: self.address.clone(),
+            notes: self.notes.clone(),
+        }
+    }
 }
 
 /// The order deadline defaults to `default_deadline_days_before` days before pickup,
@@ -180,6 +192,68 @@ pub async fn get_location(
     .await?
     .ok_or(Error::NotFound)?
     .into())
+}
+
+/// Changes some fields: `edit` gets the location as stored, read with the row locked, so
+/// two fields saved at once never undo each other (ADR 0056).
+///
+/// # Errors
+/// As [`update_location`].
+pub async fn change_location(
+    conn: &mut PgConnection,
+    id: PickupLocationId,
+    edit: impl FnOnce(&PickupLocation) -> PickupLocationInput + Send,
+) -> Result<PickupLocation, Error> {
+    let mut tx = conn.begin().await?;
+    let current = sqlx::query_as!(
+        LocationRow,
+        "SELECT id, name, address, notes FROM pickup_location WHERE id = $1 FOR UPDATE",
+        id.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?
+    .into();
+    let changed = update_location(&mut tx, id, &edit(&current)).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Whether a Bread Drop has a pickup slot at the location, so it cannot be deleted.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn location_in_use(conn: &mut PgConnection, id: PickupLocationId) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM pickup_slot WHERE location_id = $1) AS "used!""#,
+        id.get(),
+    )
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Deletes a location no Bread Drop uses ([`location_in_use`]), with its pickup windows.
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::InUse`] when a Bread Drop still uses it.
+pub async fn delete_location(conn: &mut PgConnection, id: PickupLocationId) -> Result<(), Error> {
+    let in_use = |err: sqlx::Error| match &err {
+        sqlx::Error::Database(db) if db.is_foreign_key_violation() => Error::InUse,
+        _ => Error::Db(err),
+    };
+    let mut tx = conn.begin().await?;
+    sqlx::query!("DELETE FROM pickup_window WHERE location_id = $1", id.get())
+        .execute(&mut *tx)
+        .await?;
+    let deleted = sqlx::query!("DELETE FROM pickup_location WHERE id = $1", id.get())
+        .execute(&mut *tx)
+        .await
+        .map_err(in_use)?;
+    if deleted.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// All locations, by name.

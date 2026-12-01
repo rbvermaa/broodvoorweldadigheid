@@ -1,4 +1,5 @@
-//! Pickup locations and their default pickup windows (F4a).
+//! Pickup locations and their default pickup windows (F4a). The location's page saves each
+//! field on its own (ADR 0056); a pickup window keeps its own form.
 
 use askama::Template;
 use auth::Permission;
@@ -12,14 +13,15 @@ use bakedays::pickup::{
 };
 use domain::{PickupLocationId, PickupWindowId};
 use jiff::civil::Weekday;
+use serde::Deserialize;
 use tower_sessions::Session;
 
 use super::form::{Errors, Fields, parse_time, time_value};
 use super::{
-    Flash, Outcome, Rejection, RowChange, SavedRow, Step, fail, invalid_status, layout, not_found,
-    path_id, require, saved_to_list, t, t_count, t_with,
+    Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
+    is_htmx, layout, not_found, path_id, redirect, require, saved_to_list, t, t_count, t_with,
 };
-use crate::components::{Cell, SelectOption, Table};
+use crate::components::{Cell, InlineDelete, Pill, SelectOption, Table};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -28,7 +30,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(LIST, get(list))
         .route("/staff/locations/new", get(new_form).post(create))
-        .route("/staff/locations/{id}", get(edit_form).post(update))
+        .route("/staff/locations/{id}", get(detail))
+        .route("/staff/locations/{id}/veld/{field}", post(save_field))
+        .route("/staff/locations/{id}/verwijderen", post(delete))
         .route(
             "/staff/locations/{id}/windows/new",
             get(new_window_form).post(create_window),
@@ -44,6 +48,39 @@ const LIST: &str = "/staff/locations";
 const CHECK_WINDOW: &str = "/staff/locations/windows/check";
 const MAX_DAYS_BEFORE: i16 = 28;
 
+/// One field of the location's page, with its own form and route (ADR 0056).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    Address,
+    Notes,
+}
+
+impl Field {
+    const ALL: [Self; 3] = [Self::Name, Self::Address, Self::Notes];
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Address => "address",
+            Self::Notes => "notes",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.slug() == slug)
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "location-name",
+            Self::Address => "location-address",
+            Self::Notes => "location-notes",
+        }
+    }
+}
+
+/// What the location's fields show, as stored or as typed.
 pub struct LocationForm {
     pub name: String,
     pub address: String,
@@ -51,31 +88,97 @@ pub struct LocationForm {
 }
 
 impl LocationForm {
-    fn posted(fields: &Fields) -> Self {
+    fn empty() -> Self {
         Self {
-            name: fields.text("name").to_owned(),
-            address: fields.raw("address").trim().to_owned(),
-            notes: fields.raw("notes").trim().to_owned(),
+            name: String::new(),
+            address: String::new(),
+            notes: String::new(),
         }
     }
 
-    fn validate(&self, state: &AppState) -> Result<PickupLocationInput, Errors> {
+    fn of(location: &PickupLocation) -> Self {
+        Self {
+            name: location.name.clone(),
+            address: location.address.clone(),
+            notes: location.notes.clone(),
+        }
+    }
+
+    /// Replaces `field` with what was posted for it, as typed.
+    fn take(&mut self, field: Field, fields: &Fields) {
+        match field {
+            Field::Name => self.name = fields.text("name").to_owned(),
+            Field::Address => self.address = fields.raw("address").to_owned(),
+            Field::Notes => self.notes = fields.raw("notes").to_owned(),
+        }
+    }
+
+    fn check(&self, field: Field, state: &AppState, errors: &mut Errors) {
+        match field {
+            Field::Name if self.name.is_empty() => {
+                errors.add("name", t(state, "location-error-name"));
+            }
+            Field::Address if self.address.trim().is_empty() => {
+                errors.add("address", t(state, "location-error-address"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the checked `field` into `input`, the location as stored.
+    fn apply(&self, field: Field, input: &mut PickupLocationInput) {
+        match field {
+            Field::Name => input.name.clone_from(&self.name),
+            Field::Address => self.address.trim().clone_into(&mut input.address),
+            Field::Notes => self.notes.trim().clone_into(&mut input.notes),
+        }
+    }
+
+    /// Nieuw: the name and the address, which the store needs.
+    fn validate_new(&self, state: &AppState) -> Result<PickupLocationInput, Errors> {
         let mut errors = Errors::default();
-        if self.name.is_empty() {
-            errors.add("name", t(state, "location-error-name"));
-        }
-        if self.address.is_empty() {
-            errors.add("address", t(state, "location-error-address"));
-        }
+        self.check(Field::Name, state, &mut errors);
+        self.check(Field::Address, state, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
         Ok(PickupLocationInput {
             name: self.name.clone(),
-            address: self.address.clone(),
-            notes: self.notes.clone(),
+            address: self.address.trim().to_owned(),
+            notes: String::new(),
         })
     }
+}
+
+/// What the field macros in templates/staff/location_fields.html read.
+pub struct FieldsView {
+    path: String,
+    pub form: LocationForm,
+    pub errors: Errors,
+    /// The id of the input that gets `autofocus`, or empty.
+    pub focus: String,
+}
+
+impl FieldsView {
+    fn new(id: PickupLocationId, form: LocationForm, errors: Errors) -> Self {
+        Self {
+            path: location_path(id),
+            form,
+            errors,
+            focus: String::new(),
+        }
+    }
+
+    pub fn action(&self, field: &str) -> String {
+        format!("{}/veld/{field}", self.path)
+    }
+}
+
+/// The header of the location's page.
+pub struct Head {
+    pub title: String,
+    pub subtitle: String,
+    pub chips: Vec<Pill>,
 }
 
 pub struct WindowForm {
@@ -190,21 +293,43 @@ fn weekday_name(state: &AppState, n: i8) -> String {
 #[template(path = "staff/locations.html")]
 struct ListPage<'a> {
     layout: Layout<'a>,
+    search: SearchBox,
     table: Table,
     saved: SavedRow,
 }
 
 #[derive(Template)]
-#[template(path = "staff/location.html")]
-struct LocationPage<'a> {
+#[template(path = "staff/location_new.html")]
+struct NewPage<'a> {
     layout: Layout<'a>,
-    heading: String,
-    action: String,
     form: LocationForm,
     errors: Errors,
+}
+
+#[derive(Template)]
+#[template(path = "staff/location.html")]
+struct DetailPage<'a> {
+    layout: Layout<'a>,
+    head: Head,
+    v: FieldsView,
+    windows: Table,
+    new_window: String,
     saved: SavedRow,
-    /// Only for an existing location: its windows and where to add one.
-    windows: Option<(Table, String)>,
+    delete: InlineDelete,
+}
+
+/// One field after a save: the field, and on success the header out of band; on a refusal
+/// the field as typed with its error and a toast.
+#[derive(Template)]
+#[template(path = "staff/location_field.html")]
+struct FieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: FieldsView,
+    head: Option<Head>,
+    toast: String,
+    toast_id: String,
+    toast_href: String,
 }
 
 #[derive(Template)]
@@ -259,11 +384,19 @@ async fn load_window(
         .ok_or_else(|| not_found(state).into())
 }
 
+/// `?verwijderd=1` after an inline delete.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListFlash {
+    verwijderd: Option<String>,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     Query(flash): Query<Flash>,
+    Query(deleted): Query<ListFlash>,
+    Query(search): Query<Search>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageBakeDays)?;
@@ -280,6 +413,7 @@ pub async fn list(
             ],
             rows: all
                 .iter()
+                .filter(|l| search.matches(&[&l.name, &l.address]))
                 .map(|l| {
                     vec![
                         Cell::link(l.name.clone(), location_path(l.id)),
@@ -288,14 +422,22 @@ pub async fn list(
                 })
                 .collect(),
         };
-        let saved = flash.row(&state, &table, |id| {
-            location_path(PickupLocationId::new(id))
-        });
+        let saved = if deleted.verwijderd.is_some() {
+            SavedRow {
+                text: t(&state, "location-deleted"),
+                href: String::new(),
+            }
+        } else {
+            flash.row(&state, &table, |id| {
+                location_path(PickupLocationId::new(id))
+            })
+        };
         Ok(pages::render(
             &state,
             StatusCode::OK,
             &ListPage {
                 layout: layout(&state, &session).await?,
+                search: search.view(&state, LIST, table.rows.len()),
                 table,
                 saved,
             },
@@ -303,7 +445,6 @@ pub async fn list(
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
-
 fn window_table(state: &AppState, location: &PickupLocation, windows: &[PickupWindow]) -> Table {
     Table {
         id: "ophaalvensters".to_owned(),
@@ -337,45 +478,20 @@ fn window_table(state: &AppState, location: &PickupLocation, windows: &[PickupWi
     }
 }
 
-async fn render_location(
+async fn render_new(
     state: &AppState,
     session: &Session,
     status: StatusCode,
-    location: Option<&PickupLocation>,
     form: LocationForm,
     errors: Errors,
-    flash: &Flash,
 ) -> Outcome {
-    let (windows, saved) = match location {
-        Some(location) => {
-            let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
-            let windows = pickup::list_windows(&mut conn, location.id)
-                .await
-                .map_err(|e| fail(state, &e))?;
-            let table = window_table(state, location, &windows);
-            let saved = flash.row(state, &table, |id| window_path(location.id, id));
-            (
-                Some((table, format!("{}/windows/new", location_path(location.id)))),
-                saved,
-            )
-        }
-        None => (None, SavedRow::default()),
-    };
-    let (heading, action) = match location {
-        Some(l) => (l.name.clone(), location_path(l.id)),
-        None => (t(state, "location-new"), "/staff/locations/new".to_owned()),
-    };
     Ok(pages::render(
         state,
         status,
-        &LocationPage {
+        &NewPage {
             layout: layout(state, session).await?,
-            heading,
-            action,
             form,
             errors,
-            saved,
-            windows,
         },
     ))
 }
@@ -383,25 +499,19 @@ async fn render_location(
 pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageBakeDays)?;
-        let form = LocationForm {
-            name: String::new(),
-            address: String::new(),
-            notes: String::new(),
-        };
-        render_location(
+        render_new(
             &state,
             &session,
             StatusCode::OK,
-            None,
-            form,
+            LocationForm::empty(),
             Errors::default(),
-            &Flash::default(),
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// Nieuw: creates the location and opens its page, which focuses the notes.
 pub async fn create(
     State(state): State<AppState>,
     staff: Staff,
@@ -411,104 +521,261 @@ pub async fn create(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageBakeDays)?;
-        let form = LocationForm::posted(&fields);
-        let input = match form.validate(&state) {
+        let mut form = LocationForm::empty();
+        form.take(Field::Name, &fields);
+        form.take(Field::Address, &fields);
+        let input = match form.validate_new(&state) {
             Ok(input) => input,
             Err(errors) => {
-                let status = invalid_status(&headers);
-                return render_location(
-                    &state,
-                    &session,
-                    status,
-                    None,
-                    form,
-                    errors,
-                    &Flash::default(),
-                )
-                .await;
+                return render_new(&state, &session, invalid_status(&headers), form, errors).await;
             }
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let location = pickup::create_location(&mut conn, &input)
             .await
             .map_err(|e| fail(&state, &e))?;
-        Ok(saved_to_list(
+        Ok(redirect(
             &headers,
-            LIST,
-            RowChange::Added,
-            location.id.get(),
+            format!("{}?nieuw=1", location_path(location.id)),
         ))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn edit_form(
+fn head(location: &PickupLocation) -> Head {
+    Head {
+        title: location.name.clone(),
+        subtitle: location
+            .address
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        chips: Vec::new(),
+    }
+}
+
+/// `?nieuw=1` after Nieuw, `?verwijderen=1` with the delete question open.
+#[derive(Debug, Default, Deserialize)]
+pub struct DetailQuery {
+    nieuw: Option<String>,
+    verwijderen: Option<String>,
+}
+
+async fn render_detail(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    location: &PickupLocation,
+    v: FieldsView,
+    (flash, query): (&Flash, &DetailQuery),
+) -> Outcome {
+    let path = location_path(location.id);
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let windows = pickup::list_windows(&mut conn, location.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    let used = pickup::location_in_use(&mut conn, location.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
+    let windows = window_table(state, location, &windows);
+    let saved = flash.row(state, &windows, |id| window_path(location.id, id));
+    Ok(pages::render(
+        state,
+        status,
+        &DetailPage {
+            layout: layout(state, session).await?,
+            head: head(location),
+            v,
+            windows,
+            new_window: format!("{path}/windows/new"),
+            saved,
+            delete: InlineDelete {
+                label: t(state, "location-delete"),
+                action: format!("{path}/verwijderen"),
+                ask_href: format!("{path}?verwijderen=1"),
+                cancel_href: path.clone(),
+                confirming: query.verwijderen.is_some(),
+                refused: if used {
+                    vec![t(state, "location-delete-in-use")]
+                } else {
+                    Vec::new()
+                },
+            },
+        },
+    ))
+}
+
+pub async fn detail(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
     Query(flash): Query<Flash>,
+    Query(query): Query<DetailQuery>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageBakeDays)?;
         let location = load(&state, &id).await?;
-        let form = LocationForm {
-            name: location.name.clone(),
-            address: location.address.clone(),
-            notes: location.notes.clone(),
-        };
-        render_location(
+        let mut v = FieldsView::new(location.id, LocationForm::of(&location), Errors::default());
+        if query.nieuw.is_some() && v.form.notes.is_empty() {
+            "notes".clone_into(&mut v.focus);
+        }
+        render_detail(
             &state,
             &session,
             StatusCode::OK,
-            Some(&location),
-            form,
-            Errors::default(),
-            &flash,
+            &location,
+            v,
+            (&flash, &query),
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn update(
+/// The errors a store refusal means; anything else is a 404 or 500.
+fn refused(state: &AppState, error: bakedays::Error) -> Step<Errors> {
+    let mut errors = Errors::default();
+    match error {
+        bakedays::Error::Invalid("name") => errors.add("name", t(state, "location-error-name")),
+        bakedays::Error::Invalid("address") => {
+            errors.add("address", t(state, "location-error-address"));
+        }
+        bakedays::Error::NotFound => return Err(not_found(state).into()),
+        other => return Err(fail(state, &other).into()),
+    }
+    Ok(errors)
+}
+
+/// One field of the location's page (ADR 0056), stored on its own. htmx gets the field
+/// back, 200 or 422 with a toast; a plain post goes back to the page, or shows it with the
+/// error.
+pub async fn save_field(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path((id, field)): Path<(String, String)>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ManageBakeDays)?;
+        let before = load(&state, &id).await?;
+        let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
+        let mut form = LocationForm::of(&before);
+        form.take(field, &fields);
+        let mut errors = Errors::default();
+        form.check(field, &state, &mut errors);
+        let outcome = if errors.is_empty() {
+            let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+            let changed = pickup::change_location(&mut conn, before.id, |current| {
+                let mut input = current.input();
+                form.apply(field, &mut input);
+                input
+            })
+            .await;
+            match changed {
+                Ok(saved) => Ok(saved),
+                Err(error) => Err(refused(&state, error)?),
+            }
+        } else {
+            Err(errors)
+        };
+        match (outcome, is_htmx(&headers)) {
+            (Ok(after), false) => Ok(redirect(&headers, location_path(after.id))),
+            (Ok(after), true) => {
+                let mut shown = LocationForm::of(&after);
+                // The notes save while you type: answer with them as typed, so a space or
+                // line break at the end is not taken away mid-word. They are stored trimmed.
+                if field == Field::Notes {
+                    shown.notes = form.notes;
+                }
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    v: FieldsView::new(after.id, shown, Errors::default()),
+                    head: Some(head(&after)),
+                    toast: String::new(),
+                    toast_id: String::new(),
+                    toast_href: String::new(),
+                };
+                Ok(pages::render(&state, StatusCode::OK, &page))
+            }
+            (Err(errors), true) => {
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    toast: t_with(
+                        &state,
+                        "toast-not-saved",
+                        &[
+                            ("field", t(&state, field.label())),
+                            ("error", errors.get(field.slug()).to_owned()),
+                        ],
+                    ),
+                    toast_id: format!("toast-veld-{}", field.slug()),
+                    toast_href: format!("#veld-{}", field.slug()),
+                    v: FieldsView::new(before.id, form, errors),
+                    head: None,
+                };
+                Ok(pages::render(
+                    &state,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &page,
+                ))
+            }
+            (Err(errors), false) => {
+                let v = FieldsView::new(before.id, form, errors);
+                render_detail(
+                    &state,
+                    &session,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &before,
+                    v,
+                    (&Flash::default(), &DetailQuery::default()),
+                )
+                .await
+            }
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Ja" of the inline delete: only a location no Bread Drop uses, with its pickup windows;
+/// otherwise the page with the reason (409).
+pub async fn delete(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageBakeDays)?;
         let location = load(&state, &id).await?;
-        let form = LocationForm::posted(&fields);
-        let input = match form.validate(&state) {
-            Ok(input) => input,
-            Err(errors) => {
-                let status = invalid_status(&headers);
-                return render_location(
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let deleted = pickup::delete_location(&mut conn, location.id).await;
+        drop(conn);
+        match deleted {
+            Ok(()) => Ok(redirect(&headers, format!("{LIST}?verwijderd=1"))),
+            Err(bakedays::Error::InUse) => {
+                let v =
+                    FieldsView::new(location.id, LocationForm::of(&location), Errors::default());
+                render_detail(
                     &state,
                     &session,
-                    status,
-                    Some(&location),
-                    form,
-                    errors,
-                    &Flash::default(),
+                    StatusCode::CONFLICT,
+                    &location,
+                    v,
+                    (&Flash::default(), &DetailQuery::default()),
                 )
-                .await;
+                .await
             }
-        };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        pickup::update_location(&mut conn, location.id, &input)
-            .await
-            .map_err(|e| bakedays_error(&state, &e))?;
-        Ok(saved_to_list(
-            &headers,
-            LIST,
-            RowChange::Saved,
-            location.id.get(),
-        ))
+            Err(other) => Err(bakedays_error(&state, &other).into()),
+        }
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

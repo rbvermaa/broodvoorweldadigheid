@@ -2,13 +2,13 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-nav-charities")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-charities")? }}</h1>
+{% call st::page_header(layout.t("staff-nav-charities")?, layout.t("charities-description")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
-<p><a href="/staff/charities/new">{{ layout.t("charity-new")? }}</a></p>
-{% call se::search(search) %}{% endcall %}
+{% call st::list_toolbar(search, "/staff/charities/new", layout.t("charity-new")?) %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("charities-empty-title")?, layout.t("charities-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}
