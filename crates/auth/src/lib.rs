@@ -8,6 +8,7 @@ pub mod role;
 pub mod staff;
 pub mod staff_link;
 mod token;
+pub mod webauthn;
 
 pub use identity::Identity;
 pub use login::LoginId;
