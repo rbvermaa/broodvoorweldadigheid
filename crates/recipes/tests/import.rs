@@ -1269,3 +1269,27 @@ fn a_misspelled_wholemeal_is_not_taken_for_sifted_flour() {
     .lines[0];
     assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
 }
+
+#[test]
+fn split_grain_words_are_joined_first() {
+    for read in ["Buck wheat flour", "Buck-wheat flour", "Buck  wheat flour"] {
+        let line = owner_match(read, Flour);
+        assert!(matches!(line.matched, Match::New { .. }), "{read}");
+    }
+    let line = owner_match("whole - grain  wheat flour", Flour);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(2)));
+}
+
+#[test]
+fn a_short_misspelled_whole_is_not_taken_for_sifted_flour() {
+    let pantry = vec![
+        ingredient(1, "Rye flour", Flour, None),
+        ingredient(2, "Rye wholemeal flour", Flour, None),
+    ];
+    let line = &propose(
+        &extract(vec![line("100", Unit::G, "Rye whol flour", Flour)]),
+        &pantry,
+    )
+    .lines[0];
+    assert_ne!(line.matched, Match::Existing(IngredientId::new(1)));
+}

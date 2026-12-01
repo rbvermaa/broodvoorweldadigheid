@@ -191,9 +191,12 @@ pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
     Found::None
 }
 
-/// Also true for a misspelled "wholemeal", so a typo never makes sifted flour a subset.
+/// Also true for any word one edit from a spelling of "whole", however short, so a typo
+/// never makes sifted flour a subset.
 fn wholegrain(name: &Name) -> bool {
-    name.tokens.iter().any(|token| pairs(token, WHOLE))
+    name.tokens
+        .iter()
+        .any(|token| spellings(WHOLE).any(|spelling| distance(token, spelling) <= 1))
 }
 
 fn pick<'a>(
@@ -222,16 +225,10 @@ struct Name {
 
 impl Name {
     fn new(name: &str) -> Self {
-        let key = search_key(name)
-            .replace("whole-grain", "wholegrain")
-            .replace("whole grain", "wholegrain")
-            .replace("buck wheat", "buckwheat");
         let mut tokens = BTreeSet::new();
         let mut after_type = false;
-        for word in key
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-        {
+        for word in &joined(&search_key(name)) {
+            let word = word.as_str();
             let type_number = word.chars().all(|c| c.is_ascii_digit()) && after_type;
             after_type = matches!(word, "type" | "tipo");
             if type_number || is_filler(word) {
@@ -259,6 +256,22 @@ impl Name {
             .collect();
         Self { tokens, grains }
     }
+}
+
+/// The words of `key`, with two neighbours joined when together they are one known word:
+/// "buck wheat" and "whole-grain" become "buckwheat" and "wholegrain".
+fn joined(key: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in key
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        match words.last_mut() {
+            Some(last) if synonym(&format!("{last}{word}")).is_some() => last.push_str(word),
+            _ => words.push(word.to_owned()),
+        }
+    }
+    words
 }
 
 fn is_filler(word: &str) -> bool {
