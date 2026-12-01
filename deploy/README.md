@@ -41,6 +41,23 @@ address ask for a link and become the first owner. It only works while there is 
 The sign-in email needs the company name, which the database has from the start (not the
 address and KvK number that order emails need). Links point at `BVW_PUBLIC_URL`.
 
+## Staff passkeys (F13)
+
+After signing in by email link, staff without a passkey land on "Your passkeys"
+(/staff/passkeys, also linked at the bottom of the staff home). "Add a passkey" stores one
+from this device or a phone; next time "Sign in with a passkey" on /staff/login does it
+in one tap (ADR 0063). The owners get an email whenever someone adds or removes a
+passkey.
+
+Passkeys work at https://localhost:8443 and on the real domain. In LAN mode the address is
+an IP address, which cannot carry passkeys: the button is not shown and the email link
+stays.
+
+A lost or stolen device: remove that person's passkeys, then they sign in by email link
+and add a new one:
+
+    make staff-passkey-reset ID=3     # id from make staff-list
+
 ## Phone on the home wifi
 
 To try the shop on a phone, start the stack in LAN mode. It takes the Mac's wifi address

@@ -172,10 +172,12 @@ struct LoginPage<'a> {
     email: String,
     error: String,
     kanidm: Option<&'static str>,
+    passkey: Option<crate::staff_passkey::SignInButton>,
     dev_login: Option<&'static str>,
 }
 
-/// The sign-in page: the email form (ADR 0062), the Kanidm button when OIDC is configured,
+/// The sign-in page: the passkey button unless the host is an IP address (ADR 0063), the
+/// email form (ADR 0062), the Kanidm button when OIDC is configured,
 /// and the dev login form only where [`dev_login_allowed`] lets it in.
 pub(crate) async fn login_page(
     state: &AppState,
@@ -190,6 +192,10 @@ pub(crate) async fn login_page(
         Ok(token) => token,
         Err(error) => return server_error(state, &error),
     };
+    let passkey = match crate::staff_passkey::sign_in_button(state, session).await {
+        Ok(passkey) => passkey,
+        Err(error) => return server_error(state, &error),
+    };
     pages::render(
         state,
         status,
@@ -199,6 +205,7 @@ pub(crate) async fn login_page(
             email,
             error,
             kanidm: state.staff_login.is_some().then_some(KANIDM_PATH),
+            passkey,
             dev_login: dev_login_allowed(state, peer, headers).then_some(DEV_LOGIN_PATH),
         },
     )

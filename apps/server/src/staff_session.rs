@@ -22,10 +22,19 @@ pub enum Error {
 /// # Errors
 /// Fails when the session store or the database cannot be written.
 pub async fn sign_in(state: &AppState, session: &Session, staff: &StaffUser) -> Result<(), Error> {
+    let login = auth::login::start(&state.pool, staff.id, state.clock.now()).await?;
+    adopt(state, session, &login).await
+}
+
+/// [`sign_in`] with a login the caller already started, in the transaction that checked
+/// the person (a passkey sign-in, ADR 0063).
+///
+/// # Errors
+/// Fails when the session store or the database cannot be written.
+pub async fn adopt(state: &AppState, session: &Session, login: &LoginId) -> Result<(), Error> {
     end_login(state, session).await?;
     session.clear().await;
     session.cycle_id().await?;
-    let login = auth::login::start(&state.pool, staff.id, state.clock.now()).await?;
     session.insert(STAFF_KEY, login.as_str()).await?;
     Ok(())
 }

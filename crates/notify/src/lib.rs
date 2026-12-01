@@ -7,6 +7,7 @@ mod email;
 pub mod outbox;
 pub mod polls;
 mod smtp;
+pub mod staff;
 pub mod style;
 pub mod subscribers;
 mod token;
@@ -14,8 +15,8 @@ mod token;
 pub use compose::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, Item, LoginLink, OnAccountConfirmation, OrderCancelled, OrderConfirmation,
-    OrderLine, Pickup, PickupMoved, PickupReminder, Recipient, SickDayCancelled,
-    SubscriptionConfirmation, VoteConfirmation, is_address,
+    OrderLine, PasskeyChange, PasskeyChanged, Pickup, PickupMoved, PickupReminder, Recipient,
+    SickDayCancelled, SubscriptionConfirmation, VoteConfirmation, is_address,
 };
 pub use content::RenderError;
 pub use email::{Email, EmailKind, EmailSender, OutgoingEmail, SendError, SendFuture};

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT webauthn_user_handle FROM staff_user WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "webauthn_user_handle",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "staff_user",
+            "name": "webauthn_user_handle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "163c452ccc97155391b72bff397768a9b21e07899c1684776eeda7dd0c56270f"
+}

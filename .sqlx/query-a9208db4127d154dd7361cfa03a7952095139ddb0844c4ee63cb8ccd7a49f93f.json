@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE staff_user SET webauthn_user_handle = COALESCE(webauthn_user_handle, $2)\n         WHERE id = $1 RETURNING webauthn_user_handle",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "webauthn_user_handle",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "staff_user",
+            "name": "webauthn_user_handle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a9208db4127d154dd7361cfa03a7952095139ddb0844c4ee63cb8ccd7a49f93f"
+}

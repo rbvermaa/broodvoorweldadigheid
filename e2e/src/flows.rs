@@ -491,6 +491,9 @@ async fn staff_email_login(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     wait_for_text(driver, "h1", &ctx.staff_t("staff-login-link-title")?).await?;
     axe(ctx, driver, "staff sign-in link").await?;
     click(driver, "main form button[type=submit]").await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("staff-passkeys-title")?).await?;
+    axe(ctx, driver, "staff passkeys").await?;
+    click(driver, "main a[href=\"/staff\"]").await?;
     wait_for_text(driver, "h1", &ctx.staff_t("vandaag-title")?).await
 }
 

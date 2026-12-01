@@ -4,6 +4,10 @@
 {% block title %}{{ layout.t("staff-login-title")? }}{% endblock %}
 {% block content %}
 <h1>{{ layout.t("staff-login-title")? }}</h1>
+{%- if let Some(passkey) = passkey %}
+{% call b::passkey_button(layout.t("staff-login-passkey")?, "sign-in", passkey.options, passkey.action, "passkey-message") %}{% endcall %}
+<p>{{ layout.t("staff-login-passkey-intro")? }}</p>
+{%- endif %}
 <p>{{ layout.t("staff-login-intro")? }}</p>
 <form method="post" action="{{ action }}" novalidate>
 {%- if let Some(token) = layout.csrf_token() %}

@@ -1,0 +1,19 @@
+---
+source: crates/notify/tests/emails.rs
+expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
+---
+To: eigenaar@example.org
+Subject: Bas added a passkey
+
+Passkeys changed
+
+Hi,
+
+Bas added a passkey called “Work phone” on Tuesday 1 December 2026, 09:00.
+
+Didn’t expect this? Remove their passkeys with make staff-passkey-reset and check who can read their email.
+
+See you in the bakery
+
+-- 
+Brood voor Weldadigheid

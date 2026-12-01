@@ -183,6 +183,24 @@ pub struct LoginLink {
     pub valid_minutes: i64,
 }
 
+/// Tells the owner that a staff member's passkeys changed (ADR 0063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasskeyChanged {
+    pub to: String,
+    pub staff_name: String,
+    pub passkey_name: String,
+    pub change: PasskeyChange,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyChange {
+    Added,
+    Removed,
+    /// `cli staff passkey-reset` removed them all.
+    Reset,
+}
+
 impl std::fmt::Debug for LoginLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoginLink")

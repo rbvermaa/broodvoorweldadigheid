@@ -309,7 +309,7 @@ async fn opening_the_link_does_not_sign_in_and_pressing_the_button_does_once(poo
 
     let (reply, before) = follow(&app, &link).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
-    assert_eq!(reply.location.as_deref(), Some("/staff"));
+    assert_eq!(reply.location.as_deref(), Some("/staff/passkeys?prompt=1"));
     let after = reply.cookie.expect("a new session id");
     assert_ne!(after, before, "the session id changes on sign-in");
     assert_eq!(logins(&pool).await, 1);
