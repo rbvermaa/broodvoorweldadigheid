@@ -1,6 +1,6 @@
-{#- One field after a save (ADR 0056): the field; after a save the header, the approval and
-   Berekend out of band, and a toast when the save took the approval away; after a
-   refusal an error toast. -#}
+{#- One field after a save (ADR 0056): the field; after a save the header, the approval,
+   Berekend and the bake loss out of band, and a toast when the save took the approval
+   away; after a refusal an error toast. -#}
 {% import "components/staff.html" as st %}
 {% import "staff/product_fields.html" as pf %}
 {% call pf::field(field) %}{% endcall %}
@@ -8,6 +8,7 @@
 {% call st::detail_header("/staff/products", layout.t("staff-nav-products")?, head.title, head.subtitle, head.chips, true) %}{% endcall %}
 {% call pf::approval(aside, true) %}{% endcall %}
 {% call pf::derived(aside, true) %}{% endcall %}
+{% call pf::recipe_weight(true) %}{% endcall %}
 {%- endif %}
 {%- if !toast.is_empty() %}
 {% call st::toast(toast_id, toast, toast_tone, toast_href, layout.t("toast-to-field")?) %}{% endcall %}

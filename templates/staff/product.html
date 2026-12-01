@@ -8,14 +8,19 @@
 {% call st::detail("/staff/products", layout.t("staff-nav-products")?, head.title, head.subtitle, head.chips) %}
 {% call st::detail_main() %}
 {% call s::status(saved) %}{% endcall %}
-{% if recheck %}{% call fb::alert("warning", layout.t("product-recheck")?) %}{% endcall %}{% endif %}
+{% if !recheck.is_empty() %}{% call fb::alert("warning", recheck) %}{% endcall %}{% endif %}
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 {% call pf::name() %}{% endcall %}
 {% call pf::description() %}{% endcall %}
 {% call pf::price() %}{% endcall %}
 {% call pf::vat_rate() %}{% endcall %}
-{% call pf::unit_weight() %}{% endcall %}
+<section aria-labelledby="recept-en-gewicht">
+<h2 id="recept-en-gewicht">{{ layout.t("product-recipe-group")? }}</h2>
+{% call pf::recipe() %}{% endcall %}
 {% call pf::dough_weight() %}{% endcall %}
+{% call pf::unit_weight() %}{% endcall %}
+{% call pf::recipe_weight(false) %}{% endcall %}
+</section>
 {% call pf::sold_online() %}{% endcall %}
 {% call pf::active() %}{% endcall %}
 {% call pf::allergens() %}{% endcall %}

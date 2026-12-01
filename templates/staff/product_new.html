@@ -13,6 +13,12 @@
 {% call s::csrf() %}{% endcall %}
 {% call f::field("text", "name", layout.t("product-name")?, value = form.name, error = errors.get("name"), required = true, autofocus = true) %}{% endcall %}
 {% call f::field("number", "unit_weight", layout.t("product-unit-weight")?, value = form.unit_weight, hint = layout.t("product-unit-weight-hint")?, error = errors.get("unit_weight"), required = true) %}{% endcall %}
+{%- if !errors.get("recipe").is_empty() %}{% call fb::alert("error", errors.get("recipe")) %}{% endcall %}{% endif %}
+{%- if let Some((id, line)) = recipe %}
+<input type="hidden" name="recept" value="{{ id }}">
+<p class="field-hint">{{ line }}</p>
+{% call f::field("number", "dough_weight", layout.t("product-dough-weight")?, value = form.dough_weight, hint = layout.t("product-dough-weight-hint")?, error = errors.get("dough_weight")) %}{% endcall %}
+{%- endif %}
 {% call b::button(layout.t("product-create")?, kind = "submit") %}{% endcall %}
 </form>
 {% endblock %}
