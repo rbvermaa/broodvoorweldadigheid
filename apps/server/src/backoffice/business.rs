@@ -757,7 +757,10 @@ pub async fn save_field(
                 Ok(pages::render(&state, StatusCode::OK, &page))
             }
             (Err(errors), true) => {
-                let error = errors.get(field.slug()).to_owned();
+                let error = match errors.get(field.slug()) {
+                    "" => t(&state, "form-has-errors"),
+                    own => own.to_owned(),
+                };
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
                     field: field.slug(),

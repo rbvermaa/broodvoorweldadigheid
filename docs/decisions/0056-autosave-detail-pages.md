@@ -82,6 +82,8 @@ the rule stays simple.
 | The invoice address saves while you type, answers as typed and is stored trimmed | Same as the long texts of a product |
 | Recording an invoice and ordering on account stay buttons on their own pages; the aside links to them | They are decisions, not edits |
 | Delete in place only for an account whose customer has no orders on account and no invoices; otherwise the page says to untick "May order on account". The customer stays | Invoices must stay traceable for 7 years. Checkout holds a share lock on the account while it places an order on account, so a delete never slips in between |
+| After a delete the customer still cannot be erased (F12): the audit log keeps the account's details, and an erase does not touch it | Status quo: before, an account could not be removed at all. Erasing audit entries is its own decision |
+| A plain form such as "Close poll" waits for field saves still under way (app.js), like a link does | Otherwise a queued save could be lost when the page leaves |
 
 ## Polls (F9b)
 

@@ -418,8 +418,12 @@ pub async fn erase(
     )
     .fetch_all(&mut *tx)
     .await?;
+    // A deleted business account keeps its details in the audit log, which an erase
+    // does not touch.
     let business = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $1) AS "b!""#,
+        r#"SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $1)
+            OR EXISTS (SELECT 1 FROM audit_log WHERE entity = 'business_account'
+                AND (after ->> 'customer_id')::bigint = $1) AS "b!""#,
         id,
     )
     .fetch_one(&mut *tx)

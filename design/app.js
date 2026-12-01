@@ -104,6 +104,7 @@ let sentCount = 0;
 let swapping = 0;
 let pending = 0;
 let leaveTo = "";
+let leaveForm = null;
 document.addEventListener("htmx:beforeRequest", (event) => {
   const form = event.detail.elt;
   if (form.matches?.("[data-autosave]")) {
@@ -116,6 +117,14 @@ document.addEventListener("htmx:beforeRequest", (event) => {
       pending -= 1;
       if (xhr.status < 200 || xhr.status > 299) {
         leaveTo = "";
+        leaveForm = null;
+      }
+      if (pending === 0 && leaveForm) {
+        const waiting = leaveForm;
+        leaveForm = null;
+        if (!dirty()) {
+          waiting.requestSubmit();
+        }
       }
       if (pending === 0 && leaveTo) {
         if (dirty()) {
@@ -150,11 +159,18 @@ const dirty = () => [...document.querySelectorAll("[data-autosave] input:not([ty
   || Boolean(document.querySelector("[data-autosave] .field-invalid"));
 let submitting = false;
 document.addEventListener("submit", (event) => {
-  submitting = !event.target.matches("[data-autosave], [hx-get], [hx-post]");
+  const plain = !event.target.matches("[data-autosave], [hx-get], [hx-post]");
+  if (plain && pending > 0) {
+    event.preventDefault();
+    leaveForm = event.target;
+    return;
+  }
+  submitting = plain && !dirty();
 });
 ["input", "focusin"].forEach((type) => document.addEventListener(type, (event) => {
   if (event.target.closest?.("[data-autosave]")) {
     leaveTo = "";
+    leaveForm = null;
   }
 }));
 window.addEventListener("beforeunload", (event) => {

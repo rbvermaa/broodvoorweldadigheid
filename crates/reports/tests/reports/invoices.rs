@@ -549,6 +549,16 @@ async fn an_account_changes_one_detail_at_a_time(mut conn: PoolConnection<Postgr
         .await,
         Err(Error::NotFound)
     ));
+    let same = invoices::change_account(
+        &mut conn,
+        &clock,
+        STAFF,
+        opened.id,
+        BusinessAccount::details,
+    )
+    .await
+    .unwrap();
+    assert_eq!(same, changed, "saving what is stored changes nothing");
     let actions: Vec<_> = audit::history(&mut conn, "business_account", opened.id.get())
         .await
         .unwrap()
@@ -599,6 +609,20 @@ async fn only_an_account_without_orders_on_account_is_deleted(mut conn: PoolConn
         .map(|h| h.action)
         .collect();
     assert_eq!(actions, ["created", "deleted"]);
+    assert!(
+        matches!(
+            orders::privacy::erase(
+                &mut conn,
+                unused.customer_id,
+                STAFF,
+                ts("2026-10-20T10:00:00Z")
+            )
+            .await
+            .unwrap(),
+            orders::privacy::Erase::Business
+        ),
+        "the audit log still holds the account's details"
+    );
 
     let first = drop_on(&mut conn, &clock, "2026-10-31", None).await;
     let bread = product(&mut conn, &BREAD).await;

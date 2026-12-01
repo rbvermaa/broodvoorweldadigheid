@@ -317,6 +317,9 @@ pub async fn change_account(
     .ok_or(Error::NotFound)?;
     let before = account(&mut tx, CustomerId::new(before)).await?;
     let details = edit(&before).checked()?;
+    if details == before.details() {
+        return Ok(before);
+    }
     orderable(&before.contact_email, &details.company_name)?;
     sqlx::query!(
         "UPDATE business_account SET company_name = $2, kvk = $3, btw_id = $4,
