@@ -51,12 +51,12 @@
 {% macro editor(e) %}
 <section id="receptuur" class="recipe" aria-labelledby="receptuur-caption">
 <form id="schaal" class="recipe-scale" method="get" action="{{ e.page }}">
-<div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms" hx-include="#schaal" hx-params="not stuks,product" hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
-{% call f::field("number", "gewicht", layout.t("recipe-weight")?, value = e.weight, error = e.weight_error) %}{% endcall %}
+<div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms" hx-include="#schaal" hx-params="not stuks,product"{% if e.can_scale_pieces %} hx-select-oob="#schaal-stuks"{% endif %} hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
+<div class="recipe-scale-part" id="schaal-gewicht">{% call f::field("number", "gewicht", layout.t("recipe-weight")?, value = e.weight, error = e.weight_error) %}{% endcall %}</div>
 </div>
 {%- if e.can_scale_pieces %}
-<div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms, change" hx-include="#schaal" hx-params="not gewicht" hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
-{% call f::field("number", "stuks", layout.t("recipe-pieces")?, value = e.pieces, hint = e.pieces_hint, error = e.pieces_error) %}{% endcall %}
+<div class="recipe-scale-field" hx-get="{{ e.page }}" hx-trigger="input delay:400ms, change" hx-include="#schaal" hx-params="not gewicht" hx-select-oob="#schaal-gewicht" hx-target="#receptuur-regels" hx-select="#receptuur-regels" hx-swap="outerHTML" hx-replace-url="true">
+<div class="recipe-scale-part" id="schaal-stuks">{% call f::field("number", "stuks", layout.t("recipe-pieces")?, value = e.pieces, hint = e.pieces_hint, error = e.pieces_error) %}{% endcall %}</div>
 {%- if !e.products.is_empty() %}
 {% call f::select("product", layout.t("recipe-pieces-product")?, e.products.iter()) %}{% endcall %}
 {%- endif %}
@@ -64,7 +64,7 @@
 {%- endif %}
 <noscript><button type="submit" class="button button-secondary recipe-scale-submit"><span class="button-label">{{ layout.t("recipe-calculate")? }}</span></button></noscript>
 </form>
-<div id="receptuur-regels">
+<div id="receptuur-regels" data-grams="{{ e.grams }}">
 {%- if !e.switch_href.is_empty() %}
 <p class="recipe-switch"><a class="button button-primary" href="{{ e.switch_href }}">{{ e.switch_label }}</a></p>
 {%- endif %}

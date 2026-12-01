@@ -773,6 +773,22 @@ async fn unknown_staff_paths_get_a_staff_404(pool: PgPool) {
         assert!(!missing.body.contains(&english("error-back-home")));
     }
 
+    let signed_in = get_with(&app, "/staff/does-not-exist", Some(&cookie)).await;
+    assert!(
+        staff_menu(&signed_in.body).contains("href=\"/staff/logboek\""),
+        "the signed-in menu: {}",
+        signed_in.body
+    );
+    let signed_out = get_with(&app, "/staff/does-not-exist", None).await;
+    assert!(!staff_menu(&signed_out.body).contains("href=\"/staff/logboek\""));
+    let wrong_method = get_with(&app, "/staff/logout", Some(&cookie)).await;
+    assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(
+        staff_menu(&wrong_method.body).contains("href=\"/staff/logboek\""),
+        "{}",
+        wrong_method.body
+    );
+
     let shop = get_with(&app, "/does-not-exist", None).await;
     assert_eq!(shop.status, StatusCode::NOT_FOUND);
     assert!(!shop.body.contains("staff-shell"));

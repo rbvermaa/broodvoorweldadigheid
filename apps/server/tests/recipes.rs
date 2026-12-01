@@ -997,6 +997,12 @@ async fn the_recipe_table_scales_live_without_saving(pool: PgPool) {
     pieces.shows("<td class=\"recipe-grams\">400</td>");
     pieces.shows("Tarwebloem");
     pieces.shows("value=\"3\" checked");
+    pieces.shows("<div id=\"receptuur-regels\" data-grams=\"3540\">");
+    pieces.shows("hx-select-oob=\"#schaal-gewicht\"");
+    pieces.shows("<div class=\"recipe-scale-part\" id=\"schaal-gewicht\">");
+    pieces.shows("id=\"gewicht\" name=\"gewicht\" value=\"3540\"");
+    page.shows("hx-select-oob=\"#schaal-stuks\"");
+    page.shows("<div class=\"recipe-scale-part\" id=\"schaal-stuks\">");
 
     let wrong = baker.get(&format!("{version}?gewicht=veel")).await;
     wrong.shows(&english("recipe-weight-error"));
@@ -2513,7 +2519,7 @@ async fn a_wrong_scale_says_so_in_the_part_that_updates_live(pool: PgPool) {
         let page = baker.htmx_get(&format!("{version}?{query}")).await;
         let live = page
             .text
-            .split("<div id=\"receptuur-regels\">")
+            .split("<div id=\"receptuur-regels\" ")
             .nth(1)
             .expect("live part");
         assert!(live.contains(&english(error)), "{query}");

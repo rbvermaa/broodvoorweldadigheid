@@ -688,6 +688,7 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
         .bind(recipe.product)
         .execute(&ctx.pool)
         .await?;
+    recipe_pieces(ctx, driver, recipe).await?;
     sqlx::query(
         "INSERT INTO ingredient_price (ingredient_id, price_per_kg_cents, valid_from, created_at)
          SELECT l.ingredient_id, 100 + p.step * 20, current_date - 7 * (1 - p.step), now()
@@ -708,6 +709,43 @@ async fn product_cost(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> R
     )
     .await?;
     axe(ctx, driver, "product cost").await
+}
+
+/// Scaling by pieces of the product (900 g of dough each) shows the dough weight it comes to;
+/// scaling by weight again empties the pieces. Every form on the page posts the new weight.
+async fn recipe_pieces(ctx: &Ctx, driver: &WebDriver, recipe: &seed::Recipe) -> Result<(), Error> {
+    driver
+        .goto(ctx.url(&format!("{}/edit?gewicht=1770", recipe.path)))
+        .await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,770").await?;
+    fill(driver, "#stuks", "2").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,800").await?;
+    weights_in_sync(driver, "1800").await?;
+    fill(driver, "#gewicht", "1600").await?;
+    wait_for_text(driver, "#receptuur tfoot", "1,600").await?;
+    weights_in_sync(driver, "1600").await?;
+    let pieces = driver.find(By::Css("#stuks")).await?.prop("value").await?;
+    if pieces.as_deref() != Some("") {
+        return Err(format!("scaled by weight, the pieces still show {pieces:?}").into());
+    }
+    Ok(())
+}
+
+/// The weight field and the hidden weight of every form show `grams`.
+async fn weights_in_sync(driver: &WebDriver, grams: &str) -> Result<(), Error> {
+    wait_for(&format!("every dough weight at {grams}"), || async {
+        let values = driver
+            .execute(
+                "return [...document.querySelectorAll('input[name=gewicht]')].map((i) => i.value);",
+                Vec::new(),
+            )
+            .await?
+            .json()
+            .clone();
+        let values: Vec<String> = serde_json::from_value(values)?;
+        Ok((values.len() > 1 && values.iter().all(|v| v == grams)).then_some(()))
+    })
+    .await
 }
 
 /// On a laptop: rye from 20% to 30% takes the wheat to 70%, the main flour stays 100%, and
@@ -772,6 +810,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
     wait_for_text(driver, "#receptuur tfoot", "2,000").await?;
+    weights_in_sync(driver, "2000").await?;
 
     for page in [
         recipe.path.clone(),

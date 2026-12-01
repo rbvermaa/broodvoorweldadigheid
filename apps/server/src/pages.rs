@@ -365,6 +365,7 @@ pub async fn home(
 /// An unmatched GET or HEAD with a trailing slash redirects to the path without it.
 pub async fn not_found(
     axum::extract::State(state): axum::extract::State<AppState>,
+    session: Session,
     method: Method,
     uri: Uri,
 ) -> Response {
@@ -373,7 +374,21 @@ pub async fn not_found(
     {
         return Redirect::permanent(&target).into_response();
     }
+    note_signed_in_staff(&state, &session, &uri).await;
     error(&state, StatusCode::NOT_FOUND)
+}
+
+/// No handler ran the `Staff` extractor, so the staff menu would show only the entries
+/// open to everyone.
+async fn note_signed_in_staff(state: &AppState, session: &Session, uri: &Uri) {
+    if !is_staff_path(uri.path()) {
+        return;
+    }
+    match crate::staff_session::current(state, session).await {
+        Ok(Some(staff)) => note_staff_role(staff.role),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "error page without the staff menu"),
+    }
 }
 
 /// `None` unless the path ends in a slash and the trimmed path stays on this site:
@@ -395,7 +410,10 @@ fn without_trailing_slash(uri: &Uri) -> Option<String> {
 
 pub async fn method_not_allowed(
     axum::extract::State(state): axum::extract::State<AppState>,
+    session: Session,
+    uri: Uri,
 ) -> Response {
+    note_signed_in_staff(&state, &session, &uri).await;
     error(&state, StatusCode::METHOD_NOT_ALLOWED)
 }
 
