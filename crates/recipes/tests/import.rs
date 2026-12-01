@@ -593,6 +593,156 @@ fn an_empty_extract_proposes_nothing() {
     assert!(proposal.warnings.is_empty());
 }
 
+#[test]
+fn an_ambiguous_dough_weight_is_flagged() {
+    let mut read = tarwedesem();
+    read.dough_weight_g = Some("1,920".to_owned());
+    let proposal = propose(&read, &pantry());
+    assert_eq!(proposal.dough_grams_x1000, Some(1_920));
+    assert_eq!(proposal.warnings, vec![Warning::DoughWeightAmbiguous]);
+}
+
+#[test]
+fn starter_sections_leave_the_dough_weight_open() {
+    let mut levain_flour = line("100", Unit::G, "tarwebloem", Flour);
+    levain_flour.section = Some("Levain".to_owned());
+    let mut levain_water = line("100", Unit::G, "water", Water);
+    levain_water.section = Some("Levain".to_owned());
+    let mut levain = line("200", Unit::G, "levain", Starter);
+    levain.hydration_pct = Some("100".to_owned());
+    let proposal = propose(
+        &extract(vec![
+            levain_flour,
+            levain_water,
+            levain,
+            line("1000", Unit::G, "tarwebloem", Flour),
+            line("700", Unit::G, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(proposal.dough_grams_x1000, None);
+    assert_eq!(
+        pcts(&proposal),
+        vec![
+            Some(10_000),
+            Some(10_000),
+            Some(20_000),
+            Some(100_000),
+            Some(70_000)
+        ]
+    );
+}
+
+#[test]
+fn without_main_flour_the_starter_flour_is_the_base() {
+    let mut levain = line("200", Unit::G, "levain", Starter);
+    levain.hydration_pct = Some("100".to_owned());
+    let proposal = propose(
+        &extract(vec![levain, line("50", Unit::G, "water", Water)]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![Some(200_000), Some(50_000)]);
+    assert_eq!(proposal.warnings, vec![Warning::NoMainFlour]);
+
+    let proposal = propose(
+        &extract(vec![
+            line("200", Unit::G, "levain", Starter),
+            line("50", Unit::G, "water", Water),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![None, None]);
+}
+
+#[test]
+fn without_main_flour_or_starter_the_starter_section_flour_is_the_base() {
+    let mut flour = line("100", Unit::G, "tarwebloem", Flour);
+    flour.section = Some("Poolish".to_owned());
+    let mut water = line("100", Unit::G, "water", Water);
+    water.section = Some("Poolish".to_owned());
+    let proposal = propose(
+        &extract(vec![flour, water, line("5", Unit::G, "gist", Other)]),
+        &pantry(),
+    );
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(100_000), Some(5_000)]
+    );
+}
+
+#[test]
+fn small_amounts_are_converted_before_rounding() {
+    assert_eq!(
+        one("0,0005", Unit::Kg, "gist", Other).grams_x1000,
+        Some(500)
+    );
+    assert_eq!(
+        one("0,00005", Unit::Kg, "gist", Other).grams_x1000,
+        Some(50)
+    );
+    assert_eq!(one("0,00005", Unit::G, "gist", Other).grams_x1000, Some(0));
+}
+
+#[test]
+fn ambiguous_or_unreadable_percentages_are_flagged() {
+    let salt = one("1.000", Unit::Pct, "zout", Other);
+    assert!(salt.warnings.contains(&LineWarning::AmbiguousNumber));
+    let mut missing = line("1", Unit::Pct, "zout", Other);
+    missing.amount = None;
+    let line = &propose(&extract(vec![missing]), &pantry()).lines[0];
+    assert!(line.warnings.contains(&LineWarning::AmountUnreadable));
+
+    let mut next_to = self::line("20", Unit::G, "zout", Other);
+    next_to.pct = Some("2.000".to_owned());
+    let line = &propose(&extract(vec![next_to]), &pantry()).lines[0];
+    assert!(line.warnings.contains(&LineWarning::AmbiguousNumber));
+
+    let mut both = self::line("1.000", Unit::G, "tarwebloem", Flour);
+    both.pct = Some("1.000".to_owned());
+    let line = &propose(&extract(vec![both]), &pantry()).lines[0];
+    let ambiguous = line
+        .warnings
+        .iter()
+        .filter(|w| **w == LineWarning::AmbiguousNumber)
+        .count();
+    assert_eq!(ambiguous, 1);
+
+    let mut bad = self::line("20", Unit::G, "zout", Other);
+    bad.pct = Some("ca. 2".to_owned());
+    let line = &propose(&extract(vec![bad]), &pantry()).lines[0];
+    assert!(line.warnings.contains(&LineWarning::PctUnreadable));
+}
+
+#[test]
+fn huge_amounts_do_not_overflow() {
+    assert_eq!(
+        one("18446744073709551.9999", Unit::G, "zout", Other).grams_x1000,
+        None
+    );
+    assert_eq!(
+        one("18446744073709551,999", Unit::G, "zout", Other).grams_x1000,
+        None
+    );
+    let huge = "10000000000000000";
+    let proposal = propose(
+        &extract(vec![
+            line(huge, Unit::G, "tarwebloem", Flour),
+            line(huge, Unit::G, "volkoren roggemeel", Flour),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(proposal.dough_grams_x1000, None);
+    assert_eq!(pcts(&proposal), vec![None, None]);
+    let proposal = propose(
+        &extract(vec![
+            line(huge, Unit::G, "boter", Other),
+            line(huge, Unit::G, "suiker", Other),
+        ]),
+        &pantry(),
+    );
+    assert_eq!(pcts(&proposal), vec![None, None]);
+}
+
 fn role() -> impl Strategy<Value = IngredientRole> {
     prop_oneof![Just(Flour), Just(Water), Just(Starter), Just(Other)]
 }

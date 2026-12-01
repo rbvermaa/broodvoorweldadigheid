@@ -106,6 +106,8 @@ pub enum LineWarning {
     NotAWeight(Unit),
     /// Neither grams against the main flour nor a percentage that was read.
     NoPct,
+    /// A percentage next to a weight that is not a plain decimal.
+    PctUnreadable,
     /// The read percentage differs by more than one point from the one the grams give.
     PctDiffers { read: Pct, computed: Pct },
     /// 0% or above 1000%: a draft line cannot hold it.
@@ -135,35 +137,63 @@ pub enum Warning {
     FlourRescaled {
         from: Pct,
     },
-    /// No flour line in the main dough: the percentages are shares of the weight.
+    /// No flour line in the main dough: the percentages are of the flour in its starters,
+    /// or else in its starter sections, or shares of the weight without any flour.
     NoMainFlour,
     DoughWeightUnreadable,
+    /// `"1.920"` or `"1,920"`: read the Dutch way, as for [`LineWarning::AmbiguousNumber`].
+    DoughWeightAmbiguous,
+}
+
+/// `None` when a line has no grams or the sum does not fit.
+fn sum_grams<'a>(mut lines: impl Iterator<Item = &'a ProposedLine>) -> Option<u64> {
+    lines.try_fold(0u64, |sum, line| sum.checked_add(line.grams_x1000?))
+}
+
+/// The flour in the main dough's starter lines, from their grams and hydration. `None`
+/// when one has no grams or no hydration.
+fn starter_flour(lines: &[ProposedLine]) -> Option<u64> {
+    lines
+        .iter()
+        .filter(|line| line.role == IngredientRole::Starter && !in_starter_section(line))
+        .try_fold(0u64, |sum, line| {
+            let grams = u128::from(line.grams_x1000?);
+            let whole = u128::from(HUNDRED + u64::from(line.hydration?.thousandths()));
+            let flour = (grams * u128::from(HUNDRED) * 2 + whole) / (whole * 2);
+            sum.checked_add(u64::try_from(flour).ok()?)
+        })
+}
+
+fn in_starter_section(line: &ProposedLine) -> bool {
+    line.warnings.contains(&LineWarning::InStarterSection)
 }
 
 /// The draft proposal for `extract`, with names matched against `ingredients`.
 #[must_use]
 pub fn propose(extract: &Extract, ingredients: &[Ingredient]) -> DraftProposal {
-    let mut lines: Vec<ProposedLine> = extract
+    let (mut lines, read_pcts): (Vec<ProposedLine>, Vec<Option<Pct>>) = extract
         .lines
         .iter()
         .map(|line| propose_line(line, ingredients))
-        .collect();
-    let read_pcts: Vec<Option<Pct>> = extract.lines.iter().map(read_pct).collect();
-    let mut warnings = percentages(&extract.lines, &read_pcts, &mut lines);
+        .unzip();
+    let mut warnings = percentages(&read_pcts, &mut lines);
 
     let dough_grams_x1000 = match &extract.dough_weight_g {
-        Some(text) => match parse(text) {
-            Some(number) => Some(number.thousandths),
+        Some(text) => match parse(text).and_then(|number| Some((number.thousandths(1)?, number))) {
+            Some((grams, number)) => {
+                if number.ambiguous {
+                    warnings.push(Warning::DoughWeightAmbiguous);
+                }
+                Some(grams)
+            }
             None => {
                 warnings.push(Warning::DoughWeightUnreadable);
                 None
             }
         },
-        None => lines
-            .iter()
-            .map(|line| line.grams_x1000)
-            .sum::<Option<u64>>()
-            .filter(|_| !lines.is_empty()),
+        // A starter section's lines may or may not be inside a starter line as well.
+        None if lines.iter().any(in_starter_section) => None,
+        None => sum_grams(lines.iter()).filter(|_| !lines.is_empty()),
     };
     DraftProposal {
         name: extract.name.clone(),
@@ -176,7 +206,8 @@ pub fn propose(extract: &Extract, ingredients: &[Ingredient]) -> DraftProposal {
     }
 }
 
-fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> ProposedLine {
+/// The proposed line, without its percentage yet, and the percentage that was read.
+fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine, Option<Pct>) {
     let mut warnings = Vec::new();
     let read_role = if is_starter_name(&line.name) {
         IngredientRole::Starter
@@ -222,7 +253,8 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> ProposedLine 
         None
     };
     let grams_x1000 = grams(line, role, &mut warnings);
-    ProposedLine {
+    let read_pct = read_pct(line, &mut warnings);
+    let proposed = ProposedLine {
         text: line.text.clone(),
         section: line.section.clone(),
         matched,
@@ -231,7 +263,8 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> ProposedLine 
         grams_x1000,
         pct: None,
         warnings,
-    }
+    };
+    (proposed, read_pct)
 }
 
 fn starter_hydration(
@@ -241,7 +274,8 @@ fn starter_hydration(
 ) -> Option<Pct> {
     let read = line.hydration_pct.as_deref().and_then(|text| {
         let pct = parse(text)
-            .and_then(|number| u32::try_from(number.thousandths).ok())
+            .and_then(|number| number.thousandths(1))
+            .and_then(|thousandths| u32::try_from(thousandths).ok())
             .map(Pct::from_thousandths)
             .filter(|pct| *pct <= MAX_STARTER_HYDRATION);
         if pct.is_none() {
@@ -278,8 +312,11 @@ fn grams(line: &ExtractLine, role: IngredientRole, warnings: &mut Vec<LineWarnin
             return None;
         }
     };
-    let number = amount(line, warnings)?;
-    number.thousandths.checked_mul(factor)
+    let grams = amount(line, warnings)?.thousandths(factor);
+    if grams.is_none() {
+        warnings.push(LineWarning::AmountUnreadable);
+    }
+    grams
 }
 
 fn amount(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Number> {
@@ -295,54 +332,79 @@ fn amount(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Number>
 }
 
 /// The percentage that was read: the amount of a `%` line, or one printed next to a weight.
-fn read_pct(line: &ExtractLine) -> Option<Pct> {
-    let text = if line.unit == Unit::Pct {
-        line.amount.as_deref()
+fn read_pct(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Pct> {
+    let number = if line.unit == Unit::Pct {
+        amount(line, warnings)?
     } else {
-        line.pct.as_deref()
+        let Some(number) = parse(line.pct.as_deref()?) else {
+            warnings.push(LineWarning::PctUnreadable);
+            return None;
+        };
+        if number.ambiguous && !warnings.contains(&LineWarning::AmbiguousNumber) {
+            warnings.push(LineWarning::AmbiguousNumber);
+        }
+        number
     };
-    text.and_then(parse)
-        .and_then(|number| u32::try_from(number.thousandths).ok())
+    number
+        .thousandths(1)
+        .and_then(|thousandths| u32::try_from(thousandths).ok())
         .map(Pct::from_thousandths)
 }
 
 /// Sets every line's percentage and returns the proposal-level warnings.
 ///
-/// When every main-dough flour line has grams, those grams are 100% and every line with
-/// grams is a percentage of them; a percentage that was read only fills in a line without
-/// grams. Otherwise the percentages read are taken as given, and without main-dough flour
-/// or any percentage read, the grams become shares of the weight. The main-dough flour
-/// ends at exactly 100%.
-fn percentages(
-    read: &[ExtractLine],
-    read_pcts: &[Option<Pct>],
-    lines: &mut [ProposedLine],
-) -> Vec<Warning> {
+/// The base is the main-dough flour lines' grams when every one has grams. Without
+/// main-dough flour it is the flour in the main dough's starters, from their hydration;
+/// without those, the flour lines of starter sections (ADR 0053). Every line with grams is
+/// a percentage of the base; a percentage that was read only fills in a line without
+/// grams. Without a base the percentages read are taken as given, and without any flour
+/// or percentage read, the grams become shares of the weight. The main-dough flour ends
+/// at exactly 100%.
+fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let main: Vec<bool> = lines
         .iter()
-        .zip(read)
-        .map(|(line, read)| {
-            line.role == IngredientRole::Flour
-                && !read.section.as_deref().is_some_and(is_starter_name)
-        })
+        .map(|line| line.role == IngredientRole::Flour && !in_starter_section(line))
         .collect();
-    let flour_grams: Option<u64> = lines
-        .iter()
-        .zip(&main)
-        .filter(|(_, main)| **main)
-        .map(|(line, _)| line.grams_x1000)
-        .sum::<Option<u64>>()
-        .filter(|grams| *grams > 0);
     let no_main = !main.contains(&true);
-    let shares_of_weight = no_main && read_pcts.iter().all(Option::is_none);
-    let total_grams: u64 = lines.iter().filter_map(|line| line.grams_x1000).sum();
+    let main_starter = lines
+        .iter()
+        .any(|line| line.role == IngredientRole::Starter && !in_starter_section(line));
+    let section_flour: Vec<&ProposedLine> = lines
+        .iter()
+        .filter(|line| line.role == IngredientRole::Flour && in_starter_section(line))
+        .collect();
+    let base = if !no_main {
+        sum_grams(
+            lines
+                .iter()
+                .zip(&main)
+                .filter(|(_, main)| **main)
+                .map(|(line, _)| line),
+        )
+    } else if main_starter {
+        starter_flour(lines)
+    } else if !section_flour.is_empty() {
+        sum_grams(section_flour.into_iter())
+    } else {
+        None
+    }
+    .filter(|grams| *grams > 0);
+    let shares_of_weight = no_main
+        && !main_starter
+        && !lines.iter().any(|line| line.role == IngredientRole::Flour)
+        && read_pcts.iter().all(Option::is_none);
+    let total_grams = lines
+        .iter()
+        .filter_map(|line| line.grams_x1000)
+        .try_fold(0u64, u64::checked_add)
+        .unwrap_or_default();
     if no_main && !lines.is_empty() {
         warnings.push(Warning::NoMainFlour);
     }
 
     for (line, read_pct) in lines.iter_mut().zip(read_pcts) {
-        let computed = match (flour_grams, line.grams_x1000) {
+        let computed = match (base, line.grams_x1000) {
             (Some(base), Some(grams)) => pct_for_grams(grams, base, HUNDRED),
             (None, Some(grams)) if shares_of_weight && total_grams > 0 => {
                 pct_for_grams(grams, total_grams, HUNDRED)
@@ -375,7 +437,7 @@ fn percentages(
         })
         .collect();
     if !flour::is_hundred(&shares) {
-        if flour_grams.is_none() {
+        if base.is_none() {
             let from: u64 = shares
                 .iter()
                 .filter(|share| share.flour)
@@ -450,18 +512,30 @@ fn is_water_name(name: &str) -> bool {
     WATER_WORDS.iter().any(|word| key.contains(word))
 }
 
+/// A decimal as read, exactly: `digits` ÷ 10^`decimals`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Number {
-    thousandths: u64,
+    digits: u128,
+    decimals: u32,
     ambiguous: bool,
 }
 
-/// A plain decimal as read, in thousandths, rounded half up. With both `.` and `,`, the
-/// last one is the decimal separator and the other groups thousands. Alone, a separator
-/// that occurs more than once groups thousands. A single `,` is a decimal comma and a
-/// single `.` a decimal point, except before exactly three digits, where it groups
-/// thousands as in Dutch; a single separator before exactly three digits after a whole
-/// part other than 0 could be read either way, so the number is marked ambiguous.
+impl Number {
+    /// The number times `factor`, in thousandths, rounded half up once at the end.
+    fn thousandths(self, factor: u64) -> Option<u64> {
+        let numerator = self.digits.checked_mul(u128::from(factor) * 1_000)?;
+        let denominator = 10u128.checked_pow(self.decimals)?;
+        let rounded = numerator.checked_mul(2)?.checked_add(denominator)? / (denominator * 2);
+        u64::try_from(rounded).ok()
+    }
+}
+
+/// A plain decimal as read. With both `.` and `,`, the last one is the decimal separator
+/// and the other groups thousands. Alone, a separator that occurs more than once groups
+/// thousands. A single `,` is a decimal comma and a single `.` a decimal point, except
+/// before exactly three digits, where it groups thousands as in Dutch; a single separator
+/// before exactly three digits after a whole part other than 0 could be read either way,
+/// so the number is marked ambiguous.
 fn parse(text: &str) -> Option<Number> {
     let text = text.trim();
     if !text
@@ -506,25 +580,15 @@ fn parse(text: &str) -> Option<Number> {
     if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let mut thousandths: u64 = 0;
-    for c in whole.chars() {
-        thousandths = thousandths
+    let mut digits: u128 = 0;
+    for c in whole.chars().chain(fraction.chars()) {
+        digits = digits
             .checked_mul(10)?
-            .checked_add(u64::from(c.to_digit(10)?))?;
-    }
-    thousandths = thousandths.checked_mul(1_000)?;
-    let mut scale = 100;
-    for (index, c) in fraction.chars().enumerate() {
-        let digit = u64::from(c.to_digit(10)?);
-        if index < 3 {
-            thousandths += digit * scale;
-            scale /= 10;
-        } else if index == 3 && digit >= 5 {
-            thousandths = thousandths.checked_add(1)?;
-        }
+            .checked_add(u128::from(c.to_digit(10)?))?;
     }
     Some(Number {
-        thousandths,
+        digits,
+        decimals: u32::try_from(fraction.len()).ok()?,
         ambiguous,
     })
 }
