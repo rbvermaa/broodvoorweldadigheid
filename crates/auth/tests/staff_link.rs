@@ -75,7 +75,7 @@ async fn redeem(pool: &PgPool, token: &str, now: Timestamp) -> Option<StaffUser>
 
 async fn valid(pool: &PgPool, token: &str, now: Timestamp) -> bool {
     let mut conn = pool.acquire().await.expect("conn");
-    staff_link::link_is_valid(&mut conn, token, now)
+    staff_link::link_is_valid(&mut conn, token, &no_bootstrap(), now)
         .await
         .expect("peek")
 }
@@ -266,7 +266,20 @@ async fn no_bootstrap_once_there_is_an_owner(pool: PgPool) {
     else {
         panic!("expected a bootstrap link");
     };
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        staff_link::link_is_valid(&mut conn, early.token.as_str(), &setting, start())
+            .await
+            .expect("peek")
+    );
     staff(&pool, "uuid-owner", Some("baas@example.org"), Role::Owner).await;
+    assert!(
+        !staff_link::link_is_valid(&mut conn, early.token.as_str(), &setting, start())
+            .await
+            .expect("peek"),
+        "the page does not offer a bootstrap that can no longer happen"
+    );
+    drop(conn);
     assert_eq!(
         request_with(&pool, "eigenaar@example.org", &setting, start()).await,
         LinkRequest::Unknown
@@ -315,4 +328,66 @@ async fn expired_links_are_deleted(pool: PgPool) {
             .expect("delete"),
         1
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_redeems_at_once_sign_in_once(pool: PgPool) {
+    staff(&pool, "uuid-bas", Some("bas@example.org"), Role::Baker).await;
+    let link = issue(&pool, "bas@example.org", start()).await;
+    let (a, b) = tokio::join!(
+        redeem(&pool, link.token.as_str(), start()),
+        redeem(&pool, link.token.as_str(), start())
+    );
+    assert_eq!(u8::from(a.is_some()) + u8::from(b.is_some()), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn requests_at_once_stay_within_the_limit(pool: PgPool) {
+    staff(&pool, "uuid-bas", Some("bas@example.org"), Role::Baker).await;
+    let ask = || async {
+        let mut conn = pool.acquire().await.expect("conn");
+        let mut tx = sqlx::Acquire::begin(&mut *conn).await.expect("tx");
+        let result = staff_link::request_link(&mut tx, "bas@example.org", &no_bootstrap(), start())
+            .await
+            .expect("request");
+        tx.commit().await.expect("commit");
+        result
+    };
+    let results = futures_join(ask).await;
+    let issued = results
+        .iter()
+        .filter(|r| matches!(r, LinkRequest::Issued(_)))
+        .count();
+    assert_eq!(issued, usize::try_from(LINKS_PER_WINDOW).expect("small"));
+}
+
+async fn futures_join<F, Fut>(ask: F) -> Vec<LinkRequest>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = LinkRequest>,
+{
+    let (a, b, c, d, e) = tokio::join!(ask(), ask(), ask(), ask(), ask());
+    vec![a, b, c, d, e]
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_bootstrap_links_at_once_make_one_owner(pool: PgPool) {
+    let setting = bootstrap("eigenaar@example.org");
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        match request_with(&pool, "eigenaar@example.org", &setting, start()).await {
+            LinkRequest::Issued(link) => tokens.push(link.token),
+            other => panic!("expected a bootstrap link, got {other:?}"),
+        }
+    }
+    let (a, b) = tokio::join!(
+        redeem_with(&pool, tokens[0].as_str(), &setting, start()),
+        redeem_with(&pool, tokens[1].as_str(), &setting, start())
+    );
+    assert_eq!(u8::from(a.is_some()) + u8::from(b.is_some()), 1);
+    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM staff_user WHERE role = 'owner'")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(owners, 1);
 }

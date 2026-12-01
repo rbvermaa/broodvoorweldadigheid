@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.staff_id, l.email,\n            COALESCE(s.active AND lower(btrim(s.email)) = l.email, false) AS \"staff_ok!\"\n         FROM staff_login_link l\n         LEFT JOIN staff_user s ON s.id = l.staff_id\n         WHERE l.token_hash = $1 AND l.used_at IS NULL\n           AND l.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "staff_login_link",
+            "name": "staff_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "staff_login_link",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "staff_ok!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "de778db5794f7a67f9815ac74c0a2a35f993eca2c029626509fcc7002ee87ef2"
+}

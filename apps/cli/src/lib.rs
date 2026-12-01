@@ -224,6 +224,8 @@ pub enum Error {
     Staff(#[from] auth::staff::Error),
     #[error("staff add needs --email, --sub or both; without either the person cannot sign in")]
     NoWayToSignIn,
+    #[error("{0:?} is not an email address")]
+    BadEmail(String),
     #[error("there is no staff member with id {0}")]
     NoSuchStaff(i64),
 }
@@ -249,6 +251,13 @@ pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode,
     Ok(ExitCode::SUCCESS)
 }
 
+fn checked_email(email: Option<&str>) -> Result<Option<String>, Error> {
+    match non_blank(email) {
+        Some(email) if !auth::staff_link::looks_like_email(&email) => Err(Error::BadEmail(email)),
+        email => Ok(email),
+    }
+}
+
 fn non_blank(email: Option<&str>) -> Option<String> {
     email
         .map(str::trim)
@@ -265,7 +274,7 @@ async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
             email,
             role,
         } => {
-            let email = non_blank(email.as_deref());
+            let email = checked_email(email.as_deref())?;
             if sub.is_none() && email.is_none() {
                 return Err(Error::NoWayToSignIn);
             }
@@ -301,7 +310,7 @@ async fn execute_staff(command: StaffCommand) -> Result<(), Error> {
             email,
         } => {
             let pool = db::connect(&database_url).await?;
-            let email = non_blank(Some(&email));
+            let email = checked_email(Some(&email))?;
             let set =
                 auth::staff::set_email(&pool, domain::StaffUserId::new(id), email.as_deref()).await;
             pool.close().await;

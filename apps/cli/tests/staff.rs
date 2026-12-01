@@ -181,3 +181,21 @@ fn the_staff_table_shows_one_line_per_person() {
         "id\trole\tactive\tname\temail\n7\tbaker\tno\tBas\t-\n"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_mistyped_email_is_refused(pool: PgPool) {
+    for email in ["bas.example.org", "bas@example", "bas @example.org"] {
+        let command = Command::Staff(StaffCommand::Add {
+            database_url: database_url(&pool),
+            sub: None,
+            name: "Bas".to_string(),
+            email: Some(email.to_string()),
+            role: Role::Baker,
+        });
+        let error = execute(command, jiff::Timestamp::UNIX_EPOCH)
+            .await
+            .expect_err(email);
+        assert!(matches!(error, Error::BadEmail(_)), "{error}");
+    }
+    assert!(auth::staff::list(&pool).await.expect("list").is_empty());
+}

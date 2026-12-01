@@ -22,7 +22,7 @@ use crate::state::AppState;
 pub const LOGIN_PATH: &str = "/staff/login";
 pub const DEV_LOGIN_PATH: &str = "/staff/dev-login";
 pub const CALLBACK_PATH: &str = "/staff/oidc/callback";
-/// Starts a sign-in through Kanidm; only routed to it when OIDC is configured.
+/// Starts a sign-in through Kanidm; 404 without OIDC.
 pub const KANIDM_PATH: &str = "/staff/login/kanidm";
 
 /// Headers a reverse proxy adds; a request carrying one did not come straight from the

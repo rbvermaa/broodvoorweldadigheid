@@ -197,7 +197,14 @@ pub async fn link_page(
         Ok(conn) => conn,
         Err(error) => return server_error(&state, &error),
     };
-    match staff_link::link_is_valid(&mut conn, &token, state.clock.now()).await {
+    let valid = staff_link::link_is_valid(
+        &mut conn,
+        &token,
+        &state.config.bootstrap_owner,
+        state.clock.now(),
+    )
+    .await;
+    match valid {
         Ok(true) => no_store(pages::render(
             &state,
             StatusCode::OK,

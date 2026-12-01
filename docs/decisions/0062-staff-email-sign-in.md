@@ -26,3 +26,6 @@ and works when `OIDC_ISSUER` is set.
 
 The e2e VM signs in through the link: it reads the email from the outbox, like the customer
 login flow.
+
+Follow-up: as with the customer links, answering an unknown address is a little faster
+than answering a staff address. Queuing the work in the background would hide that.

@@ -18,6 +18,8 @@ pub const LINK_VALID: SignedDuration = SignedDuration::from_mins(15);
 /// At most [`LINKS_PER_WINDOW`] links per address within this long.
 pub const LINK_WINDOW: SignedDuration = SignedDuration::from_mins(15);
 pub const LINKS_PER_WINDOW: i64 = 3;
+// Deleting expired links must never lift the per-address limit.
+const _: () = assert!(LINK_WINDOW.as_secs() <= LINK_VALID.as_secs());
 
 const MAX_EMAIL_LEN: usize = 254;
 /// Serializes link requests, so two at once cannot both pass the per-address limit.
@@ -161,24 +163,31 @@ async fn bootstrap_open(
 pub async fn link_is_valid(
     conn: &mut PgConnection,
     token: &str,
+    bootstrap: &BootstrapOwner,
     now: Timestamp,
 ) -> Result<bool, Error> {
     let Some(hash) = token_hash(token) else {
         return Ok(false);
     };
-    Ok(sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM staff_login_link l
-            LEFT JOIN staff_user s ON s.id = l.staff_id
-            WHERE l.token_hash = $1 AND l.used_at IS NULL
-              AND l.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
-              AND (l.staff_id IS NULL
-                OR (s.active AND lower(btrim(s.email)) = l.email)))
-         AS "valid!""#,
+    let Some(link) = sqlx::query!(
+        r#"SELECT l.staff_id, l.email,
+            COALESCE(s.active AND lower(btrim(s.email)) = l.email, false) AS "staff_ok!"
+         FROM staff_login_link l
+         LEFT JOIN staff_user s ON s.id = l.staff_id
+         WHERE l.token_hash = $1 AND l.used_at IS NULL
+           AND l.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'"#,
         hash,
         to_micros(now),
     )
-    .fetch_one(conn)
-    .await?)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(false);
+    };
+    match link.staff_id {
+        Some(_) => Ok(link.staff_ok),
+        None => bootstrap_open(conn, &link.email, bootstrap).await,
+    }
 }
 
 /// Uses up the link and gives the staff member it signs in; `None` for an unknown, used or
@@ -267,4 +276,14 @@ pub async fn delete_expired(conn: &mut PgConnection, now: Timestamp) -> Result<u
     .execute(conn)
     .await?
     .rows_affected())
+}
+
+/// The loose check the sign-in form makes, for addresses typed into the cli.
+#[must_use]
+pub fn looks_like_email(email: &str) -> bool {
+    email.len() <= MAX_EMAIL_LEN
+        && !email.chars().any(|c| c.is_whitespace() || c.is_control())
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && domain.contains('.') && !domain.contains('@')
+        })
 }
