@@ -1922,3 +1922,49 @@
 .staff-shell .import-used-in {
   margin: 0 0 var(--space-3);
 }
+
+/* Screenshots pasted on the import page (design/app.js), one numbered row per page. */
+.staff-shell .import-clip[hidden] {
+  display: none;
+}
+
+.staff-shell .import-clip-box {
+  min-height: var(--size-thumb);
+  border-style: dashed;
+  cursor: text;
+}
+
+.staff-shell .import-clip-status {
+  margin: 0;
+  min-height: var(--size-icon);
+  font-weight: var(--font-weight-medium);
+}
+
+.staff-shell .import-clip-pages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .import-clip-page:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.staff-shell .import-clip-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.staff-shell .import-clip .button[hidden] {
+  display: none;
+}
+
+.staff-shell .import-clip > .button {
+  align-self: flex-start;
+}

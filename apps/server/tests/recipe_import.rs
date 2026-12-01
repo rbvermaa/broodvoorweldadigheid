@@ -617,6 +617,36 @@ async fn uploads_are_checked_before_anything_is_stored(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_paste_box_waits_for_the_script(pool: PgPool) {
+    let model = fake_model(Vec::new()).await;
+    let app = app(pool, Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let form = baker.get("/staff/recipes/import").await;
+    form.shows(
+        "id=\"import-clip\" hidden data-import-clip data-max=\"6\" data-max-bytes=\"10485760\"",
+    );
+    form.shows(
+        "contenteditable=\"true\" role=\"textbox\" inputmode=\"none\" aria-labelledby=\"import-clip-label\"",
+    );
+    form.shows("hx-disabled-elt=\"find button[type=submit]\"");
+    form.shows_text(&english("import-clip"));
+    form.shows_text(&english("import-clip-hint"));
+    form.shows_text(&english("import-clip-remove-all"));
+    form.shows_text(&english_with("import-clip-full", &[("max", "6")]));
+    form.shows_text(&english_with("import-clip-too-large", &[("mb", "10")]));
+    for n in ["1", "6"] {
+        form.shows_text(&english_with("import-clip-page", &[("n", n)]));
+        form.shows_text(&english_with("import-clip-added", &[("n", n)]));
+    }
+    form.lacks(&english_with("import-clip-page", &[("n", "7")]));
+    assert_eq!(form.text().matches("data-import-clip-page ").count(), 6);
+
+    let refused = baker.upload(&[]).await;
+    refused.shows("id=\"import-clip\" hidden");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_refused_upload_keeps_who_reads(pool: PgPool) {
     let model = fake_model(Vec::new()).await;
     let app = app(pool, Some(&model));

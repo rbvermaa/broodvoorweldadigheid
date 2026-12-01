@@ -211,6 +211,41 @@ struct UploadPage<'a> {
     hint: String,
     accept: &'static str,
     error: String,
+    clip: Clip,
+}
+
+/// The paste box for screenshots (`design/app.js`): one slot per photo the upload takes,
+/// and the messages the script shows.
+struct Clip {
+    pages: Vec<ClipPage>,
+    max: usize,
+    max_bytes: usize,
+    full: String,
+    too_large: String,
+}
+
+struct ClipPage {
+    label: String,
+    added: String,
+}
+
+fn clip(state: &AppState) -> Clip {
+    let mb = (MAX_FILE_BYTES / 1024 / 1024).to_string();
+    Clip {
+        pages: (1..=MAX_FILES)
+            .map(|n| {
+                let n = [("n", n.to_string())];
+                ClipPage {
+                    label: t_with(state, "import-clip-page", &n),
+                    added: t_with(state, "import-clip-added", &n),
+                }
+            })
+            .collect(),
+        max: MAX_FILES,
+        max_bytes: MAX_FILE_BYTES,
+        full: t_with(state, "import-clip-full", &[("max", MAX_FILES.to_string())]),
+        too_large: t_with(state, "import-clip-too-large", &[("mb", mb)]),
+    }
 }
 
 async fn render_upload(
@@ -241,6 +276,7 @@ async fn render_upload(
             ),
             accept: ACCEPT,
             error,
+            clip: clip(state),
         },
     ))
 }

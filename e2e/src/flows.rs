@@ -50,6 +50,12 @@ impl Ctx {
         Ok(self.english.t(id, None)?)
     }
 
+    fn staff_t_with(&self, id: &str, key: &str, value: String) -> Result<String, Error> {
+        let mut args = FluentArgs::new();
+        args.set(key.to_owned(), value);
+        Ok(self.english.t(id, Some(&args))?)
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.server.trim_end_matches('/'))
     }
@@ -77,10 +83,11 @@ pub enum Flow {
     IngredientAutosave,
     RecipeImport,
     RecipeImportSections,
+    RecipeImportPaste,
 }
 
 impl Flow {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::BuyALoaf,
         Self::StaffBakeDay,
         Self::CustomerLogin,
@@ -94,6 +101,7 @@ impl Flow {
         Self::IngredientAutosave,
         Self::RecipeImport,
         Self::RecipeImportSections,
+        Self::RecipeImportPaste,
     ];
 
     #[must_use]
@@ -122,12 +130,17 @@ impl Flow {
             Self::RecipeImportSections => {
                 "import a page with a starter, dough and fillings as linked draft recipes (F20)"
             }
+            Self::RecipeImportPaste => {
+                "paste screenshots in order, remove one and upload them byte for byte (F20)"
+            }
         }
     }
 
     fn window(self) -> (u32, u32) {
         match self {
-            Self::PickupList | Self::RecipeEditor | Self::Logboek => PHONE,
+            Self::PickupList | Self::RecipeEditor | Self::Logboek | Self::RecipeImportPaste => {
+                PHONE
+            }
             _ => LAPTOP,
         }
     }
@@ -153,6 +166,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::IngredientAutosave => ingredient_autosave(ctx, &driver).await,
         Flow::RecipeImport => recipe_import(ctx, &driver).await,
         Flow::RecipeImportSections => recipe_import_sections(ctx, &driver).await,
+        Flow::RecipeImportPaste => recipe_import_paste(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -1234,6 +1248,177 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .await?;
     if bytes.as_ref() != RECIPE_PHOTO {
         return Err(format!("the original came back as {} other bytes", bytes.len()).into());
+    }
+    Ok(())
+}
+
+/// Pastes `files` (name, MIME type, bytes) as one clipboard on the element at `css`, as
+/// Safari and Firefox fire it: the files in `clipboardData`.
+async fn paste(
+    driver: &WebDriver,
+    css: &str,
+    files: &[(&str, &str, Vec<u8>)],
+) -> Result<(), Error> {
+    let files: Vec<Value> = files
+        .iter()
+        .map(|(name, mime, bytes)| serde_json::json!([name, mime, bytes]))
+        .collect();
+    driver
+        .execute(
+            "const clipboard = new DataTransfer();
+             for (const [name, type, bytes] of arguments[1]) {
+               clipboard.items.add(new File([new Uint8Array(bytes)], name, {type}));
+             }
+             if (arguments[1].length === 0) {
+               clipboard.setData('text/plain', 'not a photo');
+             }
+             document.querySelector(arguments[0]).dispatchEvent(
+               new ClipboardEvent('paste', {clipboardData: clipboard, bubbles: true, cancelable: true}));",
+            vec![serde_json::json!(css), Value::Array(files)],
+        )
+        .await?;
+    Ok(())
+}
+
+/// The names of the files in the upload's file input, in order.
+async fn chosen(driver: &WebDriver) -> Result<Vec<String>, Error> {
+    let names = driver
+        .execute(
+            "return [...document.getElementById('photos').files].map((file) => file.name);",
+            Vec::new(),
+        )
+        .await?;
+    Ok(serde_json::from_value(names.json().clone())?)
+}
+
+/// A synthetic screenshot: the 1×1 PNG with `page` after its end, so each page differs.
+fn screenshot(page: &str) -> Vec<u8> {
+    [RECIPE_PHOTO, page.as_bytes()].concat()
+}
+
+async fn recipe_import_paste(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let kitchen = seed::import_kitchen(&ctx.pool).await?;
+    let tag = &kitchen.tag;
+    ctx.model.answer_with(serde_json::json!({
+        "name": format!("Plakbrood {tag}"),
+        "kind": "brood",
+        "dough_weight_g": null,
+        "lines": [{
+            "text": format!("500 g Tarwebloem {tag}"), "name": format!("Tarwebloem {tag}"),
+            "amount": "500", "unit": "g", "role_hint": "flour", "section": null,
+        }],
+        "steps": [],
+        "notes": null,
+    }));
+    staff_sign_in(ctx, driver, kitchen.owner).await?;
+    driver.goto(ctx.url("/staff/recipes/import")).await?;
+    wait_for_text(driver, "h1", &ctx.staff_t("import-title")?).await?;
+    shown(driver, "#import-clip-box", true).await?;
+    let paste_box = "#import-clip-box";
+    let added = |n: usize| ctx.staff_t_with("import-clip-added", "n", n.to_string());
+
+    for n in 1..=3 {
+        paste(
+            driver,
+            paste_box,
+            &[("image.png", "image/png", screenshot(&format!("page {n}")))],
+        )
+        .await?;
+        wait_for_text(driver, "#import-clip-status", &added(n)?).await?;
+    }
+    paste(driver, paste_box, &[]).await?;
+    wait_for_text(
+        driver,
+        "#import-clip-status",
+        &ctx.staff_t("import-clip-not-photo")?,
+    )
+    .await?;
+    paste(
+        driver,
+        paste_box,
+        &[("anim.gif", "image/gif", b"GIF89a\x01\0\x01\0".to_vec())],
+    )
+    .await?;
+    wait_for_text(
+        driver,
+        "#import-clip-status",
+        &ctx.staff_t("import-clip-type")?,
+    )
+    .await?;
+    let typed = driver.find(By::Css(paste_box)).await?.inner_html().await?;
+    if !typed.is_empty() {
+        return Err(format!("the paste box kept {typed:?}").into());
+    }
+    if chosen(driver).await? != ["pasted-1.png", "pasted-2.png", "pasted-3.png"] {
+        return Err(format!("chosen {:?} after three pastes", chosen(driver).await?).into());
+    }
+    wait_for_text(
+        driver,
+        ".import-clip-page:nth-child(2)",
+        &ctx.staff_t_with("import-clip-page", "n", "2".to_owned())?,
+    )
+    .await?;
+    axe(ctx, driver, "recipe import with pasted screenshots").await?;
+    fits_a_phone(driver, "recipe import with pasted screenshots").await?;
+
+    click(
+        driver,
+        ".import-clip-page:nth-child(2) [data-import-clip-remove]",
+    )
+    .await?;
+    wait_for_text(
+        driver,
+        "#import-clip-status",
+        &ctx.staff_t("import-clip-removed")?,
+    )
+    .await?;
+    shown(driver, ".import-clip-page:nth-child(3)", false).await?;
+    wait_for_text(driver, ".import-clip-page:nth-child(2)", "pasted-3.png").await?;
+
+    // Cmd-V or Ctrl-V outside the box: several files at once, up to the limit.
+    let more: Vec<(&str, &str, Vec<u8>)> = (4..=8)
+        .map(|n| ("image.png", "image/png", screenshot(&format!("page {n}"))))
+        .collect();
+    paste(driver, "body", &more).await?;
+    wait_for_text(
+        driver,
+        "#import-clip-status",
+        &ctx.staff_t_with("import-clip-full", "max", "6".to_owned())?,
+    )
+    .await?;
+    let want = [1, 3, 4, 5, 6, 7];
+    let names: Vec<String> = want.iter().map(|n| format!("pasted-{n}.png")).collect();
+    if chosen(driver).await? != names {
+        return Err(format!("chosen {:?}, want {names:?}", chosen(driver).await?).into());
+    }
+
+    click(driver, "#import-form button[type=submit]").await?;
+    wait_for_text(driver, "#import-status h2", &ctx.staff_t("import-review")?).await?;
+    let task: i64 = path(driver)
+        .await?
+        .strip_prefix("/staff/recipes/import/")
+        .and_then(|id| id.parse().ok())
+        .ok_or("no import task in the path")?;
+    let stored: Vec<(String, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT filename, mime, bytes FROM ai_task_image WHERE ai_task_id = $1 ORDER BY sort_order",
+    )
+    .bind(task)
+    .fetch_all(&ctx.pool)
+    .await?;
+    let expected: Vec<(String, String, Vec<u8>)> = want
+        .iter()
+        .zip(&names)
+        .map(|(n, name)| {
+            (
+                name.clone(),
+                "image/png".to_owned(),
+                screenshot(&format!("page {n}")),
+            )
+        })
+        .collect();
+    if stored != expected {
+        let got: Vec<&String> = stored.iter().map(|(name, _, _)| name).collect();
+        return Err(format!("stored {got:?}, want {names:?} byte for byte").into());
     }
     Ok(())
 }
