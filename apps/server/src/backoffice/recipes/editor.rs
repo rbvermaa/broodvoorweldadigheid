@@ -30,14 +30,16 @@ use super::super::ingredients::{parse_hydration, role_label};
 use super::super::products::AllergenBox;
 use super::super::{
     Outcome, Rejection, RowChange, Step, fail, invalid_status, is_htmx, layout, list_after_save,
-    not_found, require, saved, t, t_with,
+    not_found, path_id, redirect, require, saved, t, t_with,
 };
+use super::fields::{Field, VersionFields, toast_text};
 use super::method::{
-    MethodEditor, MethodState, MethodView, Shown, editor as method_editor, load_view, start_on_page,
+    MethodEditor, MethodState, MethodView, Shown, editor as method_editor,
+    error_text as method_error_text, load_view, start_on_page,
 };
 use super::{
-    Link, Message, date_text, grams_text, load_version, pct_text, recipe_path, status_text,
-    sub_label, version_path,
+    Link, Message, date_text, grams_text, load_version, pct_text, recipe_error, recipe_path,
+    status_text, sub_label, version_path,
 };
 use crate::components::{Cell, SelectOption, Table};
 use crate::pages::{self, Layout};
@@ -1208,10 +1210,7 @@ struct EditPage<'a> {
     heading: String,
     saved: bool,
     editor: Editor,
-    details_action: String,
-    lead_time: String,
-    lead_time_error: String,
-    notes: String,
+    v: VersionFields,
     method: MethodEditor,
 }
 
@@ -1224,9 +1223,8 @@ pub(super) struct EditView {
     /// The details were saved; shown at the top of the page.
     details_saved: bool,
     add: AddState,
-    lead_time: Option<String>,
-    lead_time_error: String,
-    notes: Option<String>,
+    /// The version's fields as typed, with their errors; `None` shows them as stored.
+    fields: Option<VersionFields>,
     pub(super) method: MethodState,
     /// The steps whose notes are open, as the page posted them.
     pub(super) open_notes: BTreeSet<usize>,
@@ -1240,9 +1238,7 @@ impl EditView {
             line_saved: false,
             details_saved: false,
             add: AddState::empty(),
-            lead_time: None,
-            lead_time_error: String::new(),
-            notes: None,
+            fields: None,
             method: MethodState::default(),
             open_notes: BTreeSet::new(),
         }
@@ -1337,16 +1333,9 @@ pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, view: EditVi
             ),
             saved: view.details_saved,
             editor,
-            details_action: format!("{path}/edit"),
-            lead_time: view.lead_time.unwrap_or_else(|| {
-                loaded
-                    .version
-                    .lead_time_hours
-                    .map(|h| h.to_string())
-                    .unwrap_or_default()
-            }),
-            lead_time_error: view.lead_time_error,
-            notes: view.notes.unwrap_or_else(|| loaded.version.notes.clone()),
+            v: view
+                .fields
+                .unwrap_or_else(|| VersionFields::of(&loaded.version, String::new())),
             method,
         },
     ))
@@ -1405,7 +1394,6 @@ fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
         recipes::Error::Invalid("line") => "recipe-error-line-gone",
         recipes::Error::Invalid("lines") => "recipe-error-lines",
         recipes::Error::Invalid("pct") => "recipe-line-error-pct",
-        recipes::Error::Invalid("lead_time_hours") => "recipe-lead-time-error",
         recipes::Error::Invalid("name") => "ingredient-error-name",
         recipes::Error::Nesting => "recipe-error-nesting",
         recipes::Error::Duplicate => "ingredient-error-duplicate",
@@ -1414,65 +1402,134 @@ fn error_text(state: &AppState, error: &recipes::Error) -> Option<String> {
     Some(t(state, id))
 }
 
-pub async fn save_details(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    headers: HeaderMap,
-    Path((id, version)): Path<(String, String)>,
-    Form(fields): Form<Fields>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::Production)?;
-        let loaded = load(&state, &id, &version).await?;
-        let lead_time = fields.text("lead_time").to_owned();
-        let notes = fields.raw("notes").trim().replace("\r\n", "\n");
-        let hours = if lead_time.is_empty() {
-            Some(None)
-        } else {
-            lead_time
-                .parse::<i32>()
-                .ok()
-                .filter(|h| (0..=MAX_LEAD_TIME_HOURS).contains(h))
-                .map(Some)
-        };
-        let result = match hours {
-            Some(hours) => {
-                let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-                store::save_details(&mut conn, loaded.version.id, hours, &notes).await
+#[derive(Template)]
+#[template(path = "staff/recipe_version_field.html")]
+struct VersionFieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: VersionFields,
+    toast: String,
+    toast_id: String,
+    toast_href: String,
+}
+
+fn lead_time_hours(typed: &str) -> Option<Option<i32>> {
+    if typed.is_empty() {
+        return Some(None);
+    }
+    typed
+        .parse::<i32>()
+        .ok()
+        .filter(|h| (0..=MAX_LEAD_TIME_HOURS).contains(h))
+        .map(Some)
+}
+
+/// One field of the version posted as `versie` (ADR 0056). Only a draft changes: a frozen
+/// version answers 422 to htmx and 409 to a plain post, and keeps what it had. Text
+/// answers as typed; it is stored trimmed.
+pub(super) async fn save_version_field(
+    reply: &Reply<'_>,
+    headers: &HeaderMap,
+    recipe: &Recipe,
+    field: Field,
+    fields: &Fields,
+) -> Outcome {
+    let state = reply.state;
+    let id = RecipeVersionId::new(path_id(state, fields.text("versie"))?);
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let version = store::version(&mut conn, recipe.id, id)
+        .await
+        .map_err(|e| recipe_error(state, &e))?;
+    let mut v = VersionFields::of(&version, String::new());
+    let result = match field {
+        Field::LeadTime => {
+            v.lead_time = fields.text("lead_time").to_owned();
+            match lead_time_hours(&v.lead_time) {
+                Some(hours) => store::set_lead_time(&mut conn, id, hours)
+                    .await
+                    .map(|saved| {
+                        v.lead_time = saved
+                            .lead_time_hours
+                            .map(|h| h.to_string())
+                            .unwrap_or_default()
+                    }),
+                None => Err(recipes::Error::Invalid("lead_time_hours")),
             }
-            None => Err(recipes::Error::Invalid("lead_time_hours")),
-        };
-        let error = match result {
-            Ok(_) => {
-                let path = version_path(loaded.recipe.id, loaded.version.id);
-                let scale = Scale::read(&state, &fields, &loaded.products);
-                return Ok(saved(&headers, &format!("{path}/edit?{}", scale.query())));
-            }
-            Err(error) => error,
-        };
-        let text = error_text(&state, &error).ok_or_else(|| fail(&state, &error))?;
-        let mut view = EditView::new(Scale::read(&state, &fields, &loaded.products));
-        if matches!(error, recipes::Error::Invalid("lead_time_hours")) {
-            view.lead_time_error = text;
-        } else {
-            view.notice = Some(Message {
-                kind: "error",
-                text,
-                link: None,
-            });
         }
-        view.lead_time = Some(lead_time);
-        view.notes = Some(notes);
-        let reply = Reply {
-            state: &state,
-            session: &session,
-            staff: &staff,
-            status: refused_status(&headers, Some(&error)),
-        };
-        render_edit(&reply, &loaded, view).await
+        Field::Notes => {
+            v.notes = fields.raw("notes").to_owned();
+            store::set_notes(&mut conn, id, &v.notes).await.map(drop)
+        }
+        _ => {
+            v.method_text = fields.raw(Field::MethodText.slug()).to_owned();
+            recipes::method::save_text(&mut conn, id, &v.method_text)
+                .await
+                .map(drop)
+        }
     };
-    run.await.unwrap_or_else(Rejection::into_response)
+    drop(conn);
+    let error = match result {
+        Ok(()) if !is_htmx(headers) => {
+            return Ok(redirect(
+                headers,
+                format!("{}/edit", version_path(recipe.id, id)),
+            ));
+        }
+        Ok(()) => {
+            let page = VersionFieldPage {
+                layout: layout(state, reply.session).await?,
+                field: field.slug(),
+                v,
+                toast: String::new(),
+                toast_id: String::new(),
+                toast_href: String::new(),
+            };
+            return Ok(pages::render(state, StatusCode::OK, &page));
+        }
+        Err(recipes::Error::NotFound) => return Err(not_found(state).into()),
+        Err(error) => error,
+    };
+    let text = match &error {
+        recipes::Error::Invalid("lead_time_hours") => t(state, "recipe-lead-time-error"),
+        other => method_error_text(state, other).ok_or_else(|| fail(state, other))?,
+    };
+    v.errors.add(field.input(), text);
+    if is_htmx(headers) {
+        let page = VersionFieldPage {
+            layout: layout(state, reply.session).await?,
+            field: field.slug(),
+            toast: toast_text(state, field, &v.errors),
+            toast_id: format!("toast-veld-{}", field.slug()),
+            toast_href: format!("#veld-{}", field.slug()),
+            v,
+        };
+        return Ok(pages::render(
+            state,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &page,
+        ));
+    }
+    let loaded = load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
+    let mut view = EditView::new(Scale::read(state, fields, &loaded.products));
+    if matches!(error, recipes::Error::Frozen | recipes::Error::Stale) {
+        view.notice = Some(Message {
+            kind: "error",
+            text: v.errors.get(field.input()).to_owned(),
+            link: None,
+        });
+    }
+    if field == Field::MethodText {
+        view.method.text = Some((
+            v.method_text.clone(),
+            v.errors.get(field.input()).to_owned(),
+        ));
+    }
+    view.fields = Some(v);
+    let refused = Reply {
+        status: refused_status(headers, Some(&error)),
+        ..*reply
+    };
+    render_edit(&refused, &loaded, view).await
 }
 
 /// A typed amount: a percentage, or grams at the current scale.

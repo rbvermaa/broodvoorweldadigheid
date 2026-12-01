@@ -88,3 +88,14 @@ the rule stays simple.
 | Nieuw asks the name and the address | The store needs both |
 | Delete in place only for a location no Bread Drop uses; its pickup windows go with it | A Bread Drop's pickup slots keep their location |
 | The pickup windows keep their own form and go back to the location | A window is its own object with several fields that are checked together (start before end) |
+
+## Recipes (F14, F17)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the name and the kind, creates the recipe with its empty draft version 1, and opens the recipe's page. Nothing gets `autofocus` there: every field is filled, and the next step is the draft's lines, one click away in the version table | The store needs both; the kind decides the label default |
+| The name, the kind and the label setting belong to the recipe and save at any time, also when every version is frozen. The label mode and the label name share one form (`veld/label`) | A recipe's name and label are not versioned. Changing the kind is still refused while a frozen version uses the recipe |
+| The lead time, the notes and the free-text instructions belong to a version. They post to the same `veld/{field}` route with the version as `versie`, and save only on a draft: a frozen version answers 422 with a toast (htmx) or 409, and keeps what it had | One route shape for the whole area; the version comes from the page, so another tab's new draft is never changed by a stale page |
+| The instruction steps keep their row forms (ADR 0049), and switching kind keeps its confirm dialog | A step is a row with several cells and a stamp check, like the ingredient table |
+| Vastzetten, taking a version into use and rebalancing the flour stay buttons (`approve_and_lock_actions_never_autosave` and a page test) | They are decisions, not edits |
+| Delete in place only for a recipe with no frozen version, no product made from it and no other recipe using it; its draft and instructions go with it. Otherwise the page says why and the server answers 409 | Frozen versions are history and batches use them; a product or sub-recipe would lose its recipe |

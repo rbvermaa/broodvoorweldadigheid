@@ -345,16 +345,17 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "approve_computed",
         Hub,
     ),
+    ("recipes.rs", "/staff/recipes/new", "create", Detail),
     (
         "recipes.rs",
-        "/staff/recipes/new",
-        "create",
-        List("/staff/recipes"),
+        "/staff/recipes/{id}/veld/{field}",
+        "fields::save_field",
+        Autosave,
     ),
     (
         "recipes.rs",
-        "/staff/recipes/{id}",
-        "update",
+        "/staff/recipes/{id}/verwijderen",
+        "delete",
         List("/staff/recipes"),
     ),
     (
@@ -363,7 +364,6 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "new_version",
         Hub,
     ),
-    ("recipes.rs", "/staff/recipes/{id}/etiket", "set_label", Hub),
     (
         "recipes.rs",
         "/staff/recipes/{id}/products",
@@ -374,12 +374,6 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "recipes.rs",
         "/staff/recipes/{id}/products/{product}/remove",
         "unlink_product",
-        Hub,
-    ),
-    (
-        "recipes.rs",
-        "/staff/recipes/{id}/versions/{version}/edit",
-        "editor::save_details",
         Hub,
     ),
     (
@@ -404,12 +398,6 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "recipes.rs",
         "/staff/recipes/{id}/versions/{version}/method",
         "method::set_kind",
-        Inline,
-    ),
-    (
-        "recipes.rs",
-        "/staff/recipes/{id}/versions/{version}/text",
-        "method::save_text",
         Inline,
     ),
     (
@@ -588,7 +576,9 @@ fn autosave_and_nieuw_routes_follow_the_detail_page_pattern() {
 
 #[test]
 fn approve_and_lock_actions_never_autosave() {
-    let decisions = ["approve", "freeze", "current", "open", "close", "cancel"];
+    let decisions = [
+        "approve", "freeze", "current", "flour", "open", "close", "cancel",
+    ];
     let mut seen = 0;
     for (file, route, handler, after) in ROUTES {
         let last = route.rsplit('/').next().unwrap_or_default();
@@ -607,4 +597,19 @@ fn approve_and_lock_actions_never_autosave() {
         }
     }
     assert!(seen >= 3, "the approve routes are listed");
+}
+
+#[test]
+fn locking_a_recipe_version_putting_it_in_use_and_rebalancing_stay_buttons() {
+    for action in ["freeze", "current", "flour"] {
+        let route = format!("/staff/recipes/{{id}}/versions/{{version}}/{action}");
+        let listed = ROUTES
+            .iter()
+            .find(|(file, r, _, _)| *file == "recipes.rs" && *r == route)
+            .unwrap_or_else(|| panic!("{route} is listed"));
+        assert_eq!(
+            listed.3, Hub,
+            "{route} is a decision with its own button (ADR 0056)"
+        );
+    }
 }

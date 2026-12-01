@@ -1,0 +1,32 @@
+{#- The fields of a draft version, each saving on its own (ADR 0056). They read
+   `v`: backoffice::recipes::fields::VersionFields. Each form posts the version as
+   `versie`, so only that draft changes. #}
+{% import "components/field.html" as f %}
+{% import "components/method.html" as m %}
+{% import "components/staff.html" as st %}
+
+{% macro lead_time() %}
+{% call st::autosave("lead_time", v.action("lead_time"), layout.t("recipe-lead-time")?) %}
+<input type="hidden" name="versie" value="{{ v.version }}">
+{% call f::field("number", "lead_time", layout.t("recipe-lead-time")?, value = v.lead_time, hint = layout.t("recipe-lead-time-hint")?, error = v.errors.get("lead_time")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro notes() %}
+{% call st::autosave("notes", v.action("notes"), layout.t("recipe-notes")?, "keyup changed delay:600ms, change") %}
+<input type="hidden" name="versie" value="{{ v.version }}">
+{% call f::field("textarea", "notes", layout.t("recipe-notes")?, value = v.notes, error = v.errors.get("notes")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro method_text() %}
+{% call m::text_field(v.action("method_text"), v.version, v.method_text, v.errors.get("method_text")) %}{% endcall %}
+{% endmacro %}
+
+{# One field by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "lead_time" %}{% call lead_time() %}{% endcall %}
+{%- else if which == "notes" %}{% call notes() %}{% endcall %}
+{%- else if which == "method_text" %}{% call method_text() %}{% endcall %}
+{%- endif %}
+{% endmacro %}

@@ -175,3 +175,20 @@ ingredient-delete-in-use = { $n ->
 }
 ingredient-delete-in-batches = een batch gebruikt het
 ingredient-delete-has-prices = er zijn prijzen voor ingevoerd
+
+# Receptpagina's die meteen bewaren (ADR 0056)
+recipes-description = Je recepten in bakkerspercentages, met hun versies en de producten die ervan gemaakt worden.
+recipe-new-hint = Een naam en de soort. De ingrediënten zet je daarna in versie 1; alles wordt meteen bewaard.
+recipe-create = Toevoegen
+recipe-error-label-mode = Kies hoe het recept op het etiket staat.
+recipe-delete = Recept verwijderen
+recipe-deleted = Recept verwijderd.
+recipe-delete-refused = Verwijderen kan niet: { $reasons }.
+# $names: productnamen, met komma's ertussen
+recipe-delete-products = er worden producten van gemaakt ({ $names })
+# $names: receptnamen, met komma's ertussen
+recipe-delete-used-by = andere recepten gebruiken het ({ $names })
+recipe-delete-frozen = { $n ->
+    [one] het heeft een vastgezette versie
+   *[other] het heeft { $n } vastgezette versies
+}

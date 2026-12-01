@@ -1728,3 +1728,163 @@ async fn taking_a_version_into_use_is_logged(mut conn: PoolConnection<Postgres>)
     .unwrap();
     assert_eq!(actors, ["staff:4", "staff:4"]);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_recipe_field_changes_what_is_stored_now(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (levain_id, levain_v1) = levain(&mut conn, &k).await;
+    let renamed = store::change(&mut conn, levain_id, |stored| RecipeInput {
+        name: " Wilde desem ".to_owned(),
+        kind: stored.kind,
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Wilde desem");
+    assert_eq!(renamed.kind, RecipeKind::Preferment);
+    let kind = store::change(&mut conn, levain_id, |stored| RecipeInput {
+        name: stored.name.clone(),
+        kind: RecipeKind::Soaker,
+    })
+    .await
+    .unwrap();
+    assert_eq!(kind.name, "Wilde desem");
+    assert_eq!(kind.kind, RecipeKind::Soaker);
+    let blank = store::change(&mut conn, levain_id, |stored| RecipeInput {
+        name: String::new(),
+        kind: stored.kind,
+    })
+    .await;
+    assert!(matches!(blank, Err(Error::Invalid("name"))), "{blank:?}");
+
+    let lead = store::set_lead_time(&mut conn, levain_v1.id, Some(12))
+        .await
+        .unwrap();
+    assert_eq!(lead.lead_time_hours, Some(12));
+    let notes = store::set_notes(&mut conn, levain_v1.id, " Warm rijzen\r\nAfdekken \n")
+        .await
+        .unwrap();
+    assert_eq!(notes.notes, "Warm rijzen\nAfdekken");
+    assert_eq!(notes.lead_time_hours, Some(12));
+    assert!(matches!(
+        store::set_lead_time(&mut conn, levain_v1.id, Some(169)).await,
+        Err(Error::Invalid("lead_time_hours"))
+    ));
+    let cleared = store::set_lead_time(&mut conn, levain_v1.id, None)
+        .await
+        .unwrap();
+    assert_eq!(cleared.lead_time_hours, None);
+    assert_eq!(cleared.notes, "Warm rijzen\nAfdekken");
+    assert_eq!(
+        store::lines(&mut conn, levain_v1.id).await.unwrap().len(),
+        2
+    );
+
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    store::freeze(&mut conn, levain_id, levain_v1.id, &clock)
+        .await
+        .unwrap();
+    let frozen = store::set_lead_time(&mut conn, levain_v1.id, Some(3)).await;
+    assert!(matches!(frozen, Err(Error::Frozen)), "{frozen:?}");
+    let frozen = store::set_notes(&mut conn, levain_v1.id, "Anders").await;
+    assert!(matches!(frozen, Err(Error::Frozen)), "{frozen:?}");
+    let missing = store::set_notes(&mut conn, RecipeVersionId::new(999), "x").await;
+    assert!(matches!(missing, Err(Error::NotFound)), "{missing:?}");
+    let renamed = store::change(&mut conn, levain_id, |stored| RecipeInput {
+        name: "Desem".to_owned(),
+        kind: stored.kind,
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Desem");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_unused_recipe_can_be_deleted(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let (levain_id, levain_v1) = levain(&mut conn, &k).await;
+    let (dough, dough_v1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::save_draft(
+        &mut conn,
+        dough_v1.id,
+        &draft(vec![
+            line(LinePart::Ingredient(k.flour), 100),
+            line(LinePart::Sub(levain_v1.id), 20),
+        ]),
+    )
+    .await
+    .unwrap();
+    let steps = recipes::method::set_kind(
+        &mut conn,
+        dough_v1.id,
+        &recipes::method::stamp(&recipes::method::Method::None),
+        recipes::method::MethodKind::Steps,
+    )
+    .await
+    .unwrap();
+    let autolyse = recipes::method::Step {
+        name: "Autolyse".to_owned(),
+        duration_min: Some(30),
+        ..recipes::method::Step::default()
+    };
+    recipes::method::edit_step(
+        &mut conn,
+        dough_v1.id,
+        &recipes::method::stamp(&steps),
+        recipes::method::StepEdit::Add(autolyse),
+    )
+    .await
+    .unwrap();
+
+    let used = store::usage(&mut conn, levain_id).await.unwrap();
+    assert_eq!(used.used_by, vec!["Desembrood".to_owned()]);
+    assert!(!used.is_empty());
+    let refused = store::delete(&mut conn, levain_id).await;
+    assert!(matches!(refused, Err(Error::InUse)), "{refused:?}");
+
+    let product: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece)
+        VALUES ('Desem wit', 650, 9, 800, 900) RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    store::link_product(&mut conn, dough, ProductId::new(product))
+        .await
+        .unwrap();
+    let used = store::usage(&mut conn, dough).await.unwrap();
+    assert_eq!(used.products, vec!["Desem wit".to_owned()]);
+    assert!(used.used_by.is_empty());
+    assert!(matches!(
+        store::delete(&mut conn, dough).await,
+        Err(Error::InUse)
+    ));
+    store::unlink_product(&mut conn, dough, ProductId::new(product))
+        .await
+        .unwrap();
+    assert!(store::usage(&mut conn, dough).await.unwrap().is_empty());
+    store::delete(&mut conn, dough).await.unwrap();
+    assert!(matches!(
+        store::get(&mut conn, dough).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        store::delete(&mut conn, dough).await,
+        Err(Error::NotFound)
+    ));
+
+    assert!(store::usage(&mut conn, levain_id).await.unwrap().is_empty());
+    let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
+    store::freeze(&mut conn, levain_id, levain_v1.id, &clock)
+        .await
+        .unwrap();
+    let frozen = store::usage(&mut conn, levain_id).await.unwrap();
+    assert_eq!(frozen.frozen, 1);
+    assert!(matches!(
+        store::delete(&mut conn, levain_id).await,
+        Err(Error::InUse)
+    ));
+    assert_eq!(
+        store::get(&mut conn, levain_id).await.unwrap().name,
+        "Desem"
+    );
+}

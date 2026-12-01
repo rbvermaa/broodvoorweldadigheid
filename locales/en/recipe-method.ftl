@@ -52,8 +52,6 @@ method-duration-hours-minutes = { $hours } h { $min } min
 # $c: 24
 method-temperature = { $c } °C
 method-error-kind = Choose text, steps or no method.
-# $text: the text that was not saved
-method-error-stale-text = The method changed in the meantime. Your text wasn’t saved: { $text }
 method-edit-hint = Tap a field to change it. Enter or Tab saves, Esc undoes.
 method-steps-caption = Steps
 method-col-time = Time

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name_nl FROM product WHERE recipe_id = $1 ORDER BY name_nl, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cf680685ccc2403457256fcc57c5550b3c8604966bf1e00546d0fc69215dcf5d"
+}
