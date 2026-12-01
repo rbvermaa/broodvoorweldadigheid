@@ -9,14 +9,18 @@
 {%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif -%}
 {% endmacro %}
 
-{% macro suggestions(s) %}
-{%- if !s.matches.is_empty() %}
+{% macro matches(list, field) %}
+{%- if !list.is_empty() %}
 <ul class="recipe-suggestion-list">
-{%- for m in s.matches %}
-<li><button type="submit" class="recipe-suggestion" name="part" value="{{ m.value }}">{{ m.label }}</button></li>
+{%- for m in list.iter() %}
+<li><button type="submit" class="recipe-suggestion" name="{{ field }}" value="{{ m.value }}">{{ m.label }}</button></li>
 {%- endfor %}
 </ul>
 {%- endif %}
+{% endmacro %}
+
+{% macro suggestions(s) %}
+{%- call matches(s.matches, "part") %}{% endcall %}
 {%- if !s.new_name.is_empty() %}
 <details class="recipe-new"{% if s.new_open %} open{% endif %}>
 <summary class="recipe-new-summary">{{ s.new_label }}</summary>
@@ -39,6 +43,23 @@
 {%- call csrf() %}{% endcall -%}
 <input type="hidden" name="part" value="{{ row.part }}"><input type="hidden" name="gewicht" value="{{ e.grams }}"><input type="hidden" name="seen" value="{{ e.stamp }}"></form>
 {% endmacro %}
+
+{#- Replaces what a draft line holds, keeping its percentage: a pencil opens a type-ahead
+   whose matches submit as `to`; Enter or the button takes an exact name. #}
+{% macro swap(e, row) %}
+<details class="recipe-swap"{% if row.swap.open %} open{% endif %}>
+<summary class="recipe-swap-summary">{{ layout.icon("pencil")? }}<span class="visually-hidden">{{ row.swap.summary }}</span></summary>
+<form class="recipe-swap-form" method="post" action="{{ row.swap.action }}" hx-post="{{ row.swap.action }}" hx-sync="this:drop" hx-include=".recipe-toggle" hx-target="#receptuur" hx-select="#receptuur" hx-swap="outerHTML" hx-disinherit="*">
+{%- call csrf() %}{% endcall -%}
+<input type="hidden" name="part" value="{{ row.part }}"><input type="hidden" name="gewicht" value="{{ e.grams }}"><input type="hidden" name="seen" value="{{ e.stamp }}">
+<label class="field-label" for="{{ row.swap.id }}">{{ row.swap.label }}</label>
+<input class="field-input" id="{{ row.swap.id }}" name="q" value="{{ row.swap.q }}" type="search" autocomplete="off" aria-describedby="{{ row.swap.id }}-hint" aria-controls="{{ row.swap.id }}-suggesties" hx-get="{{ row.swap.search }}" hx-trigger="input changed delay:200ms, search" hx-target="#{{ row.swap.id }}-suggesties" hx-swap="innerHTML" hx-sync="this:replace">
+<p class="field-hint" id="{{ row.swap.id }}-hint">{{ layout.t("recipe-swap-hint")? }}</p>
+<button type="submit" class="button button-secondary button-small"><span class="button-label">{{ layout.t("recipe-swap-submit")? }}</span></button>
+<div id="{{ row.swap.id }}-suggesties" class="recipe-suggestions">{% call matches(row.swap.matches, "to") %}{% endcall %}</div>
+</form>
+</details>
+{%- endmacro %}
 
 {% macro flour_row(e, row, label) %}
 <tr><td class="recipe-grams">{{ row.grams }}</td><th scope="row" class="recipe-name"><span class="recipe-name-line">{{ layout.icon("wheat")? }}<span>{{ layout.t(label)? }}</span></span>
@@ -85,6 +106,7 @@
 {%- if !row.link.is_empty() %}<a href="{{ row.link }}">{{ row.name }}</a>{% else %}<span>{{ row.name }}</span>{% endif %}
 {%- if !row.children.is_empty() %}<input class="visually-hidden recipe-toggle" type="checkbox" id="open-{{ row.index }}" name="open" form="schaal" value="{{ row.index }}"{% if row.open %} checked{% endif %}><label class="recipe-toggle-label" for="open-{{ row.index }}">{{ layout.icon("chevron-down")? }}<span class="visually-hidden">{{ row.toggle_label }}</span></label>{% endif -%}
 </span>
+{%- if e.editable %}{% call swap(e, row) %}{% endcall %}{% endif -%}
 {%- if !row.detail.is_empty() %}<span class="recipe-detail">{{ row.detail }}</span>{% endif -%}
 {%- if !row.warning.is_empty() %}<span class="recipe-warning">{{ layout.icon_labelled("triangle-alert", layout.t("alert-warning")?.as_str())? }}<span>{{ row.warning }}</span></span>{% endif -%}
 </td>

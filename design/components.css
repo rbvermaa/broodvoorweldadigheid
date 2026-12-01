@@ -1117,6 +1117,55 @@ textarea.field-input {
   cursor: pointer;
 }
 
+.recipe-swap {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.recipe-swap[open] {
+  display: block;
+}
+
+.recipe-swap-summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--size-target);
+  min-height: var(--size-target);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  list-style: none;
+  cursor: pointer;
+}
+
+.recipe-swap-summary::-webkit-details-marker {
+  display: none;
+}
+
+.recipe-swap-summary:hover,
+.recipe-swap[open] > .recipe-swap-summary {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.recipe-swap-summary:focus-visible {
+  outline: var(--border-thick) solid var(--color-ink);
+}
+
+.recipe-swap-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: var(--space-1) 0 var(--space-2);
+  font-weight: var(--font-weight-regular);
+}
+
+.recipe-swap-form .field-input {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+}
+
 .recipe-side-actions {
   display: flex;
   flex-wrap: wrap;

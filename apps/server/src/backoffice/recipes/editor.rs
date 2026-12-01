@@ -173,6 +173,27 @@ pub struct Row {
     pub pct_label: String,
     pub remove_label: String,
     pub toggle_label: String,
+    pub swap: Swap,
+}
+
+/// Replacing what a draft line holds, in place.
+pub struct Swap {
+    /// The id of its search input; the hint and matches add to it.
+    pub id: String,
+    pub action: String,
+    pub search: String,
+    pub summary: String,
+    pub label: String,
+    pub q: String,
+    pub open: bool,
+    pub matches: Vec<Suggestion>,
+}
+
+/// A swap as typed, shown open again when it was refused.
+pub(super) struct SwapState {
+    position: usize,
+    q: String,
+    matches: Vec<Suggestion>,
 }
 
 /// A flour row of the footer: grams, percentage and a warning when it should be 100%.
@@ -425,7 +446,7 @@ fn line_detail(state: &AppState, line: &Line) -> String {
         .unwrap_or_default()
 }
 
-fn rows(state: &AppState, loaded: &Loaded, scale: &Scale) -> Vec<Row> {
+fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapState>) -> Vec<Row> {
     let formula = &loaded.formula;
     let base = version_path(loaded.recipe.id, loaded.version.id);
     let scaled = formula.scale(scale.grams);
@@ -474,6 +495,17 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale) -> Vec<Row> {
                 warning
             };
             let named = |id: &str| t_with(state, id, &[("name", name.clone())]);
+            let typed = swap.take_if(|s| s.position == index);
+            let swap = Swap {
+                id: format!("wissel-{index}"),
+                action: format!("{base}/lines/{index}/swap"),
+                search: format!("{base}/search?wissel=1"),
+                summary: named("recipe-swap"),
+                label: named("recipe-swap-label"),
+                open: typed.is_some(),
+                q: typed.as_ref().map(|s| s.q.clone()).unwrap_or_default(),
+                matches: typed.map(|s| s.matches).unwrap_or_default(),
+            };
             Row {
                 index,
                 part: part_value(line_part(line)),
@@ -495,6 +527,7 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale) -> Vec<Row> {
                 children: kids,
                 action: format!("{base}/lines/{index}"),
                 remove: format!("{base}/lines/{index}/remove"),
+                swap,
             }
         })
         .collect()
@@ -691,6 +724,8 @@ struct EditorInput<'a> {
     notice: Option<Message>,
     saved: bool,
     add: Option<AddRow>,
+    /// A refused swap, shown open with what was typed.
+    swap: Option<SwapState>,
 }
 
 fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
@@ -701,6 +736,7 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
         mut notice,
         saved,
         add,
+        swap,
     } = input;
     let scale_error = [&scale.weight_error, &scale.pieces_error]
         .into_iter()
@@ -730,7 +766,7 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
             "recipe-lines-caption",
             &[("grams", grams_text(scale.grams))],
         ),
-        rows: rows(state, loaded, scale),
+        rows: rows(state, loaded, scale, swap),
         footer: footer(
             state,
             &loaded.formula,
@@ -1049,6 +1085,7 @@ async fn render_version(
             notice,
             saved: false,
             add: None,
+            swap: None,
         },
     );
     let now = state.clock.now_in_bakery();
@@ -1225,6 +1262,8 @@ pub(super) struct EditView {
     /// The details were saved; shown at the top of the page.
     details_saved: bool,
     add: AddState,
+    /// A refused swap: the line's position and the name typed.
+    swap: Option<(usize, String)>,
     /// The version's fields as typed, with their errors; `None` shows them as stored.
     fields: Option<VersionFields>,
     pub(super) method: MethodState,
@@ -1240,6 +1279,7 @@ impl EditView {
             line_saved: false,
             details_saved: false,
             add: AddState::empty(),
+            swap: None,
             fields: None,
             method: MethodState::default(),
             open_notes: BTreeSet::new(),
@@ -1293,6 +1333,18 @@ pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, mut view: Ed
         gram: view.add.gram.clone(),
         suggestions: suggestions(state, reply.staff, &all, &loaded.subs, &view.add),
     });
+    let swap = view.swap.take().map(|(position, q)| SwapState {
+        position,
+        matches: suggestions(
+            state,
+            reply.staff,
+            &all,
+            &loaded.subs,
+            &AddState::typed(q.clone()),
+        )
+        .matches,
+        q,
+    });
     let stored = recipes::method::method(&mut conn, loaded.version.id)
         .await
         .map_err(|e| fail(state, &e))?;
@@ -1324,6 +1376,7 @@ pub(super) async fn render_edit(reply: &Reply<'_>, loaded: &Loaded, mut view: Ed
             notice: view.notice,
             saved: view.line_saved,
             add,
+            swap,
         },
     );
     Ok(pages::render(
@@ -1607,6 +1660,14 @@ enum Change {
     Set(usize),
     Add,
     Remove(usize),
+    Swap(usize),
+}
+
+fn line_name(state: &AppState, line: &Line) -> String {
+    match &line.part {
+        Part::Ingredient(i) => i.name.clone(),
+        Part::Sub(sub) => sub_label(state, &sub.name, sub.version),
+    }
 }
 
 /// A posted line change with what it needs to become a [`LineEdit`].
@@ -1677,6 +1738,24 @@ impl Request<'_> {
             },
             Change::Remove(position) => match self.line_at(position) {
                 Some(part) => Ok((LineEdit::Remove { position, part }, None)),
+                None => Err(self.gone()),
+            },
+            Change::Swap(position) => match self.line_at(position) {
+                Some(part) => {
+                    let to = parse_part(self.fields.text("to"))
+                        .or_else(|| self.named(self.fields.text("q")));
+                    match to {
+                        Some(to) => Ok((LineEdit::Swap { position, part, to }, None)),
+                        None => Err(t_with(
+                            self.state,
+                            "recipe-swap-error-choose",
+                            &[(
+                                "name",
+                                line_name(self.state, &self.loaded.formula.lines[position]),
+                            )],
+                        )),
+                    }
+                }
                 None => Err(self.gone()),
             },
             Change::Add if add.new => {
@@ -1757,8 +1836,8 @@ async fn apply(
 }
 
 /// The scale after the edit ([`flour::dough_after`]), and the open sub-recipe lines
-/// following a removal. `added_flour` says whether an added line is flour.
-fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, added_flour: bool) -> Scale {
+/// following a removal. `new_flour` says whether an added or swapped-in line is flour.
+fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, new_flour: bool) -> Scale {
     let (edit, open) = match *edit {
         LineEdit::Set {
             position, amount, ..
@@ -1771,7 +1850,7 @@ fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, added_flour: b
         ),
         LineEdit::Add { amount, .. } => (
             Edit::Add {
-                flour: added_flour,
+                flour: new_flour,
                 amount,
             },
             scale.open.clone(),
@@ -1783,6 +1862,18 @@ fn scale_after(formula: &Formula, scale: &Scale, edit: &LineEdit, added_flour: b
                 .iter()
                 .filter(|i| **i != position)
                 .map(|i| if *i > position { i - 1 } else { *i })
+                .collect(),
+        ),
+        LineEdit::Swap { position, .. } => (
+            Edit::Swap {
+                index: position,
+                flour: new_flour,
+            },
+            scale
+                .open
+                .iter()
+                .copied()
+                .filter(|i| *i != position)
                 .collect(),
         ),
     };
@@ -1824,7 +1915,11 @@ async fn change_line(
         let scale = Scale::read(&state, &fields, &loaded.products);
         let mut add = match change {
             Change::Add => AddState::posted(&fields),
-            Change::Set(_) | Change::Remove(_) => AddState::empty(),
+            Change::Set(_) | Change::Remove(_) | Change::Swap(_) => AddState::empty(),
+        };
+        let swap = match change {
+            Change::Swap(position) => Some((position, fields.text("q").to_owned())),
+            Change::Set(_) | Change::Add | Change::Remove(_) => None,
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let all = ingredients::list(&mut conn)
@@ -1844,15 +1939,19 @@ async fn change_line(
             };
             Some(request.plan(change, &mut add)?)
         };
-        let mut added_flour = false;
+        let mut new_flour = false;
         let outcome = match planned {
             None => Err(recipes::Error::Frozen),
             Some(Ok((edit, new))) => {
-                added_flour = match (&edit, &new) {
+                new_flour = match (&edit, &new) {
                     (_, Some(input)) => input.role == IngredientRole::Flour,
                     (
                         LineEdit::Add {
                             part: LinePart::Ingredient(id),
+                            ..
+                        }
+                        | LineEdit::Swap {
+                            to: LinePart::Ingredient(id),
                             ..
                         },
                         None,
@@ -1870,7 +1969,9 @@ async fn change_line(
                     staff: &staff,
                     status: refused_status(&headers, None),
                 };
-                return render_edit(&reply, &loaded, EditView::refused(scale, text, add)).await;
+                let mut view = EditView::refused(scale, text, add);
+                view.swap = swap;
+                return render_edit(&reply, &loaded, view).await;
             }
         };
         let edit = match outcome {
@@ -1889,10 +1990,12 @@ async fn change_line(
                 } else {
                     loaded
                 };
-                return render_edit(&reply, &current, EditView::refused(scale, text, add)).await;
+                let mut view = EditView::refused(scale, text, add);
+                view.swap = swap.filter(|_| !matches!(error, recipes::Error::Stale));
+                return render_edit(&reply, &current, view).await;
             }
         };
-        let after = scale_after(&loaded.formula, &scale, &edit, added_flour);
+        let after = scale_after(&loaded.formula, &scale, &edit, new_flour);
         let path = version_path(loaded.recipe.id, loaded.version.id);
         let url = format!("{path}/edit?{}", after.query());
         if !is_htmx(&headers) {
@@ -1957,6 +2060,28 @@ pub async fn remove_line(
     change_line(state, staff, session, headers, posted).await
 }
 
+/// Replaces what line `position` holds with the ingredient or sub-recipe posted as `to`
+/// (or named exactly in `q`), keeping its percentage.
+pub async fn swap_line(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path((id, version, position)): Path<(String, String, String)>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let Ok(position) = position.parse() else {
+        return not_found(&state);
+    };
+    let posted = Posted {
+        id,
+        version,
+        fields,
+        change: Change::Swap(position),
+    };
+    change_line(state, staff, session, headers, posted).await
+}
+
 pub async fn add_line(
     State(state): State<AppState>,
     staff: Staff,
@@ -1979,6 +2104,8 @@ pub async fn add_line(
 struct SearchFragment<'a> {
     layout: Layout<'a>,
     suggestions: Suggestions,
+    /// For a line's swap: the matches only, as the line's new content.
+    swap: bool,
 }
 
 pub async fn search(
@@ -2005,6 +2132,7 @@ pub async fn search(
             &SearchFragment {
                 layout: layout(&state, &session).await?,
                 suggestions: suggestions(&state, &staff, &all, &subs, &add),
+                swap: !fields.text("wissel").is_empty(),
             },
         ))
     };

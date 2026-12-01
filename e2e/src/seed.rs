@@ -351,3 +351,13 @@ pub async fn import_kitchen(pool: &PgPool) -> Result<ImportKitchen, Error> {
         spelt,
     })
 }
+
+/// A flour of its own, named `name` and a unique tag; returns its id and full name.
+///
+/// # Errors
+/// What the database reports.
+pub async fn flour(pool: &PgPool, name: &str) -> Result<(i64, String), Error> {
+    let mut conn = pool.acquire().await?;
+    let name = format!("{name} {}", unique());
+    Ok((ingredient(&mut conn, &name, "flour").await?, name))
+}

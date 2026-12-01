@@ -765,6 +765,12 @@ pub enum LineEdit {
         position: usize,
         part: LinePart,
     },
+    /// The line holds `to` instead, at its percentage.
+    Swap {
+        position: usize,
+        part: LinePart,
+        to: LinePart,
+    },
 }
 
 /// Locks a draft for a change to its lines or details and returns its recipe.
@@ -848,6 +854,14 @@ async fn apply(
             let index = at(position, part)?;
             new_lines.remove(index);
             Edit::Remove { index }
+        }
+        LineEdit::Swap { position, part, to } => {
+            let index = at(position, part)?;
+            new_lines[index].part = to;
+            Edit::Swap {
+                index,
+                flour: is_flour_part(conn, to).await?,
+            }
         }
     };
     let pcts = flour::apply(&shares(formula), &edit)?;

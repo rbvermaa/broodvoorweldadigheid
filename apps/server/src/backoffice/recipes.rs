@@ -68,6 +68,10 @@ pub fn routes() -> Router<AppState> {
             post(editor::remove_line),
         )
         .route(
+            "/staff/recipes/{id}/versions/{version}/lines/{position}/swap",
+            post(editor::swap_line),
+        )
+        .route(
             "/staff/recipes/{id}/versions/{version}/search",
             get(editor::search),
         )
