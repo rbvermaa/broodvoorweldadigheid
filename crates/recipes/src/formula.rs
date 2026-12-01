@@ -364,16 +364,18 @@ impl Formula {
 
 /// The percentage that makes a line weigh `grams` in a dough of `dough_grams` whose
 /// lines add up to `line_sum` thousandths, rounded half up to 0.001%. `None` without a
-/// dough weight or lines.
+/// dough weight or lines, or when the percentage is more than [`Pct`] holds.
 #[must_use]
 pub fn pct_for_grams(grams: u64, dough_grams: u64, line_sum: u64) -> Option<Pct> {
     if line_sum == 0 {
         return None;
     }
-    rounded(
+    half_up(
         u128::from(grams) * u128::from(line_sum),
         u128::from(dough_grams),
     )
+    .and_then(|value| u32::try_from(value).ok())
+    .map(Pct)
 }
 
 /// The dough weight once the lines' sum goes from `old_sum` to `new_sum` and the grams
@@ -445,11 +447,11 @@ fn percent_of(part: u64, whole: u64) -> Option<Pct> {
 
 /// `numerator / denominator` in thousandths of a percent, rounded half up.
 fn rounded(numerator: u128, denominator: u128) -> Option<Pct> {
-    if denominator == 0 {
-        return None;
-    }
-    let value = (numerator * 2 + denominator) / (denominator * 2);
-    Some(Pct(u32::try_from(value).unwrap_or(u32::MAX)))
+    half_up(numerator, denominator).map(|value| Pct(u32::try_from(value).unwrap_or(u32::MAX)))
+}
+
+fn half_up(numerator: u128, denominator: u128) -> Option<u128> {
+    (denominator > 0).then(|| (numerator * 2 + denominator) / (denominator * 2))
 }
 
 /// Derived from the leaf ingredients, water and flour inside sub-recipes included.

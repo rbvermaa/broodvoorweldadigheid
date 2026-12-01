@@ -402,11 +402,13 @@ fn percentages(read_pcts: &[Option<Pct>], lines: &mut [ProposedLine]) -> Vec<War
     }
 
     for (line, read_pct) in lines.iter_mut().zip(read_pcts) {
+        // Too large for `Pct`: kept at its maximum, so it is flagged as out of range below.
+        let of = |grams, whole| {
+            Some(pct_for_grams(grams, whole, HUNDRED).unwrap_or(Pct::from_thousandths(u32::MAX)))
+        };
         let computed = match (base, line.grams_x1000) {
-            (Some(base), Some(grams)) => pct_for_grams(grams, base, HUNDRED),
-            (None, Some(grams)) if shares_of_weight && total_grams > 0 => {
-                pct_for_grams(grams, total_grams, HUNDRED)
-            }
+            (Some(base), Some(grams)) => of(grams, base),
+            (None, Some(grams)) if shares_of_weight && total_grams > 0 => of(grams, total_grams),
             _ => None,
         };
         line.pct = match (computed, *read_pct) {
