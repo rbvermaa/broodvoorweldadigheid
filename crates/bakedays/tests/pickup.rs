@@ -244,3 +244,107 @@ async fn fractional_seconds_are_refused(mut conn: PoolConnection<Postgres>) {
         Err(Error::Invalid("time with fractional seconds"))
     ));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn change_location_edits_the_location_as_stored_now(mut conn: PoolConnection<Postgres>) {
+    let created = pickup::create_location(&mut conn, &location("Markt"))
+        .await
+        .unwrap();
+    assert_eq!(created.input(), location("Markt"));
+    pickup::update_location(
+        &mut conn,
+        created.id,
+        &PickupLocationInput {
+            notes: "Bel aan".to_owned(),
+            ..location("Markt")
+        },
+    )
+    .await
+    .unwrap();
+
+    let changed = pickup::change_location(&mut conn, created.id, |current| PickupLocationInput {
+        name: "Markt Steenwijk".to_owned(),
+        ..current.input()
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.name, "Markt Steenwijk");
+    assert_eq!(changed.notes, "Bel aan", "read inside the change");
+
+    let refused = pickup::change_location(&mut conn, created.id, |current| PickupLocationInput {
+        address: String::new(),
+        ..current.input()
+    })
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("address"))),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        pickup::change_location(
+            &mut conn,
+            PickupLocationId::new(999),
+            bakedays::PickupLocation::input
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_a_location_no_bread_drop_uses_is_deleted(mut conn: PoolConnection<Postgres>) {
+    let unused = pickup::create_location(&mut conn, &location("Markt"))
+        .await
+        .unwrap();
+    pickup::create_window(&mut conn, unused.id, &friday_evening())
+        .await
+        .unwrap();
+    assert!(!pickup::location_in_use(&mut conn, unused.id).await.unwrap());
+    pickup::delete_location(&mut conn, unused.id).await.unwrap();
+    assert!(matches!(
+        pickup::get_location(&mut conn, unused.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(
+        pickup::list_windows(&mut conn, unused.id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "its windows go with it"
+    );
+    assert!(matches!(
+        pickup::delete_location(&mut conn, unused.id).await,
+        Err(Error::NotFound)
+    ));
+
+    let used = pickup::create_location(&mut conn, &location("Kerk"))
+        .await
+        .unwrap();
+    pickup::create_window(&mut conn, used.id, &friday_evening())
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH d AS (INSERT INTO bake_day (date, bake_starts_at, cutoff_at)
+            VALUES ('2026-10-31', now() + interval '1 hour', now()) RETURNING id)
+        INSERT INTO pickup_slot (bake_day_id, location_id, starts_at, ends_at)
+        SELECT id, $1, now(), now() + interval '1 hour' FROM d",
+    )
+    .bind(used.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    assert!(pickup::location_in_use(&mut conn, used.id).await.unwrap());
+    assert!(matches!(
+        pickup::delete_location(&mut conn, used.id).await,
+        Err(Error::InUse)
+    ));
+    pickup::get_location(&mut conn, used.id).await.unwrap();
+    assert_eq!(
+        pickup::list_windows(&mut conn, used.id)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "a refused delete keeps the windows"
+    );
+}

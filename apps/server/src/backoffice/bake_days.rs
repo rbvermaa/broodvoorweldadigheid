@@ -151,7 +151,7 @@ pub fn problem(state: &AppState, error: &bakedays::Error) -> Option<Problem> {
         E::CapacityExceeded { remaining, .. } => {
             ("qty", t_count(state, "extra-error-capacity", *remaining))
         }
-        E::NotFound | E::Catalog(_) | E::Corrupt(_) | E::Db(_) => return None,
+        E::NotFound | E::InUse | E::Catalog(_) | E::Corrupt(_) | E::Db(_) => return None,
     };
     Some(Problem { field, text })
 }

@@ -1,0 +1,18 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("charity-new")? }}{% endblock %}
+{% block page %}
+<a class="detail-back" href="/staff/charities">{{ layout.icon("arrow-left")? }}{{ layout.t("staff-nav-charities")? }}</a>
+{% call st::page_header(layout.t("charity-new")?, layout.t("charity-new-hint")?) %}{% endcall %}
+{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+<form class="new-form" method="post" action="/staff/charities/new">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "name", layout.t("charity-name")?, value = form.name, error = errors.get("name"), required = true, autofocus = true) %}{% endcall %}
+{% call f::field("url", "url", layout.t("charity-url")?, value = form.url, hint = layout.t("charity-url-hint")?, error = errors.get("url"), required = true) %}{% endcall %}
+{% call b::button(layout.t("charity-create")?, kind = "submit") %}{% endcall %}
+</form>
+{% endblock %}

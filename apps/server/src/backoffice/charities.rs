@@ -1,4 +1,5 @@
-//! Charities: add, edit and archive (F4g). Archived charities stay in the history.
+//! Charities: add, edit and archive (F4g). Archived charities stay in the history; a
+//! charity is never deleted. The detail page saves each field on its own (ADR 0056).
 
 use askama::Template;
 use auth::Permission;
@@ -9,14 +10,15 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use catalog::{Charity, CharityInput, charities};
 use domain::CharityId;
+use serde::Deserialize;
 use tower_sessions::Session;
 
 use super::form::{Errors, Fields};
 use super::{
-    Flash, Outcome, Rejection, RowChange, SavedRow, Search, SearchBox, Step, fail, invalid_status,
-    layout, not_found, path_id, require, saved_to_list, t, t_with,
+    Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, is_htmx,
+    layout, not_found, path_id, redirect, require, t, t_with,
 };
-use crate::components::{Cell, Table};
+use crate::components::{Cell, InlineDelete, Pill, Table};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -27,13 +29,57 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(LIST, get(list))
         .route("/staff/charities/new", get(new_form).post(create))
-        .route("/staff/charities/check", post(check))
-        .route("/staff/charities/{id}", get(edit_form).post(update))
+        .route("/staff/charities/{id}", get(detail))
+        .route("/staff/charities/{id}/veld/{field}", post(save_field))
         .route("/staff/charities/{id}/archive", post(archive))
+        .route("/staff/charities/{id}/restore", post(restore))
 }
 
-const CHECK: &str = "/staff/charities/check";
+/// One field of the detail page, with its own form and route (ADR 0056).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    Description,
+    Url,
+    Iban,
+    AnbiRsin,
+}
 
+impl Field {
+    const ALL: [Self; 5] = [
+        Self::Name,
+        Self::Description,
+        Self::Url,
+        Self::Iban,
+        Self::AnbiRsin,
+    ];
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Description => "description",
+            Self::Url => "url",
+            Self::Iban => "iban",
+            Self::AnbiRsin => "anbi_rsin",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.slug() == slug)
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "charity-name",
+            Self::Description => "charity-description",
+            Self::Url => "charity-url",
+            Self::Iban => "charity-iban",
+            Self::AnbiRsin => "charity-anbi",
+        }
+    }
+}
+
+/// What the charity's fields show, as stored or as typed.
 pub struct CharityForm {
     pub name: String,
     pub description: String,
@@ -63,43 +109,102 @@ impl CharityForm {
         }
     }
 
-    fn posted(fields: &Fields) -> Self {
-        Self {
-            name: fields.text("name").to_owned(),
-            description: fields.raw("description").trim().to_owned(),
-            url: fields.text("url").to_owned(),
-            iban: fields.text("iban").to_owned(),
-            anbi_rsin: fields.text("anbi_rsin").to_owned(),
+    /// Replaces `field` with what was posted for it, as typed.
+    fn take(&mut self, field: Field, fields: &Fields) {
+        match field {
+            Field::Name => self.name = fields.text("name").to_owned(),
+            Field::Description => self.description = fields.raw("description").to_owned(),
+            Field::Url => self.url = fields.text("url").to_owned(),
+            Field::Iban => self.iban = fields.text("iban").to_owned(),
+            Field::AnbiRsin => self.anbi_rsin = fields.text("anbi_rsin").to_owned(),
         }
     }
 
-    fn validate(
-        &self,
-        state: &AppState,
-        existing: Option<&Charity>,
-    ) -> Result<CharityInput, Errors> {
+    fn check(&self, field: Field, state: &AppState, errors: &mut Errors) {
+        match field {
+            Field::Name if self.name.is_empty() => {
+                errors.add("name", t(state, "charity-error-name"));
+            }
+            Field::Url
+                if !(self.url.starts_with("https://") || self.url.starts_with("http://"))
+                    || self.url.contains(char::is_whitespace) =>
+            {
+                errors.add("url", t(state, "charity-error-url"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the checked `field` into `input`, the charity as stored.
+    fn apply(&self, field: Field, input: &mut CharityInput) {
+        let optional = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+        match field {
+            Field::Name => input.name.clone_from(&self.name),
+            Field::Description => self.description.trim().clone_into(&mut input.description),
+            Field::Url => input.url.clone_from(&self.url),
+            Field::Iban => input.iban = optional(&self.iban.replace(' ', "").to_uppercase()),
+            Field::AnbiRsin => input.anbi_rsin = optional(&self.anbi_rsin),
+        }
+    }
+
+    /// Nieuw: the name and the website, which the store needs.
+    fn validate_new(&self, state: &AppState) -> Result<CharityInput, Errors> {
         let mut errors = Errors::default();
-        if self.name.is_empty() {
-            errors.add("name", t(state, "charity-error-name"));
-        }
-        if !(self.url.starts_with("https://") || self.url.starts_with("http://"))
-            || self.url.contains(char::is_whitespace)
-        {
-            errors.add("url", t(state, "charity-error-url"));
-        }
+        self.check(Field::Name, state, &mut errors);
+        self.check(Field::Url, state, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
         }
-        let optional = |value: &str| (!value.is_empty()).then(|| value.to_owned());
         Ok(CharityInput {
             name: self.name.clone(),
-            description: self.description.clone(),
             url: self.url.clone(),
-            logo_path: existing.and_then(|c| c.logo_path.clone()),
-            iban: optional(&self.iban.replace(' ', "").to_uppercase()),
-            anbi_rsin: optional(&self.anbi_rsin),
+            ..CharityInput::default()
         })
     }
+
+    /// The id of the input that gets `autofocus` after Nieuw: the first empty one.
+    fn first_empty(&self) -> String {
+        [
+            ("description", &self.description),
+            ("iban", &self.iban),
+            ("anbi_rsin", &self.anbi_rsin),
+        ]
+        .into_iter()
+        .find(|(_, value)| value.is_empty())
+        .map(|(id, _)| id.to_owned())
+        .unwrap_or_default()
+    }
+}
+
+/// What the field macros in templates/staff/charity_fields.html read.
+pub struct FieldsView {
+    path: String,
+    pub form: CharityForm,
+    pub errors: Errors,
+    /// The id of the input that gets `autofocus`, or empty.
+    pub focus: String,
+}
+
+impl FieldsView {
+    fn new(id: CharityId, form: CharityForm, errors: Errors) -> Self {
+        Self {
+            path: charity_path(id),
+            form,
+            errors,
+            focus: String::new(),
+        }
+    }
+
+    pub fn action(&self, field: &str) -> String {
+        format!("{}/veld/{field}", self.path)
+    }
+}
+
+/// The header of the detail page.
+pub struct Head {
+    pub title: String,
+    pub subtitle: String,
+    pub chips: Vec<Pill>,
 }
 
 #[derive(Template)]
@@ -112,18 +217,36 @@ struct ListPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "staff/charity.html")]
-struct CharityPage<'a> {
+#[template(path = "staff/charity_new.html")]
+struct NewPage<'a> {
     layout: Layout<'a>,
-    heading: String,
-    action: String,
-    check: &'static str,
     form: CharityForm,
     errors: Errors,
-    saved: bool,
-    /// For an existing, active charity: the archive action and what it will do.
-    archive: Option<(String, String)>,
-    archived: bool,
+}
+
+#[derive(Template)]
+#[template(path = "staff/charity.html")]
+struct DetailPage<'a> {
+    layout: Layout<'a>,
+    head: Head,
+    v: FieldsView,
+    /// The inline archive of an active charity; `None` once it is archived.
+    archive: Option<InlineDelete>,
+    restore: String,
+}
+
+/// One field after a save: the field, and on success the header out of band; on a refusal
+/// the field as typed with its error and a toast.
+#[derive(Template)]
+#[template(path = "staff/charity_field.html")]
+struct FieldPage<'a> {
+    layout: Layout<'a>,
+    field: &'static str,
+    v: FieldsView,
+    head: Option<Head>,
+    toast: String,
+    toast_id: String,
+    toast_href: String,
 }
 
 pub(super) fn charity_path(id: CharityId) -> String {
@@ -143,6 +266,14 @@ async fn load(state: &AppState, raw_id: &str) -> Step<Charity> {
     charities::get(&mut conn, id)
         .await
         .map_err(|e| catalog_error(state, &e).into())
+}
+
+const fn status_message(charity: &Charity) -> &'static str {
+    if charity.is_active() {
+        "charity-active"
+    } else {
+        "charity-archived"
+    }
 }
 
 pub async fn list(
@@ -173,14 +304,7 @@ pub async fn list(
                     vec![
                         Cell::link(c.name.clone(), charity_path(c.id)),
                         Cell::text(c.url.clone()),
-                        Cell::text(t(
-                            &state,
-                            if c.is_active() {
-                                "charity-active"
-                            } else {
-                                "charity-archived"
-                            },
-                        )),
+                        Cell::text(t(&state, status_message(c))),
                     ]
                 })
                 .collect(),
@@ -200,38 +324,20 @@ pub async fn list(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-async fn render_form(
+async fn render_new(
     state: &AppState,
     session: &Session,
     status: StatusCode,
-    charity: Option<&Charity>,
     form: CharityForm,
     errors: Errors,
-    saved: bool,
 ) -> Outcome {
-    let (heading, action) = match charity {
-        Some(c) => (c.name.clone(), charity_path(c.id)),
-        None => (t(state, "charity-new"), "/staff/charities/new".to_owned()),
-    };
-    let archive = charity.filter(|c| c.is_active()).map(|c| {
-        (
-            format!("{}/archive", charity_path(c.id)),
-            t_with(state, "charity-archive-text", &[("name", c.name.clone())]),
-        )
-    });
     Ok(pages::render(
         state,
         status,
-        &CharityPage {
+        &NewPage {
             layout: layout(state, session).await?,
-            heading,
-            action,
-            check: CHECK,
             form,
             errors,
-            saved,
-            archive,
-            archived: charity.is_some_and(|c| !c.is_active()),
         },
     ))
 }
@@ -239,35 +345,19 @@ async fn render_form(
 pub async fn new_form(State(state): State<AppState>, staff: Staff, session: Session) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageCharities)?;
-        render_form(
+        render_new(
             &state,
             &session,
             StatusCode::OK,
-            None,
             CharityForm::empty(),
             Errors::default(),
-            false,
         )
         .await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn check(
-    State(state): State<AppState>,
-    staff: Staff,
-    session: Session,
-    Form(fields): Form<Fields>,
-) -> Response {
-    let run = async {
-        require(&state, &staff, Permission::ManageCharities)?;
-        let form = CharityForm::posted(&fields);
-        let errors = form.validate(&state, None).err().unwrap_or_default();
-        render_form(&state, &session, StatusCode::OK, None, form, errors, false).await
-    };
-    run.await.unwrap_or_else(Rejection::into_response)
-}
-
+/// Nieuw: creates the charity and opens its page, which focuses the first empty field.
 pub async fn create(
     State(state): State<AppState>,
     staff: Staff,
@@ -277,102 +367,201 @@ pub async fn create(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageCharities)?;
-        let form = CharityForm::posted(&fields);
-        let input = match form.validate(&state, None) {
+        let mut form = CharityForm::empty();
+        form.take(Field::Name, &fields);
+        form.take(Field::Url, &fields);
+        let input = match form.validate_new(&state) {
             Ok(input) => input,
             Err(errors) => {
-                return render_form(
-                    &state,
-                    &session,
-                    invalid_status(&headers),
-                    None,
-                    form,
-                    errors,
-                    false,
-                )
-                .await;
+                return render_new(&state, &session, invalid_status(&headers), form, errors).await;
             }
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let charity = charities::create(&mut conn, &input)
             .await
             .map_err(|e| fail(&state, &e))?;
-        Ok(saved_to_list(
+        Ok(redirect(
             &headers,
-            LIST,
-            RowChange::Added,
-            charity.id.get(),
+            format!("{}?nieuw=1", charity_path(charity.id)),
         ))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn edit_form(
+fn head(state: &AppState, charity: &Charity) -> Head {
+    Head {
+        title: charity.name.clone(),
+        subtitle: charity.url.clone(),
+        chips: vec![Pill {
+            text: t(state, status_message(charity)),
+            tone: if charity.is_active() { "ok" } else { "warn" },
+        }],
+    }
+}
+
+/// `?nieuw=1` after Nieuw, `?archiveren=1` with the archive question open.
+#[derive(Debug, Default, Deserialize)]
+pub struct DetailQuery {
+    nieuw: Option<String>,
+    archiveren: Option<String>,
+}
+
+async fn render_detail(
+    state: &AppState,
+    session: &Session,
+    status: StatusCode,
+    charity: &Charity,
+    v: FieldsView,
+    query: &DetailQuery,
+) -> Outcome {
+    let path = charity_path(charity.id);
+    let archive = charity.is_active().then(|| InlineDelete {
+        label: t(state, "charity-archive"),
+        action: format!("{path}/archive"),
+        ask_href: format!("{path}?archiveren=1"),
+        cancel_href: path.clone(),
+        confirming: query.archiveren.is_some(),
+        refused: Vec::new(),
+    });
+    Ok(pages::render(
+        state,
+        status,
+        &DetailPage {
+            layout: layout(state, session).await?,
+            head: head(state, charity),
+            v,
+            archive,
+            restore: format!("{path}/restore"),
+        },
+    ))
+}
+
+pub async fn detail(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     Path(id): Path<String>,
-    Query(flash): Query<Flash>,
+    Query(query): Query<DetailQuery>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageCharities)?;
         let charity = load(&state, &id).await?;
-        let form = CharityForm::of(&charity);
-        render_form(
-            &state,
-            &session,
-            StatusCode::OK,
-            Some(&charity),
-            form,
-            Errors::default(),
-            flash.saved(),
-        )
-        .await
+        let mut v = FieldsView::new(charity.id, CharityForm::of(&charity), Errors::default());
+        if query.nieuw.is_some() {
+            v.focus = v.form.first_empty();
+        }
+        render_detail(&state, &session, StatusCode::OK, &charity, v, &query).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
-pub async fn update(
+/// The errors a store refusal means; anything else is a 404 or 500.
+fn refused(state: &AppState, error: catalog::Error) -> Step<Errors> {
+    let mut errors = Errors::default();
+    match error {
+        catalog::Error::Invalid("name") => errors.add("name", t(state, "charity-error-name")),
+        catalog::Error::Invalid("url") => errors.add("url", t(state, "charity-error-url")),
+        catalog::Error::NotFound => return Err(not_found(state).into()),
+        other => return Err(fail(state, &other).into()),
+    }
+    Ok(errors)
+}
+
+/// One field of the detail page (ADR 0056), stored on its own. htmx gets the field back,
+/// 200 or 422 with a toast; a plain post goes back to the page, or shows it with the error.
+pub async fn save_field(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
     headers: HeaderMap,
-    Path(id): Path<String>,
+    Path((id, field)): Path<(String, String)>,
     Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::ManageCharities)?;
-        let charity = load(&state, &id).await?;
-        let form = CharityForm::posted(&fields);
-        let input = match form.validate(&state, Some(&charity)) {
-            Ok(input) => input,
-            Err(errors) => {
-                return render_form(
+        let before = load(&state, &id).await?;
+        let field = Field::from_slug(&field).ok_or_else(|| not_found(&state))?;
+        let mut form = CharityForm::of(&before);
+        form.take(field, &fields);
+        let mut errors = Errors::default();
+        form.check(field, &state, &mut errors);
+        let outcome = if errors.is_empty() {
+            let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+            let changed = charities::change(&mut conn, before.id, |current| {
+                let mut input = current.input();
+                form.apply(field, &mut input);
+                input
+            })
+            .await;
+            match changed {
+                Ok(saved) => Ok(saved),
+                Err(error) => Err(refused(&state, error)?),
+            }
+        } else {
+            Err(errors)
+        };
+        match (outcome, is_htmx(&headers)) {
+            (Ok(after), false) => Ok(redirect(&headers, charity_path(after.id))),
+            (Ok(after), true) => {
+                let mut shown = CharityForm::of(&after);
+                // The description saves while you type: answer with it as typed, so a space
+                // or line break at the end is not taken away mid-word. It is stored trimmed.
+                if field == Field::Description {
+                    shown.description = form.description;
+                }
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    v: FieldsView::new(after.id, shown, Errors::default()),
+                    head: Some(head(&state, &after)),
+                    toast: String::new(),
+                    toast_id: String::new(),
+                    toast_href: String::new(),
+                };
+                Ok(pages::render(&state, StatusCode::OK, &page))
+            }
+            (Err(errors), true) => {
+                let page = FieldPage {
+                    layout: layout(&state, &session).await?,
+                    field: field.slug(),
+                    toast: t_with(
+                        &state,
+                        "toast-not-saved",
+                        &[
+                            ("field", t(&state, field.label())),
+                            ("error", errors.get(field.slug()).to_owned()),
+                        ],
+                    ),
+                    toast_id: format!("toast-veld-{}", field.slug()),
+                    toast_href: format!("#veld-{}", field.slug()),
+                    v: FieldsView::new(before.id, form, errors),
+                    head: None,
+                };
+                Ok(pages::render(
+                    &state,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &page,
+                ))
+            }
+            (Err(errors), false) => {
+                let v = FieldsView::new(before.id, form, errors);
+                render_detail(
                     &state,
                     &session,
-                    invalid_status(&headers),
-                    Some(&charity),
-                    form,
-                    errors,
-                    false,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &before,
+                    v,
+                    &DetailQuery::default(),
                 )
-                .await;
+                .await
             }
-        };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        charities::update(&mut conn, charity.id, &input)
-            .await
-            .map_err(|e| catalog_error(&state, &e))?;
-        Ok(saved_to_list(
-            &headers,
-            LIST,
-            RowChange::Saved,
-            charity.id.get(),
-        ))
+        }
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// "Ja" of the inline archive: back to the page, which says the charity is archived and
+/// offers to restore it.
 pub async fn archive(
     State(state): State<AppState>,
     staff: Staff,
@@ -386,7 +575,26 @@ pub async fn archive(
         charities::archive(&mut conn, id, state.clock.as_ref())
             .await
             .map_err(|e| catalog_error(&state, &e))?;
-        Ok(saved_to_list(&headers, LIST, RowChange::Archived, id.get()))
+        Ok(redirect(&headers, charity_path(id)))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// Undoes the archive.
+pub async fn restore(
+    State(state): State<AppState>,
+    staff: Staff,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ManageCharities)?;
+        let id = CharityId::new(path_id(&state, &id)?);
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        charities::restore(&mut conn, id)
+            .await
+            .map_err(|e| catalog_error(&state, &e))?;
+        Ok(redirect(&headers, charity_path(id)))
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

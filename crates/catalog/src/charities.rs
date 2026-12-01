@@ -1,6 +1,6 @@
 use domain::{CharityId, Clock};
 use jiff::Timestamp;
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
 
@@ -31,6 +31,19 @@ impl Charity {
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.archived_at.is_none()
+    }
+
+    /// The editable fields as stored, for an edit that changes only some of them.
+    #[must_use]
+    pub fn input(&self) -> CharityInput {
+        CharityInput {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            url: self.url.clone(),
+            logo_path: self.logo_path.clone(),
+            iban: self.iban.clone(),
+            anbi_rsin: self.anbi_rsin.clone(),
+        }
     }
 }
 
@@ -125,6 +138,33 @@ pub async fn update(
     .try_into()
 }
 
+/// Changes some fields: `edit` gets the charity as stored, read with the row locked, so two
+/// fields saved at once never undo each other (ADR 0056).
+///
+/// # Errors
+/// As [`update`].
+pub async fn change(
+    conn: &mut PgConnection,
+    id: CharityId,
+    edit: impl FnOnce(&Charity) -> CharityInput + Send,
+) -> Result<Charity, Error> {
+    let mut tx = conn.begin().await?;
+    let current: Charity = sqlx::query_as!(
+        Row,
+        r#"SELECT id, name, description, url, logo_path, iban, anbi_rsin,
+            (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at_us
+        FROM charity WHERE id = $1 FOR UPDATE"#,
+        id.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()?;
+    let changed = update(&mut tx, id, &edit(&current)).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
 /// Sets `archived_at`; the row is never deleted. Archiving again keeps the first time.
 ///
 /// # Errors
@@ -143,6 +183,25 @@ pub async fn archive(
             (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at_us"#,
         id.get(),
         db::time::to_micros(clock.now()),
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()
+}
+
+/// Undoes [`archive`]: customers and new Bread Drops can choose the charity again.
+///
+/// # Errors
+/// [`Error::NotFound`] when there is no such charity.
+pub async fn restore(conn: &mut PgConnection, id: CharityId) -> Result<Charity, Error> {
+    sqlx::query_as!(
+        Row,
+        r#"UPDATE charity SET archived_at = NULL
+        WHERE id = $1
+        RETURNING id, name, description, url, logo_path, iban, anbi_rsin,
+            (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at_us"#,
+        id.get(),
     )
     .fetch_optional(conn)
     .await?
