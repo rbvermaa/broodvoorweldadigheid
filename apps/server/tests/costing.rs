@@ -553,6 +553,19 @@ async fn a_price_saves_as_you_go_and_only_appends(pool: PgPool) {
     let after = price_rows(&pool, k.flour).await;
     assert_eq!(after.len(), 2);
     assert_eq!(after[1], first[0], "the old price is kept as it was");
+    // Enter sends change and then submit: the same price twice is one row.
+    let again = owner
+        .htmx(
+            &save,
+            &[
+                ("price", "21,37"),
+                ("weight_g", "25000"),
+                ("valid_from", "2026-12-06"),
+            ],
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    assert_eq!(price_rows(&pool, k.flour).await, after);
 
     // A correction the same day is a new row too; the newest one of a day counts.
     owner

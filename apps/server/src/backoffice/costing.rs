@@ -758,24 +758,33 @@ async fn save_field(
             ));
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-        prices::add(
-            &mut conn,
-            state.clock.as_ref(),
-            &NewPrice {
-                ingredient_id: ingredient.id,
-                price,
-                valid_from,
-                by: Some(staff.0.id),
-            },
-        )
-        .await
-        .map_err(|e| fail(&state, &e))?;
+        // Enter fires change and then submit; the second sends the same price again.
+        let same = prices::history(&mut conn, ingredient.id)
+            .await
+            .map_err(|e| fail(&state, &e))?
+            .into_iter()
+            .find(|p| p.valid_from == valid_from)
+            .is_some_and(|p| p.price == price);
+        if !same {
+            prices::add(
+                &mut conn,
+                state.clock.as_ref(),
+                &NewPrice {
+                    ingredient_id: ingredient.id,
+                    price,
+                    valid_from,
+                    by: Some(staff.0.id),
+                },
+            )
+            .await
+            .map_err(|e| fail(&state, &e))?;
+            tracing::info!(
+                staff = staff.0.id.get(),
+                ingredient = ingredient.id.get(),
+                "ingredient price added"
+            );
+        }
         drop(conn);
-        tracing::info!(
-            staff = staff.0.id.get(),
-            ingredient = ingredient.id.get(),
-            "ingredient price added"
-        );
         if !htmx {
             return Ok(redirect(&headers, ingredient_path(ingredient.id)));
         }
