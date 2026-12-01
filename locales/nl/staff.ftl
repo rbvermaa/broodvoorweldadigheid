@@ -166,6 +166,7 @@ window-error-days = Vul een aantal dagen in van 0 tot en met 28.
 
 # Back office: bake days (F1, F1a, F3, F4c)
 days-caption = Komende Bread Drops
+days-description = Plan Bread Drops en zie hun ophaallocatie, status en goed doel.
 days-empty-title = Nog geen Bread Drops gepland
 days-empty-text = Plan je eerste Bread Drop.
 day-heading = Bread Drop { $date }
@@ -310,6 +311,7 @@ extra-error-capacity-line = { $n ->
 
 # Back office: orders (F6)
 staff-orders-days-caption = Bread Drops
+staff-orders-description = De bestellingen per Bread Drop, vanaf vier weken terug.
 staff-orders-days-empty = Er zijn geen Bread Drops in deze periode.
 staff-orders-day-heading = Bestellingen voor { $date }
 staff-orders-back = Andere Bread Drop kiezen

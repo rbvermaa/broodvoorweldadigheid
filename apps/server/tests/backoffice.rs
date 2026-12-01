@@ -5309,6 +5309,71 @@ async fn a_new_bread_drop_goes_back_to_the_list(pool: PgPool) {
         .names_saved_row(&added("Saturday 5 December 2026"), &format!("{list}/{id}"));
 }
 
+fn page_header(title: &str, description: &str) -> String {
+    format!(
+        "<header class=\"page-header\">\n<h1>{title}</h1><p class=\"page-header-text\">{}</p>",
+        english(description)
+    )
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bread_drops_list_has_a_header_and_a_toolbar_with_new(pool: PgPool) {
+    let app = app(pool);
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let list = baker.get("/staff/bake-days").await;
+    list.shows(&page_header("Bread Drops", "days-description"));
+    list.shows("<div class=\"list-toolbar\">");
+    list.shows(
+        "href=\"/staff/bake-days/new\" title=\"New Bread Drop\" aria-keyshortcuts=\"n\" data-new",
+    );
+    list.lacks("<p><a href=\"/staff/bake-days/new\">");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_orders_list_has_a_header_and_a_search_without_new(pool: PgPool) {
+    let app = app(pool);
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let list = counter.get("/staff/orders").await;
+    list.shows(&page_header("Orders", "staff-orders-description"));
+    list.shows("<div class=\"list-toolbar\">");
+    list.shows("<form class=\"search\" method=\"get\" action=\"/staff/orders\"");
+    list.lacks("data-new");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_customer_lookup_stays_an_exact_email_search_in_the_toolbar(pool: PgPool) {
+    let app = app(pool);
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    for page in [
+        owner.get("/staff/customers").await,
+        owner
+            .post("/staff/customers", &[("email", "niemand@example.nl")])
+            .await,
+    ] {
+        assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+        page.shows(&page_header("Customers", "staff-customers-intro"));
+        page.shows(
+            "<div class=\"list-toolbar\">\n<form class=\"search\" method=\"post\" \
+             action=\"/staff/customers\"",
+        );
+        page.shows("type=\"email\" id=\"email\" name=\"email\"");
+        page.lacks("hx-get=\"/staff/customers\"");
+        page.lacks("data-new");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_order_history_uses_the_staff_date_format(pool: PgPool) {
+    let app = app(pool);
+    let paid = paid_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner
+        .get(&format!("/staff/orders/{}", paid.order.id.get()))
+        .await;
+    page.shows("24 Nov 2026 11:00");
+    page.lacks("24-11-2026");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_new_business_account_asks_what_the_store_needs_and_opens_its_page(pool: PgPool) {
     let app = app(pool.clone());
