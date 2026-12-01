@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use ai::recipe::{self, RECIPE_PROMPT};
-use ai::{Client, Config, Error, Image, RecipeExtract, RoleHint, Unit};
+use ai::{Client, Config, Error, Image, Provider, RecipeExtract, RoleHint, Unit};
 use serde_json::json;
 
 #[path = "support/mock.rs"]
@@ -18,6 +18,8 @@ async fn serve(replies: Vec<Reply>) -> (MockServer, Config) {
         base_url: server.base_url().parse().unwrap(),
         model: "fake-vl".to_owned(),
         timeout: Duration::from_millis(500),
+        api_key: None,
+        label: None,
     };
     (server, config)
 }
@@ -76,13 +78,13 @@ fn images() -> [Image<'static>; 2] {
 #[tokio::test]
 async fn a_good_answer_is_parsed() {
     let (fake, config) = serve(vec![completion(GOOD)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
     assert!(reply.rejected.is_empty());
     assert_eq!(reply.raw, GOOD);
-    assert_eq!(reply.model, "fake-vl-q4");
+    assert_eq!(reply.model, "local:fake-vl-q4");
     let extract: RecipeExtract = reply.value;
     assert_eq!(extract.name, "Desembrood wit");
     assert_eq!(extract.kind.as_deref(), Some("brood"));
@@ -99,7 +101,7 @@ async fn a_good_answer_is_parsed() {
 #[tokio::test]
 async fn the_request_carries_the_prompt_the_images_and_the_schema() {
     let (fake, config) = serve(vec![completion(GOOD)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     recipe::extract(&client, &images()).await.unwrap();
 
@@ -136,7 +138,7 @@ async fn the_request_carries_the_prompt_the_images_and_the_schema() {
 async fn broken_json_is_retried_once_with_the_reason() {
     let broken = "{\"name\": \"Desem";
     let (fake, config) = serve(vec![completion(broken), completion(GOOD)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
@@ -164,7 +166,7 @@ async fn broken_json_is_retried_once_with_the_reason() {
 #[tokio::test]
 async fn broken_json_twice_is_an_error_with_both_outputs() {
     let (fake, config) = serve(vec![completion("not json"), completion("[1, 2]")]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let failure = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -189,7 +191,7 @@ async fn a_server_error_on_the_retry_keeps_the_rejected_output() {
         Reply::new(503, "loading model"),
     ])
     .await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let failure = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -213,7 +215,7 @@ fn last_reason(failure: &ai::Failure) -> &str {
 async fn output_that_breaks_the_checks_counts_as_invalid() {
     let computed = GOOD.replace(r#""amount": "1000""#, r#""amount": "1.000,0""#);
     let (_server, config) = serve(vec![completion(&computed), completion(&computed)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -225,7 +227,7 @@ async fn a_body_that_is_not_a_completion_counts_as_invalid() {
     let not_completion = Reply::new(200, "<html>proxy</html>");
     let no_message = Reply::new(200, json!({ "choices": [] }).to_string());
     let (_server, config) = serve(vec![not_completion, no_message]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -239,11 +241,11 @@ async fn a_missing_model_name_falls_back_to_the_configured_one() {
         json!({ "choices": [{ "message": { "content": GOOD } }] }).to_string(),
     );
     let (_server, config) = serve(vec![answer]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
-    assert_eq!(reply.model, "fake-vl");
+    assert_eq!(reply.model, "local:fake-vl");
     assert_eq!(client.model(), "fake-vl");
 }
 
@@ -252,7 +254,7 @@ async fn a_slow_server_times_out() {
     let mut slow = completion(GOOD);
     slow.delay = Duration::from_secs(5);
     let (fake, config) = serve(vec![slow]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -265,7 +267,7 @@ async fn a_slow_server_times_out() {
 async fn an_error_status_is_not_retried() {
     let failing = Reply::new(503, "loading model");
     let (fake, config) = serve(vec![failing]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -285,8 +287,10 @@ async fn an_unreachable_server_is_an_http_error() {
         base_url: format!("http://{addr}").parse().unwrap(),
         model: "fake-vl".to_owned(),
         timeout: Duration::from_secs(5),
+        api_key: None,
+        label: None,
     };
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let error = recipe::extract(&client, &images()).await.unwrap_err();
 
@@ -309,7 +313,7 @@ async fn a_body_that_is_not_the_model_is_not_sent_back() {
         completion(GOOD),
     ])
     .await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
@@ -333,7 +337,7 @@ async fn a_cut_off_answer_is_not_sent_back() {
         .to_string(),
     );
     let (fake, config) = serve(vec![cut, completion(GOOD)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
@@ -352,10 +356,151 @@ async fn a_cut_off_answer_is_not_sent_back() {
 async fn a_long_rejected_answer_is_not_sent_back() {
     let long = format!("{{\"name\": \"{}", "x".repeat(5000));
     let (fake, config) = serve(vec![completion(&long), completion(GOOD)]).await;
-    let client = Client::new(&config).unwrap();
+    let client = Provider::from(Client::new(&config).unwrap());
 
     let reply = recipe::extract(&client, &images()).await.unwrap();
 
     assert_eq!(reply.rejected[0].raw, long);
     assert_eq!(roles(&fake.requests()[1]), ["system", "user", "user"]);
+}
+
+fn rejects_format(what: &str) -> Reply {
+    Reply::new(
+        400,
+        json!({ "error": { "message": format!("response_format type {what} is not supported") } })
+            .to_string(),
+    )
+}
+
+#[tokio::test]
+async fn a_server_without_json_schema_gets_json_object_and_is_remembered() {
+    let (fake, config) = serve(vec![
+        rejects_format("json_schema"),
+        completion(GOOD),
+        completion(GOOD),
+    ])
+    .await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let reply = recipe::extract(&client, &images()).await.unwrap();
+
+    assert!(
+        reply.rejected.is_empty(),
+        "a refused format is not an output"
+    );
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["response_format"]["type"], "json_schema");
+    assert_eq!(
+        requests[1]["response_format"],
+        json!({ "type": "json_object" })
+    );
+    let system = requests[1]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with(RECIPE_PROMPT));
+    assert!(
+        system.contains("\"role_hint\""),
+        "the schema is in the prompt"
+    );
+
+    let again = Provider::from(Client::new(&config).unwrap());
+    recipe::extract(&again, &images()).await.unwrap();
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[2]["response_format"],
+        json!({ "type": "json_object" })
+    );
+}
+
+#[tokio::test]
+async fn a_server_without_json_modes_gets_the_schema_in_the_prompt_only() {
+    let (fake, config) = serve(vec![
+        rejects_format("json_schema"),
+        rejects_format("json_object"),
+        completion(GOOD),
+        completion(GOOD),
+    ])
+    .await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let reply = recipe::extract(&client, &images()).await.unwrap();
+
+    assert_eq!(reply.value.name, "Desembrood wit");
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].get("response_format").is_none());
+    let system = requests[2]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("follows this JSON schema"), "{system}");
+
+    recipe::extract(&client, &images()).await.unwrap();
+    assert!(fake.requests()[3].get("response_format").is_none());
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_every_format_is_an_error() {
+    let (fake, config) = serve(vec![
+        rejects_format("json_schema"),
+        rejects_format("json_object"),
+        rejects_format("text"),
+    ])
+    .await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
+
+    assert!(
+        matches!(failure.error, Error::Status { status: 400, .. }),
+        "{failure:?}"
+    );
+    assert_eq!(fake.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn another_400_keeps_the_format() {
+    let (fake, config) = serve(vec![Reply::new(400, "image too large")]).await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
+
+    assert!(matches!(failure.error, Error::Status { status: 400, .. }));
+    assert_eq!(fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_lan_server_under_a_path_gets_no_authorization() {
+    let server = MockServer::start_at("/llm/v1/chat/completions", vec![completion(GOOD)]).await;
+    let config = Config {
+        base_url: format!("{}/llm", server.base_url()).parse().unwrap(),
+        model: "fake-vl".to_owned(),
+        timeout: Duration::from_secs(5),
+        api_key: None,
+        label: None,
+    };
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    recipe::extract(&client, &images()).await.unwrap();
+
+    let received = server.received();
+    assert_eq!(received[0].target, "/llm/v1/chat/completions");
+    assert!(!received[0].headers.contains_key("authorization"));
+    assert!(!received[0].body.is_empty());
+}
+
+#[tokio::test]
+async fn an_unrelated_400_that_echoes_the_request_does_not_change_the_format() {
+    let echo = || {
+        Reply::new(
+            400,
+            r#"{"detail": "image too large", "input": {"response_format": {"type": "json_schema"}}}"#,
+        )
+    };
+    let (fake, config) = serve(vec![echo(), echo(), echo(), completion(GOOD)]).await;
+    let client = Provider::from(Client::new(&config).unwrap());
+
+    let failure = recipe::extract(&client, &images()).await.unwrap_err();
+    assert!(matches!(failure.error, Error::Status { status: 400, .. }));
+    assert!(fake.requests()[2].get("response_format").is_none());
+
+    recipe::extract(&client, &images()).await.unwrap();
+    assert_eq!(fake.requests()[3]["response_format"]["type"], "json_schema");
 }

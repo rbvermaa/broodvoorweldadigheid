@@ -1,5 +1,6 @@
 //! Company settings for the owner: the switch for the public donation page (F11d) and the
-//! address printed on labels (F18, F18a) and the margin that counts as healthy (F16a).
+//! address printed on labels (F18, F18a), the margin that counts as healthy (F16a) and who
+//! reads recipe photos unless the baker picks another (F20).
 //! Each field saves on its own (ADR 0056).
 
 use askama::Template;
@@ -10,6 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use catalog::company::{self, MAX_ADDRESS_CHARS, MarginThreshold};
+use domain::AiProvider;
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
@@ -17,6 +19,7 @@ use super::form::{Errors, Fields};
 use super::{
     Outcome, Rejection, Step, fail, is_htmx, layout, not_found, redirect, require, t, t_with,
 };
+use crate::components::SelectOption;
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -35,16 +38,23 @@ enum Field {
     PublicDonations,
     Address,
     Margin,
+    ImportProvider,
 }
 
 impl Field {
-    const ALL: [Self; 3] = [Self::PublicDonations, Self::Address, Self::Margin];
+    const ALL: [Self; 4] = [
+        Self::PublicDonations,
+        Self::Address,
+        Self::Margin,
+        Self::ImportProvider,
+    ];
 
     const fn slug(self) -> &'static str {
         match self {
             Self::PublicDonations => "public_donations",
             Self::Address => "address",
             Self::Margin => "margin_threshold",
+            Self::ImportProvider => "import_provider",
         }
     }
 
@@ -57,6 +67,7 @@ impl Field {
             Self::PublicDonations => "settings-public-donations",
             Self::Address => "settings-address",
             Self::Margin => "settings-margin",
+            Self::ImportProvider => "settings-import-provider",
         }
     }
 }
@@ -68,6 +79,7 @@ pub struct FieldsView {
     pub public_donations: bool,
     pub address: String,
     pub margin: String,
+    pub import_provider: AiProvider,
     pub errors: Errors,
 }
 
@@ -88,12 +100,38 @@ impl FieldsView {
                 .map_err(|e| fail(state, &e))?
                 .percent()
                 .to_string(),
+            import_provider: company::import_provider(conn)
+                .await
+                .map_err(|e| fail(state, &e))?,
             errors: Errors::default(),
         })
     }
 
     pub fn action(&self, field: &str) -> String {
         format!("{}/veld/{field}", self.path)
+    }
+
+    /// Every provider, configured or not: the import page offers only the configured ones.
+    pub fn import_providers(&self, layout: &Layout<'_>) -> askama::Result<Vec<SelectOption>> {
+        AiProvider::ALL
+            .into_iter()
+            .map(|provider| {
+                Ok(SelectOption {
+                    value: provider.slug().to_owned(),
+                    label: layout.t(provider_label(provider))?,
+                    selected: provider == self.import_provider,
+                })
+            })
+            .collect()
+    }
+}
+
+const fn provider_label(provider: AiProvider) -> &'static str {
+    match provider {
+        AiProvider::Local => "settings-import-provider-local",
+        AiProvider::Local2 => "settings-import-provider-local2",
+        AiProvider::Claude => "settings-import-provider-claude",
+        AiProvider::Gemini => "settings-import-provider-gemini",
     }
 }
 
@@ -207,6 +245,25 @@ async fn store(
                         .add("margin_threshold", t(state, "settings-margin-error"));
                     typed.clone_into(&mut v.margin);
                 }
+            }
+        }
+        Field::ImportProvider => {
+            match AiProvider::from_slug(fields.raw("import_provider").trim()) {
+                Ok(provider) => {
+                    company::set_import_provider(conn, provider)
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        provider = provider.slug(),
+                        "recipe import provider saved"
+                    );
+                    v.import_provider = provider;
+                }
+                Err(_) => v.errors.add(
+                    "import_provider",
+                    t(state, "settings-import-provider-error"),
+                ),
             }
         }
     }

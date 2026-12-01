@@ -3,11 +3,23 @@
 //! every number it returns is copied from the source, and Rust does the arithmetic.
 //! A person confirms every result. [`tasks`] keeps each call for audit.
 
+mod claude;
 mod client;
 mod config;
+mod provider;
 pub mod recipe;
+mod secret;
 pub mod tasks;
 
+pub use claude::{
+    ANTHROPIC_VERSION, CLAUDE_BASE_URL, CLAUDE_DEFAULT_MODEL, ClaudeClient, ClaudeConfig,
+    FALLBACK_BETA,
+};
 pub use client::{Client, Error, Failure, Image, Output, Rejected, Reply};
-pub use config::{Config, ConfigError, DEFAULT_TIMEOUT};
+pub use config::{AI, AI2, Config, ConfigError, DEFAULT_TIMEOUT, Vars};
+pub use domain::AiProvider;
+pub use provider::{
+    Choice, GEMINI_BASE_URL, GEMINI_DEFAULT_MODEL, GeminiConfig, Provider, Providers,
+};
 pub use recipe::{ExtractLine, RecipeExtract, RoleHint, Unit};
+pub use secret::ApiKey;

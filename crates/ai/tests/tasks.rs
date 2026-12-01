@@ -1,12 +1,20 @@
 //! F20 (ADR 0061): ai_task and its images against the database.
 #![forbid(unsafe_code)]
 
-use ai::Rejected;
+use std::time::Duration;
+
+use ai::recipe::{self, PastedSource, RECIPE_PROMPT};
 use ai::tasks::{self, Error, ImageInfo, Kind, NewImage, NewTask, Status};
+use ai::{AiProvider, ApiKey, ClaudeConfig, Config, Image, Providers, Rejected};
 use domain::{AiTaskId, Clock, RecipeId, StaffUserId};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgConnection, PgPool};
 use testkit::FakeClock;
+
+#[path = "support/mock.rs"]
+mod mock;
+
+use mock::{MockServer, Reply};
 
 const NOW: &str = "2026-12-01T09:00:00Z";
 
@@ -405,4 +413,124 @@ fn the_store_has_no_way_to_change_or_delete_images() {
     for sql in ["delete from", "update ai_task_image", "truncate"] {
         assert!(!source.contains(sql), "ai::tasks must not run {sql}");
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_pasted_answer_is_kept_whole_under_its_app(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = clock();
+    let id = new_task(&mut conn, &clock).await;
+    let paste = "Here you go:\n```json\n{\"name\": \"Desembrood\"}\n```";
+
+    clock.advance(SignedDuration::from_secs(60));
+    tasks::finish_pasted(&mut conn, &clock, id, PastedSource::ClaudeApp, paste)
+        .await
+        .unwrap();
+
+    let task = tasks::get(&mut conn, id).await.unwrap();
+    assert_eq!(task.status, Status::Done);
+    assert_eq!(task.model, "claude-app (pasted)");
+    assert_eq!(task.answered_model.as_deref(), Some("claude-app (pasted)"));
+    assert_eq!(task.raw_output.as_deref(), Some(paste));
+    assert_eq!(task.started_at, Some(clock.now()));
+    assert_eq!(task.finished_at, Some(clock.now()));
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, id, PastedSource::Other, "x").await,
+        Err(Error::Status(Status::Done))
+    ));
+    let huge = "x".repeat(ai::recipe::MAX_PASTE_BYTES + 1);
+    let pending = new_task(&mut conn, &clock).await;
+    assert!(matches!(
+        tasks::finish_pasted(&mut conn, &clock, pending, PastedSource::Other, &huge).await,
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(
+        tasks::get(&mut conn, pending).await.unwrap().status,
+        Status::Pending
+    );
+
+    let running = new_task(&mut conn, &clock).await;
+    tasks::claim(&mut conn, &clock, running).await.unwrap();
+    clock.advance(SignedDuration::from_secs(5));
+    tasks::finish_pasted(&mut conn, &clock, running, PastedSource::GeminiApp, "{}")
+        .await
+        .unwrap();
+    let task = tasks::get(&mut conn, running).await.unwrap();
+    assert_eq!(task.model, "gemini-app (pasted)");
+    assert!(task.started_at < task.finished_at);
+}
+
+/// The key a fake server echoes back in its error never reaches `ai_task`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_api_key_never_reaches_a_stored_error(pool: PgPool) {
+    const KEY: &str = "sk-ant-secret-key-42";
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = clock();
+    let echo = |status| Reply::new(status, format!("{{\"error\": \"invalid key {KEY}\"}}"));
+
+    let claude_server = MockServer::start_at("/v1/messages", vec![echo(401)]).await;
+    let hosted_server = MockServer::start(vec![echo(403)]).await;
+    let providers = Providers {
+        claude: Some(ClaudeConfig {
+            base_url: claude_server.base_url().parse().unwrap(),
+            model: "claude-opus-5-5".to_owned(),
+            api_key: ApiKey::new(KEY).unwrap(),
+            timeout: Duration::from_secs(5),
+        }),
+        local: Some(Config {
+            base_url: hosted_server.base_url().parse().unwrap(),
+            model: "glm-5.3-flash".to_owned(),
+            timeout: Duration::from_secs(5),
+            api_key: ApiKey::new(KEY),
+            label: Some("Hetzner".to_owned()),
+        }),
+        ..Providers::default()
+    };
+    let image = Image {
+        mime: "image/png",
+        bytes: b"png",
+    };
+    for kind in [AiProvider::Claude, AiProvider::Local] {
+        let provider = providers.provider(kind).unwrap().unwrap();
+        let id = tasks::create(
+            &mut conn,
+            &clock,
+            &NewTask {
+                kind: Kind::RecipeImport,
+                model: &provider.task_model(),
+                prompt: RECIPE_PROMPT,
+                staff_user_id: None,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+        tasks::claim(&mut conn, &clock, id).await.unwrap();
+
+        let failure = recipe::extract(&provider, &[image]).await.unwrap_err();
+        tasks::fail(
+            &mut conn,
+            &clock,
+            id,
+            &failure.to_string(),
+            &failure.rejected,
+        )
+        .await
+        .unwrap();
+
+        let stored: String =
+            sqlx::query_scalar("SELECT row_to_json(ai_task)::text FROM ai_task WHERE id = $1")
+                .bind(id.get())
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+        assert!(!stored.contains(KEY), "{stored}");
+        assert!(stored.contains("[redacted]"), "{stored}");
+    }
+    assert_eq!(claude_server.requests()[0]["model"], "claude-opus-5-5");
+    assert_eq!(claude_server.received()[0].headers["x-api-key"], KEY);
+    assert_eq!(
+        hosted_server.received()[0].headers["authorization"],
+        format!("Bearer {KEY}")
+    );
 }

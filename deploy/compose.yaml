@@ -93,6 +93,9 @@ services:
       - kanidm_ca:/run/kanidm-ca:ro
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env
+      # Optional API keys for reading recipe photos (ADR 0061, deploy/README.md).
+      - path: ${BVW_SECRETS_DIR:-./secrets}/ai.env
+        required: false
     depends_on:
       postgres:
         condition: service_healthy
