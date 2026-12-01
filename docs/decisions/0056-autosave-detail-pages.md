@@ -72,3 +72,23 @@ the rule stays simple.
 | A change to the allergens or the ingredient text that takes the approval away answers with a neutral toast ("approve them again") and swaps the approval card | The approval is gone, not refused; an alert would read as a failure |
 | The allergen approval card holds a link to the approve page; approving stays a button there, with its revision check | Approving is a decision, not an edit (see above) |
 | Delete in place only for a product that no Bread Drop, order, batch or poll names; otherwise the page says to untick Active | Those rows keep their history |
+
+## Business accounts (F11a)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the company, the contact (email and name), the KvK number, the invoice address and the invoice email | The contact is the customer the account belongs to and never changes after. The store needs the other three and has no safe default for them. The VAT ID and "May order on account" (on, as before) are set on the page, which focuses the VAT ID |
+| A field saves through `invoices::change_account`, which reads the account under a row lock and writes an audit entry per save | Two fields saved at once never undo each other; the audit trail of ADR 0036 stays complete |
+| The invoice address saves while you type, answers as typed and is stored trimmed | Same as the long texts of a product |
+| Recording an invoice and ordering on account stay buttons on their own pages; the aside links to them | They are decisions, not edits |
+| Delete in place only for an account whose customer has no orders on account and no invoices; otherwise the page says to untick "May order on account". The customer stays | Invoices must stay traceable for 7 years. Checkout holds a share lock on the account while it places an order on account, so a delete never slips in between |
+
+## Polls (F9b)
+
+| Choice | Why |
+|---|---|
+| Nieuw asks the question and the candidates | The candidates never change after (ADR 0039), so they cannot wait for the page |
+| A new poll opens at once and closes a week ahead at 20:00 in the bakery; the page focuses the closing time | A closing time is required. A week is a sensible start, and the baker sees and changes it straight away |
+| The closing time autosaves only to a time in the future. Closing now is an explicit "Close poll" button (`POST /staff/polls/{id}/close`) | A closed poll never opens again. A date typed half-way into a field that saves on change must not close it by accident |
+| A closed poll's page shows no closing time field; title, drop and the public switch still save | Only reopening is refused |
+| Delete in place only for a poll nobody voted in, confirmed or not; otherwise the page says to close it | Votes are what the poll is for. A vote being cast holds a lock on the poll row, so a delete never slips in between |

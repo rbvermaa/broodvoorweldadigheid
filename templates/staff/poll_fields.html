@@ -1,0 +1,38 @@
+{#- The settings of a poll's page, each saving on its own (ADR 0056). They read `v`:
+   backoffice::polls::FieldsView. Closing the poll now is not a setting: it is a button. #}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+
+{% macro title() %}
+{% call st::autosave("title", v.action("title"), layout.t("poll-title")?) %}
+{% call f::field("text", "title", layout.t("poll-title")?, value = v.form.title, error = v.errors.get("title"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro closes_at() %}
+{% call st::autosave("closes_at", v.action("closes_at"), layout.t("poll-closes")?) %}
+{% call f::field("datetime-local", "closes_at", layout.t("poll-closes")?, value = v.form.closes_at, hint = layout.t("poll-closes-hint")?, error = v.errors.get("closes_at"), required = true, autofocus = v.focus == "closes_at") %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro bake_day() %}
+{% call st::autosave("bake_day", v.action("bake_day"), layout.t("poll-bake-day")?) %}
+{% call f::select("bake_day", layout.t("poll-bake-day")?, v.days, error = v.errors.get("bake_day")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro public() %}
+{% call st::autosave("public", v.action("public"), layout.t("poll-public")?) %}
+{% call f::checkbox("public", layout.t("poll-public")?, checked = v.form.public) %}{% endcall %}
+<p class="field-hint">{{ layout.t("poll-public-hint")? }}</p>
+{% endcall %}
+{% endmacro %}
+
+{# One setting by its slug, for the answer to a save. #}
+{% macro field(which) %}
+{%- if which == "title" %}{% call title() %}{% endcall %}
+{%- else if which == "closes_at" %}{% call closes_at() %}{% endcall %}
+{%- else if which == "bake_day" %}{% call bake_day() %}{% endcall %}
+{%- else if which == "public" %}{% call public() %}{% endcall %}
+{%- endif %}
+{% endmacro %}

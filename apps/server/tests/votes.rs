@@ -14,7 +14,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOK
 use axum::http::{HeaderMap, Request, StatusCode};
 use db::PgPool;
 use domain::PollId;
-use i18n::{FluentArgs, Translator};
+use i18n::Translator;
 use jiff::{SignedDuration, Timestamp};
 use notify::polls::{self, NewOption, PollInput};
 use server::AppState;
@@ -36,14 +36,6 @@ fn dutch(id: &str) -> String {
 
 fn english(id: &str) -> String {
     Translator::english().unwrap().t(id, None).unwrap()
-}
-
-fn english_with(id: &str, args: &[(&str, &str)]) -> String {
-    let mut fluent = FluentArgs::new();
-    for (name, value) in args {
-        fluent.set(*name, *value);
-    }
-    Translator::english().unwrap().t(id, Some(&fluent)).unwrap()
 }
 
 async fn app(pool: &PgPool) -> Router {
@@ -532,7 +524,7 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
         "/staff/polls/new",
         Some(&cookie),
         &format!(
-            "_csrf={token}&title=Welk+brood%3F&closes_at=2026-12-01T20%3A00&public=ja\
+            "_csrf={token}&title=Welk+brood%3F\
             &product-{product}=ja&options=Spelt-walnoot%0A%0ARogge"
         ),
     )
@@ -540,19 +532,25 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
     assert_eq!(created.status, StatusCode::SEE_OTHER);
     let location = created.headers.get(LOCATION).unwrap().to_str().unwrap();
     let id: i64 = location
-        .strip_prefix("/staff/polls?toegevoegd=")
+        .strip_prefix("/staff/polls/")
+        .and_then(|rest| rest.strip_suffix("?nieuw=1"))
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(|| panic!("{location}"));
-    let list = get(&app, location, Some(&cookie)).await;
+    let list = get(&app, "/staff/polls", Some(&cookie)).await;
     assert!(
         list.body
-            .contains(&english_with("added-row", &[("name", "Welk brood?")])),
+            .contains(&format!("<a href=\"/staff/polls/{id}\">Welk brood?</a>")),
         "{}",
         list.body
     );
-    assert!(list.body.contains(&format!(
-        "<tr class=\"table-row-saved\"><td><a href=\"/staff/polls/{id}\">"
-    )));
+    let public = post(
+        &app,
+        &format!("/staff/polls/{id}/veld/public"),
+        Some(&cookie),
+        &format!("_csrf={token}&public=ja"),
+    )
+    .await;
+    assert_eq!(public.status, StatusCode::SEE_OTHER);
     let mut conn = pool.acquire().await.unwrap();
     let poll = polls::get(&mut conn, PollId::new(id)).await.unwrap();
     assert_eq!(
@@ -563,7 +561,11 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
         ["Desem wit", "Spelt-walnoot", "Rogge"]
     );
     assert!(poll.public_results);
-    assert_eq!(poll.closes_at, ts("2026-12-01T19:00:00Z"), "bakery time");
+    assert_eq!(
+        poll.closes_at,
+        ts("2026-12-01T19:00:00Z"),
+        "a week ahead at 20:00 bakery time"
+    );
 
     sqlx::query(
         "INSERT INTO vote (poll_id, poll_option_id, email, wish, confirmed_at, created_at)
@@ -585,25 +587,25 @@ async fn the_baker_creates_a_poll_and_sees_results_and_wishes(pool: PgPool) {
 
     let closed = post(
         &app,
-        &format!("/staff/polls/{id}"),
+        &format!("/staff/polls/{id}/close"),
         Some(&cookie),
-        &format!("_csrf={token}&title=Welk+brood%3F&closes_at=2026-11-24T10%3A00"),
+        &format!("_csrf={token}"),
     )
     .await;
     assert_eq!(closed.status, StatusCode::SEE_OTHER);
     assert_eq!(
         closed.headers.get(LOCATION).unwrap(),
-        format!("/staff/polls?opgeslagen={id}").as_str()
+        format!("/staff/polls/{id}").as_str()
     );
     let poll = polls::get(&mut conn, PollId::new(id)).await.unwrap();
     assert!(!poll.is_open(ts(NOW)), "closed early");
-    assert!(!poll.public_results);
+    assert!(poll.public_results);
 
     let reopen = post(
         &app,
-        &format!("/staff/polls/{id}"),
+        &format!("/staff/polls/{id}/veld/closes_at"),
         Some(&cookie),
-        &format!("_csrf={token}&title=Welk+brood%3F&closes_at=2026-12-24T10%3A00"),
+        &format!("_csrf={token}&closes_at=2026-12-24T10%3A00"),
     )
     .await;
     assert_eq!(reopen.status, StatusCode::UNPROCESSABLE_ENTITY);

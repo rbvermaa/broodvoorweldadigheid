@@ -3872,13 +3872,30 @@ fn business_form<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     fields
 }
 
-/// Opens the account through the form and returns its page.
+/// Opens the account through Nieuw and returns its page.
 async fn business_account(owner: &Client<'_>) -> String {
-    let reply = owner
+    let id = owner
         .post("/staff/business-accounts/new", &business_form(&[]))
-        .await;
-    let id = reply.back_to_list("/staff/business-accounts", "toegevoegd");
+        .await
+        .opens_new("/staff/business-accounts");
     format!("/staff/business-accounts/{id}")
+}
+
+/// Where one field of a business account's page saves (ADR 0056).
+fn account_field(page: &str, field: &str) -> String {
+    format!("{page}/veld/{field}")
+}
+
+async fn stored_account(pool: &PgPool, page: &str) -> reports::invoices::BusinessAccount {
+    let id: i64 = page
+        .rsplit('/')
+        .next()
+        .and_then(|id| id.parse().ok())
+        .expect("account id");
+    let mut conn = pool.acquire().await.expect("conn");
+    reports::invoices::account_by_id(&mut conn, domain::BusinessAccountId::new(id))
+        .await
+        .expect("account")
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3941,7 +3958,11 @@ async fn only_the_owner_manages_business_accounts_and_invoices(pool: PgPool) {
         }
         assert_eq!(owner.get(url).await.status, StatusCode::OK, "{url}");
     }
-    for url in [account.clone(), format!("{account}/invoices")] {
+    for url in [
+        account_field(&account, "company_name"),
+        format!("{account}/verwijderen"),
+        format!("{account}/invoices"),
+    ] {
         assert_eq!(
             baker.post(&url, &business_form(&[])).await.status,
             StatusCode::FORBIDDEN,
@@ -4182,13 +4203,7 @@ async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
     twice.shows(&english("b2b-error-changed"));
 
     let closed = owner
-        .post(
-            &account,
-            &business_form(&[])
-                .into_iter()
-                .filter(|(name, _)| *name != "on_account_allowed")
-                .collect::<Vec<_>>(),
-        )
+        .post(&account_field(&account, "on_account_allowed"), &[])
         .await;
     assert_eq!(closed.status, StatusCode::SEE_OTHER, "{}", closed.text);
     let refused = baker
@@ -4925,30 +4940,596 @@ async fn a_new_bread_drop_goes_back_to_the_list(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_business_account_form_goes_back_to_the_list(pool: PgPool) {
-    let app = app(pool);
+async fn a_new_business_account_asks_what_the_store_needs_and_opens_its_page(pool: PgPool) {
+    let app = app(pool.clone());
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let list = "/staff/business-accounts";
-    let id = owner
-        .post("/staff/business-accounts/new", &business_form(&[]))
-        .await
-        .back_to_list(list, "toegevoegd");
-    let path = format!("{list}/{id}");
-    owner
-        .get(&format!("{list}?toegevoegd={id}"))
-        .await
-        .names_saved_row(&added("Café De Hoek"), &path);
-    let edited = owner
+    owner.get(list).await.shows(
+        "href=\"/staff/business-accounts/new\" title=\"New business customer\" \
+         aria-keyshortcuts=\"n\" data-new",
+    );
+    let form = owner.get("/staff/business-accounts/new").await;
+    assert_eq!(form.status, StatusCode::OK);
+    for field in [
+        "company_name",
+        "contact_email",
+        "contact_name",
+        "kvk",
+        "invoice_address",
+        "invoice_email",
+    ] {
+        form.shows(&format!("name=\"{field}\""));
+    }
+    form.lacks("name=\"btw_id\"");
+    form.lacks("name=\"on_account_allowed\"");
+
+    let wrong = owner
         .post(
-            &path,
-            &business_form(&[("company_name", "Café De Hoek BV")]),
+            "/staff/business-accounts/new",
+            &business_form(&[("company_name", ""), ("kvk", "12")]),
         )
         .await;
-    assert_eq!(edited.back_to_list(list, "opgeslagen"), id);
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english("form-has-errors"));
+    wrong.shows(&english("b2b-error-required"));
+    wrong.shows(&english("b2b-error-kvk"));
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        reports::invoices::list_accounts(&mut conn)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    drop(conn);
+
+    let page = business_account(&owner).await;
+    let fresh = owner.get(&format!("{page}?nieuw=1")).await;
+    assert_eq!(fresh.status, StatusCode::OK);
+    assert_eq!(
+        fresh.text.matches(" autofocus").count(),
+        1,
+        "{}",
+        fresh.text
+    );
+    fresh.shows("id=\"btw_id\" name=\"btw_id\" value=\"\" autofocus");
+    fresh.shows("<h1 id=\"detail-titel\">Café De Hoek</h1>");
+    fresh.shows("inkoop@dehoek.example");
+    owner.get(&page).await.lacks(" autofocus");
+    let account = stored_account(&pool, &page).await;
+    assert_eq!(account.btw_id, None);
+    assert!(account.on_account_allowed);
+    assert_eq!(account.invoice_email, "factuur@dehoek.example");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_business_account_field_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = business_account(&owner).await;
+
+    let shown = owner.get(&page).await;
+    for field in [
+        "company_name",
+        "kvk",
+        "btw_id",
+        "invoice_address",
+        "invoice_email",
+        "on_account_allowed",
+    ] {
+        shown.shows(&format!("action=\"{}\"", account_field(&page, field)));
+    }
+    shown.lacks("name=\"contact_email\"");
+    shown.lacks("<button type=\"submit\" class=\"button button-primary\"");
+    shown.shows("hx-trigger=\"keyup changed delay:600ms, change, submit\"");
+
+    let renamed = owner
+        .htmx(
+            &account_field(&page, "company_name"),
+            &[("company_name", " Café De Hoek BV ")],
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("value=\"Café De Hoek BV\"");
+    renamed.shows("<h1 id=\"detail-titel\">Café De Hoek BV</h1>");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    renamed.lacks("<html");
+    renamed.lacks("role=\"alert\"");
+
+    let typing = owner
+        .htmx(
+            &account_field(&page, "invoice_address"),
+            &[("invoice_address", "Dorpsstraat 2\r\n")],
+        )
+        .await;
+    assert_eq!(typing.status, StatusCode::OK, "{}", typing.text);
+    typing.shows("Dorpsstraat 2\n</textarea>");
+    assert_eq!(
+        stored_account(&pool, &page).await.invoice_address,
+        "Dorpsstraat 2",
+        "stored trimmed"
+    );
+
+    for (field, value) in [
+        ("kvk", "8765 4321"),
+        ("btw_id", " NL123456789B01 "),
+        ("invoice_email", "Boeken@DeHoek.example"),
+        ("on_account_allowed", ""),
+    ] {
+        let fields: Vec<(&str, &str)> = if value.is_empty() {
+            Vec::new()
+        } else {
+            vec![(field, value)]
+        };
+        let reply = owner.htmx(&account_field(&page, field), &fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+        reply.shows(&format!("id=\"veld-{field}\""));
+    }
+    let saved = stored_account(&pool, &page).await;
+    assert_eq!(saved.company_name, "Café De Hoek BV");
+    assert_eq!(saved.kvk, "87654321");
+    assert_eq!(saved.btw_id.as_deref(), Some("NL123456789B01"));
+    assert_eq!(saved.invoice_email, "boeken@dehoek.example");
+    assert!(!saved.on_account_allowed);
+    assert_eq!(saved.invoice_address, "Dorpsstraat 2", "other fields stay");
+    assert_eq!(saved.contact_email, "inkoop@dehoek.example");
+
+    let cleared = owner
+        .htmx(&account_field(&page, "btw_id"), &[("btw_id", " ")])
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_account(&pool, &page).await.btw_id, None);
+
+    let before = stored_account(&pool, &page).await;
+    for (field, value, message) in [
+        ("company_name", " ", "b2b-error-required"),
+        ("kvk", "1234", "b2b-error-kvk"),
+        ("invoice_address", "", "b2b-error-required"),
+        ("invoice_email", "geen mail", "b2b-error-email"),
+    ] {
+        let reply = owner
+            .htmx(&account_field(&page, field), &[(field, value)])
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        reply.shows(&english(message));
+        reply.shows("hx-swap-oob=\"beforeend:#toasts\"");
+        reply.shows(&format!("id=\"toast-veld-{field}\" role=\"alert\""));
+    }
+    let long = "B".repeat(201);
+    let refused = owner
+        .htmx(
+            &account_field(&page, "company_name"),
+            &[("company_name", &long)],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("b2b-error-text"));
+    assert_eq!(stored_account(&pool, &page).await, before);
+
+    let plain = owner
+        .post(&account_field(&page, "kvk"), &[("kvk", "12")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("b2b-error-kvk"));
+    plain.shows("id=\"veld-company_name\"");
     owner
-        .get(&format!("{list}?opgeslagen={id}"))
+        .post(&account_field(&page, "kvk"), &[("kvk", "11223344")])
         .await
-        .names_saved_row(&saved_row("Café De Hoek BV"), &path);
+        .redirects_to(&page);
+    assert_eq!(stored_account(&pool, &page).await.kvk, "11223344");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn business_account_saves_need_the_owner_and_a_known_field(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page = business_account(&owner).await;
+    assert_eq!(
+        baker
+            .htmx(
+                &account_field(&page, "company_name"),
+                &[("company_name", "Gestolen")]
+            )
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/staff/business-accounts/999/veld/company_name".to_owned(),
+        "/staff/business-accounts/x/veld/company_name".to_owned(),
+        account_field(&page, "contact_email"),
+        account_field(&page, "contact_name"),
+        account_field(&page, "invoices"),
+        account_field(&page, "order"),
+    ] {
+        assert_eq!(
+            owner
+                .htmx(
+                    &path,
+                    &[
+                        ("company_name", "Gestolen"),
+                        ("contact_email", "ander@example.org")
+                    ]
+                )
+                .await
+                .status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    let account = stored_account(&pool, &page).await;
+    assert_eq!(account.company_name, "Café De Hoek");
+    assert_eq!(account.contact_email, "inkoop@dehoek.example");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invoicing_and_ordering_on_account_stay_explicit_buttons(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = business_account(&owner).await;
+    let shown = owner.get(&page).await;
+    shown.shows(&format!("href=\"{page}/invoice\""));
+    shown.shows(&format!("href=\"{page}/order\""));
+    for form in shown.text.split("<form ").skip(1) {
+        let head = form.split('>').next().unwrap_or_default();
+        assert!(!head.contains("/invoices"), "{head}");
+        assert!(!head.contains("/order\""), "{head}");
+        if head.contains("class=\"autosave\"") {
+            assert!(head.contains(&format!("action=\"{page}/veld/")), "{head}");
+        }
+    }
+    for path in [format!("{page}/invoice"), format!("{page}/order")] {
+        let action = owner.get(&path).await;
+        assert_eq!(action.status, StatusCode::OK, "{path}");
+        action.lacks("class=\"autosave\"");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unused_business_account_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    company_details(&pool).await;
+    let (day, bread) = open_drop(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page = business_account(&owner).await;
+    let delete = format!("{page}/verwijderen");
+
+    let quiet = owner.get(&page).await;
+    quiet.shows(&format!("href=\"{page}?verwijderen=1\""));
+    quiet.lacks(&format!("action=\"{delete}\""));
+    let asked = owner.get(&format!("{page}?verwijderen=1")).await;
+    asked.shows(&english("inline-delete-ask"));
+    asked.shows(&format!("action=\"{delete}\""));
+    assert_eq!(baker.post(&delete, &[]).await.status, StatusCode::FORBIDDEN);
+    owner
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/business-accounts?verwijderd=1");
+    owner
+        .get("/staff/business-accounts?verwijderd=1")
+        .await
+        .shows(&english("b2b-deleted"));
+    assert_eq!(owner.get(&page).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(owner.post(&delete, &[]).await.status, StatusCode::NOT_FOUND);
+
+    let used = business_account(&owner).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let slot = days::list_slots(&mut conn, day).await.expect("slots")[0].id;
+    drop(conn);
+    let pieces = format!("qty_{}", bread.get());
+    let ordered = owner
+        .post(
+            &format!("{used}/order"),
+            &[
+                ("dag", &day.get().to_string()),
+                ("slot", &slot.get().to_string()),
+                ("product", &bread.get().to_string()),
+                (&pieces, "1"),
+            ],
+        )
+        .await;
+    assert_eq!(ordered.status, StatusCode::SEE_OTHER, "{}", ordered.text);
+    let shown = owner.get(&used).await;
+    shown.shows(&english("b2b-delete-in-use"));
+    shown.lacks(&format!("href=\"{used}?verwijderen=1\""));
+    let refused = owner.post(&format!("{used}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&english("b2b-delete-in-use"));
+    stored_account(&pool, &used).await;
+}
+
+/// Nieuw for a poll (ADR 0056): the question and the candidates. Returns its id.
+async fn new_poll(baker: &Client<'_>, title: &str) -> i64 {
+    baker
+        .post(
+            "/staff/polls/new",
+            &[("title", title), ("options", "Spelt\nRogge")],
+        )
+        .await
+        .opens_new("/staff/polls")
+}
+
+/// Where one setting of a poll's page saves (ADR 0056).
+fn poll_field(id: i64, field: &str) -> String {
+    format!("/staff/polls/{id}/veld/{field}")
+}
+
+async fn stored_poll(pool: &PgPool, id: i64) -> notify::polls::Poll {
+    let mut conn = pool.acquire().await.expect("conn");
+    notify::polls::get(&mut conn, domain::PollId::new(id))
+        .await
+        .expect("poll")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_poll_asks_the_question_and_candidates_and_opens_its_page(pool: PgPool) {
+    let app = app(pool.clone());
+    let bread = product(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    baker
+        .get("/staff/polls")
+        .await
+        .shows("href=\"/staff/polls/new\" title=\"New poll\" aria-keyshortcuts=\"n\" data-new");
+    let form = baker.get("/staff/polls/new").await;
+    assert_eq!(form.status, StatusCode::OK);
+    form.shows("name=\"title\"");
+    form.shows("name=\"options\"");
+    form.shows(&format!("name=\"product-{}\"", bread.get()));
+    for later in ["closes_at", "bake_day", "public"] {
+        form.lacks(&format!("name=\"{later}\""));
+    }
+
+    let few = baker
+        .post(
+            "/staff/polls/new",
+            &[("title", "Welk brood?"), ("options", "Spelt")],
+        )
+        .await;
+    assert_eq!(few.status, StatusCode::UNPROCESSABLE_ENTITY);
+    few.shows(&english("poll-error-few"));
+    let untitled = baker
+        .post(
+            "/staff/polls/new",
+            &[("title", " "), ("options", "Spelt\nRogge")],
+        )
+        .await;
+    assert_eq!(untitled.status, StatusCode::UNPROCESSABLE_ENTITY);
+    untitled.shows(&english("poll-error-title"));
+
+    let product_field = format!("product-{}", bread.get());
+    let id = baker
+        .post(
+            "/staff/polls/new",
+            &[
+                ("title", " Welk brood? "),
+                (&product_field, "ja"),
+                ("options", "Spelt\n\nRogge"),
+            ],
+        )
+        .await
+        .opens_new("/staff/polls");
+    let poll = stored_poll(&pool, id).await;
+    assert_eq!(poll.title, "Welk brood?");
+    assert_eq!(
+        poll.options
+            .iter()
+            .map(|o| o.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Desembrood wit", "Spelt", "Rogge"]
+    );
+    assert_eq!(
+        poll.closes_at,
+        "2026-12-01T19:00:00Z".parse::<Timestamp>().expect("time"),
+        "a week ahead at 20:00 in the bakery"
+    );
+    assert!(!poll.public_results);
+    assert_eq!(poll.bake_day, None);
+
+    let page = baker.get(&format!("/staff/polls/{id}?nieuw=1")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.text.matches(" autofocus").count(), 1, "{}", page.text);
+    page.shows("name=\"closes_at\" value=\"2026-12-01T20:00\" autofocus");
+    page.shows("<h1 id=\"detail-titel\">Welk brood?</h1>");
+    baker
+        .get(&format!("/staff/polls/{id}"))
+        .await
+        .lacks(" autofocus");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_poll_setting_saves_on_its_own(pool: PgPool) {
+    let app = app(pool.clone());
+    let day = saturday(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let id = new_poll(&baker, "Welk brood?").await;
+    let page = baker.get(&format!("/staff/polls/{id}")).await;
+    for field in ["title", "closes_at", "bake_day", "public"] {
+        page.shows(&format!("action=\"{}\"", poll_field(id, field)));
+    }
+    page.lacks("<button type=\"submit\" class=\"button button-primary\"");
+
+    let renamed = baker
+        .htmx(&poll_field(id, "title"), &[("title", " Welke rogge? ")])
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    renamed.shows("value=\"Welke rogge?\"");
+    renamed.shows("<h1 id=\"detail-titel\">Welke rogge?</h1>");
+    renamed.shows("id=\"detail-kop\" hx-swap-oob=\"true\"");
+    renamed.lacks("<html");
+    renamed.lacks("role=\"alert\"");
+
+    let day_value = day.get().to_string();
+    for (field, fields) in [
+        ("closes_at", vec![("closes_at", "2026-12-10T18:30")]),
+        ("bake_day", vec![("bake_day", day_value.as_str())]),
+        ("public", vec![("public", "ja")]),
+    ] {
+        let reply = baker.htmx(&poll_field(id, field), &fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+        reply.shows(&format!("id=\"veld-{field}\""));
+    }
+    let saved = stored_poll(&pool, id).await;
+    assert_eq!(saved.title, "Welke rogge?");
+    assert_eq!(
+        saved.closes_at,
+        "2026-12-10T17:30:00Z".parse::<Timestamp>().expect("time")
+    );
+    assert_eq!(saved.bake_day, Some(day));
+    assert!(saved.public_results);
+    assert_eq!(saved.options.len(), 2, "the candidates stay");
+
+    for (field, value, message) in [
+        ("title", " ", "poll-error-title"),
+        ("closes_at", "2026-11-24T10:00", "poll-error-closes"),
+        ("closes_at", "morgen", "poll-error-closes"),
+        ("bake_day", "999999", "poll-error-bake-day"),
+    ] {
+        let reply = baker.htmx(&poll_field(id, field), &[(field, value)]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field} {value}"
+        );
+        reply.shows(&english(message));
+        reply.shows(&format!("id=\"toast-veld-{field}\" role=\"alert\""));
+    }
+    assert_eq!(
+        stored_poll(&pool, id).await,
+        saved,
+        "a time in the past never closes the poll by autosave"
+    );
+
+    let cleared = baker
+        .htmx(&poll_field(id, "bake_day"), &[("bake_day", "")])
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_poll(&pool, id).await.bake_day, None);
+
+    let plain = baker.post(&poll_field(id, "title"), &[("title", "")]).await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("poll-error-title"));
+    plain.shows("id=\"veld-public\"");
+    baker
+        .post(&poll_field(id, "title"), &[("title", "Welk brood?")])
+        .await
+        .redirects_to(&format!("/staff/polls/{id}"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn closing_a_poll_is_an_explicit_button(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let id = new_poll(&baker, "Welk brood?").await;
+    let path = format!("/staff/polls/{id}");
+    let close = format!("{path}/close");
+
+    let page = baker.get(&path).await;
+    let mut closing = Vec::new();
+    for form in page.text.split("<form ").skip(1) {
+        let head = form.split('>').next().unwrap_or_default();
+        if head.contains("class=\"autosave\"") {
+            assert!(head.contains(&format!("action=\"{path}/veld/")), "{head}");
+        }
+        if head.contains(&format!("action=\"{close}\"")) {
+            assert!(!head.contains("hx-"), "closing is a plain form: {head}");
+            closing.push(head);
+        }
+    }
+    assert_eq!(closing.len(), 1, "{}", page.text);
+    for field in ["close", "closed", "open", "options"] {
+        assert_eq!(
+            baker
+                .htmx(&poll_field(id, field), &[("closes_at", "2026-11-24T09:00")])
+                .await
+                .status,
+            StatusCode::NOT_FOUND,
+            "{field}"
+        );
+    }
+    assert_eq!(
+        counter.post(&close, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert!(stored_poll(&pool, id).await.is_open(app.clock.now()));
+
+    baker.post(&close, &[]).await.redirects_to(&path);
+    let closed = stored_poll(&pool, id).await;
+    assert!(!closed.is_open(app.clock.now()));
+    let shown = baker.get(&path).await;
+    shown.lacks(&format!("action=\"{close}\""));
+    shown.lacks("name=\"closes_at\"");
+    shown.shows(&english("poll-closed"));
+    baker.post(&close, &[]).await.redirects_to(&path);
+    let reopen = baker
+        .htmx(
+            &poll_field(id, "closes_at"),
+            &[("closes_at", "2026-12-24T10:00")],
+        )
+        .await;
+    assert_eq!(reopen.status, StatusCode::UNPROCESSABLE_ENTITY);
+    reopen.shows(&english("poll-error-reopen"));
+    let public = baker
+        .htmx(&poll_field(id, "public"), &[("public", "ja")])
+        .await;
+    assert_eq!(public.status, StatusCode::OK, "{}", public.text);
+    assert_eq!(stored_poll(&pool, id).await.closes_at, closed.closes_at);
+    assert_eq!(
+        baker.post("/staff/polls/999999/close", &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_poll_without_votes_is_deleted_in_place(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let id = new_poll(&baker, "Welk brood?").await;
+    let page = format!("/staff/polls/{id}");
+    let delete = format!("{page}/verwijderen");
+    baker
+        .get(&page)
+        .await
+        .shows(&format!("href=\"{page}?verwijderen=1\""));
+    baker
+        .get(&format!("{page}?verwijderen=1"))
+        .await
+        .shows(&format!("action=\"{delete}\""));
+    assert_eq!(
+        counter.post(&delete, &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    baker
+        .post(&delete, &[])
+        .await
+        .redirects_to("/staff/polls?verwijderd=1");
+    baker
+        .get("/staff/polls?verwijderd=1")
+        .await
+        .shows(&english("poll-deleted"));
+    assert_eq!(baker.get(&page).await.status, StatusCode::NOT_FOUND);
+
+    let voted = new_poll(&baker, "Welke rogge?").await;
+    let option = stored_poll(&pool, voted).await.options[0].id.get();
+    sqlx::query(
+        "INSERT INTO vote (poll_id, poll_option_id, email, confirmed_at, created_at)
+        VALUES ($1, $2, 'stemmer@example.nl', now(), now())",
+    )
+    .bind(voted)
+    .bind(option)
+    .execute(&pool)
+    .await
+    .expect("vote");
+    let used = format!("/staff/polls/{voted}");
+    let shown = baker.get(&used).await;
+    shown.shows(&english("poll-delete-in-use"));
+    shown.lacks(&format!("href=\"{used}?verwijderen=1\""));
+    let refused = baker.post(&format!("{used}/verwijderen"), &[]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    refused.shows(&english("poll-delete-in-use"));
+    stored_poll(&pool, voted).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -5099,7 +5680,7 @@ async fn products_ingredients_recipes_and_polls_are_searched_by_name(pool: PgPoo
                 ],
             )
             .await
-            .back_to_list("/staff/polls", "toegevoegd");
+            .opens_new("/staff/polls");
     }
     let page = baker.get("/staff/polls?q=taart").await;
     page.shows("Welke taart?");
@@ -5122,7 +5703,7 @@ async fn business_customers_are_found_by_name_kvk_or_email(pool: PgPool) {
             ]),
         )
         .await
-        .back_to_list("/staff/business-accounts", "toegevoegd");
+        .opens_new("/staff/business-accounts");
     for q in ["cafe", "12345678", "FACTUUR@dehoek"] {
         let page = owner.get(&format!("/staff/business-accounts?q={q}")).await;
         page.shows("Café De Hoek");

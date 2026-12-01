@@ -718,7 +718,10 @@ async fn a_setting_changes_on_its_own_and_a_closed_poll_stays_closed(
     })
     .await
     .unwrap();
-    assert!(public.public_results, "a closed poll still takes its settings");
+    assert!(
+        public.public_results,
+        "a closed poll still takes its settings"
+    );
     assert!(matches!(
         polls::close(&mut conn, &clock, PollId::new(999)).await,
         Err(PollError::NotFound)

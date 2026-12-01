@@ -2,13 +2,13 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "components/search.html" as se %}
+{% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-nav-polls")? }}{% endblock %}
 {% block page %}
-<h1>{{ layout.t("staff-nav-polls")? }}</h1>
+{% call st::page_header(layout.t("staff-nav-polls")?, layout.t("polls-description")?) %}{% endcall %}
 {% call s::saved_row(saved) %}{% endcall %}
-<p><a href="/staff/polls/new">{{ layout.t("polls-new")? }}</a></p>
-{% call se::search(search) %}{% endcall %}
+{% call st::list_toolbar(search, "/staff/polls/new", layout.t("polls-new")?) %}{% endcall %}
 <div id="resultaten">
 {% if table.rows.is_empty() %}
 {% if search.q.is_empty() %}{% call fb::empty_state(layout.t("polls-empty-title")?, layout.t("polls-empty-text")?) %}{% endcall %}{% else %}{% call se::none(search) %}{% endcall %}{% endif %}

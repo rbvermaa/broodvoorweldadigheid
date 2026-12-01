@@ -359,7 +359,11 @@ pub async fn change(
 ///
 /// # Errors
 /// [`PollError::NotFound`] or [`PollError::Db`].
-pub async fn close(conn: &mut PgConnection, clock: &dyn Clock, id: PollId) -> Result<(), PollError> {
+pub async fn close(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: PollId,
+) -> Result<(), PollError> {
     let found = sqlx::query_scalar!(
         "UPDATE poll SET closes_at = LEAST(closes_at,
             timestamptz 'epoch' + $2::bigint * interval '1 microsecond')

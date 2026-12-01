@@ -1,0 +1,12 @@
+{#- One field after a save (ADR 0056): the field; after a save the header and the aside
+   out of band; after a refusal an error toast. -#}
+{% import "components/staff.html" as st %}
+{% import "staff/business_account_fields.html" as bf %}
+{% call bf::field(field) %}{% endcall %}
+{%- if let Some((head, aside)) = saved.as_ref() %}
+{% call st::detail_header("/staff/business-accounts", layout.t("b2b-title")?, head.title, head.subtitle, head.chips, true) %}{% endcall %}
+{% call bf::aside(aside, true) %}{% endcall %}
+{%- endif %}
+{%- if !toast.is_empty() %}
+{% call st::toast(toast_id, toast, "error", toast_href, layout.t("toast-to-field")?) %}{% endcall %}
+{%- endif %}

@@ -1,6 +1,9 @@
 staff-nav-polls = Polls
 polls-caption = All polls
 polls-new = New poll
+polls-new-hint = The question and the candidates, which can’t change once people vote. The poll opens straight away and closes in a week; you can change that next.
+polls-description = Let visitors choose which bread you bake.
+polls-create = Add
 polls-empty-title = No polls yet
 polls-empty-text = Create a poll to let visitors choose which bread you bake.
 poll-title = Question
@@ -26,8 +29,15 @@ poll-total = { $n ->
 }
 poll-wishes = Other wishes
 poll-wishes-empty = No other wishes yet.
-poll-settings = Settings
-poll-settings-hint = Candidates no longer change, so every vote stays valid. Set the closing time in the past to close the poll now. A closed poll can’t be reopened.
+poll-settings-hint = Candidates no longer change, so every vote stays valid. Everything else is saved straight away.
+poll-subtitle-closes = Closes { $moment }
+poll-closes-hint = A time in the future. To close the poll now, use Close poll.
+poll-closed-hint = This poll is closed. A closed poll can’t be reopened.
+poll-close = Close poll
+poll-close-hint = Stops the voting now. A closed poll can’t be reopened.
+poll-delete = Delete poll
+poll-deleted = Poll deleted.
+poll-delete-in-use = Can’t delete: people have voted in this poll. Close it instead.
 poll-site-link = View on the site
 poll-error-title = Enter a question of 200 characters at most.
 poll-error-closes = Choose a closing time in the future.

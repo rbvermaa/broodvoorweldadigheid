@@ -559,9 +559,7 @@ async fn an_account_changes_one_detail_at_a_time(mut conn: PoolConnection<Postgr
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn only_an_account_without_orders_on_account_is_deleted(
-    mut conn: PoolConnection<Postgres>,
-) {
+async fn only_an_account_without_orders_on_account_is_deleted(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
     let unused = invoices::open_account(
         &mut conn,
@@ -572,7 +570,11 @@ async fn only_an_account_without_orders_on_account_is_deleted(
     )
     .await
     .unwrap();
-    assert!(!invoices::account_in_use(&mut conn, unused.id).await.unwrap());
+    assert!(
+        !invoices::account_in_use(&mut conn, unused.id)
+            .await
+            .unwrap()
+    );
     invoices::delete_account(&mut conn, &clock, STAFF, unused.id)
         .await
         .unwrap();
