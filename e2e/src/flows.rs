@@ -1108,7 +1108,18 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     axe(ctx, driver, "recipe import review").await?;
     fits_a_phone(driver, "recipe import review").await?;
 
+    shown(driver, "#role-0", false).await?;
+    shown(driver, "#role-1", true).await?;
+    choose(driver, "#line-0", "new").await?;
+    shown(driver, "#role-0", true).await?;
     choose(driver, "#line-0", &kitchen.spelt.to_string()).await?;
+    shown(driver, "#role-0", false).await?;
+    wait_for_text(
+        driver,
+        "tbody[data-import-line] [data-import-role-text]",
+        &ctx.staff_t("ingredient-role-flour")?,
+    )
+    .await?;
     click(driver, "form[action$=\"/create\"] button[type=submit]").await?;
     let recipe: i64 = wait_for("the new recipe", || async {
         let now = path(driver).await?;
@@ -1177,6 +1188,16 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         return Err(format!("the original came back as {} other bytes", bytes.len()).into());
     }
     Ok(())
+}
+
+/// Waits until the element at `css` is shown, or hidden.
+async fn shown(driver: &WebDriver, css: &str, want: bool) -> Result<(), Error> {
+    let what = format!("{css} {}", if want { "shown" } else { "hidden" });
+    wait_for(&what, || async {
+        let displayed = driver.find(By::Css(css)).await?.is_displayed().await?;
+        Ok((displayed == want).then_some(()))
+    })
+    .await
 }
 
 #[cfg(test)]

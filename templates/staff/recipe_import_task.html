@@ -51,39 +51,72 @@
 {% call fb::alert("warning", warning) %}{% endcall %}
 {%- endfor %}
 {% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-<form method="post" action="{{ action }}">
+<form class="import-review" method="post" action="{{ action }}">
 {% call s::csrf() %}{% endcall %}
 {% call f::field("text", "name", layout.t("recipe-name")?, value = recipe_name, error = errors.get("name"), required = true) %}{% endcall %}
 {% call f::select("kind", layout.t("recipe-kind")?, kinds.iter(), error = errors.get("kind"), required = true) %}{% endcall %}
-<h3>{{ layout.t("import-lines")? }}</h3>
+<h3 id="import-lines">{{ layout.t("import-lines")? }}</h3>
 {% if !errors.get("lines").is_empty() %}{% call fb::alert("error", errors.get("lines")) %}{% endcall %}{% endif %}
+<div class="import-table-wrap">
+<table class="import-table" aria-labelledby="import-lines">
+<thead><tr>
+<th scope="col" id="import-col-read">{{ layout.t("import-line-read")? }}</th>
+<th scope="col" id="import-col-ingredient">{{ layout.t("import-line-ingredient")? }}</th>
+<th scope="col" id="import-col-role">{{ layout.t("import-line-role")? }}</th>
+<th scope="col" id="import-col-hydration">{{ layout.t("import-line-hydration")? }}</th>
+<th scope="col" class="import-num">{{ layout.t("recipe-line-grams")? }}</th>
+<th scope="col" class="import-num"><span aria-hidden="true">{{ layout.t("recipe-col-pct")? }}</span><span class="visually-hidden">{{ layout.t("recipe-line-pct")? }}</span></th>
+<th scope="col" class="import-flag"><span class="visually-hidden">{{ layout.t("import-line-warnings")? }}</span></th>
+</tr></thead>
 {%- for line in lines %}
-<fieldset class="import-line">
-<legend>{{ line.text }}</legend>
-{%- if !line.section.is_empty() %}
-<p class="import-line-meta">{{ line.section }}</p>
+{%- let choice_error = errors.get(line.choice) %}
+{%- let role_error = errors.get(line.role) %}
+{%- let hydration_error = errors.get(line.hydration) %}
+<tbody class="import-line{% if !line.left_out.is_empty() %} import-line-out{% endif %}"{% if line.left_out.is_empty() %} data-import-line{% endif %}>
+<tr class="import-row">
+<td class="import-read"><span id="import-read-{{ line.index }}">{{ line.text }}</span>
+{%- if !line.section.is_empty() %}<span class="import-section">{{ line.section }}</span>{% endif -%}
+</td>
+{%- if line.left_out.is_empty() %}
+<td class="import-choice{% if !choice_error.is_empty() %} field-invalid{% endif %}"><select class="field-input" id="{{ line.choice }}" name="{{ line.choice }}" aria-labelledby="import-col-ingredient import-read-{{ line.index }}" data-import-choice{% call f::described(line.choice, "", choice_error, true, false) %}{% endcall %}>
+<option value="">{{ layout.t("select-placeholder")? }}</option>
+{%- for option in line.options %}
+<option value="{{ option.value }}"{% if !option.role.is_empty() %} data-role="{{ option.role }}"{% endif %}{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+{%- endfor %}
+</select></td>
+<td class="import-role{% if !role_error.is_empty() %} field-invalid{% endif %}"><span data-import-role-text>{{ line.role_text }}</span><select class="field-input" id="{{ line.role }}" name="{{ line.role }}" aria-labelledby="import-col-role import-read-{{ line.index }}" data-import-role{% if !line.new %} hidden{% endif %}{% call f::described(line.role, "", role_error, false, false) %}{% endcall %}>
+<option value="">{{ layout.t("select-placeholder")? }}</option>
+{%- for option in line.roles %}
+<option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+{%- endfor %}
+</select></td>
+<td class="import-hydration{% if !hydration_error.is_empty() %} field-invalid{% endif %}"><input class="field-input import-hydration-input" type="text" inputmode="decimal" autocomplete="off" id="{{ line.hydration }}" name="{{ line.hydration }}" value="{{ line.hydration_value }}" aria-labelledby="import-col-hydration import-read-{{ line.index }}" data-import-hydration{% if !line.starter %} hidden{% endif %}{% call f::described(line.hydration, "", hydration_error, false, false) %}{% endcall %}></td>
+{%- else %}
+<td class="import-choice"></td><td class="import-role"></td><td class="import-hydration"></td>
 {%- endif %}
-{%- if !line.amount.is_empty() %}
-<p class="import-line-meta">{{ line.amount }}</p>
-{%- endif %}
+<td class="import-num import-grams">{{ line.grams }}</td>
+<td class="import-num import-pct">{{ line.pct }}</td>
+<td class="import-flag">{% if !line.warnings.is_empty() %}{{ layout.icon_labelled("triangle-alert", layout.t("alert-warning")?.as_str())? }}{% endif %}</td>
+</tr>
+{%- if !line.warnings.is_empty() || !line.left_out.is_empty() || !choice_error.is_empty() || !role_error.is_empty() || !hydration_error.is_empty() %}
+<tr class="import-notes"><td colspan="7">
+{%- call f::help(line.choice, "", choice_error) %}{% endcall %}
+{%- call f::help(line.role, "", role_error) %}{% endcall %}
+{%- call f::help(line.hydration, "", hydration_error) %}{% endcall %}
+{%- if !line.left_out.is_empty() %}<p class="import-left-out">{{ line.left_out }}</p>{% endif %}
 {%- if !line.warnings.is_empty() %}
 <ul class="import-warnings">
 {%- for warning in line.warnings %}
-<li>{{ layout.icon("triangle-alert")? }}<span>{{ warning }}</span></li>
+<li>{{ warning }}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
-{%- if !line.left_out.is_empty() %}
-<p class="import-line-meta">{{ line.left_out }}</p>
-{%- else %}
-{% call f::select(line.choice, layout.t("import-line-ingredient")?, line.options.iter(), error = errors.get(line.choice), required = true) %}{% endcall %}
-{% call f::select(line.role, layout.t("import-line-role")?, line.roles.iter(), error = errors.get(line.role)) %}{% endcall %}
-{%- if !line.hydration.is_empty() %}
-{% call f::field("text", line.hydration, layout.t("import-line-hydration")?, value = line.hydration_value, error = errors.get(line.hydration)) %}{% endcall %}
+</td></tr>
 {%- endif %}
-{%- endif %}
-</fieldset>
+</tbody>
 {%- endfor %}
+</table>
+</div>
 {% call f::field("textarea", "method", layout.t("import-method")?, value = method_text, error = errors.get("method")) %}{% endcall %}
 {% call f::field("textarea", "notes", layout.t("import-notes")?, value = notes_text) %}{% endcall %}
 {% call b::button(layout.t("import-create")?, kind = "submit") %}{% endcall %}
