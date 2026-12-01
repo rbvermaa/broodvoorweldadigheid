@@ -260,10 +260,13 @@ pub fn parse_pasted(text: &str) -> Result<Pasted, PasteError> {
     let value: RecipeExtract =
         serde_json::from_str(object).map_err(|error| PasteError::Invalid(error.to_string()))?;
     value.check().map_err(PasteError::Invalid)?;
+    let before = &text[..offset_in(text, object)];
     let after = &text[offset_in(text, rest)..];
     Ok(Pasted {
         value,
-        more_than_one: matches!(valid_object(after), Some(Ok(_))),
+        more_than_one: [before, after]
+            .into_iter()
+            .any(|part| matches!(valid_object(part), Some(Ok(_)))),
     })
 }
 

@@ -6,7 +6,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::{
-    Attempt, Error, Failure, Image, MAX_ERROR_BODY_CHARS, Output, Reply, Retry, http_client, run,
+    Attempt, Error, Failure, Image, MAX_ERROR_BODY_CHARS, Output, Reply, Retry, http_client,
+    redact_failure, redact_reply, run,
 };
 use crate::config::ConfigError;
 use crate::secret::{ApiKey, redact};
@@ -143,6 +144,8 @@ impl ClaudeClient {
             self.attempt::<T>(body).await
         })
         .await
+        .map(|reply| redact_reply(Some(&self.api_key), reply))
+        .map_err(|failure| redact_failure(Some(&self.api_key), failure))
     }
 
     async fn attempt<T: Output>(&self, body: String) -> Result<Attempt<T>, Error> {

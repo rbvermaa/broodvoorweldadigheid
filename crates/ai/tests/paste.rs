@@ -71,6 +71,11 @@ fn of_two_objects_the_first_is_taken_with_a_warning() {
     assert_eq!(pasted.value.name, "Desembrood");
     assert!(pasted.more_than_one);
 
+    let bare_then_fenced = format!("{second}\nCleaned up:\n```json\n{GOOD}\n```");
+    let pasted = parse_pasted(&bare_then_fenced).unwrap();
+    assert_eq!(pasted.value.name, "Desembrood", "the fenced one wins");
+    assert!(pasted.more_than_one, "the bare one before it counts too");
+
     let not_json = format!("{GOOD}\nThat is {{all}}.");
     assert!(!parse_pasted(&not_json).unwrap().more_than_one);
 }

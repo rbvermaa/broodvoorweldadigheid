@@ -224,6 +224,45 @@ where
     })
 }
 
+/// Removes the key from every decoded string that leaves a client. Server bodies are
+/// redacted as they arrive too, but a key written with JSON escapes only shows once decoded.
+pub(crate) fn redact_reply<T>(key: Option<&ApiKey>, mut reply: Reply<T>) -> Reply<T> {
+    reply.raw = redact(key, reply.raw);
+    reply.model = redact(key, reply.model);
+    reply.rejected = redact_rejected(key, reply.rejected);
+    reply
+}
+
+pub(crate) fn redact_failure(key: Option<&ApiKey>, failure: Failure) -> Failure {
+    let error = match failure.error {
+        Error::Status { status, body } => Error::Status {
+            status,
+            body: redact(key, body),
+        },
+        Error::InvalidOutput { reason } => Error::InvalidOutput {
+            reason: redact(key, reason),
+        },
+        Error::Refused { category } => Error::Refused {
+            category: category.map(|category| redact(key, category)),
+        },
+        other => other,
+    };
+    Failure {
+        error,
+        rejected: redact_rejected(key, failure.rejected),
+    }
+}
+
+fn redact_rejected(key: Option<&ApiKey>, rejected: Vec<Rejected>) -> Vec<Rejected> {
+    rejected
+        .into_iter()
+        .map(|Rejected { raw, reason }| Rejected {
+            raw: redact(key, raw),
+            reason: redact(key, reason),
+        })
+        .collect()
+}
+
 /// The schema written into the prompt, for a server or chat app that cannot enforce it.
 pub(crate) fn schema_in_prompt(schema: &Value) -> String {
     let schema = serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string());
@@ -404,6 +443,8 @@ impl Client {
                 .await
         })
         .await
+        .map(|reply| redact_reply(self.api_key.as_ref(), reply))
+        .map_err(|failure| redact_failure(self.api_key.as_ref(), failure))
     }
 
     async fn attempt<T: Output>(

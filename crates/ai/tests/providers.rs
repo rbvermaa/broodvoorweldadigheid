@@ -553,3 +553,42 @@ fn a_key_a_header_cannot_carry_is_an_error_that_names_only_the_variable() {
     .unwrap_err();
     assert_eq!(error, ai::ConfigError::ApiKey("AI_API_KEY"));
 }
+
+/// A key a server writes with JSON escapes only appears once decoded; it is removed then.
+#[tokio::test]
+async fn a_key_in_json_escapes_is_removed_after_decoding() {
+    let escaped = CLAUDE_KEY.replacen('s', "\\u0073", 1);
+    let refusal = Reply::new(
+        200,
+        format!(
+            r#"{{"model": "claude-opus-5-5", "content": [], "stop_reason": "refusal", "stop_details": {{"category": "{escaped}"}}}}"#
+        ),
+    );
+    let (_fake, provider) = claude(vec![refusal]).await;
+    let failure = recipe::extract(&provider, &images()).await.unwrap_err();
+    assert!(matches!(failure.error, Error::Refused { .. }));
+    assert_no_key(&failure, CLAUDE_KEY);
+    assert!(
+        failure
+            .rejected
+            .iter()
+            .all(|r| !r.reason.contains(CLAUDE_KEY))
+    );
+
+    let echoed = || {
+        Reply::new(
+            200,
+            format!(
+                r#"{{"model": "claude-opus-5-5", "stop_reason": "end_turn", "content": [{{"type": "text", "text": "{escaped}"}}]}}"#
+            ),
+        )
+    };
+    let (_fake, provider) = claude(vec![echoed(), echoed()]).await;
+    let failure = recipe::extract(&provider, &images()).await.unwrap_err();
+    assert_eq!(failure.rejected.len(), 2);
+    for rejected in &failure.rejected {
+        assert!(!rejected.raw.contains(CLAUDE_KEY), "{rejected:?}");
+        assert!(!rejected.reason.contains(CLAUDE_KEY), "{rejected:?}");
+    }
+    assert!(!failure.to_string().contains(CLAUDE_KEY));
+}
