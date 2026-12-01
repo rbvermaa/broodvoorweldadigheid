@@ -2286,8 +2286,9 @@ async fn flour_off_a_hundred_is_rebalanced_and_blocks_vastzetten(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     refused.shows(&english_with(
         "recipe-freeze-flour-off",
-        &[("pct", "113.3%")],
+        &[("name", "Landbrood"), ("n", "1"), ("pct", "113.3%")],
     ));
+    refused.shows(&format!("href=\"{version}/edit\""));
     let mut conn = pool.acquire().await.expect("conn");
     assert!(
         !store::version(&mut conn, bread, v1)
@@ -2454,7 +2455,11 @@ async fn vastzetten_from_the_dialog_answers_with_the_alert_only(pool: PgPool) {
         .htmx_post(&format!("{}/freeze", version_path(bread, v1)), &[])
         .await;
     assert_eq!(refused.status, StatusCode::OK);
-    refused.shows(&english_with("recipe-freeze-flour-off", &[("pct", "90%")]));
+    refused.shows(&english_with(
+        "recipe-freeze-flour-off",
+        &[("name", "Landbrood"), ("n", "1"), ("pct", "90%")],
+    ));
+    refused.shows(&format!("href=\"{}/edit\"", version_path(bread, v1)));
     refused.lacks("id=\"receptuur\"");
 }
 
@@ -2477,4 +2482,105 @@ async fn a_wrong_scale_says_so_in_the_part_that_updates_live(pool: PgPool) {
             .expect("live part");
         assert!(live.contains(&english(error)), "{query}");
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn vastzetten_names_the_sub_recipe_whose_flour_is_off(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let i = LinePart::Ingredient;
+    let mut conn = pool.acquire().await.expect("conn");
+    store::save_draft(
+        &mut conn,
+        k.levain_v1,
+        &DraftInput {
+            lines: vec![line(i(k.flour), 90_000), line(i(k.water), 100_000)],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("levain");
+    let (bread, v1) = draft_with(
+        &pool,
+        "Landbrood",
+        vec![
+            line(i(k.flour), 100_000),
+            line(i(k.water), 65_000),
+            line(LinePart::Sub(k.levain_v1), 20_000),
+        ],
+    )
+    .await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let freeze = format!("{}/freeze", version_path(bread, v1));
+    let text = english_with(
+        "recipe-freeze-flour-off",
+        &[("name", "Desem"), ("n", "1"), ("pct", "90%")],
+    );
+    let link = format!(
+        "<a href=\"{}/edit\">{}</a>",
+        version_path(k.levain, k.levain_v1),
+        english_with("recipe-freeze-flour-open", &[("name", "Desem"), ("n", "1")])
+    );
+
+    let refused = baker.post(&freeze, &[]).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&text);
+    refused.shows(&link);
+    let dialog = baker.htmx_post(&freeze, &[]).await;
+    assert_eq!(dialog.status, StatusCode::OK);
+    dialog.shows(&text);
+    dialog.shows(&link);
+    assert!(
+        !store::version(&mut conn, bread, v1)
+            .await
+            .expect("version")
+            .is_frozen()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_frozen_version_with_a_draft_links_to_it_instead_of_rebalancing(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let i = LinePart::Ingredient;
+    let (old, v1) = draft_with(
+        &pool,
+        "Oud brood",
+        vec![line(i(k.flour), 113_333), line(i(k.water), 79_000)],
+    )
+    .await;
+    let mut conn = pool.acquire().await.expect("conn");
+    store::freeze(&mut conn, old, v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let open = english_with("recipe-flour-open-draft", &[("n", "2")]);
+
+    let page = baker.get(&version_path(old, v1)).await;
+    page.shows(&rebalance_button());
+    page.lacks(&open);
+
+    let v2 = store::new_version(&mut conn, old).await.expect("draft");
+    for path in [
+        version_path(old, v1),
+        format!("{}?gewicht=1500", version_path(old, v1)),
+    ] {
+        let page = baker.get(&path).await;
+        page.shows(&english_with("recipe-main-flour-off", &[("pct", "113.3%")]));
+        page.lacks(&rebalance_button());
+        page.lacks(&format!("action=\"{}/flour\"", version_path(old, v1)));
+        page.shows(&open);
+    }
+    let page = baker
+        .get(&format!("{}?gewicht=1500", version_path(old, v1)))
+        .await;
+    page.shows(&format!(
+        "<a href=\"{}/edit?gewicht=1500\">{open}</a>",
+        version_path(old, v2.id)
+    ));
+
+    let draft = baker.get(&version_path(old, v2.id)).await;
+    draft.shows(&rebalance_button());
+    draft.lacks(&open);
 }

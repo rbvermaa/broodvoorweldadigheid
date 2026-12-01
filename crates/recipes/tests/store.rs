@@ -1511,7 +1511,7 @@ async fn vastzetten_needs_the_flour_at_exactly_a_hundred(mut conn: PoolConnectio
         .unwrap();
     let refused = store::freeze_checked(&mut conn, dough, v1.id, &clock).await;
     assert!(
-        matches!(refused, Err(Error::FlourNotHundred(sum)) if sum.thousandths() == 99_999),
+        matches!(refused, Err(Error::FlourNotHundred { version, sum }) if version == v1.id && sum.thousandths() == 99_999),
         "{refused:?}"
     );
     assert!(
@@ -1646,7 +1646,7 @@ async fn vastzetten_also_checks_the_draft_sub_recipes_it_freezes(
     let clock = FakeClock::new(ts("2026-12-01T10:00:00Z"));
     let refused = store::freeze_checked(&mut conn, dough, d1.id, &clock).await;
     assert!(
-        matches!(refused, Err(Error::FlourNotHundred(sum)) if sum == pct(90)),
+        matches!(refused, Err(Error::FlourNotHundred { version, sum }) if version == l1.id && sum == pct(90)),
         "{refused:?}"
     );
     store::freeze(&mut conn, levain, l1.id, &clock)

@@ -658,6 +658,7 @@ async fn change(
             notice: Some(Message {
                 kind: "error",
                 text: text.clone(),
+                link: None,
             }),
             ..typed
         };

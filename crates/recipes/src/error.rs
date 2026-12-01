@@ -30,9 +30,13 @@ pub enum Error {
     /// the highest it can be.
     #[error("a flour line can be at most {0:?}")]
     FlourTooHigh(crate::formula::Pct),
-    /// The version's own flour lines add up to this instead of 100%.
-    #[error("the flour lines add up to {0:?}, not 100%")]
-    FlourNotHundred(crate::formula::Pct),
+    /// The own flour lines of this version, the one asked for or a draft sub-recipe it
+    /// uses, add up to `sum` instead of 100%.
+    #[error("the flour lines of version {version:?} add up to {sum:?}, not 100%")]
+    FlourNotHundred {
+        version: RecipeVersionId,
+        sum: crate::formula::Pct,
+    },
     /// A formula or one of its sub-recipes has no lines, so nothing can be weighed.
     #[error("recipe has no lines to weigh")]
     Unweighable,
@@ -94,8 +98,11 @@ mod tests {
                 "a flour line can be at most",
             ),
             (
-                Error::FlourNotHundred(crate::formula::Pct::from_thousandths(1)),
-                "the flour lines add up to",
+                Error::FlourNotHundred {
+                    version: RecipeVersionId::new(3),
+                    sum: crate::formula::Pct::from_thousandths(1),
+                },
+                "the flour lines of version",
             ),
             (Error::Unweighable, "recipe has no lines to weigh"),
             (
