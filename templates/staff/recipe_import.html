@@ -8,10 +8,27 @@
 <a class="detail-back" href="/staff/recipes">{{ layout.icon("arrow-left")? }}{{ layout.t("staff-nav-recipes")? }}</a>
 {% call st::page_header(layout.t("import-title")?, layout.t("import-description")?) %}{% endcall %}
 {# htmx posts the upload: csrf.rs reads the token from a header or an urlencoded form, not from multipart. #}
-<form class="new-form" id="import-form" method="post" action="/staff/recipes/import" enctype="multipart/form-data" hx-post="/staff/recipes/import" hx-encoding="multipart/form-data" hx-target="#import-form" hx-select="#import-form" hx-swap="outerHTML" hx-disabled-elt="find button">
+<form class="new-form" id="import-form" method="post" action="/staff/recipes/import" enctype="multipart/form-data" hx-post="/staff/recipes/import" hx-encoding="multipart/form-data" hx-target="#import-form" hx-select="#import-form" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
 {% if !models %}{% call fb::alert("info", layout.t("import-no-model")?) %}{% endcall %}{% endif %}
 {% call f::select("read_with", layout.t("import-read-with")?, read_with.iter(), hint = layout.t("import-read-with-hint")?, required = true) %}{% endcall %}
 {% call f::file("photos", layout.t("import-photos")?, accept, hint = hint, error = error, required = true) %}{% endcall %}
+{# Shown by design/app.js: iOS offers Paste only in an editable element. #}
+<div class="field import-clip" id="import-clip" hidden data-import-clip data-max="{{ clip.max }}" data-max-bytes="{{ clip.max_bytes }}" data-full="{{ clip.full }}" data-too-large="{{ clip.too_large }}" data-not-photo='{{ layout.t("import-clip-not-photo")? }}' data-wrong-type='{{ layout.t("import-clip-type")? }}' data-removed='{{ layout.t("import-clip-removed")? }}' data-cleared='{{ layout.t("import-clip-cleared")? }}'>
+<p class="field-label" id="import-clip-label">{{ layout.t("import-clip")? }}</p>
+<p class="field-hint" id="import-clip-hint">{{ layout.t("import-clip-hint")? }}</p>
+<div class="field-input import-clip-box" id="import-clip-box" contenteditable="true" role="textbox" inputmode="none" aria-labelledby="import-clip-label" aria-describedby="import-clip-hint" data-import-clip-box></div>
+<p class="import-clip-status" id="import-clip-status" role="status" data-import-clip-status></p>
+<ol class="import-clip-pages">
+{%- for page in clip.pages %}
+<li class="import-clip-page" hidden data-import-clip-page data-added="{{ page.added }}">
+<img class="photo-thumb" alt="" data-import-clip-thumb>
+<span class="import-clip-name"><strong>{{ page.label }}</strong> <span data-import-clip-name></span></span>
+<button type="button" class="button button-secondary button-small" data-import-clip-remove><span class="button-label">{{ layout.t("import-clip-remove")? }}<span class="visually-hidden"> {{ page.label }}</span></span></button>
+</li>
+{%- endfor %}
+</ol>
+<button type="button" class="button button-secondary button-small" hidden data-import-clip-clear><span class="button-label">{{ layout.t("import-clip-remove-all")? }}</span></button>
+</div>
 {% call b::button(layout.t("import-read")?, kind = "submit") %}{% endcall %}
 <p class="import-actions">{% call b::link_button(layout.t("import-empty-recipe")?, "/staff/recipes/new") %}{% endcall %}</p>
 </form>

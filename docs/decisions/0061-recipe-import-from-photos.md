@@ -109,6 +109,19 @@ original photos are the same for every provider.
 | A chat-app task that still waits has "Read with this instead": `tasks::switch_model` gives the same task another model or chat app, only while it is pending with the model it had, and the wait starts again. Its photos stay where they are; no new task. A refused upload keeps the "Read with" choice | The owner may find the chat app busy or the photo too hard for it; the photos should not be stored twice |
 | The review lists the lines as a table, like the recipe editor: what was read, the ingredient, its role, the hydration of a new starter, grams and %, and a warning icon, with the warnings in a row of their own under the line (no tooltip, it must work on a phone). The role and hydration fields show only for a new ingredient (`design/app.js`); a chosen one shows its role as text. On a phone and beside the photos below xl each line takes two rows, as in #93 | The owner found one box per line too long: a recipe took several screens. The fields keep their names, so the create route is unchanged |
 
+## Pasting screenshots
+
+Owner, 2026-12-01: on an iPhone a screenshot is quicker to copy than to save and pick.
+The upload page has a paste box; each paste adds the next page.
+
+| Choice | Why |
+|---|---|
+| `design/app.js` adds every pasted image to the form's file input (`new DataTransfer()`, then `input.files`), after the photos already there and in the order pasted, as `pasted-N.png` (or `.jpg`, `.webp`). The upload stays the same multipart form with the same limits, so the server is unchanged and stores the pages in that order | One upload path; the server stays the source of truth |
+| The paste box is a `contenteditable` with `inputmode="none"`: iOS Safari offers Paste only on an editable element, and the keyboard stays away. The script cancels the paste, so nothing stays in the box. Cmd+V or Ctrl+V anywhere on the page outside another text field does the same | A plain text field may not offer Paste for an image |
+| The script reads the first bytes like the server does: JPEG, PNG and WebP are added, anything else gets a message (a HEIC too, as the server would refuse it). The bytes are not changed | ADR 0061: originals are never altered |
+| The list shows each page numbered with a thumbnail, its name and Remove; at most 6, with a message at the limit. The file picker adds to the list instead of replacing it. The CSP allows `blob:` images for the thumbnails | The owner pastes several pages one after the other and needs to see them in order |
+| Without JavaScript, or without the `DataTransfer` constructor (Safari before 14.1), the box stays hidden and the page works as before | Progressive enhancement |
+
 ## Matching
 
 Owner, 2026-12-01: "Rye Whole Flour" from a photo did not match "Rye Wholemeal Flour".

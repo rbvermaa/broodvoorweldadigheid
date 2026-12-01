@@ -303,3 +303,205 @@ document.addEventListener("htmx:oobBeforeSwap", (event) => {
     event.detail.shouldSwap = false;
   }
 });
+
+// Screenshots pasted on the recipe import page (templates/staff/recipe_import.html) join
+// the photos in the file input, in the order they came, so the upload stays the same
+// multipart form. A pasted photo is sent byte for byte as the clipboard gave it (ADR 0061).
+// The file picker replaces the input's files, so the photos chosen so far are kept here.
+const clipPhotos = [];
+let clipPasted = 0;
+let clipQueue = Promise.resolve();
+// While the upload is under way the photos stay as they were sent.
+const clipArea = () => {
+  const area = document.querySelector("[data-import-clip]");
+  return area && !area.hidden && !area.closest(".htmx-request") ? area : null;
+};
+const clipShow = (area, message = "") => {
+  const files = new DataTransfer();
+  clipPhotos.forEach((photo) => files.items.add(photo));
+  document.getElementById("photos").files = files.files;
+  area.querySelectorAll("[data-import-clip-page]").forEach((page, at) => {
+    const photo = clipPhotos[at];
+    const thumb = page.querySelector("[data-import-clip-thumb]");
+    if (thumb.getAttribute("src")) {
+      URL.revokeObjectURL(thumb.getAttribute("src"));
+      thumb.removeAttribute("src");
+    }
+    if (photo) {
+      thumb.src = URL.createObjectURL(photo);
+    }
+    page.querySelector("[data-import-clip-name]").textContent = photo?.name ?? "";
+    page.hidden = !photo;
+  });
+  area.querySelector("[data-import-clip-clear]").hidden = clipPhotos.length < 2;
+  area.querySelector("[data-import-clip-status]").textContent = message;
+};
+// The same check as the server's: the first bytes, not the type the browser names.
+const clipKind = async (file) => {
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const at = (bytes, from = 0) => bytes.every((byte, i) => head[from + i] === byte);
+  if (at([0xff, 0xd8, 0xff])) {
+    return ["image/jpeg", "jpg"];
+  }
+  if (at([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return ["image/png", "png"];
+  }
+  if (at([0x52, 0x49, 0x46, 0x46]) && at([0x57, 0x45, 0x42, 0x50], 8)) {
+    return ["image/webp", "webp"];
+  }
+  return null;
+};
+// `how` is "paste", "drop" or "pick"; the picker already offers only the types the
+// server takes. Each step looks the box up again: an error answer replaces the form.
+const clipAdd = async (files, how) => {
+  const area = clipArea();
+  if (!area) {
+    return;
+  }
+  const pages = area.querySelectorAll("[data-import-clip-page]");
+  let added = "";
+  let refused = "";
+  for (const file of files) {
+    if (clipPhotos.length >= Number(area.dataset.max)) {
+      refused = area.dataset.full;
+      break;
+    }
+    if (file.size > Number(area.dataset.maxBytes)) {
+      refused = area.dataset.tooLarge;
+      continue;
+    }
+    let photo = file;
+    if (how !== "pick") {
+      const kind = await clipKind(file);
+      if (!kind) {
+        refused = file.type.startsWith("image/") ? area.dataset.wrongType : area.dataset.notPhoto;
+        continue;
+      }
+      if (how === "paste") {
+        clipPasted += 1;
+        photo = new File([file], `pasted-${clipPasted}.${kind[1]}`, { type: kind[0], lastModified: file.lastModified });
+      }
+    }
+    clipPhotos.push(photo);
+    added = pages[clipPhotos.length - 1].dataset.added;
+  }
+  clipShow(area, [added, refused].filter(Boolean).join(" "));
+};
+// The upload waits until every queued photo is in the input.
+let clipBusy = 0;
+const clipSubmit = (disabled) => {
+  const submit = document.querySelector("#import-form button[type=submit]");
+  if (submit) {
+    submit.disabled = disabled;
+  }
+};
+const clipLater = (work) => {
+  clipBusy += 1;
+  clipSubmit(true);
+  const done = () => {
+    clipBusy -= 1;
+    if (clipBusy === 0 && !document.querySelector("#import-form.htmx-request")) {
+      clipSubmit(false);
+    }
+  };
+  clipQueue = clipQueue.then(work, work).then(done, done);
+};
+// Safari before 14.1 has DataTransfer but cannot construct one.
+const clipCanAdd = () => {
+  try {
+    return Boolean(new DataTransfer());
+  } catch {
+    return false;
+  }
+};
+// A form sent back with an error keeps the photos chosen so far; a reload keeps what the
+// browser put back in the input.
+const clipStart = () => {
+  const area = document.querySelector("[data-import-clip]");
+  if (area?.hidden && clipCanAdd()) {
+    if (clipPhotos.length === 0) {
+      clipPhotos.push(...[...document.getElementById("photos").files].slice(0, Number(area.dataset.max)));
+    }
+    area.hidden = false;
+    clipSubmit(clipBusy > 0);
+    clipShow(area);
+  }
+};
+clipStart();
+document.addEventListener("htmx:load", clipStart);
+// Clipboard files arrive in `files`, or only as `items` in some browsers.
+const clipFiles = (data) => {
+  if (!data) {
+    return [];
+  }
+  if (data.files?.length) {
+    return [...data.files];
+  }
+  return [...(data.items ?? [])].filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter(Boolean);
+};
+// A paste with focus on the select or the file input still adds the photo.
+const clipTextField = (target) => target.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type=file], [type=checkbox], [type=radio], [type=button], [type=submit])');
+const clipTake = (event, data, how) => {
+  const area = clipArea();
+  const box = event.target.closest?.("[data-import-clip-box]");
+  const files = clipFiles(data);
+  if (!area || (!box && (clipTextField(event.target) || files.length === 0))) {
+    return;
+  }
+  event.preventDefault();
+  if (files.length === 0) {
+    area.querySelector("[data-import-clip-status]").textContent = area.dataset.notPhoto;
+    return;
+  }
+  clipLater(() => clipAdd(files, how));
+};
+document.addEventListener("paste", (event) => clipTake(event, event.clipboardData, "paste"));
+document.addEventListener("drop", (event) => {
+  if (event.target.closest?.("[data-import-clip-box]")) {
+    clipTake(event, event.dataTransfer, "drop");
+  }
+});
+document.addEventListener("dragover", (event) => {
+  if (event.target.closest?.("[data-import-clip-box]") && clipArea()) {
+    event.preventDefault();
+  }
+});
+// Nothing typed or dropped in stays in the box.
+document.addEventListener("input", (event) => {
+  const box = event.target.closest?.("[data-import-clip-box]");
+  if (box) {
+    box.replaceChildren();
+  }
+});
+document.addEventListener("change", (event) => {
+  if (clipArea() && event.target.id === "photos") {
+    const picked = [...event.target.files];
+    clipLater(() => clipAdd(picked, "pick"));
+  }
+});
+// A double tap removes one page, not the next one too.
+document.addEventListener("click", (event) => {
+  const area = clipArea();
+  const remove = event.target.closest("[data-import-clip-remove]");
+  const clear = event.target.closest("[data-import-clip-clear]");
+  if (!area || (!remove && !clear) || event.detail > 1) {
+    return;
+  }
+  const photo = remove && clipPhotos[[...area.querySelectorAll("[data-import-clip-page]")].indexOf(remove.closest("[data-import-clip-page]"))];
+  clipLater(() => {
+    const shown = clipArea();
+    if (!shown) {
+      return;
+    }
+    if (remove) {
+      const at = clipPhotos.indexOf(photo);
+      if (at >= 0) {
+        clipPhotos.splice(at, 1);
+      }
+    } else {
+      clipPhotos.length = 0;
+    }
+    clipShow(shown, remove ? shown.dataset.removed : shown.dataset.cleared);
+    shown.querySelector("[data-import-clip-box]").focus();
+  });
+});
