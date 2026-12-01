@@ -6,7 +6,7 @@ pub mod entrypoint;
 pub mod kanidm;
 pub mod kanidm_tls;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
@@ -163,7 +163,7 @@ pub struct RunArgs {
     pub uploads: Option<PathBuf>,
     #[arg(
         long,
-        help = "directory with Kanidm's online backups; skipped with a warning while it is empty"
+        help = "directory with Kanidm's online backups; skipped with a warning while it is empty or missing"
     )]
     pub kanidm: Option<PathBuf>,
 }
@@ -259,6 +259,21 @@ fn rustic_repo(args: &RepoArgs) -> backup::Repo<'_> {
     }
 }
 
+/// The Kanidm directory to store, or a warning when it has no backup in it: Kanidm has not
+/// written its first one yet, or the stack runs without Kanidm (compose profile `kanidm`).
+fn kanidm_part(dir: Option<&Path>) -> (Option<&Path>, Option<String>) {
+    match dir {
+        Some(dir) if !backup::has_files(dir) => (
+            None,
+            Some(format!(
+                "no Kanidm backup in {}; this run has the database only",
+                dir.display()
+            )),
+        ),
+        dir => (dir, None),
+    }
+}
+
 async fn execute_backup(command: BackupCommand, now: jiff::Timestamp) -> Result<(), Error> {
     let time_zone = domain::bakery_time_zone();
     match command {
@@ -306,16 +321,10 @@ async fn execute_backup(command: BackupCommand, now: jiff::Timestamp) -> Result<
         }
         BackupCommand::Run(args) => {
             let run_id = &backup::run_id(now)?;
-            let kanidm = args.kanidm.as_deref().filter(|dir| {
-                let present = backup::has_files(dir);
-                if !present {
-                    eprintln!(
-                        "warning: no Kanidm backup in {} yet; this run has the database only",
-                        dir.display()
-                    );
-                }
-                present
-            });
+            let (kanidm, warning) = kanidm_part(args.kanidm.as_deref());
+            if let Some(warning) = warning {
+                eprintln!("warning: {warning}");
+            }
             backup::run(&backup::BackupRun {
                 repos: &args.repos,
                 password_file: &args.password_file,
@@ -609,6 +618,28 @@ mod tests {
         };
         assert_eq!(args.kanidm, Some(PathBuf::from("/kanidm/backups")));
         assert_eq!(args.uploads, None);
+    }
+
+    #[test]
+    fn backup_run_skips_kanidm_with_a_warning_while_there_is_no_kanidm_backup() {
+        let dir = std::env::temp_dir().join(format!("cli-kanidm-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kanidm_part(None), (None, None));
+
+        let (part, warning) = kanidm_part(Some(&dir));
+        assert_eq!(part, None);
+        let warning = warning.expect("a warning for a missing directory");
+        assert!(warning.contains(&dir.display().to_string()), "{warning}");
+        assert!(warning.contains("database only"), "{warning}");
+
+        std::fs::create_dir_all(dir.join("subdir")).expect("empty kanidm dir");
+        let (part, warning) = kanidm_part(Some(&dir));
+        assert_eq!(part, None);
+        assert!(warning.is_some());
+
+        std::fs::write(dir.join("backup-1.json"), "{}").expect("kanidm backup");
+        assert_eq!(kanidm_part(Some(&dir)), (Some(dir.as_path()), None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
