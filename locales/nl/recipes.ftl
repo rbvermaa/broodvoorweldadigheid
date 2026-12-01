@@ -249,6 +249,7 @@ import-warn-pct-differs = De foto zegt { $read }, de grammen geven { $computed }
 import-warn-pct-out-of-range = Het percentage is 0 of meer dan 1000%.
 import-warn-no-match = Geen ingrediënt heeft deze naam, dus wordt een nieuw voorgesteld.
 import-warn-ambiguous-match = Meer dan één ingrediënt past. Kies het juiste.
+import-warn-similar-name = Gekoppeld op een naam die erop lijkt: { $name }. Controleer het.
 import-warn-role-differs = Gelezen als { $read }, maar het ingrediënt telt als { $ingredient }.
 import-warn-starter-no-hydration = De hydratatie van deze desem stond niet op de foto's.
 import-warn-hydration-unreadable = De hydratatie was niet te lezen.

@@ -674,6 +674,11 @@ fn line_warning(state: &AppState, warning: &LineWarning) -> String {
         LineWarning::PctOutOfRange => t(state, "import-warn-pct-out-of-range"),
         LineWarning::NoMatch => t(state, "import-warn-no-match"),
         LineWarning::AmbiguousMatch => t(state, "import-warn-ambiguous-match"),
+        LineWarning::SimilarName { ingredient_name } => t_with(
+            state,
+            "import-warn-similar-name",
+            &[("name", ingredient_name.clone())],
+        ),
         LineWarning::RoleDiffers { read, ingredient } => t_with(
             state,
             "import-warn-role-differs",
