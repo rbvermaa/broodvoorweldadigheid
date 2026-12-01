@@ -6,6 +6,7 @@ customer-erased = erased
 tagline = #payitforward
 skip-to-content = Skip to content
 error-back-home = Go to the home page
+error-back-today = Back to Today
 error-forbidden-title = That didn’t work
 error-forbidden-text = Your request was refused. Reload the page and try again.
 error-not-found-title = Page not found

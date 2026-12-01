@@ -745,6 +745,46 @@ async fn staff_pages_are_english_and_the_shop_stays_dutch(pool: PgPool) {
     }
 }
 
+/// An unknown back-office address shows the 404 in the staff frame, with a way back to
+/// Vandaag; the shop's 404 and the trailing-slash redirect stay as they are.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unknown_staff_paths_get_a_staff_404(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+
+    for cookie in [Some(cookie.as_str()), None] {
+        let missing = get_with(&app, "/staff/does-not-exist", cookie).await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        assert!(
+            missing.body.contains("class=\"staff-shell"),
+            "{}",
+            missing.body
+        );
+        assert!(missing.body.contains(&english("error-not-found-title")));
+        assert!(
+            missing.body.contains(&format!(
+                "<a href=\"/staff\">{}</a>",
+                english("error-back-today")
+            )),
+            "{}",
+            missing.body
+        );
+        assert!(!missing.body.contains(&english("error-back-home")));
+    }
+
+    let shop = get_with(&app, "/does-not-exist", None).await;
+    assert_eq!(shop.status, StatusCode::NOT_FOUND);
+    assert!(!shop.body.contains("staff-shell"));
+
+    let slash = get_with(&app, "/staff/does-not-exist/", None).await;
+    assert_eq!(slash.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        slash.headers.get(LOCATION).map(HeaderValue::as_bytes),
+        Some(&b"/staff/does-not-exist"[..])
+    );
+}
+
 /// The customer reads the refund description at their bank, so it stays Dutch.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_refund_description_stays_dutch(pool: PgPool) {

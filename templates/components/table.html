@@ -1,16 +1,18 @@
-{# table: components::Table. Wide tables scroll sideways on a phone. `saved`: the link of
-   the row to highlight after a save (ADR 0052). A first cell with an edge gives the row a
-   status line in the back office (ADR 0055). A pill cell shows its text as a status pill. #}
+{# table: components::Table. Wide tables scroll sideways on a phone; secondary columns
+   (a head cell made with `secondary()`) hide there so the key columns stay in view.
+   `saved`: the link of the row to highlight after a save (ADR 0052). A first cell with an
+   edge gives the row a status line in the back office (ADR 0055). A pill cell shows its
+   text as a status pill; a date cell does not wrap. #}
 {% macro table(table, saved = "") %}
 <div class="table-wrap" role="region" aria-labelledby="{{ table.id }}-caption" tabindex="0">
 <table class="table">
 <caption class="table-caption" id="{{ table.id }}-caption">{{ table.caption }}</caption>
 <thead><tr>
-{%- for cell in table.head %}<th scope="col"{% if cell.numeric %} class="table-number"{% endif %}>{{ cell.text }}</th>{% endfor -%}
+{%- for cell in table.head %}<th scope="col"{% if cell.numeric || cell.secondary %} class="{% if cell.numeric %}table-number{% endif %}{% if cell.secondary %}{% if cell.numeric %} {% endif %}table-col-secondary{% endif %}"{% endif %}>{{ cell.text }}</th>{% endfor -%}
 </tr></thead>
 <tbody>
 {%- for row in table.rows %}
-<tr{% if table.links_to(row, saved) %} class="table-row-saved"{% endif %}>{% for cell in row %}<td{% let edge = cell.edge_name() %}{% if cell.numeric %} class="table-number"{% else if edge == "ok" %} class="table-edge-ok"{% else if edge == "warn" %} class="table-edge-warn"{% else if edge == "alert" %} class="table-edge-alert"{% endif %}>{% if let Some(href) = cell.href %}<a href="{{ href }}">{{ cell.text }}</a>{% else if cell.pill %}<span class="pill{% if cell.tone_name() == "ok" %} pill-ok{% else if cell.tone_name() == "warn" %} pill-warn{% else if cell.tone_name() == "alert" %} pill-alert{% endif %}">{{ cell.text }}</span>{% else if cell.muted %}<span class="field-hint">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>
+<tr{% if table.links_to(row, saved) %} class="table-row-saved"{% endif %}>{% for cell in row %}{% let edge = cell.edge_name() %}{% let first = cell.numeric || !edge.is_empty() %}{% let low = table.secondary(loop.index0) %}<td{% if first || cell.nowrap || low %} class="{% if cell.numeric %}table-number{% else if edge == "ok" %}table-edge-ok{% else if edge == "warn" %}table-edge-warn{% else if edge == "alert" %}table-edge-alert{% endif %}{% if cell.nowrap %}{% if first %} {% endif %}table-nowrap{% endif %}{% if low %}{% if first || cell.nowrap %} {% endif %}table-col-secondary{% endif %}"{% endif %}>{% if let Some(href) = cell.href %}<a href="{{ href }}">{{ cell.text }}</a>{% else if cell.pill %}<span class="pill{% if cell.tone_name() == "ok" %} pill-ok{% else if cell.tone_name() == "warn" %} pill-warn{% else if cell.tone_name() == "alert" %} pill-alert{% endif %}">{{ cell.text }}</span>{% else if cell.muted %}<span class="field-hint">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>

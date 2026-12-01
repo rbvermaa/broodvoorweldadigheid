@@ -388,6 +388,7 @@ async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     max_qty_is(ctx, day, basics.product, 15).await?;
     wait_for_text(driver, "#status", &ctx.staff_t("saved")?).await?;
     axe(ctx, driver, "bake day range").await?;
+    fits_a_phone(driver, "the bake day with its range").await?;
 
     driver.goto(ctx.url(&page)).await?;
     click(driver, "button[data-dialog-open=\"day-open\"]").await?;
@@ -756,6 +757,40 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
     wait_for_text(driver, "#receptuur tfoot", "2,000").await
+}
+
+/// On a phone the page does not scroll sideways; tables may, inside their wrapper. Headless
+/// Firefox keeps its window at least 500px wide, so the page width alone misses a table
+/// that only gets too wide at 390px. The second check finds that at any width: an
+/// absolutely positioned element in a scroll container must be placed relative to that
+/// container, or the container does not clip it and it widens the page.
+async fn fits_a_phone(driver: &WebDriver, what: &str) -> Result<(), Error> {
+    driver.set_window_rect(0, 0, PHONE.0, PHONE.1).await?;
+    let problems = driver
+        .execute(
+            "const problems = [];
+             const page = document.documentElement;
+             if (page.scrollWidth > page.clientWidth) problems.push(`page ${page.scrollWidth}`);
+             for (const el of document.querySelectorAll('main *')) {
+               if (getComputedStyle(el).position !== 'absolute' || !el.offsetParent) continue;
+               let box = el.parentElement;
+               while (box && box !== document.body && getComputedStyle(box).overflowX === 'visible') {
+                 box = box.parentElement;
+               }
+               if (box && box !== document.body && !box.contains(el.offsetParent)) {
+                 problems.push(`${el.tagName} ${el.textContent.trim()} escapes ${box.className}`);
+               }
+             }
+             return problems;",
+            Vec::new(),
+        )
+        .await;
+    driver.set_window_rect(0, 0, LAPTOP.0, LAPTOP.1).await?;
+    let problems = problems?.json().clone();
+    match problems.as_array() {
+        Some(problems) if problems.is_empty() => Ok(()),
+        _ => Err(format!("{what} scrolls sideways on a phone: {problems}").into()),
+    }
 }
 
 /// Every recipe input shows its longest value, 100.000% or 99,999 g, whole, and the page does

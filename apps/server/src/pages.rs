@@ -252,6 +252,15 @@ struct ErrorPage<'a> {
     text: &'static str,
 }
 
+/// The error page under `/staff`: the back-office frame and a link back to Vandaag.
+#[derive(Template)]
+#[template(path = "staff/error.html")]
+struct StaffErrorPage<'a> {
+    layout: Layout<'a>,
+    title: &'static str,
+    text: &'static str,
+}
+
 pub fn render(state: &AppState, status: StatusCode, template: &impl Template) -> Response {
     match template.render() {
         Ok(html) => (status, Html(html)).into_response(),
@@ -290,12 +299,24 @@ pub fn error_with(
     title: &'static str,
     text: &'static str,
 ) -> Response {
-    let page = ErrorPage {
-        layout: Layout::new(state),
-        title,
-        text,
-    };
-    render(state, status, &page)
+    let layout = Layout::new(state);
+    if is_staff_path(&layout.path) {
+        let page = StaffErrorPage {
+            layout,
+            title,
+            text,
+        };
+        return render(state, status, &page);
+    }
+    render(
+        state,
+        status,
+        &ErrorPage {
+            layout,
+            title,
+            text,
+        },
+    )
 }
 
 fn bare_server_error(state: &AppState) -> Response {

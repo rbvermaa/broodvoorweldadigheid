@@ -11,6 +11,7 @@ skip-to-content = Naar de inhoud
 home-title = Welkom
 home-intro = Zuurdesembrood uit Frederiksoord.
 error-back-home = Naar de startpagina
+error-back-today = Naar Vandaag
 error-forbidden-title = Dat lukte niet
 error-forbidden-text = Je verzoek is geweigerd. Laad de pagina opnieuw en probeer het nog eens.
 error-not-found-title = Pagina niet gevonden

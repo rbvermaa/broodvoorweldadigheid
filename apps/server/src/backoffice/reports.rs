@@ -472,7 +472,7 @@ pub async fn donations_page(
         for d in &drops {
             let donated = net(d)?;
             drop_rows.push(vec![
-                Cell::text(state.staff_i18n.compact_date(d.date)),
+                Cell::date(state.staff_i18n.compact_date(d.date)),
                 Cell::text(name_of(&names, d.charity)),
                 Cell::number(d.orders.to_string()),
                 Cell::number(money(d.received)),
@@ -723,14 +723,17 @@ async fn render_contribution(
         let mut head = first;
         head.extend(
             [
-                "report-col-received",
-                "report-col-vat",
-                "reports-fees",
-                "reports-ingredients",
-                "reports-drop-costs",
-                "reports-covered",
+                ("report-col-received", false),
+                ("report-col-vat", true),
+                ("reports-fees", true),
+                ("reports-ingredients", true),
+                ("reports-drop-costs", true),
+                ("reports-covered", false),
             ]
-            .map(|id| Cell::number(t(state, id))),
+            .map(|(id, secondary)| {
+                let cell = Cell::number(t(state, id));
+                if secondary { cell.secondary() } else { cell }
+            }),
         );
         head
     };
@@ -749,7 +752,7 @@ async fn render_contribution(
     let mut drop_rows = Vec::with_capacity(report.drops.len());
     for d in &report.drops {
         let mut row = vec![
-            Cell::text(state.staff_i18n.compact_date(d.date)),
+            Cell::date(state.staff_i18n.compact_date(d.date)),
             Cell::text(name_of(&names, d.charity)),
         ];
         row.extend(amounts(&d.contribution)?);
@@ -824,7 +827,7 @@ async fn render_contribution(
                 caption: t(state, "reports-contribution-drops"),
                 head: head(vec![
                     Cell::text(t(state, "report-col-drop-date")),
-                    Cell::text(t(state, "report-col-charity")),
+                    Cell::text(t(state, "report-col-charity")).secondary(),
                 ]),
                 rows: drop_rows,
             },
