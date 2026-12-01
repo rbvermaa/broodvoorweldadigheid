@@ -98,7 +98,12 @@ document.addEventListener("keydown", (event) => {
 // The header and Berekend come out of band with every save: an older answer never
 // replaces what a newer one showed. A link clicked while a save is under way waits for it.
 const sent = new WeakMap();
-const values = (form) => new URLSearchParams(new FormData(form)).toString();
+// The dough weight follows the recipe scale, not the person typing (see below).
+const values = (form) => {
+  const data = new FormData(form);
+  data.delete("gewicht");
+  return new URLSearchParams(data).toString();
+};
 const shown = new Map();
 let sentCount = 0;
 let swapping = 0;
@@ -260,3 +265,22 @@ document.addEventListener("change", (event) => {
 });
 // A reload can bring back the chosen values without a change event.
 window.addEventListener("pageshow", () => document.querySelectorAll("[data-import-line]").forEach(importLine));
+
+// A live scale change swaps only the recipe lines (templates/components/recipe.html). The
+// other forms on the page post the dough weight too, so they keep showing it after a save.
+document.addEventListener("htmx:afterSettle", () => {
+  const grams = document.getElementById("receptuur-regels")?.dataset.grams;
+  if (grams) {
+    document.querySelectorAll("input[type=hidden][name=gewicht]").forEach((input) => {
+      input.value = grams;
+    });
+  }
+});
+// Leaving the pieces field fires its own scale change; its answer must not replace the
+// weight field someone is already typing in, or the other way round.
+document.addEventListener("htmx:oobBeforeSwap", (event) => {
+  const target = event.detail.target;
+  if (target?.matches?.("#schaal-gewicht, #schaal-stuks") && target.contains(document.activeElement)) {
+    event.detail.shouldSwap = false;
+  }
+});
