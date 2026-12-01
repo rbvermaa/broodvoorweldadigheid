@@ -1461,3 +1461,204 @@ async fn a_name_in_use_is_refused_on_its_section(pool: PgPool) {
         .expect("count");
     assert_eq!(recipes_made, 1, "nothing of the import is kept");
 }
+
+/// The part of a review page for section `s`, from its heading to the next section.
+fn section_html(html: &str, s: usize) -> &str {
+    let id = if s == 0 {
+        "id=\"import-lines\"".to_owned()
+    } else {
+        format!("id=\"import-lines-{s}\"")
+    };
+    let start = html.find(&id).unwrap_or_else(|| panic!("no section {s}"));
+    let end = html[start..]
+        .find("<section")
+        .map_or(html.len(), |at| start + at);
+    &html[start..end]
+}
+
+fn as_pairs(fields: &[(String, String)]) -> Vec<(&str, &str)> {
+    fields
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_duplicate_ingredient_is_refused_on_its_section(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: "kaneel".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Other,
+            hydration: None,
+            supplier_name: String::new(),
+            allergens: std::collections::BTreeSet::new(),
+        },
+    )
+    .await
+    .expect("ingredient");
+    drop(conn);
+    let task = uploaded(&baker.upload(&[("kaneel.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let refused = baker
+        .post(&format!("{path}/create"), &as_pairs(&section_fields(true)))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    let message = escaped(&english("import-error-duplicate-ingredient"));
+    assert!(
+        section_html(&html, 2).contains(&message),
+        "the cinnamon is in the cinnamon sugar"
+    );
+    assert!(!section_html(&html, 0).contains(&message));
+    assert!(!section_html(&html, 1).contains(&message));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_part_without_weights_is_not_added_to_the_main_recipe_unseen(pool: PgPool) {
+    let read = SECTIONS.replace(
+        r#""text": "120 g zachte boter", "name": "zachte boter", "amount": "120", "unit": "g""#,
+        r#""text": "1 el zachte boter", "name": "zachte boter", "amount": "1", "unit": "el""#,
+    );
+    assert_ne!(read, SECTIONS);
+    let model = fake_model(vec![(200, completion(&read))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("kaneel.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let page = baker.get(&path).await;
+    let html = page.text();
+    assert!(!tag_of(&html, "add-3").contains(" checked"));
+    assert!(section_html(&html, 3).contains(&escaped(&english("import-warn-section-no-weight"))));
+
+    let refused = baker
+        .post(&format!("{path}/create"), &as_pairs(&section_fields(true)))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    assert!(tag_of(&html, "add-3").contains("aria-invalid=\"true\""));
+    refused.shows_text(&english("import-error-section-no-weight"));
+    let recipes_made: i64 = sqlx::query_scalar("SELECT count(*) FROM recipe")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(recipes_made, 0);
+
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&section_fields(false)))
+        .await;
+    let main = made_recipe(&made);
+    let names: Vec<String> = sub_links(&pool, main)
+        .await
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["Kaneelbroodjes – Desem"]);
+}
+
+/// A dough and four fillings, each of the first three using the next one.
+const DEEP: &str = r#"{
+    "name": "Taart", "kind": null, "yield_text": null, "dough_weight_g": null,
+    "sections": [
+        {"title": "DEEG", "kind_hint": "dough", "text": null},
+        {"title": "VULLING", "kind_hint": "filling", "text": null},
+        {"title": "ROOM", "kind_hint": "filling", "text": null},
+        {"title": "KARAMEL", "kind_hint": "filling", "text": null},
+        {"title": "NOTEN", "kind_hint": "filling", "text": null}
+    ],
+    "lines": [
+        {"text": "500 g bloem", "name": "bloem", "amount": "500", "unit": "g", "pct": null, "role_hint": "flour", "section": "DEEG", "refers_to": null},
+        {"text": "300 g water", "name": "water", "amount": "300", "unit": "g", "pct": null, "role_hint": "water", "section": "DEEG", "refers_to": null},
+        {"text": "100 g suiker", "name": "suiker", "amount": "100", "unit": "g", "pct": null, "role_hint": "other", "section": "VULLING", "refers_to": null},
+        {"text": "50 g room", "name": "room", "amount": "50", "unit": "g", "pct": null, "role_hint": "other", "section": "VULLING", "refers_to": "ROOM"},
+        {"text": "100 g slagroom", "name": "slagroom", "amount": "100", "unit": "g", "pct": null, "role_hint": "other", "section": "ROOM", "refers_to": null},
+        {"text": "50 g karamel", "name": "karamel", "amount": "50", "unit": "g", "pct": null, "role_hint": "other", "section": "ROOM", "refers_to": "KARAMEL"},
+        {"text": "100 g stroop", "name": "stroop", "amount": "100", "unit": "g", "pct": null, "role_hint": "other", "section": "KARAMEL", "refers_to": null},
+        {"text": "50 g noten", "name": "noten", "amount": "50", "unit": "g", "pct": null, "role_hint": "other", "section": "KARAMEL", "refers_to": "NOTEN"},
+        {"text": "100 g walnoten", "name": "walnoten", "amount": "100", "unit": "g", "pct": null, "role_hint": "other", "section": "NOTEN", "refers_to": null}
+    ],
+    "steps": [],
+    "notes": null
+}"#;
+
+/// The review form for [`DEEP`], every ingredient new. Lines in the form: the dough 0–1
+/// and 2 (adds the filling), the filling 3–4, the cream 5–6, the caramel 7–8, the nuts 9.
+fn deep_fields(add_filling: bool) -> Vec<(String, String)> {
+    let mut fields: Vec<(String, String)> = vec![
+        ("name".to_owned(), "Taart".to_owned()),
+        ("kind".to_owned(), "dough".to_owned()),
+    ];
+    for (s, title) in [(1, "Vulling"), (2, "Room"), (3, "Karamel"), (4, "Noten")] {
+        fields.push((format!("name-{s}"), format!("Taart – {title}")));
+        fields.push((format!("kind-{s}"), "filling".to_owned()));
+    }
+    if add_filling {
+        fields.push(("add-1".to_owned(), "ja".to_owned()));
+    }
+    for (i, role) in [
+        (0, "flour"),
+        (1, "water"),
+        (3, "other"),
+        (5, "other"),
+        (7, "other"),
+        (9, "other"),
+    ] {
+        fields.push((format!("line-{i}"), "new".to_owned()));
+        fields.push((format!("role-{i}"), role.to_owned()));
+    }
+    fields
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn nesting_too_deep_is_flagged_on_the_review(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(DEEP))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("taart.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let warning = escaped(&english("import-warn-too-deep"));
+    let page = baker.get(&path).await;
+    let html = page.text();
+    assert!(tag_of(&html, "add-1").contains(" checked"));
+    assert!(section_html(&html, 0).contains(&warning), "the dough");
+    for s in 1..=4 {
+        assert!(!section_html(&html, s).contains(&warning), "section {s}");
+    }
+
+    let refused = baker
+        .post(&format!("{path}/create"), &as_pairs(&deep_fields(true)))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    assert!(section_html(&html, 0).contains(&escaped(&english("recipe-error-nesting"))));
+    let recipes_made: i64 = sqlx::query_scalar("SELECT count(*) FROM recipe")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(recipes_made, 0);
+
+    let unticked = baker
+        .post(&format!("{path}/create"), &as_pairs(&deep_fields(false)))
+        .await;
+    let main = made_recipe(&unticked);
+    assert!(sub_links(&pool, main).await.is_empty());
+    let recipes_made: i64 = sqlx::query_scalar("SELECT count(*) FROM recipe")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(
+        recipes_made, 5,
+        "three levels below the filling are allowed"
+    );
+}

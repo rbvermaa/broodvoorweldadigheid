@@ -24,8 +24,8 @@ use recipes::import::{
 };
 use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
 use recipes::{
-    DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, Method,
-    MethodKind, Pct, RecipeInput, RecipeKind, pct_for_grams,
+    DraftInput, Ingredient, IngredientInput, IngredientRole, LineInput, LinePart, MAX_NESTING,
+    Method, MethodKind, Pct, RecipeInput, RecipeKind, pct_for_grams,
 };
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -811,6 +811,51 @@ fn optional_link(proposal: &Proposal, line: &ProposedLine) -> Option<usize> {
     }
 }
 
+/// Whether the main recipe's line for section `s` has a percentage a draft can hold: every
+/// line of the section has a weight.
+fn can_add(proposal: &Proposal, s: usize) -> bool {
+    proposal
+        .main()
+        .draft
+        .lines
+        .iter()
+        .any(|line| line.matched == Match::Section(s) && usable(line).is_some())
+}
+
+/// Whether a line goes into its draft as the review stands: it has a usable percentage,
+/// and a section it links only optionally is ticked.
+fn kept(proposal: &Proposal, review: &Review, line: &ProposedLine) -> bool {
+    usable(line).is_some()
+        && optional_link(proposal, line)
+            .is_none_or(|to| review.sections.get(to).is_some_and(|r| r.add))
+}
+
+/// How many levels of sub-recipes each section's draft would have below it, with the lines
+/// the review keeps.
+fn levels(proposal: &Proposal, review: &Review) -> Vec<usize> {
+    fn below(proposal: &Proposal, review: &Review, s: usize, depth: usize) -> usize {
+        // The proposal has no loops; this only bounds the walk.
+        if depth > proposal.sections.len() {
+            return depth;
+        }
+        proposal.sections[s]
+            .draft
+            .lines
+            .iter()
+            .filter_map(|line| match line.matched {
+                Match::Section(to) if kept(proposal, review, line) => {
+                    Some(1 + below(proposal, review, to, depth + 1))
+                }
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    (0..proposal.sections.len())
+        .map(|s| below(proposal, review, s, 0))
+        .collect()
+}
+
 /// The form field of a section: the main recipe keeps the plain name.
 fn section_field(prefix: &str, s: usize, main: bool) -> String {
     if main {
@@ -889,10 +934,11 @@ impl Review {
             sections: proposal
                 .sections
                 .iter()
-                .map(|section| SectionReview {
+                .enumerate()
+                .map(|(s, section)| SectionReview {
                     name: section.draft.name.clone(),
                     kind: section.kind.code().to_owned(),
-                    add: section.add_to_main.unwrap_or(false),
+                    add: section.add_to_main.unwrap_or(false) && can_add(proposal, s),
                 })
                 .collect(),
             method: steps_text(&main.steps),
@@ -1101,6 +1147,7 @@ fn section_views(
     ingredients: &[Ingredient],
     review: &Review,
 ) -> Vec<SectionView> {
+    let levels = levels(proposal, review);
     let mut first = 0;
     proposal
         .sections
@@ -1123,6 +1170,18 @@ fn section_views(
                 .filter_map(|user| review.sections.get(*user))
                 .map(|user| user.name.clone())
                 .collect();
+            let mut warnings: Vec<String> = section
+                .draft
+                .warnings
+                .iter()
+                .map(|w| warning(state, w))
+                .collect();
+            if section.add_to_main.is_some() && !can_add(proposal, s) {
+                warnings.push(t(state, "import-warn-section-no-weight"));
+            }
+            if levels[s] > MAX_NESTING {
+                warnings.push(t(state, "import-warn-too-deep"));
+            }
             SectionView {
                 suffix: suffix(s),
                 title: section.title.clone(),
@@ -1150,12 +1209,7 @@ fn section_views(
                         &[("recipes", users.join(", "))],
                     )
                 },
-                warnings: section
-                    .draft
-                    .warnings
-                    .iter()
-                    .map(|w| warning(state, w))
-                    .collect(),
+                warnings,
                 lines,
             }
         })
@@ -1448,6 +1502,8 @@ struct Plan {
     /// In the order to create them: a section before every section that uses it.
     recipes: Vec<PlannedRecipe>,
     new_ingredients: Vec<IngredientInput>,
+    /// Per new ingredient, the section of the first line it is for.
+    new_in: Vec<usize>,
     method: String,
     notes: String,
 }
@@ -1477,6 +1533,7 @@ fn plan(
         .map(|ingredient| (ingredient.id.get().to_string(), ingredient))
         .collect();
     let mut new_ingredients: Vec<IngredientInput> = Vec::new();
+    let mut new_in: Vec<usize> = Vec::new();
     let mut recipes = Vec::with_capacity(proposal.sections.len());
     let mut i = 0;
     for (s, section) in proposal.sections.iter().enumerate() {
@@ -1502,12 +1559,17 @@ fn plan(
         for line in &section.draft.lines {
             let index = i;
             i += 1;
-            if optional_link(proposal, line)
-                .is_some_and(|to| !review.sections.get(to).is_some_and(|r| r.add))
-            {
+            let link = optional_link(proposal, line);
+            if link.is_some_and(|to| !review.sections.get(to).is_some_and(|r| r.add)) {
                 continue;
             }
             let Some(pct) = usable(line) else {
+                if let Some(to) = link {
+                    errors.add(
+                        &format!("add-{to}"),
+                        t(state, "import-error-section-no-weight"),
+                    );
+                }
                 continue;
             };
             if let Match::Section(to) = line.matched {
@@ -1545,6 +1607,7 @@ fn plan(
                     .iter()
                     .position(|new| i18n::search_key(&new.name) == key)
                     .unwrap_or_else(|| {
+                        new_in.push(s);
                         new_ingredients.push(IngredientInput {
                             name,
                             label_name: String::new(),
@@ -1592,6 +1655,14 @@ fn plan(
             });
         }
     }
+    for (s, levels) in levels(proposal, review).into_iter().enumerate() {
+        if levels > MAX_NESTING {
+            errors.add(
+                &format!("lines{}", suffix(s)),
+                t(state, "recipe-error-nesting"),
+            );
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -1614,6 +1685,7 @@ fn plan(
     Ok(Plan {
         recipes: in_creation_order(recipes),
         new_ingredients,
+        new_in,
         method: review.method.clone(),
         notes: review.notes.clone(),
     })
@@ -1697,12 +1769,12 @@ async fn make(
 ) -> Result<Result<RecipeId, Refused>, Rejection> {
     let mut tx = state.pool.begin().await.map_err(|e| fail(state, &e))?;
     let mut created = Vec::with_capacity(plan.new_ingredients.len());
-    for input in &plan.new_ingredients {
+    for (input, section) in plan.new_ingredients.iter().zip(&plan.new_in) {
         match recipes::ingredients::create(&mut tx, input).await {
             Ok(ingredient) => created.push(ingredient.id),
             Err(recipes::Error::Duplicate) => {
                 return Ok(Err(refused(
-                    "lines",
+                    &format!("lines{}", suffix(*section)),
                     t(state, "import-error-duplicate-ingredient"),
                 )));
             }

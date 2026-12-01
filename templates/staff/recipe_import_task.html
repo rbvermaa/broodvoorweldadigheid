@@ -71,7 +71,7 @@
 {% call f::field("text", section.name, layout.t("recipe-name")?, value = section.name_value, error = errors.get(section.name), required = true) %}{% endcall %}
 {% call f::select(section.kind, layout.t("recipe-kind")?, section.kinds.iter(), error = errors.get(section.kind), required = true) %}{% endcall %}
 {%- if !section.add.is_empty() %}
-{% call f::checkbox(section.add, layout.t("import-section-add")?, checked = section.add_checked) %}{% endcall %}
+{% call f::checkbox(section.add, layout.t("import-section-add")?, checked = section.add_checked, error = errors.get(section.add)) %}{% endcall %}
 {%- endif %}
 {%- if !section.used_in.is_empty() %}
 <p class="import-used-in">{{ section.used_in }}</p>
