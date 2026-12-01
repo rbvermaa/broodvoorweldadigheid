@@ -435,7 +435,7 @@ async fn the_batches_page_lists_pieces_still_in_no_batch(pool: PgPool) {
         )
         .await;
     let page = baker.get(&list).await;
-    page.lacks("zitten nog niet in een batch");
+    page.lacks("in a batch yet");
     page.shows("261205-1");
 
     let mut conn = pool.acquire().await.expect("conn");

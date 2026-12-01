@@ -357,7 +357,7 @@ async fn only_the_owner_sees_costs(pool: PgPool) {
             )
             .await;
         assert_eq!(preview.status, StatusCode::FORBIDDEN, "{name}");
-        assert!(!preview.text.contains("0,85"), "{name}");
+        assert!(!preview.text.contains("0.85"), "{name}");
     }
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(

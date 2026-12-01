@@ -1092,7 +1092,7 @@ async fn the_schedule_warns_only_for_the_sourdough_rule_and_refuses_bad_times(po
     };
 
     add(bread).await;
-    baker.get(&path).await.lacks("zuurdesem");
+    baker.get(&path).await.lacks("than the starter allows");
 
     schedule("2026-12-04T10:00").await;
     baker.get(&path).await.shows(&english_with(
@@ -1104,14 +1104,14 @@ async fn the_schedule_warns_only_for_the_sourdough_rule_and_refuses_bad_times(po
     ));
 
     schedule("2026-12-03T15:00").await;
-    baker.get(&path).await.lacks("zuurdesem");
+    baker.get(&path).await.lacks("than the starter allows");
 
     add(rye).await;
-    baker.get(&path).await.lacks("zuurdesem");
+    baker.get(&path).await.lacks("than the starter allows");
 
     schedule("2026-12-03T03:00").await;
     let page = baker.get(&path).await;
-    page.lacks("zuurdesem");
+    page.lacks("than the starter allows");
     page.shows("value=\"2026-12-03T03:00\"");
 
     let wrong = baker
@@ -4812,7 +4812,7 @@ async fn bread_drops_are_found_by_date(pool: PgPool) {
     for q in ["5+december", "05-12", "2026-12-05", "saturday+5"] {
         let page = baker.get(&format!("/staff/bake-days?q={q}")).await;
         page.shows("Saturday 5 December 2026");
-        page.lacks("12 december 2026");
+        page.lacks("12 December 2026");
     }
     baker
         .get("/staff/bake-days?q=juli")
@@ -4820,7 +4820,7 @@ async fn bread_drops_are_found_by_date(pool: PgPool) {
         .shows(&found_none("juli"));
     let orders = baker.get("/staff/orders?q=05-12").await;
     orders.shows("Saturday 5 December 2026");
-    orders.lacks("12 december 2026");
+    orders.lacks("12 December 2026");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
