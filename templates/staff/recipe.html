@@ -46,6 +46,11 @@
 </div>
 {% endcall %}
 {% call st::detail_aside() %}
+{%- if let Some(wholegrain) = details.wholegrain %}
+{% call st::derived_card(layout.t("derived-title")?, "berekend", note = layout.t("recipe-wholegrain-note")?) %}
+{% call st::derived_row(layout.t("recipe-wholegrain")?, wholegrain) %}{% endcall %}
+{% endcall %}
+{%- endif %}
 {% call rf::label_now(details.label_now, false) %}{% endcall %}
 {% if !details.sources.is_empty() %}
 {% call st::aside_card(layout.t("recipe-source")?, "bron") %}

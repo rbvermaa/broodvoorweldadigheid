@@ -295,7 +295,7 @@ pub async fn flour_recipe(pool: &PgPool) -> Result<Recipe, Error> {
     let mut conn = pool.acquire().await?;
     let tag = unique();
     let wheat = ingredient(&mut conn, &format!("Tarwebloem {tag}"), "flour").await?;
-    let rye_name = format!("Roggebloem {tag}");
+    let rye_name = format!("Roggemeel {tag}");
     let rye = ingredient(&mut conn, &rye_name, "flour").await?;
     let water = ingredient(&mut conn, &format!("Water {tag}"), "water").await?;
     let (recipe, version): (i64, i64) = sqlx::query_as(

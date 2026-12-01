@@ -5,6 +5,7 @@
 {% import "components/layout.html" as l %}
 {% import "components/method.html" as m %}
 {% import "components/recipe.html" as r %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ heading }}{% endblock %}
@@ -39,6 +40,11 @@
 {% call d::confirm_dialog("vastzetten", layout.t("recipe-freeze")?, layout.t("recipe-freeze-text")?, layout.t("recipe-freeze-confirm")?, freeze) %}{% endcall %}
 {%- endif %}
 {% call tb::table(facts) %}{% endcall %}
+{%- if let Some(wholegrain) = wholegrain %}
+{% call st::derived_card(layout.t("derived-title")?, "berekend", note = layout.t("recipe-wholegrain-note")?) %}
+{% call st::derived_row(layout.t("recipe-wholegrain")?, wholegrain) %}{% endcall %}
+{% endcall %}
+{%- endif %}
 {%- if !notes.is_empty() %}
 <h2>{{ layout.t("recipe-notes")? }}</h2>
 <p>{{ notes }}</p>

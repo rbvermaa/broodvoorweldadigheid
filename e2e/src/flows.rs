@@ -765,7 +765,18 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     weight.clear().await?;
     weight.send_keys("2000").await?;
     weight.send_keys(Key::Enter).await?;
-    wait_for_text(driver, "#receptuur tfoot", "2,000").await
+    wait_for_text(driver, "#receptuur tfoot", "2,000").await?;
+
+    for page in [
+        recipe.path.clone(),
+        format!("/staff/recipes/{}", recipe.recipe),
+    ] {
+        driver.goto(ctx.url(&page)).await?;
+        wait_for_text(driver, "#berekend", &ctx.staff_t("recipe-wholegrain")?).await?;
+        wait_for_text(driver, "#berekend", "25%").await?;
+        fits_a_phone(driver, &format!("{page} with its wholegrain share")).await?;
+    }
+    Ok(())
 }
 
 /// On a phone the page does not scroll sideways; tables may, inside their wrapper. Headless
