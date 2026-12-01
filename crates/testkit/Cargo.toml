@@ -5,7 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-auth = { path = "../auth" }
 base64.workspace = true
 domain = { path = "../domain" }
 jiff.workspace = true

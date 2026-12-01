@@ -71,7 +71,6 @@ impl Fixture {
             password_file: &self.password_file,
             database_url: &self.source_url,
             uploads: Some(&self.uploads),
-            kanidm: None,
             run_id,
         }
     }
@@ -771,7 +770,6 @@ async fn missing_uploads_forget_the_run_and_restore_test_uses_the_previous_run()
     let missing = fixture.dir.join("no-such-uploads");
     let error = backup::run(&BackupRun {
         uploads: Some(&missing),
-        kanidm: None,
         ..fixture.backup(&repos, "2")
     })
     .await
@@ -870,7 +868,6 @@ async fn restore_test_needs_no_uploads_snapshot_when_none_were_backed_up() {
     let repos = [repo.clone()];
     backup::run(&BackupRun {
         uploads: None,
-        kanidm: None,
         ..fixture.backup(&repos, "1")
     })
     .await
@@ -1043,20 +1040,10 @@ async fn prune_keeps_the_policy_runs_and_list_shows_what_is_left() {
     let fixture = Fixture::new("prune", SEED).await;
     let repo = fixture.repo("local");
     let repos = [repo.clone()];
-    let kanidm = fixture.dir.join("kanidm");
-    std::fs::create_dir_all(&kanidm).expect("kanidm dir");
-    assert!(!backup::has_files(&kanidm));
-    assert!(!backup::has_files(&fixture.dir.join("no-such-dir")));
-    std::fs::write(kanidm.join("backup-1.json"), "{}").expect("kanidm backup");
-    assert!(backup::has_files(&kanidm));
-
     for run in ["1", "2", "3"] {
-        backup::run(&BackupRun {
-            kanidm: Some(&kanidm),
-            ..fixture.backup(&repos, run)
-        })
-        .await
-        .expect("backup");
+        backup::run(&fixture.backup(&repos, run))
+            .await
+            .expect("backup");
     }
     let rustic_repo = fixture.rustic_repo(&repo);
     let time_zone = domain::bakery_time_zone();
@@ -1065,7 +1052,7 @@ async fn prune_keeps_the_policy_runs_and_list_shows_what_is_left() {
         runs.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(),
         ["3", "2", "1"]
     );
-    assert_eq!(runs[0].parts, ["db", "kanidm", "manifest", "uploads"]);
+    assert_eq!(runs[0].parts, ["db", "manifest", "uploads"]);
     assert!(runs.iter().all(|run| run.complete));
 
     let policy = backup::Policy {
@@ -1076,7 +1063,7 @@ async fn prune_keeps_the_policy_runs_and_list_shows_what_is_left() {
     let plan = backup::prune(&rustic_repo, policy, &time_zone, Timestamp::now()).expect("prune");
     assert_eq!(plan.keep, ["3"]);
     assert_eq!(plan.forget_runs, ["2", "1"]);
-    assert_eq!(plan.forget.len(), 8);
+    assert_eq!(plan.forget.len(), 6);
     let left = backup::list(&rustic_repo).expect("list after prune");
     assert_eq!(
         left.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(),

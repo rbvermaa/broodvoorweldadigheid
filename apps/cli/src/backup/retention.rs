@@ -27,7 +27,7 @@ pub struct Run {
     /// The time of the run's first snapshot.
     pub time: Timestamp,
     pub complete: bool,
-    /// Tags other than the run tag, sorted, e.g. `db`, `kanidm`, `manifest`.
+    /// Tags other than the run tag, sorted, e.g. `db`, `manifest`, `uploads`.
     pub parts: Vec<String>,
     pub snapshots: Vec<String>,
 }

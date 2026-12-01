@@ -36,7 +36,7 @@ seven, each in its own Firefox session:
 
 | Choice | Why |
 |---|---|
-| Staff sign in through the dev login: the VM's server runs with `DEV_STAFF_LOGIN=true`, and the seed adds an owner (`oidc_sub` `e2e-owner`) | The config allows the dev login only with a loopback `BIND_ADDR` and no `TRUSTED_PROXY`, which the VM has and the images never do. Kanidm in the VM stays a follow-up |
+| Staff sign in through the dev login: the VM's server runs with `DEV_STAFF_LOGIN=true`, and the seed adds an owner (`oidc_sub` `e2e-owner`) | The config allows the dev login only with a loopback `BIND_ADDR` and no `TRUSTED_PROXY`, which the VM has and the images never do |
 | Each flow seeds its own pickup location (a window on every weekday), product, charity and customer address, named with a per-run tag | Flows never share rows, so their order does not matter, they can run again on the same database, and the login-link limit per address never applies |
 | `make e2e-local` runs the binary against a server, database and geckodriver started by hand (`e2e/README.md`); not in CI | Debugging a flow without booting the VM |
 | `payments` is a normal dependency of `e2e`, not only a dev-dependency | The mock formats and parses Mollie amounts with the server's own functions |
@@ -47,5 +47,6 @@ Follow-ups, each its own PR:
 - Visual tests of the component gallery: screenshots compared with approved images
   (image-compare in the spec), with the approved images in the repo.
 - Chromium and WebKit next to Firefox, and an iPhone window size for the customer flows.
-- Boot the OCI images with Kanidm and Caddy in the VM, as the spec's pipeline describes,
-  instead of the binaries as systemd units; staff then sign in through Kanidm.
+- Boot the OCI images with Caddy in the VM, as the spec's pipeline describes, instead of
+  the binaries as systemd units. Kanidm is gone (ADR 0063); with the browser at
+  `PUBLIC_URL`'s origin, a flow could then sign in with a WebDriver virtual authenticator.

@@ -81,7 +81,7 @@ The MVP gets the bakery selling online. Phase 2 moves recipes and labels into th
 | F11d | Public donation page | Totals per drop and per charity on the site, switched on when you are ready; never shows names or individual amounts | Phase 2 |
 | F11e | Your contribution | For admins. Per drop and per charity, the costs the bakery covers so the charity gets the full amount: BTW owed on the donations, Mollie fees, ingredient cost and other costs entered per drop (packaging, energy). Shows the total and what it means per euro donated, for example “for every €1 the charity received, you covered €0.38”. Ingredient cost uses a per-product estimate until costing (F16) ships, then the actual batch cost | MVP |
 | F12 | Privacy tools | Export and delete a customer's data; marketing consent | MVP |
-| F13 | Staff roles | Owner, baker and counter roles; passkey login checked by our own server (ADR 0063), with an emailed sign-in link as fallback, for recovery and for local testing; Kanidm is being phased out (owner 2026-12-01); owner and baker can refund an order, only the owner can cancel a whole bake day | MVP |
+| F13 | Staff roles | Owner, baker and counter roles; passkey login checked by our own server (ADR 0063), with an emailed sign-in link as fallback, for recovery and for local testing; Kanidm was removed (owner 2026-12-01); owner and baker can refund an order, only the owner can cancel a whole bake day | MVP |
 | F14 | Recipe versions | Base recipes in baker's percentages with sub-recipes, preferments and hydration, relative to the recipe's own flour (main dough = 100%, owner 2026-11-26); a version freezes once a batch uses it, and editing creates the next version | Phase 2 |
 | F14a | Batches | The baker starts each batch by hand for any quantity; each batch copies the recipe version; the baker adjusts lines and quantities with an optional reason; grams recalculate live; a batch locks when mixed; actual pieces and waste are recorded after baking | Phase 2 |
 | F14b | Promote an adjustment | Save a batch formula as the next recipe version in one action | Phase 2 |
@@ -131,7 +131,7 @@ Sources: [Belastingdienst on retention](https://www.belastingdienst.nl/wps/wcm/c
 
 ## Architecture
 
-v2 runs on one server in the bakery: a single Rust binary plus PostgreSQL and backups (Kanidm only until passkeys move into the server). The optional AI box sits on the same local network. Labels print on the Niimbot printer from the official Niimbot app, using files the system makes.
+v2 runs on one server in the bakery: a single Rust binary plus PostgreSQL and backups. The optional AI box sits on the same local network. Labels print on the Niimbot printer from the official Niimbot app, using files the system makes.
 
 ![system architecture · on-premises server, bakery devices, external services](./media/image2.png)
 
@@ -176,7 +176,7 @@ Everything we write is Rust. The few services we run but do not write are C, C++
 | PDFs | Typst used as a library, also rendering label PNGs for the Niimbot app | Rust |
 | Excel import | calamine | Rust |
 | Payments | mollie-rs, or a small own client on reqwest | Rust |
-| Staff login | Passkeys in our own server (planned) and an emailed one-time sign-in link (ADR 0062). Kanidm (OIDC, passkeys, small own client with ES256 ID tokens verified with ring) is optional and being phased out | Rust |
+| Staff login | Passkeys checked by our own server (WebAuthn on ring, ADR 0063) and an emailed one-time sign-in link (ADR 0062) | Rust |
 | Customer login | Email magic links, sessions via tower-sessions | Rust |
 | AI serving | mistral.rs, OpenAI-compatible API (llama.cpp server) | Rust (C++) |
 | Vector search | pgvector inside PostgreSQL (Qdrant) | C (Rust) |
@@ -220,7 +220,7 @@ bakflow/
 │   ├── domain/           pure types: Money, VatRate, Allergen, ids, errors, PaymentProvider trait; no I/O
 │   ├── db/               SQLx pool, migrations/, test fixtures
 │   ├── i18n/             Fluent bundles (nl, en), Dutch and English number and date formatting
-│   ├── auth/             staff sign-in (email links, OIDC), customer magic links, roles
+│   ├── auth/             staff sign-in (passkeys, email links), customer magic links, roles
 │   ├── catalog/          products, prices, BTW rates, allergens, ingredient text
 │   ├── bakedays/         bake days, cutoffs, pickup slots, per-product limits, sick-day cancel
 │   ├── orders/           cart, checkout, capacity holds, order status, audit log
@@ -243,7 +243,7 @@ bakflow/
 ├── design/               tokens.toml, component gallery, icons
 ├── templates/            Askama HTML templates
 ├── typst/                production list, pickup list, labels
-└── deploy/               compose.yaml using the Nix-built images, Caddyfile, Kanidm and backup config
+└── deploy/               compose.yaml using the Nix-built images, Caddyfile and backup config
 ```
 
 **Dependency rules**
@@ -285,7 +285,7 @@ Thirty-eight tables cover v2. Customers need no address because everything is pi
 ``` text
 Company          name, kvk, btw_id, address, settings, may_contain[],
                  may_contain_approved_by?, may_contain_approved_at?
-StaffUser        oidc_sub, name, role (owner | baker | counter)
+StaffUser        name, email, role (owner | baker | counter), passkeys; oidc_sub is dormant
 Customer         email, name, phone, marketing_consent, created_at
 BusinessAccount  customer_id, company_name, kvk, btw_id, invoice_address, invoice_email,
                  on_account_allowed
@@ -503,7 +503,7 @@ Only the shop and the Mollie webhook face the internet; everything else needs a 
 
 **Access**
 
-- Staff sign in with passkeys, which our own server checks (WebAuthn, ADR 0063), or with a one-time link emailed to their address, which is also how they recover a lost device and how local testing signs in. The owners get an email when a passkey is added or removed. Kanidm still works but is being phased out (owner 2026-12-01). Roles limit who can refund, edit allergens or close a bake day. Owner and baker can refund an order; only the owner can cancel a whole bake day.
+- Staff sign in with passkeys, which our own server checks (WebAuthn, ADR 0063), or with a one-time link emailed to their address, which is also how they recover a lost device and how local testing signs in. The owners get an email when a passkey is added or removed. Kanidm was removed (owner 2026-12-01). Roles limit who can refund, edit allergens or close a bake day. Owner and baker can refund an order; only the owner can cancel a whole bake day.
 
 - Customers log in with email magic links, so no customer passwords are stored.
 
@@ -620,7 +620,7 @@ Measured with cargo-llvm-cov: at least 80% of lines overall, and at least 95% in
 
 1.  On every push, nix flake check runs format, lint, security and licence checks and all unit, property, database, HTTP and snapshot tests in the pinned environment, plus the coverage gate.
 
-2.  nix build produces the container images; a NixOS VM test boots them with PostgreSQL, Kanidm and Caddy and runs the browser tests against them.
+2.  nix build produces the container images; a NixOS VM test boots them with PostgreSQL and Caddy and runs the browser tests against them.
 
 3.  The images are pushed to the bakery server and deployed to staging; smoke tests run, including a test order through Mollie test mode.
 

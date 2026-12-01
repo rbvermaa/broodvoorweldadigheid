@@ -1,6 +1,10 @@
 # 0010 Staff roles and sign-in with Kanidm (F13)
 
-Status: accepted, 2026-11-25
+Status: accepted, 2026-11-25. The Kanidm login, its OIDC client and the Kanidm service were
+removed on 2026-12-01: staff sign in with passkeys (ADR 0063) or an email link (ADR 0062).
+Roles, sessions, `staff_session::sign_in`, the last-owner trigger and the dev login stay as
+below; `BVW_BOOTSTRAP_OWNER_SUB` and the `sub` sign-in are gone, the `oidc_sub` column is
+dormant.
 
 ## Roles
 

@@ -18,7 +18,6 @@ pub mod healthcheck;
 #[cfg(test)]
 mod icon_set;
 pub mod icons;
-pub mod oidc_http;
 pub mod pages;
 pub mod payment_provider;
 pub mod privacy;
@@ -30,7 +29,6 @@ pub mod shop;
 pub mod site;
 pub mod staff;
 pub mod staff_email;
-pub mod staff_login;
 pub mod staff_passkey;
 pub mod staff_session;
 pub mod state;
@@ -59,7 +57,7 @@ struct Health {
 }
 
 /// Ten login requests at once per client, then one more every six seconds: the sign-in
-/// page, asking for and using an email link, and the Kanidm redirect and callback.
+/// page, asking for and using an email link, and signing in with a passkey.
 const LOGIN_BURST: u32 = 10;
 const LOGIN_PERIOD: Duration = Duration::from_secs(6);
 
@@ -103,13 +101,11 @@ pub fn router(state: AppState) -> Router {
                     staff::LOGIN_PATH,
                     get(staff::login).post(staff_email::request_link),
                 )
-                .route(staff::KANIDM_PATH, get(staff::kanidm))
                 .route(staff_passkey::SIGN_IN_PATH, post(staff_passkey::sign_in))
                 .route(
                     &format!("{}/{{token}}", staff_email::LINK_PATH),
                     get(staff_email::link_page).post(staff_email::use_link),
-                )
-                .route(staff::CALLBACK_PATH, get(staff::callback)),
+                ),
             &state,
         ),
         &state,

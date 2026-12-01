@@ -7,25 +7,13 @@
 }
 
 # Caddy's own redirect would point at port 443 inside the container, not the published port.
-http://localhost, http://idm.localhost, http://mail.localhost {
+http://localhost, http://mail.localhost {
 	redir https://{host}:{$BVW_HTTPS_PORT:8443}{uri}
 }
 
 localhost {
 	tls internal
 	reverse_proxy server:8080
-}
-
-# Kanidm (compose profile "kanidm"); without it this site answers 502.
-idm.localhost {
-	tls internal
-	# Kanidm always serves TLS itself, with the self-signed cert from cert-generate.
-	reverse_proxy https://kanidm:{$BVW_HTTPS_PORT:8443} {
-		header_up Host {host}
-		transport http {
-			tls_insecure_skip_verify
-		}
-	}
 }
 
 # Mailpit (compose profile "mail"); local runs only.

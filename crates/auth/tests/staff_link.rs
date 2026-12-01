@@ -16,7 +16,6 @@ fn no_bootstrap() -> BootstrapOwner {
 
 fn bootstrap(email: &str) -> BootstrapOwner {
     BootstrapOwner {
-        sub: None,
         email: Some(email.to_string()),
     }
 }

@@ -40,3 +40,14 @@ by step; `crates/auth/tests/webauthn.rs` has a test per step, against
 | `make staff-passkey-reset ID=…` (`cli staff passkey-reset`) removes all passkeys of one person, ends their logins and clears their user handle, under a lock on their staff row. Adding a passkey takes the same lock and needs the handle; a passkey sign-in creates its login in the transaction that updates the passkey | Lost or stolen device; they come back through the email link. A registration or sign-in in flight cannot slip past the reset |
 | The first owner still comes in through `BVW_BOOTSTRAP_OWNER_EMAIL` and the email link (ADR 0062), then adds a passkey | No separate bootstrap for passkeys |
 | No e2e flow: the e2e VM's browser does not open the site at `PUBLIC_URL`'s origin, so WebAuthn cannot run there. The server tests drive the whole flow with `testkit::FakeAuthenticator` | |
+
+## Kanidm removed
+
+Once passkeys were in, Kanidm went (owner decision 2026-12-01).
+
+| Choice | Why |
+|---|---|
+| Gone: the kanidm compose service and profile, the bvw-kanidm image, `make kanidm-setup` / `kanidm-person` / `KANIDM=1`, the Caddy `idm.localhost` site, `cli kanidm`, `cli entrypoint kanidm` and its certificate renewer, the server's OIDC client (`auth::oidc`, `/staff/login/kanidm`, `/staff/oidc/callback`, `OIDC_*`, `BVW_BOOTSTRAP_OWNER_SUB`), `testkit::FakeOidc`, and `cli backup run --kanidm` | One way in that we check ourselves, plus the email link; no second service to run, back up and renew certificates for |
+| `staff_user.oidc_sub` stays, `NOT NULL UNIQUE`, filled with a random UUID for new staff; `cli staff add` has no `--sub` | Migrations only add (CLAUDE.md rule 7); dropping the column is a later release |
+| The `kanidm` and `kanidm_ca` volumes are not deleted; compose no longer names them. `make down` passes `--remove-orphans`, so a Kanidm container from before stops | The owner deletes the volumes by hand when the old data is no longer wanted (deploy/README.md) |
+| `make smoke` checks that /staff/login carries the passkey button instead of the Kanidm redirect, and that a backup run is complete | |

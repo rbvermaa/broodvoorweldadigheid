@@ -1,31 +1,6 @@
 use std::fmt::Write as _;
 
-/// A person as the identity provider vouches for them, after it checked their login.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity {
-    pub sub: String,
-    pub name: Option<String>,
-    pub preferred_username: Option<String>,
-    pub email: Option<String>,
-    pub email_verified: bool,
-}
-
-impl Identity {
-    /// The name the provider sent, if any.
-    #[must_use]
-    pub fn claimed_name(&self) -> Option<&str> {
-        self.name.as_deref().or(self.preferred_username.as_deref())
-    }
-
-    #[must_use]
-    pub fn display_name(&self) -> &str {
-        self.claimed_name()
-            .or(self.email.as_deref())
-            .unwrap_or(&self.sub)
-    }
-}
-
-/// The lowercase form of a UUID like Kanidm's `sub`, or `None` for anything else.
+/// The lowercase form of a UUID, or `None` for anything else.
 #[must_use]
 pub fn canonical_uuid(raw: &str) -> Option<String> {
     let lower = raw.to_ascii_lowercase();
@@ -37,8 +12,7 @@ pub fn canonical_uuid(raw: &str) -> Option<String> {
     (hex && lengths == [8, 4, 4, 4, 12]).then_some(lower)
 }
 
-/// A random version 4 UUID, as the subject of staff added without Kanidm. Kanidm never
-/// issues it, so it matches no Kanidm login.
+/// A random version 4 UUID for the dormant `oidc_sub` column of a new staff member.
 #[must_use]
 pub fn random_sub() -> String {
     let mut bytes: [u8; 16] = rand::random();
@@ -61,25 +35,6 @@ pub fn random_sub() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn display_name_falls_back_to_username_email_then_subject() {
-        let mut identity = Identity {
-            sub: "uuid".to_string(),
-            name: Some("Bakker Bas".to_string()),
-            preferred_username: Some("bas".to_string()),
-            email: Some("bas@example.org".to_string()),
-            email_verified: false,
-        };
-        assert_eq!(identity.display_name(), "Bakker Bas");
-        identity.name = None;
-        assert_eq!(identity.display_name(), "bas");
-        identity.preferred_username = None;
-        assert_eq!(identity.claimed_name(), None);
-        assert_eq!(identity.display_name(), "bas@example.org");
-        identity.email = None;
-        assert_eq!(identity.display_name(), "uuid");
-    }
 
     #[test]
     fn random_subs_are_canonical_version_4_uuids() {
