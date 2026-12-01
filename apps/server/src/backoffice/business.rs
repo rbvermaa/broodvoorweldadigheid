@@ -878,7 +878,7 @@ fn line_rows(state: &AppState, overview: &InvoiceOverview) -> Vec<Vec<Cell>> {
             order.lines.iter().map(move |line| {
                 vec![
                     Cell::link(order.number.to_string(), order_path(order.id)),
-                    Cell::text(state.staff_i18n.compact_date(order.drop_date)),
+                    Cell::date(state.staff_i18n.compact_date(order.drop_date)),
                     Cell::text(line.product_name.clone()),
                     Cell::number(line.qty.to_string()),
                     Cell::number(money(line.unit_price_excl)),
@@ -1036,7 +1036,7 @@ async fn render_invoice(
                     .map(|i| {
                         vec![
                             Cell::text(i.invoice_number.clone()),
-                            Cell::text(state.staff_i18n.compact_date(i.invoice_date)),
+                            Cell::date(state.staff_i18n.compact_date(i.invoice_date)),
                             Cell::text(t_with(
                                 state,
                                 "b2b-period",

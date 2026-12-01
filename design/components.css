@@ -385,6 +385,7 @@ textarea.field-input {
 }
 
 .table-wrap {
+  position: relative;
   max-width: 100%;
   overflow-x: auto;
 }
@@ -867,6 +868,7 @@ textarea.field-input {
 }
 
 .recipe-table-wrap {
+  position: relative;
   max-width: 100%;
   overflow-x: auto;
 }

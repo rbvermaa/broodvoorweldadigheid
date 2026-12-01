@@ -73,7 +73,7 @@
 {% call fb::alert(notice.kind, notice.text) %}{% if let Some(link) = notice.link %} <a href="{{ link.href }}">{{ link.label }}</a>{% endif %}{% endcall %}
 {%- endif %}
 <div class="recipe-table-wrap">
-<table class="recipe-table">
+<table class="recipe-table{% if e.editable %} recipe-table-edit{% endif %}">
 <caption class="recipe-caption" id="receptuur-caption">{{ e.caption }}</caption>
 <thead><tr><th scope="col" class="recipe-grams">{{ layout.t("recipe-line-grams")? }}</th><th scope="col">{{ layout.t("recipe-line-part")? }}</th><th scope="col" class="recipe-pct"><span aria-hidden="true">{{ layout.t("recipe-col-pct")? }}</span><span class="visually-hidden">{{ layout.t("recipe-line-pct")? }}</span></th>{% if e.editable %}<td class="recipe-actions"></td>{% endif %}</tr></thead>
 {%- for row in e.rows %}

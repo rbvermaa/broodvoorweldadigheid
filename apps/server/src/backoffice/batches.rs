@@ -528,7 +528,7 @@ async fn grams(
             ),
             head: vec![
                 Cell::text(t(state, "batch-line")),
-                Cell::number(t(state, "batch-line-base")),
+                Cell::number(t(state, "batch-line-base")).secondary(),
                 Cell::number(t(state, "batch-line-actual")),
                 Cell::number(t(state, "batch-line-grams")),
             ],
