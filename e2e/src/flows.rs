@@ -1252,8 +1252,9 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     Ok(())
 }
 
-/// Pastes `files` (name, MIME type, bytes) as one clipboard on the element at `css`, as
-/// Safari and Firefox fire it: the files in `clipboardData`.
+/// Pastes `files` (name, MIME type, bytes) as one clipboard on the element at `css`: the
+/// files in `clipboardData`. Firefox drops the `clipboardData` given to a constructed
+/// `ClipboardEvent`, so the event carries it as its own property.
 async fn paste(
     driver: &WebDriver,
     css: &str,
@@ -1272,8 +1273,9 @@ async fn paste(
              if (arguments[1].length === 0) {
                clipboard.setData('text/plain', 'not a photo');
              }
-             document.querySelector(arguments[0]).dispatchEvent(
-               new ClipboardEvent('paste', {clipboardData: clipboard, bubbles: true, cancelable: true}));",
+             const event = new Event('paste', {bubbles: true, cancelable: true});
+             Object.defineProperty(event, 'clipboardData', {value: clipboard});
+             document.querySelector(arguments[0]).dispatchEvent(event);",
             vec![serde_json::json!(css), Value::Array(files)],
         )
         .await?;
