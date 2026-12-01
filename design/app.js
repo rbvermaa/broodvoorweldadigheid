@@ -241,15 +241,19 @@ document.addEventListener("click", (event) => {
 
 // The recipe import review (templates/staff/recipe_import_task.html): role and hydration
 // count only for a new ingredient; a chosen ingredient shows its own role.
-document.addEventListener("change", (event) => {
-  const line = event.target.closest?.("[data-import-line]");
-  if (!line) {
-    return;
-  }
+const importLine = (line) => {
   const choice = line.querySelector("[data-import-choice]");
   const role = line.querySelector("[data-import-role]");
   const fresh = choice.value === "new";
   line.querySelector("[data-import-role-text]").textContent = fresh ? "" : choice.selectedOptions[0]?.dataset.role ?? "";
   role.hidden = !fresh;
   line.querySelector("[data-import-hydration]").hidden = !(fresh && role.value === "starter");
+};
+document.addEventListener("change", (event) => {
+  const line = event.target.closest?.("[data-import-line]");
+  if (line) {
+    importLine(line);
+  }
 });
+// A reload can bring back the chosen values without a change event.
+window.addEventListener("pageshow", () => document.querySelectorAll("[data-import-line]").forEach(importLine));

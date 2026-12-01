@@ -1112,6 +1112,9 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     shown(driver, "#role-1", true).await?;
     choose(driver, "#line-0", "new").await?;
     shown(driver, "#role-0", true).await?;
+    shown(driver, "#hydration-0", false).await?;
+    choose(driver, "#role-0", "starter").await?;
+    shown(driver, "#hydration-0", true).await?;
     choose(driver, "#line-0", &kitchen.spelt.to_string()).await?;
     shown(driver, "#role-0", false).await?;
     wait_for_text(

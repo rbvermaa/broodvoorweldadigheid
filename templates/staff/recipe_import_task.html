@@ -78,7 +78,7 @@
 {%- if !line.section.is_empty() %}<span class="import-section">{{ line.section }}</span>{% endif -%}
 </td>
 {%- if line.left_out.is_empty() %}
-<td class="import-choice{% if !choice_error.is_empty() %} field-invalid{% endif %}"><select class="field-input" id="{{ line.choice }}" name="{{ line.choice }}" aria-labelledby="import-col-ingredient import-read-{{ line.index }}" data-import-choice{% call f::described(line.choice, "", choice_error, true, false) %}{% endcall %}>
+<td class="import-choice{% if !choice_error.is_empty() %} field-invalid{% endif %}"><select class="field-input" id="{{ line.choice }}" name="{{ line.choice }}" aria-labelledby="import-col-ingredient import-read-{{ line.index }}" data-import-choice required{% if !line.warnings.is_empty() || !choice_error.is_empty() %} aria-describedby="{% if !choice_error.is_empty() %}{{ line.choice }}-error{% endif %}{% if !line.warnings.is_empty() && !choice_error.is_empty() %} {% endif %}{% if !line.warnings.is_empty() %}import-warnings-{{ line.index }}{% endif %}"{% endif %}{% if !choice_error.is_empty() %} aria-invalid="true"{% endif %}>
 <option value="">{{ layout.t("select-placeholder")? }}</option>
 {%- for option in line.options %}
 <option value="{{ option.value }}"{% if !option.role.is_empty() %} data-role="{{ option.role }}"{% endif %}{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
@@ -105,7 +105,7 @@
 {%- call f::help(line.hydration, "", hydration_error) %}{% endcall %}
 {%- if !line.left_out.is_empty() %}<p class="import-left-out">{{ line.left_out }}</p>{% endif %}
 {%- if !line.warnings.is_empty() %}
-<ul class="import-warnings">
+<ul class="import-warnings" id="import-warnings-{{ line.index }}">
 {%- for warning in line.warnings %}
 <li>{{ warning }}</li>
 {%- endfor %}

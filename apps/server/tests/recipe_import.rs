@@ -755,6 +755,33 @@ async fn the_review_is_a_table_with_a_row_group_per_line(pool: PgPool) {
         "import-warn-not-a-weight",
         &[("unit", "el")]
     ))));
+    assert!(
+        tag_of(table, "line-1").contains("aria-describedby=\"import-warnings-1\""),
+        "the select names its warnings"
+    );
+
+    let refused = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "starter"),
+                ("line-2", "new"),
+                ("role-2", "water"),
+            ],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let page = refused.text();
+    let hydration = tag_of(&page, "hydration-1");
+    assert!(!hydration.contains(" hidden"), "{hydration}");
+    assert!(hydration.contains("aria-describedby=\"hydration-1-error\""));
+    assert!(!tag_of(&page, "role-0").contains(" hidden"));
+    assert!(tag_of(&page, "hydration-0").contains(" hidden"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
