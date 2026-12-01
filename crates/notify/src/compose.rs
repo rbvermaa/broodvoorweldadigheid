@@ -11,6 +11,8 @@ use jiff::civil::Date;
 use crate::content::{Block, Content, Fact, Lines, Link, RenderError, Row};
 use crate::email::{Email, EmailKind};
 
+mod staff;
+
 /// The trade name, address and KvK number every email carries (Compliance).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Company {
@@ -172,7 +174,8 @@ pub struct SubscriptionConfirmation {
     pub confirm_url: String,
 }
 
-/// A customer's magic link to sign in (spec, Security; ADR 0029).
+/// A magic link to sign in: a customer's (spec, Security; ADR 0029) or a staff member's
+/// (ADR 0062).
 #[derive(Clone, PartialEq, Eq)]
 pub struct LoginLink {
     pub to: String,
@@ -759,6 +762,7 @@ impl<'a> Composer<'a> {
             None => None,
         };
         let content = Content {
+            lang: self.i18n.locale().html_lang(),
             subject: parts.subject,
             brand: self.t("app-name", &[])?,
             tagline: self.t("tagline", &[])?,

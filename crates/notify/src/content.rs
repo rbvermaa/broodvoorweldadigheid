@@ -7,6 +7,8 @@ use askama::Template;
 use crate::style::{self, StyleError};
 
 pub(crate) struct Content {
+    /// `<html lang>` of the translator that wrote the texts.
+    pub lang: &'static str,
     pub subject: String,
     pub brand: String,
     pub tagline: String,
