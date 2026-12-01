@@ -57,7 +57,7 @@ and add a new one:
     make staff-passkey-reset ID=3     # id from make staff-list
 
 Kanidm is gone (ADR 0063). A stack that ran it still has the volumes `bvw_kanidm` and
-`bvw_kanidm_ca`; nothing uses them. Delete them by hand once you no longer want the old
+`bvw_kanidm_ca` (`bvw` is the `make up` project name); nothing uses them. Delete them by hand once you no longer want the old
 Kanidm data (`make down` first, so no container holds them):
 
     docker volume rm bvw_kanidm bvw_kanidm_ca

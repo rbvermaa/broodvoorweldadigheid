@@ -20,7 +20,7 @@ fn add(pool: &PgPool, email: &str, role: Role) -> Command {
     Command::Staff(StaffCommand::Add {
         database_url: database_url(pool),
         name: "Bakker Bas".to_string(),
-        email: Some(email.to_string()),
+        email: email.to_string(),
         role,
     })
 }
@@ -43,11 +43,11 @@ async fn staff_add_stores_the_person_with_the_role_and_a_random_sub(pool: PgPool
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn staff_add_needs_an_email(pool: PgPool) {
-    for email in [None, Some(""), Some("  ")] {
+    for email in ["", "  "] {
         let command = Command::Staff(StaffCommand::Add {
             database_url: database_url(&pool),
             name: "Tineke".to_string(),
-            email: email.map(str::to_string),
+            email: email.to_string(),
             role: Role::Counter,
         });
         let error = execute(command, jiff::Timestamp::UNIX_EPOCH)
@@ -128,7 +128,7 @@ async fn a_mistyped_email_is_refused(pool: PgPool) {
         let command = Command::Staff(StaffCommand::Add {
             database_url: database_url(&pool),
             name: "Bas".to_string(),
-            email: Some(email.to_string()),
+            email: email.to_string(),
             role: Role::Baker,
         });
         let error = execute(command, jiff::Timestamp::UNIX_EPOCH)

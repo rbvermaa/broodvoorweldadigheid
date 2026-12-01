@@ -47,12 +47,8 @@ pub enum StaffCommand {
         database_url: String,
         #[arg(long, env = "STAFF_NAME", value_parser = trimmed)]
         name: String,
-        #[arg(
-            long,
-            env = "STAFF_EMAIL",
-            help = "where sign-in links go; empty means none"
-        )]
-        email: Option<String>,
+        #[arg(long, env = "STAFF_EMAIL", help = "where sign-in links go")]
+        email: String,
         #[arg(long, env = "STAFF_ROLE", help = "owner, baker or counter")]
         role: auth::Role,
     },
@@ -210,7 +206,7 @@ pub enum Error {
     Db(#[from] db::Error),
     #[error(transparent)]
     Staff(#[from] auth::staff::Error),
-    #[error("staff add needs --email; without it the person cannot sign in")]
+    #[error("staff add needs a non-empty --email; without it the person cannot sign in")]
     NoWayToSignIn,
     #[error("{0:?} is not an email address")]
     BadEmail(String),
@@ -268,7 +264,7 @@ async fn execute_staff(command: StaffCommand, now: jiff::Timestamp) -> Result<()
             email,
             role,
         } => {
-            let email = checked_email(email.as_deref())?;
+            let email = checked_email(Some(&email))?;
             if email.is_none() {
                 return Err(Error::NoWayToSignIn);
             }
@@ -594,7 +590,7 @@ mod tests {
             panic!("expected staff add, got {cli:?}");
         };
         assert_eq!(role, auth::Role::Baker);
-        assert_eq!(email.as_deref(), Some("bas@example.org"));
+        assert_eq!(email, "bas@example.org");
 
         let error = Cli::try_parse_from([
             "cli",
@@ -638,6 +634,8 @@ mod tests {
                 "add",
                 "--database-url",
                 "postgres://db",
+                "--email",
+                "bas@example.org",
                 "--name",
                 name,
                 "--role",

@@ -30,7 +30,7 @@ pub struct BootstrapOwner {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("a staff user with this OIDC subject already exists")]
+    #[error("a staff user with this oidc_sub already exists")]
     DuplicateSub,
     #[error("the last active owner cannot be removed, demoted or deactivated")]
     LastOwner,
