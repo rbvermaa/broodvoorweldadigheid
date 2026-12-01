@@ -1221,6 +1221,15 @@ async fn the_recipe_group_shows_the_version_bake_loss_and_missing_dough(pool: Pg
     assert_eq!(weighed.status, StatusCode::OK, "{}", weighed.text);
     weighed.shows(&english_with("product-bake-loss", &[("pct", "20")]));
     weighed.lacks(&english("product-recipe-no-dough"));
+
+    let heavier = baker
+        .htmx(
+            &product_field(id, "unit_weight"),
+            &[("unit_weight", "1200")],
+        )
+        .await;
+    assert_eq!(heavier.status, StatusCode::OK, "{}", heavier.text);
+    heavier.lacks("Bake loss");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1330,7 +1339,8 @@ async fn a_product_is_made_from_a_recipe_page(pool: PgPool) {
         )
         .await;
     assert_eq!(gone.status, StatusCode::UNPROCESSABLE_ENTITY);
-    gone.shows(&english("product-error-recipe"));
+    gone.shows(&english("product-error-recipe-gone"));
+    gone.lacks("name=\"recept\"");
     let mut conn = pool.acquire().await.expect("conn");
     assert_eq!(
         products::list_all(&mut conn).await.expect("list").len(),

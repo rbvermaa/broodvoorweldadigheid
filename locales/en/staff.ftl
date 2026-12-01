@@ -126,6 +126,7 @@ product-recipe-version = Version { $n } in use
 product-recipe-no-version = This recipe has no version in use, so ingredient needs, costing and allergens can’t use it yet.
 product-recipe-no-dough = Fill in the dough per piece. Without it, ingredient needs and costing can’t count this product.
 product-error-recipe = Choose a recipe from the list.
+product-error-recipe-gone = That recipe no longer exists. Add the product without it, or go back to the recipes.
 product-recheck-recipe = You changed the recipe. Check the allergens and ingredients and approve them again.
 product-bake-loss = Bake loss { $pct }%
 product-new-from-recipe = Made from the recipe { $recipe }. Fill in the weight each; the dough per piece is for ingredient needs and costing.

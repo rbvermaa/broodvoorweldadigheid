@@ -540,9 +540,10 @@ impl FieldsView {
     }
 }
 
-/// (dough − weight) ÷ dough in whole percent, half up; `None` unless both are above 0.
+/// (dough − weight) ÷ dough in whole percent, half up; `None` unless both are above 0 and
+/// the piece weighs no more than its dough.
 fn bake_loss_pct(dough: i32, weight: i32) -> Option<i64> {
-    if dough <= 0 || weight <= 0 {
+    if dough <= 0 || weight <= 0 || weight > dough {
         return None;
     }
     let dough = i64::from(dough);
@@ -925,14 +926,12 @@ async fn source_recipe(state: &AppState, raw: &str) -> Step<Option<recipes::Reci
     }
 }
 
-fn source_line(state: &AppState, raw: &str, recipe: Option<&recipes::Recipe>) -> (String, String) {
-    let text = recipe.map_or_else(String::new, |recipe| {
-        t_with(
-            state,
-            "product-new-from-recipe",
-            &[("recipe", recipe.name.clone())],
-        )
-    });
+fn source_line(state: &AppState, raw: &str, recipe: &recipes::Recipe) -> (String, String) {
+    let text = t_with(
+        state,
+        "product-new-from-recipe",
+        &[("recipe", recipe.name.clone())],
+    );
     (raw.to_owned(), text)
 }
 
@@ -952,7 +951,7 @@ pub async fn new_form(
                 .await?
                 .ok_or_else(|| not_found(&state))?;
             form.name.clone_from(&recipe.name);
-            line = Some(source_line(&state, raw, Some(&recipe)));
+            line = Some(source_line(&state, raw, &recipe));
         }
         render_new(
             &state,
@@ -987,7 +986,8 @@ pub async fn create(
         };
         let line = source
             .as_ref()
-            .map(|recipe| source_line(&state, raw, recipe.as_ref()));
+            .and_then(Option::as_ref)
+            .map(|recipe| source_line(&state, raw, recipe));
         let mut form = ProductForm::empty();
         form.take(Field::Name, &fields);
         form.take(Field::UnitWeight, &fields);
@@ -997,7 +997,7 @@ pub async fn create(
         let mut checked = form.validate_new(&state);
         if matches!(source, Some(None)) {
             let mut errors = checked.err().unwrap_or_default();
-            errors.add("recipe", t(&state, "product-error-recipe"));
+            errors.add("recipe", t(&state, "product-error-recipe-gone"));
             checked = Err(errors);
         }
         let input = match checked {
@@ -1024,7 +1024,7 @@ pub async fn create(
                 Err(recipes::Error::NotFound) => {
                     drop(tx);
                     let mut errors = Errors::default();
-                    errors.add("recipe", t(&state, "product-error-recipe"));
+                    errors.add("recipe", t(&state, "product-error-recipe-gone"));
                     return render_new(
                         &state,
                         &session,

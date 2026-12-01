@@ -126,6 +126,7 @@ product-recipe-version = Versie { $n } in gebruik
 product-recipe-no-version = Dit recept heeft geen versie in gebruik, dus ingrediëntbehoefte, kostprijs en allergenen kunnen het nog niet gebruiken.
 product-recipe-no-dough = Vul het deeg per stuk in. Zonder telt dit product niet mee in de ingrediëntbehoefte en de kostprijs.
 product-error-recipe = Kies een recept uit de lijst.
+product-error-recipe-gone = Dat recept bestaat niet meer. Voeg het product toe zonder recept, of ga terug naar de recepten.
 product-recheck-recipe = Je hebt het recept gewijzigd. Controleer de allergenen en ingrediënten en keur ze opnieuw goed.
 product-bake-loss = Bakverlies { $pct }%
 product-new-from-recipe = Gemaakt van het recept { $recipe }. Vul het gewicht per stuk in; het deeg per stuk is voor de ingrediëntbehoefte en de kostprijs.
