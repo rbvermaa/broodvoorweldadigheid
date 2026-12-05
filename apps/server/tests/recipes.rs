@@ -1954,6 +1954,47 @@ async fn each_ingredient_field_saves_on_its_own(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn starter_hydration_shows_and_saves_in_tenths(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let hydration = |typed: &'static str| [("role", "starter"), ("hydration", typed)];
+
+    let rounded = baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("75.25"))
+        .await;
+    assert_eq!(rounded.status, StatusCode::OK, "{}", rounded.text);
+    rounded.shows("value=\"75.3\"");
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(stored, Some(Pct::from_thousandths(75_300)));
+
+    sqlx::query("UPDATE ingredient SET starter_hydration_x1000 = 66667 WHERE id = $1")
+        .bind(k.salt.get())
+        .execute(&pool)
+        .await
+        .expect("older value");
+    let page = baker.get(&ingredient_page(k.salt)).await;
+    page.shows("value=\"66.7\"");
+    page.lacks("66.667");
+    let kept = baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("66.7"))
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(
+        stored,
+        Some(Pct::from_thousandths(66_667)),
+        "posted back as shown"
+    );
+
+    baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("66,75"))
+        .await;
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(stored, Some(Pct::from_thousandths(66_800)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_refused_field_keeps_what_was_typed_and_says_why(pool: PgPool) {
     let app = app(pool.clone());
     let k = kitchen(&pool).await;

@@ -19,7 +19,7 @@ use recipes::{
 use serde::Deserialize;
 use tower_sessions::Session;
 
-use super::form::{Errors, Fields, parse_pct, pct_value};
+use super::form::{Errors, Fields, bakers_pct_value, kept_or_rounded, parse_pct};
 use super::products::AllergenBox;
 use super::reports::money;
 use super::{
@@ -51,9 +51,12 @@ pub const fn role_label(role: IngredientRole) -> &'static str {
     }
 }
 
-/// A starter's hydration as typed, from 0 to 500%.
+/// A starter's hydration as typed, from 0 to 500%, rounded half up to 0.1% like a baker's
+/// percentage (ADR 0053).
 pub fn parse_hydration(input: &str) -> Option<Pct> {
-    parse_pct(input).filter(|h| *h <= MAX_STARTER_HYDRATION)
+    parse_pct(input)
+        .filter(|h| *h <= MAX_STARTER_HYDRATION)
+        .map(recipes::flour::step)
 }
 
 pub struct IngredientForm {
@@ -148,7 +151,10 @@ impl Change {
             Self::Name(name) => input.name = name,
             Self::Role(role, hydration) => {
                 input.role = role;
-                input.hydration = hydration;
+                input.hydration = match (hydration, current.hydration) {
+                    (Some(typed), Some(stored)) => Some(kept_or_rounded(typed, stored)),
+                    (typed, _) => typed,
+                };
             }
             Self::Allergens(allergens) => input.allergens = allergens,
             Self::Supplier(supplier) => input.supplier_name = supplier,
@@ -175,7 +181,10 @@ impl IngredientForm {
             name: ingredient.name.clone(),
             label_name: ingredient.label_name.clone(),
             role: ingredient.role.code().to_owned(),
-            hydration: ingredient.hydration.map(pct_value).unwrap_or_default(),
+            hydration: ingredient
+                .hydration
+                .map(bakers_pct_value)
+                .unwrap_or_default(),
             supplier: ingredient.supplier_name.clone(),
             allergens: boxes(|a| ingredient.allergens.contains(&a)),
         }

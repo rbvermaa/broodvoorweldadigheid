@@ -109,5 +109,10 @@ percentages, at best one decimal — always round them."
 
 Scaling back, grams typed on a flour line land within (n + 1) times the grams of 0.1% plus
 2 g of what was typed, for n flour lines; an imported line within (n + 1) times the grams
-of 0.1% of the flour plus 2 g (property tests). Starter hydration stays in thousandths: it
-is not a baker's percentage.
+of 0.1% of the flour plus 2 g (property tests).
+
+Starter hydration (amended 2026-12-05): shown and typed in steps of 0.1% too, rounded half
+up (`parse_hydration`, `bakers_pct_value`). Stored values stay in thousandths and are not
+rewritten; a hydration posted back as shown keeps what is stored (`kept_or_rounded`), so
+saving the role of a starter that a frozen version uses is not refused for a rounding. A
+hydration read from photos is compared as read.
