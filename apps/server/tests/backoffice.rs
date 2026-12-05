@@ -552,6 +552,46 @@ async fn a_new_product_is_saved_but_not_approved(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_product_list_links_each_recipe(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let linked = product(&pool).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let (recipe, _) = recipes::recipes::create(
+        &mut conn,
+        &recipes::RecipeInput {
+            name: "Desembrood".to_owned(),
+            kind: recipes::RecipeKind::Dough,
+        },
+    )
+    .await
+    .expect("recipe");
+    recipes::recipes::link_product(&mut conn, recipe.id, linked)
+        .await
+        .expect("linked");
+    let mut plain = sourdough();
+    plain.name_nl = "Zonder recept".to_owned();
+    products::create(&mut conn, &plain).await.expect("product");
+
+    let list = baker.get("/staff/products").await;
+    assert_eq!(list.status, StatusCode::OK);
+    list.shows(&format!(
+        "<th scope=\"col\" class=\"table-col-secondary\">{}</th>",
+        english("product-recipe")
+    ));
+    list.shows(&format!(
+        "<td class=\"table-col-secondary\"><a href=\"/staff/recipes/{}\">Desembrood</a></td>",
+        recipe.id.get()
+    ));
+    let row = &list.text[list.text.find("Zonder recept").expect("row")..];
+    let row = &row[..row.find("</tr>").expect("row end")];
+    assert!(
+        row.contains("<td class=\"table-col-secondary\"></td>"),
+        "{row}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn wrong_product_input_gets_english_messages(pool: PgPool) {
     let app = app(pool.clone());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;

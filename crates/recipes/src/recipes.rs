@@ -1693,6 +1693,28 @@ pub async fn products(
     .collect())
 }
 
+/// The recipe of each product made from one, by product.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn product_recipes(
+    conn: &mut PgConnection,
+) -> Result<HashMap<ProductId, (RecipeId, String)>, Error> {
+    Ok(sqlx::query!(
+        "SELECT p.id, r.id AS recipe_id, r.name FROM product p JOIN recipe r ON r.id = p.recipe_id"
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        (
+            ProductId::new(row.id),
+            (RecipeId::new(row.recipe_id), row.name),
+        )
+    })
+    .collect())
+}
+
 /// Makes the product use this recipe, replacing any recipe it had.
 ///
 /// # Errors
