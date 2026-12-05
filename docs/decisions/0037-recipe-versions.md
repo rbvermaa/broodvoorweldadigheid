@@ -78,7 +78,8 @@ Open:
   for yield, which batches (F14a) can add.
 - No delete or archive for ingredients and recipes yet.
 - The weight field on a version starts at 700 g (owner, 2026-12-05; was 1000 g), not at a
-  linked product's dough weight.
+  linked product's dough weight. Amended 2026-12-05: it starts at the recipe's saved dough
+  per piece when there is one, see below.
 
 **Promoting a batch (F14b, amended 2026-11-25).** "Opslaan als nieuwe receptversie" on a
 batch page saves the batch's formula as the next version of its recipe, through
@@ -120,3 +121,13 @@ ingredient should count in total flour and hydration, with its own hydration.
 | When a change involves a starter (to or from the role, or its hydration), every draft that holds the ingredient, directly or through sub-recipes, keeps its grams and its total flour: all its own percentages are multiplied by old flour ÷ new flour (`Formula::rebased`), half up to 0.001% and at least 0.001%. All new percentages are worked out before any draft is written. A draft whose new percentages go above 1000% keeps its own and shows the total-flour warning | The baker weighed grams; the percentages follow the new flour base. Rewriting the lines clears the allergen approval of products whose version in use is that draft, like any line change |
 | Other role changes (flour, water, other) keep the percentages as before | Unchanged behaviour |
 | The starter's row shows "Desem 100%" (a missing hydration is a warning on the row), a sub-recipe row its own hydration, and the footer "Waarvan uit desem: x g bloem en y g water" | Compact, on the phone too |
+
+**Dough per piece on the recipe (F14, F10, amended 2026-12-05).** Owner: a recipe keeps the
+weight it is baked at, so its version page and a product made from it start there.
+
+| Choice | Why |
+|---|---|
+| `recipe.dough_g_per_piece`, nullable, 1 to 1,000,000 g (the bound of a batch), on the recipe, not on `recipe_version` | It is the size of the bread, not part of the formula: a new version changes the percentages, not the weight of a loaf. On the recipe it holds for every version, also the one in use (`current_version_id`), and saving it is not a recipe change: it does not freeze or copy a version or touch allergen approvals |
+| It saves on its own on the recipe page (ADR 0056), with any version frozen or not | It is a setting of the recipe, like its name |
+| A version page without `gewicht` or `stuks` in the URL opens at it; without it at 700 g. The URL still wins | The URL keeps the scale per viewer, as before |
+| "Nieuw product" from a recipe fills the product's dough per piece with it; the field stays editable, and the product keeps its own `dough_g_per_piece` | A product may be cut differently from the recipe's usual loaf; batches read the product's value |

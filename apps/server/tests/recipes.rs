@@ -3435,3 +3435,107 @@ async fn a_version_starts_at_700_grams_of_dough(pool: PgPool) {
     page.shows("<td class=\"recipe-grams\">400</td>");
     page.shows("<td class=\"recipe-grams\">300</td>");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_saved_dough_weight_opens_the_version_and_fills_a_new_product(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let (recipe, version) = draft_with(
+        &pool,
+        "Proefbrood",
+        vec![
+            line(LinePart::Ingredient(k.flour), 100_000),
+            line(LinePart::Ingredient(k.water), 75_000),
+        ],
+    )
+    .await;
+    let path = format!("/staff/recipes/{}", recipe.get());
+    baker
+        .get(&path)
+        .await
+        .shows("id=\"dough_weight\" name=\"dough_weight\" value=\"\"");
+
+    let saved = baker
+        .htmx_post(
+            &format!("{path}/veld/dough_weight"),
+            &[("dough_weight", "875")],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("id=\"dough_weight\" name=\"dough_weight\" value=\"875\"");
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        store::get(&mut conn, recipe)
+            .await
+            .expect("recipe")
+            .dough_g_per_piece,
+        Some(875)
+    );
+    drop(conn);
+
+    let page = baker.get(&version_path(recipe, version)).await;
+    page.shows(&english_with("recipe-lines-caption", &[("grams", "875")]));
+    page.shows("<td class=\"recipe-grams\">500</td>");
+    page.shows("<td class=\"recipe-grams\">375</td>");
+    baker
+        .get(&format!("{}/edit", version_path(recipe, version)))
+        .await
+        .shows("id=\"gewicht\" name=\"gewicht\" value=\"875\"");
+    baker
+        .get(&format!(
+            "{}/edit?gewicht=1400",
+            version_path(recipe, version)
+        ))
+        .await
+        .shows("id=\"gewicht\" name=\"gewicht\" value=\"1400\"");
+
+    baker
+        .get(&format!("/staff/products/new?recept={}", recipe.get()))
+        .await
+        .shows("id=\"dough_weight\" name=\"dough_weight\" value=\"875\"");
+
+    let refused = baker
+        .htmx_post(
+            &format!("{path}/veld/dough_weight"),
+            &[("dough_weight", "veel")],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows("id=\"toast-veld-dough_weight\" role=\"alert\"");
+    refused.shows(&english("recipe-dough-weight-error"));
+    refused.shows("value=\"veel\"");
+    let plain = baker
+        .post(
+            &format!("{path}/veld/dough_weight"),
+            &[("dough_weight", "0")],
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("recipe-dough-weight-error"));
+
+    baker
+        .post(
+            &format!("{path}/veld/dough_weight"),
+            &[("dough_weight", " ")],
+        )
+        .await
+        .redirects_to(&path);
+    baker
+        .get(&version_path(recipe, version))
+        .await
+        .shows(&english_with("recipe-lines-caption", &[("grams", "700")]));
+    baker
+        .get(&format!("/staff/products/new?recept={}", recipe.get()))
+        .await
+        .shows("id=\"dough_weight\" name=\"dough_weight\" value=\"\"");
+
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let forbidden = counter
+        .post(
+            &format!("{path}/veld/dough_weight"),
+            &[("dough_weight", "900")],
+        )
+        .await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+}

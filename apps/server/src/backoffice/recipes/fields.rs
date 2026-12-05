@@ -29,6 +29,7 @@ use crate::state::AppState;
 pub enum Field {
     Name,
     Kind,
+    DoughWeight,
     /// How the recipe shows on labels and its name there: one form, they go together.
     Label,
     LeadTime,
@@ -37,9 +38,10 @@ pub enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Name,
         Self::Kind,
+        Self::DoughWeight,
         Self::Label,
         Self::LeadTime,
         Self::Notes,
@@ -50,6 +52,7 @@ impl Field {
         match self {
             Self::Name => "name",
             Self::Kind => "kind",
+            Self::DoughWeight => "dough_weight",
             Self::Label => "label",
             Self::LeadTime => "lead_time",
             Self::Notes => "notes",
@@ -66,6 +69,7 @@ impl Field {
         match self {
             Self::Name => "recipe-name",
             Self::Kind => "recipe-kind",
+            Self::DoughWeight => "recipe-dough-weight",
             Self::Label => "recipe-label-heading",
             Self::LeadTime => "recipe-lead-time",
             Self::Notes => "recipe-notes",
@@ -95,6 +99,7 @@ pub struct FieldsView {
     pub kinds: Vec<SelectOption>,
     pub label_modes: Vec<SelectOption>,
     pub label_name: String,
+    pub dough_weight: String,
     pub errors: Errors,
 }
 
@@ -106,6 +111,10 @@ impl FieldsView {
             kinds: kind_options(state, recipe.kind.code()),
             label_modes: label_modes(state, recipe.label.compound),
             label_name: recipe.label.name.clone(),
+            dough_weight: recipe
+                .dough_g_per_piece
+                .map(|g| g.to_string())
+                .unwrap_or_default(),
             errors: Errors::default(),
         }
     }
@@ -177,6 +186,19 @@ async fn store_field(
                 kind,
             })
             .await
+        }
+        Field::DoughWeight => {
+            let raw = fields.text("dough_weight");
+            raw.clone_into(&mut v.dough_weight);
+            let grams = raw
+                .parse::<u32>()
+                .ok()
+                .filter(|g| (1..=store::MAX_DOUGH_PER_PIECE_G).contains(g));
+            if grams.is_none() && !raw.is_empty() {
+                errors.add("dough_weight", t(state, "recipe-dough-weight-error"));
+                return Ok(Err(errors));
+            }
+            store::set_dough_per_piece(&mut conn, recipe.id, grams).await
         }
         _ => {
             let mode = fields.text("op_etiket");

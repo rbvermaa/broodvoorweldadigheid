@@ -13,6 +13,7 @@
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 {% call rf::name() %}{% endcall %}
 {% call rf::kind() %}{% endcall %}
+{% call rf::dough_weight() %}{% endcall %}
 {% call rf::label() %}{% endcall %}
 <section>
 <h2>{{ layout.t("recipe-versions")? }}</h2>

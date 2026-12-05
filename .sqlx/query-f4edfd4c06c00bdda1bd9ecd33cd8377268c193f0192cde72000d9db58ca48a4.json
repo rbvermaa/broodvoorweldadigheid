@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,\n            v.version AS \"current_version?\",\n            coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),\n                '{}') AS \"products!\"\n        FROM recipe r\n        LEFT JOIN recipe_version v ON v.id = r.current_version_id\n        LEFT JOIN product p ON p.recipe_id = r.id\n        GROUP BY r.id, v.version\n        ORDER BY lower(r.name), r.id",
+  "query": "UPDATE recipe SET dough_g_per_piece = $2 WHERE id = $1\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
   "describe": {
     "columns": [
       {
@@ -71,24 +71,21 @@
       },
       {
         "ordinal": 6,
-        "name": "current_version?",
+        "name": "dough_g_per_piece",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recipe_version",
-            "name": "version"
+            "table": "recipe",
+            "name": "dough_g_per_piece"
           }
         }
-      },
-      {
-        "ordinal": 7,
-        "name": "products!",
-        "type_info": "TextArray",
-        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
     },
     "nullable": [
       false,
@@ -97,9 +94,8 @@
       true,
       true,
       false,
-      false,
-      null
+      true
     ]
   },
-  "hash": "0ef97a5f27ffaac0427d914d615a58486e08863919fbd66741cb4aa13d93cbd0"
+  "hash": "f4edfd4c06c00bdda1bd9ecd33cd8377268c193f0192cde72000d9db58ca48a4"
 }

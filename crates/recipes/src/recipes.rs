@@ -37,6 +37,9 @@ pub struct Recipe {
     /// The version production uses.
     pub current_version_id: Option<RecipeVersionId>,
     pub label: LabelSetting,
+    /// Grams of dough for one piece; where a version opens and what a product made from
+    /// the recipe starts with.
+    pub dough_g_per_piece: Option<u32>,
 }
 
 /// How a recipe shows on the ingredient list of a recipe that uses it (F17, ADR 0046).
@@ -51,6 +54,9 @@ pub struct LabelSetting {
 
 /// The longest label name, in characters.
 pub const MAX_LABEL_NAME: usize = 80;
+
+/// The heaviest dough per piece, in grams; the same bound as a batch's.
+pub const MAX_DOUGH_PER_PIECE_G: u32 = 1_000_000;
 
 impl Recipe {
     /// The name this recipe has on an ingredient list as a compound ingredient; `None`
@@ -143,6 +149,7 @@ struct RecipeRow {
     current_version_id: Option<i64>,
     label_compound: Option<bool>,
     label_name: String,
+    dough_g_per_piece: Option<i32>,
 }
 
 impl TryFrom<RecipeRow> for Recipe {
@@ -158,6 +165,11 @@ impl TryFrom<RecipeRow> for Recipe {
                 compound: row.label_compound,
                 name: row.label_name,
             },
+            dough_g_per_piece: row
+                .dough_g_per_piece
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|_| Error::Corrupt("recipe.dough_g_per_piece".to_owned()))?,
         })
     }
 }
@@ -300,7 +312,7 @@ pub async fn change(
     let updated = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET name = $2, kind = $3 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
         id.get(),
         input.name.trim(),
         input.kind.code(),
@@ -319,7 +331,7 @@ pub async fn change(
 pub async fn get(conn: &mut PgConnection, id: RecipeId) -> Result<Recipe, Error> {
     sqlx::query_as!(
         RecipeRow,
-        "SELECT id, name, kind, current_version_id, label_compound, label_name
+        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece
         FROM recipe WHERE id = $1",
         id.get(),
     )
@@ -348,7 +360,7 @@ pub async fn set_label(
     let updated = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET label_compound = $2, label_name = $3 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
         id.get(),
         setting.compound,
         name,
@@ -361,6 +373,37 @@ pub async fn set_label(
     Ok(updated)
 }
 
+/// Sets the dough weight of one piece; `None` clears it.
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::Invalid`] (`dough_g_per_piece`) outside 1 to
+/// [`MAX_DOUGH_PER_PIECE_G`].
+pub async fn set_dough_per_piece(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    grams: Option<u32>,
+) -> Result<Recipe, Error> {
+    let grams = grams
+        .map(|g| {
+            i32::try_from(g)
+                .ok()
+                .filter(|_| (1..=MAX_DOUGH_PER_PIECE_G).contains(&g))
+                .ok_or(Error::Invalid("dough_g_per_piece"))
+        })
+        .transpose()?;
+    sqlx::query_as!(
+        RecipeRow,
+        "UPDATE recipe SET dough_g_per_piece = $2 WHERE id = $1
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+        id.get(),
+        grams,
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()
+}
+
 /// The compound ingredient name of every recipe that shows as one (F17).
 ///
 /// # Errors
@@ -368,7 +411,8 @@ pub async fn set_label(
 pub async fn compound_names(conn: &mut PgConnection) -> Result<HashMap<RecipeId, String>, Error> {
     let rows = sqlx::query_as!(
         RecipeRow,
-        "SELECT id, name, kind, current_version_id, label_compound, label_name FROM recipe",
+        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece
+        FROM recipe",
     )
     .fetch_all(conn)
     .await?;
@@ -389,6 +433,7 @@ pub async fn compound_names(conn: &mut PgConnection) -> Result<HashMap<RecipeId,
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> {
     let rows = sqlx::query!(
         r#"SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,
+            r.dough_g_per_piece,
             v.version AS "current_version?",
             coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),
                 '{}') AS "products!"
@@ -410,6 +455,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> 
                     current_version_id: row.current_version_id,
                     label_compound: row.label_compound,
                     label_name: row.label_name,
+                    dough_g_per_piece: row.dough_g_per_piece,
                 }
                 .try_into()?,
                 current_version: row.current_version,
@@ -1566,7 +1612,7 @@ pub async fn set_current(
     let recipe: Recipe = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET current_version_id = $2 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
         recipe_id.get(),
         id.get(),
     )

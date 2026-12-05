@@ -19,6 +19,9 @@ use sqlx::{PgConnection, PgPool};
 use testkit::FakeClock;
 
 const MIGRATION: i64 = 20_261_208_000_400;
+/// Added after [`MIGRATION`] but read by the recipe store that seeds the old schema, so it
+/// runs first; it only adds a nullable column.
+const RECIPE_DOUGH_PER_PIECE: i64 = 20_261_216_000_100;
 const BAKER: Actor = Actor::Staff(StaffUserId::new(3));
 const WEIGHTS: [u64; 4] = [1, 777, 9_000, 123_457];
 
@@ -206,7 +209,7 @@ async fn old_way_versions_and_batches_keep_their_grams_and_new_way_drafts_their_
         migrations: Cow::Owned(
             db::MIGRATOR
                 .iter()
-                .filter(|m| m.version < MIGRATION)
+                .filter(|m| m.version < MIGRATION || m.version == RECIPE_DOUGH_PER_PIECE)
                 .cloned()
                 .collect(),
         ),

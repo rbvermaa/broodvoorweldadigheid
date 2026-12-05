@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, current_version_id, label_compound, label_name FROM recipe",
+  "query": "UPDATE recipe SET current_version_id = $2 WHERE id = $1\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
   "describe": {
     "columns": [
       {
@@ -68,10 +68,24 @@
             "name": "label_name"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "dough_g_per_piece",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "dough_g_per_piece"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -79,8 +93,9 @@
       false,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "78f36654d47ae6c1035de21a0b56f2faf58d5a372441ea670e5fc3c7bfd088f3"
+  "hash": "da8d5fedc107ec86d7e32876892b644c1c3d27f89b8b3a0a31215a749120f17b"
 }
