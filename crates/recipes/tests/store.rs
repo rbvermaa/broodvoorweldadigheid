@@ -229,6 +229,37 @@ async fn a_new_recipe_has_an_empty_current_draft(mut conn: PoolConnection<Postgr
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recipe_keeps_its_dough_weight_per_piece(mut conn: PoolConnection<Postgres>) {
+    let (id, v1) = recipe(&mut conn, "Desembrood wit", RecipeKind::Dough).await;
+    assert_eq!(
+        store::get(&mut conn, id).await.unwrap().dough_g_per_piece,
+        None
+    );
+
+    let saved = store::set_dough_per_piece(&mut conn, id, Some(850))
+        .await
+        .unwrap();
+    assert_eq!(saved.dough_g_per_piece, Some(850));
+    let fetched = store::get(&mut conn, id).await.unwrap();
+    assert_eq!(fetched.dough_g_per_piece, Some(850));
+    assert_eq!(fetched.current_version_id, Some(v1.id));
+
+    for wrong in [0, store::MAX_DOUGH_PER_PIECE_G + 1] {
+        let refused = store::set_dough_per_piece(&mut conn, id, Some(wrong)).await;
+        assert!(
+            matches!(refused, Err(Error::Invalid("dough_g_per_piece"))),
+            "{wrong}: {refused:?}"
+        );
+    }
+    let cleared = store::set_dough_per_piece(&mut conn, id, None)
+        .await
+        .unwrap();
+    assert_eq!(cleared.dough_g_per_piece, None);
+    let missing = store::set_dough_per_piece(&mut conn, RecipeId::new(999), Some(700)).await;
+    assert!(matches!(missing, Err(Error::NotFound)), "{missing:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_draft_saves_lines_and_resolves_its_sub_recipes(mut conn: PoolConnection<Postgres>) {
     let k = kitchen(&mut conn).await;
     let (_, levain_v1) = levain(&mut conn, &k).await;

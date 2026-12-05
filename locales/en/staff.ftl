@@ -63,6 +63,12 @@ staff-passkeys-last = You can’t remove your only passkey: you have no email ad
 staff-passkeys-duplicate = This passkey is already added.
 staff-passkeys-unavailable = Passkeys need the site’s name in the address bar, not an IP address. Here, sign in with the email link.
 staff-passkeys-link = Your passkeys
+staff-name-link = Your name
+staff-name-title = Your name
+staff-name-intro = Shown with your notes and sign-ins in the logboek and on Vandaag.
+staff-name-label = Name
+staff-name-error = Enter a name of at most 80 characters that is not an email address.
+staff-name-save = Save
 
 # Back office: shared
 staff-nav-label = Back office

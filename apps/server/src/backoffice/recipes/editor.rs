@@ -52,6 +52,12 @@ const MAX_PIECES: u64 = 10_000;
 /// Suggestions the type-ahead shows at most.
 const MAX_SUGGESTIONS: usize = 8;
 
+/// Where a version opens without a weight in the URL: the recipe's dough per piece, or
+/// [`DEFAULT_WEIGHT_G`].
+fn opening_grams(recipe: &Recipe) -> u64 {
+    recipe.dough_g_per_piece.map_or(DEFAULT_WEIGHT_G, u64::from)
+}
+
 /// A product made from the recipe, for scaling by pieces.
 struct PieceProduct {
     id: ProductId,
@@ -84,7 +90,8 @@ impl Scale {
         }
     }
 
-    fn read(state: &AppState, fields: &Fields, products: &[PieceProduct]) -> Self {
+    fn read(state: &AppState, fields: &Fields, loaded: &Loaded) -> Self {
+        let products = &loaded.products;
         let open = fields.all("open").filter_map(|v| v.parse().ok()).collect();
         let product = fields
             .text("product")
@@ -116,7 +123,10 @@ impl Scale {
             .parse::<u64>()
             .ok()
             .filter(|g| (1..=MAX_WEIGHT_G).contains(g));
-        let mut scale = Self::weight(parsed.unwrap_or(DEFAULT_WEIGHT_G), open);
+        let mut scale = Self::weight(
+            parsed.unwrap_or_else(|| opening_grams(&loaded.recipe)),
+            open,
+        );
         scale.pieces = raw_pieces;
         scale.pieces_error = pieces_error;
         if parsed.is_none() && !raw.is_empty() {
@@ -1059,7 +1069,7 @@ async fn render_version(
         .and_then(|query| format!("{}?{query}", uri.path()).parse::<Uri>().ok())
         .and_then(|page| Query::<Fields>::try_from_uri(&page).ok())
         .map_or(fields, |Query(merged)| merged);
-    let scale = Scale::read(state, &fields, &loaded.products);
+    let scale = Scale::read(state, &fields, loaded);
     let (recipe, version) = (&loaded.recipe, &loaded.version);
     let path = version_path(recipe.id, version.id);
     let info = match version.frozen_at {
@@ -1195,7 +1205,7 @@ pub async fn rebalance_flour(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let loaded = load(&state, &id, &version).await?;
-        let scale = Scale::read(&state, &fields, &loaded.products);
+        let scale = Scale::read(&state, &fields, &loaded);
         let recipe_id = loaded.recipe.id;
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let result =
@@ -1293,7 +1303,7 @@ impl EditView {
                 .all("notities-open")
                 .filter_map(|v| v.parse().ok())
                 .collect(),
-            ..Self::new(Scale::read(state, fields, &loaded.products))
+            ..Self::new(Scale::read(state, fields, loaded))
         }
     }
 
@@ -1414,7 +1424,7 @@ pub async fn edit_page(
             let path = version_path(loaded.recipe.id, loaded.version.id);
             return Ok(Redirect::to(&path).into_response());
         }
-        let mut view = EditView::new(Scale::read(&state, &fields, &loaded.products));
+        let mut view = EditView::new(Scale::read(&state, &fields, &loaded));
         view.details_saved = fields.checked("opgeslagen");
         let reply = Reply {
             state: &state,
@@ -1533,7 +1543,7 @@ pub(super) async fn save_version_field(
     let error = match result {
         Ok(()) if !is_htmx(headers) => {
             let loaded = load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
-            let scale = Scale::read(state, fields, &loaded.products);
+            let scale = Scale::read(state, fields, &loaded);
             return Ok(redirect(
                 headers,
                 format!("{}/edit?{}", version_path(recipe.id, id), scale.query()),
@@ -1543,7 +1553,7 @@ pub(super) async fn save_version_field(
             let method = if field == Field::MethodText {
                 let loaded =
                     load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
-                let scale = Scale::read(state, fields, &loaded.products);
+                let scale = Scale::read(state, fields, &loaded);
                 let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
                 let stored = recipes::method::method(&mut conn, id)
                     .await
@@ -1596,7 +1606,7 @@ pub(super) async fn save_version_field(
         ));
     }
     let loaded = load(state, &recipe.id.get().to_string(), &id.get().to_string()).await?;
-    let mut view = EditView::new(Scale::read(state, fields, &loaded.products));
+    let mut view = EditView::new(Scale::read(state, fields, &loaded));
     if matches!(error, recipes::Error::Frozen | recipes::Error::Stale) {
         let text = if field == Field::MethodText
             && matches!(error, recipes::Error::Stale)
@@ -1935,7 +1945,7 @@ async fn change_line(
             change,
         } = posted;
         let loaded = load(&state, &id, &version).await?;
-        let scale = Scale::read(&state, &fields, &loaded.products);
+        let scale = Scale::read(&state, &fields, &loaded);
         let mut add = match change {
             Change::Add => AddState::posted(&fields),
             Change::Set(_) | Change::Remove(_) | Change::Swap(_) => AddState::empty(),

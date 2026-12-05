@@ -961,6 +961,10 @@ pub async fn new_form(
                 .await?
                 .ok_or_else(|| not_found(&state))?;
             form.name.clone_from(&recipe.name);
+            form.dough_weight = recipe
+                .dough_g_per_piece
+                .map(|g| g.to_string())
+                .unwrap_or_default();
             line = Some(source_line(&state, raw, &recipe));
         }
         render_new(

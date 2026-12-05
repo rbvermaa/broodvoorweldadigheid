@@ -34,6 +34,8 @@ pub enum Error {
     DuplicateSub,
     #[error("the last active owner cannot be removed, demoted or deactivated")]
     LastOwner,
+    #[error("a name is 1 to 80 characters and not an email address")]
+    InvalidName,
     #[error(transparent)]
     Role(#[from] UnknownRole),
     #[error("database error: {0}")]
@@ -141,6 +143,31 @@ pub async fn set_email(pool: &PgPool, id: StaffUserId, email: Option<&str>) -> R
         "UPDATE staff_user SET email = $2 WHERE id = $1",
         id.get(),
         email,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(updated == 1)
+}
+
+/// The longest staff name, in characters.
+pub const MAX_NAME: usize = 80;
+
+/// Sets the name shown with a staff member's notes and sign-ins, trimmed. `false` when there
+/// is no such staff member.
+///
+/// # Errors
+/// `InvalidName` for an empty name, one over [`MAX_NAME`] or one that is an email address
+/// (`domain::shown_staff_name` would hide it), or a database error.
+pub async fn set_name(pool: &PgPool, id: StaffUserId, name: &str) -> Result<bool, Error> {
+    let name = name.trim();
+    if domain::shown_staff_name(name).is_empty() || name.chars().count() > MAX_NAME {
+        return Err(Error::InvalidName);
+    }
+    let updated = sqlx::query!(
+        "UPDATE staff_user SET name = $2 WHERE id = $1",
+        id.get(),
+        name,
     )
     .execute(pool)
     .await?

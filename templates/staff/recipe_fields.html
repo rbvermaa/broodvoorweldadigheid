@@ -15,6 +15,12 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro dough_weight() %}
+{% call st::autosave("dough_weight", v.action("dough_weight"), layout.t("recipe-dough-weight")?) %}
+{% call f::field("number", "dough_weight", layout.t("recipe-dough-weight")?, value = v.dough_weight, hint = layout.t("recipe-dough-weight-hint")?, error = v.errors.get("dough_weight")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro label() %}
 {% call st::autosave("label", v.action("label"), layout.t("recipe-label-heading")?) %}
 {% call f::select("op_etiket", layout.t("recipe-label-mode")?, v.label_modes.iter(), hint = layout.t("recipe-label-mode-hint")?, required = true) %}{% endcall %}
@@ -35,6 +41,7 @@
 {% macro field(which) %}
 {%- if which == "name" %}{% call name() %}{% endcall %}
 {%- else if which == "kind" %}{% call kind() %}{% endcall %}
+{%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
 {%- else if which == "label" %}{% call label() %}{% endcall %}
 {%- endif %}
 {% endmacro %}

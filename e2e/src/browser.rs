@@ -129,6 +129,27 @@ pub async fn set_value(driver: &WebDriver, css: &str, value: &str) -> Result<(),
     Ok(())
 }
 
+/// The value of the field at `css` once no htmx request, swap or settle is under way;
+/// `None` before that or while there is no such field. One script reads it, so a swap
+/// cannot replace the field between finding it and reading it.
+///
+/// # Errors
+/// When the script fails.
+pub async fn settled_value(driver: &WebDriver, css: &str) -> Result<Option<String>, Error> {
+    let value = driver
+        .execute(
+            "if (document.querySelector('.htmx-request, .htmx-swapping, .htmx-settling')) {
+               return null;
+             }
+             return document.querySelector(arguments[0])?.value ?? null;",
+            vec![serde_json::json!(css)],
+        )
+        .await?
+        .json()
+        .clone();
+    Ok(serde_json::from_value(value)?)
+}
+
 /// The path of the current page, such as `/staff/bake-days/7`.
 ///
 /// # Errors

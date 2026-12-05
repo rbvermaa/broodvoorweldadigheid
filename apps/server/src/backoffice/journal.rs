@@ -172,7 +172,12 @@ pub fn measured(state: &AppState, temp_tenths: Option<i32>, humidity: Option<u8>
 }
 
 pub fn author(state: &AppState, entry: &Entry) -> String {
-    match &entry.author {
+    staff_name(state, &entry.author)
+}
+
+fn staff_name(state: &AppState, author: &Author) -> String {
+    match author {
+        Author::Staff { name, .. } if name.is_empty() => t(state, "logboek-unnamed-staff"),
         Author::Staff { name, .. } => name.clone(),
         Author::Removed => t(state, "vandaag-note-removed-author"),
     }
@@ -504,16 +509,7 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
             ("to", swapped_part(state, to)),
         ],
         Subject::SignIn { staff, method } => vec![
-            (
-                "staff",
-                match staff {
-                    Author::Staff { name, .. } if name.is_empty() => {
-                        t(state, "logboek-unnamed-staff")
-                    }
-                    Author::Staff { name, .. } => name.clone(),
-                    Author::Removed => t(state, "vandaag-note-removed-author"),
-                },
-            ),
+            ("staff", staff_name(state, staff)),
             (
                 "method",
                 match method {

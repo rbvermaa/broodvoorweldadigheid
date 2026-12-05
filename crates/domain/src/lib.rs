@@ -7,6 +7,7 @@ mod ids;
 mod money;
 mod payment;
 mod pwyw;
+mod staff;
 mod totals;
 mod vat;
 
@@ -22,6 +23,7 @@ pub use payment::{
     RefundStatus,
 };
 pub use pwyw::{InvalidPriceRange, PayWhatYouWant, PriceRefused};
+pub use staff::shown_staff_name;
 pub use totals::{Line, RateTotal, VatTotals};
 pub use vat::{UnknownVatRate, VatRate};
 

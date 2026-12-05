@@ -1,0 +1,15 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/field.html" as f %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("staff-name-title")? }}{% endblock %}
+{% block page %}
+{% call st::page_header(layout.t("staff-name-title")?, layout.t("staff-name-intro")?) %}{% endcall %}
+{% call s::status(saved) %}{% endcall %}
+<form method="post" action="{{ action }}">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "name", layout.t("staff-name-label")?, value = current, error = error, required = true, autofocus = true) %}{% endcall %}
+{% call b::button(layout.t("staff-name-save")?, kind = "submit") %}{% endcall %}
+</form>
+{% endblock %}

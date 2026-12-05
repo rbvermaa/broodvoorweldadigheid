@@ -29,3 +29,9 @@ login flow.
 
 Follow-up: as with the customer links, answering an unknown address is a little faster
 than answering a staff address. Queuing the work in the background would hide that.
+
+Amended 2026-12-05: the bootstrap owner's name is their address. A staff name that is an
+email address (`domain::shown_staff_name`) shows as "A staff member" on sign-in lines and
+note bylines, in the logboek and on Vandaag. Every staff member sets their own name on
+"Your name" (`/staff/name`, linked from Vandaag); it refuses an address. Stored names are
+not changed by a migration.
