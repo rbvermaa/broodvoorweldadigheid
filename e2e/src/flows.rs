@@ -9,7 +9,8 @@ use thirtyfour::prelude::*;
 
 use crate::Error;
 use crate::browser::{
-    LAPTOP, PHONE, choose, click, fill, firefox, path, set_value, wait_for, wait_for_text,
+    LAPTOP, PHONE, choose, click, fill, firefox, path, set_value, settled_value, wait_for,
+    wait_for_text,
 };
 use crate::model::FakeModel;
 use crate::mollie::{CHECKOUT_BASE, MockMollie, Payment, on_server};
@@ -845,7 +846,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .send_keys(Key::Enter)
         .await?;
     wait_for("the wheat at 70%", || async {
-        let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
+        let value = settled_value(driver, "#pct-0").await?;
         Ok((value.as_deref() == Some("70")).then_some(()))
     })
     .await?;
@@ -867,7 +868,7 @@ async fn recipe_flour(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .send_keys(Key::Enter)
         .await?;
     wait_for("the wheat at 75.2%", || async {
-        let value = driver.find(By::Css("#pct-0")).await?.prop("value").await?;
+        let value = settled_value(driver, "#pct-0").await?;
         Ok((value.as_deref() == Some("75.2")).then_some(()))
     })
     .await?;
