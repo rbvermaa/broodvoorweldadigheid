@@ -263,8 +263,61 @@ fn an_amount_that_cannot_be_measured_is_flagged() {
             "{text:?}"
         );
     }
-    let unread = read("een snufje gist", "gist", None, Unit::Other);
-    assert!(!unread.warnings.contains(&LineWarning::AmountNotMeasurable));
+    let no_number = read("peper", "peper", None, Unit::Other);
+    assert!(
+        !no_number
+            .warnings
+            .contains(&LineWarning::AmountNotMeasurable)
+    );
+}
+
+#[test]
+fn a_vague_amount_is_flagged_without_guessed_grams() {
+    let read = |text: &str, name: &str, amount: Option<&str>, unit: Unit| {
+        let mut read = line("1", unit, name, Other);
+        read.text = text.to_owned();
+        read.amount = amount.map(str::to_owned);
+        propose(&extract(vec![read]), &pantry()).lines.remove(0)
+    };
+    for (text, name, amount, unit) in [
+        (
+            "an egg-sized piece of butter",
+            "butter",
+            Some("1"),
+            Unit::Pcs,
+        ),
+        (
+            "an egg-sized piece of butter",
+            "butter",
+            Some("50"),
+            Unit::G,
+        ),
+        ("een eigroot stuk boter", "boter", None, Unit::Other),
+        ("a walnut-sized knob of butter", "butter", None, Unit::Other),
+        ("a pinch of salt", "salt", None, Unit::Other),
+        ("a pinch of salt", "salt", None, Unit::G),
+        ("een snufje gist", "gist", None, Unit::Other),
+        ("a handful of seeds", "seeds", None, Unit::Other),
+        (
+            "een handvol zonnebloempitten",
+            "zonnebloempitten",
+            None,
+            Unit::Other,
+        ),
+        ("een klontje boter", "boter", Some("1"), Unit::Pcs),
+    ] {
+        let line = read(text, name, amount, unit);
+        assert!(
+            line.warnings.contains(&LineWarning::AmountNotMeasurable),
+            "{text:?} {amount:?} {unit:?}: {:?}",
+            line.warnings
+        );
+        assert_eq!(line.grams_x1000, None, "{text:?} {amount:?}");
+        assert_eq!(line.pct, None, "{text:?} {amount:?}");
+    }
+    let weighed = read("1 snufje zout (2 g)", "zout", Some("2"), Unit::G);
+    assert!(weighed.warnings.contains(&LineWarning::AmountNotMeasurable));
+    assert_eq!(weighed.grams_x1000, Some(2_000), "a printed weight stays");
 }
 
 #[test]

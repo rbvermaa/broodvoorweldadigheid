@@ -77,7 +77,8 @@ Open:
 - `RecipeVersion.bake_loss_pct` is not stored; with nutrition dropped it is only useful
   for yield, which batches (F14a) can add.
 - No delete or archive for ingredients and recipes yet.
-- The weight field on a version starts at 1000 g, not at a linked product's dough weight.
+- The weight field on a version starts at 700 g (owner, 2026-12-05; was 1000 g), not at a
+  linked product's dough weight.
 
 **Promoting a batch (F14b, amended 2026-11-25).** "Opslaan als nieuwe receptversie" on a
 batch page saves the batch's formula as the next version of its recipe, through

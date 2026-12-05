@@ -10,7 +10,9 @@ use jiff::civil::{Date, date};
 use orders::audit::Actor;
 use production::Error;
 use production::batches::{self, Actual, Adjustment};
-use production::journal::{self, Author, EntryInput, Kind, Line, Subject};
+use production::journal::{
+    self, Author, EntryInput, Kind, Line, SignInMethod, Subject, SwappedPart,
+};
 use recipes::cost::UnitPrice;
 use recipes::prices::{self, NewPrice};
 use recipes::recipes::{self as store};
@@ -608,7 +610,11 @@ async fn entries_and_activity_merge_in_time_order(pool: PgPool) {
             Kind::BatchStarted | Kind::BatchMixed | Kind::BatchBaked | Kind::BatchLabelApproved => {
                 batch_link.clone()
             }
-            Kind::RecipeVersionInUse | Kind::RecipeImported | Kind::KitchenMayContainApproved => {
+            Kind::RecipeVersionInUse
+            | Kind::RecipeImported
+            | Kind::RecipeLineSwapped
+            | Kind::StaffSignedIn
+            | Kind::KitchenMayContainApproved => {
                 panic!("not in this day: {event:?}")
             }
             Kind::RecipeVersionFromBatch => format!(
@@ -1113,4 +1119,190 @@ async fn a_recipe_imported_from_photos_gets_a_line_on_its_day(pool: PgPool) {
         &event.subject,
         Subject::RecipeVersion { recipe, version: 1, .. } if recipe == "Fotobrood"
     ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_swapped_line_gets_a_line_on_its_day(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let anna = staff(&mut conn, "Anna").await;
+    let wheat = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
+    let rye = ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await;
+    let wholemeal = ingredient(&mut conn, "Roggevolkorenmeel", IngredientRole::Flour).await;
+    let (recipe, draft) = store::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Landbrood".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .unwrap();
+    let lines = vec![
+        LineInput {
+            pct: Pct::from_thousandths(80_000),
+            part: LinePart::Ingredient(wheat.id),
+        },
+        LineInput {
+            pct: Pct::from_thousandths(20_000),
+            part: LinePart::Ingredient(rye.id),
+        },
+    ];
+    store::save_draft(
+        &mut conn,
+        draft.id,
+        &DraftInput {
+            lines: lines.clone(),
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    store::edit_line(
+        &mut conn,
+        &clock("2026-12-02T09:30:00Z"),
+        anna,
+        draft.id,
+        &store::stamp(&lines),
+        &store::LineEdit::Swap {
+            position: 1,
+            part: LinePart::Ingredient(rye.id),
+            to: LinePart::Ingredient(wholemeal.id),
+        },
+    )
+    .await
+    .unwrap();
+
+    let clock = clock("2026-12-03T12:00:00Z");
+    let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
+    assert_eq!(page.months[0].days[0].day, date(2026, 12, 2), "{page:?}");
+    assert_eq!(page.months[0].days[0].events, 1);
+    let lines = journal::day(&mut conn, &clock, date(2026, 12, 2))
+        .await
+        .unwrap()
+        .lines;
+    let [Line::Event(event)] = lines.as_slice() else {
+        panic!("{lines:?}");
+    };
+    assert_eq!(event.kind, Kind::RecipeLineSwapped);
+    assert_eq!(event.at, ts("2026-12-02T09:30:00Z"));
+    assert_eq!(
+        event.link,
+        format!(
+            "/staff/recipes/{}/versions/{}",
+            recipe.id.get(),
+            draft.id.get()
+        )
+    );
+    assert_eq!(
+        event.subject,
+        Subject::LineSwap {
+            recipe_id: recipe.id,
+            version_id: draft.id,
+            recipe: "Landbrood".to_owned(),
+            version: 1,
+            from: SwappedPart {
+                name: "Roggebloem".to_owned(),
+                version: None,
+            },
+            to: SwappedPart {
+                name: "Roggevolkorenmeel".to_owned(),
+                version: None,
+            },
+        }
+    );
+}
+
+async fn signed_in(conn: &mut PgConnection, staff: StaffUserId, method: &str, at: &str) {
+    orders::audit::record(
+        conn,
+        &orders::audit::Entry {
+            entity: "staff_user",
+            entity_id: staff.get(),
+            action: "signed_in",
+            before: None,
+            after: Some(serde_json::json!({ "method": method })),
+            actor: Actor::Staff(staff),
+            at: ts(at),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_sign_ins_get_a_line_with_the_method(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let anna = staff(&mut conn, "Anna").await;
+    let bob = staff(&mut conn, "Bob").await;
+    signed_in(&mut conn, anna, "email-link", "2026-12-02T07:00:00Z").await;
+    signed_in(&mut conn, anna, "passkey", "2026-12-02T08:00:00Z").await;
+    signed_in(&mut conn, bob, "passkey", "2026-12-02T09:00:00Z").await;
+    let owner = staff(&mut conn, "owner@example.org").await;
+    signed_in(&mut conn, owner, "email-link", "2026-12-02T10:00:00Z").await;
+    sqlx::query("UPDATE staff_user SET active = false WHERE id = $1")
+        .bind(bob.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+    let clock = clock("2026-12-03T12:00:00Z");
+    let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
+    assert_eq!(page.months[0].days[0].day, date(2026, 12, 2), "{page:?}");
+    assert_eq!(page.months[0].days[0].events, 4);
+    let events: Vec<(Kind, Subject, String)> = journal::day(&mut conn, &clock, date(2026, 12, 2))
+        .await
+        .unwrap()
+        .lines
+        .into_iter()
+        .map(|line| match line {
+            Line::Event(event) => (event.kind, event.subject, event.link),
+            Line::Entry(entry) => panic!("{entry:?}"),
+        })
+        .collect();
+    let anna = Author::Staff {
+        id: anna,
+        name: "Anna".to_owned(),
+    };
+    assert_eq!(
+        events,
+        vec![
+            (
+                Kind::StaffSignedIn,
+                Subject::SignIn {
+                    staff: anna.clone(),
+                    method: SignInMethod::EmailLink,
+                },
+                String::new(),
+            ),
+            (
+                Kind::StaffSignedIn,
+                Subject::SignIn {
+                    staff: anna,
+                    method: SignInMethod::Passkey,
+                },
+                String::new(),
+            ),
+            (
+                Kind::StaffSignedIn,
+                Subject::SignIn {
+                    staff: Author::Removed,
+                    method: SignInMethod::Passkey,
+                },
+                String::new(),
+            ),
+            (
+                Kind::StaffSignedIn,
+                Subject::SignIn {
+                    staff: Author::Staff {
+                        id: owner,
+                        name: String::new(),
+                    },
+                    method: SignInMethod::EmailLink,
+                },
+                String::new(),
+            ),
+        ],
+        "a name that is an address is left out"
+    );
 }

@@ -92,7 +92,7 @@ line, such as "Rye Flour" to "Rye Wholemeal Flour", without removing and adding 
 | A flour line swapped for something else gives its share back to the other flour lines, as removing it does; a line swapped for flour takes its share from them, as adding a flour line at its percentage does (the first flour line is 100%, too high a share is refused with the highest allowed). The dough weight keeps the grams per percent | The flour stays at exactly 100% (`flour::apply`, `Edit::Swap`, property-tested with the other edits) |
 | No rebase when a starter comes or goes | Same as any role change of a line: the baker sees the percentages typed |
 | A sub-recipe of the recipe itself, a loop or nesting deeper than three levels is refused (`Error::Nesting`), as for an added line. An ingredient may be in a recipe twice, so a swap to one already there is allowed | Same write and nesting check as every line change; the allergen triggers fire as for any line change |
-| No audit entry | Line edits are not logged; the version's lines are the record |
+| A swap is recorded in `audit_log` (`recipe` `line_swapped`, amended 2026-12-05): the version, the position, and the ingredient or sub-recipe before and after with its name then. It shows in the logboek (ADR 0058). Other line edits are not logged | The owner wants to see in the logboek when an ingredient was switched; the version's lines are the record for the rest |
 
 **Rounding (F14, F20, amended 2026-12-01).** Owner: "Baker's percentages are usually whole
 percentages, at best one decimal — always round them."
@@ -109,5 +109,10 @@ percentages, at best one decimal — always round them."
 
 Scaling back, grams typed on a flour line land within (n + 1) times the grams of 0.1% plus
 2 g of what was typed, for n flour lines; an imported line within (n + 1) times the grams
-of 0.1% of the flour plus 2 g (property tests). Starter hydration stays in thousandths: it
-is not a baker's percentage.
+of 0.1% of the flour plus 2 g (property tests).
+
+Starter hydration (amended 2026-12-05): shown and typed in steps of 0.1% too, rounded half
+up (`parse_hydration`, `bakers_pct_value`). Stored values stay in thousandths and are not
+rewritten; a hydration posted back as shown keeps what is stored (`kept_or_rounded`), so
+saving the role of a starter that a frozen version uses is not refused for a rounding. A
+hydration read from photos is compared as read.

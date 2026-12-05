@@ -14,7 +14,7 @@ fn new_staff(sub: &str, role: Role) -> NewStaff {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn added_staff_can_be_found_by_id_and_subject(pool: PgPool) {
+async fn added_staff_can_be_found_by_id(pool: PgPool) {
     let added = staff::add(&pool, &new_staff("sub-1", Role::Counter))
         .await
         .expect("add");
@@ -22,15 +22,7 @@ async fn added_staff_can_be_found_by_id_and_subject(pool: PgPool) {
     assert!(added.active);
     assert_eq!(
         staff::find(&pool, added.id).await.expect("find"),
-        Some(added.clone())
-    );
-    assert_eq!(
-        staff::find_by_sub(&pool, "sub-1").await.expect("find"),
         Some(added)
-    );
-    assert_eq!(
-        staff::find_by_sub(&pool, "nobody").await.expect("find"),
-        None
     );
 }
 

@@ -30,7 +30,7 @@ use recipes::{
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
-use super::super::form::{Errors, Fields, pct_text, pct_value};
+use super::super::form::{Errors, Fields, bakers_pct_value, pct_text};
 use super::super::ingredients::{parse_hydration, role_label};
 use super::super::settings::provider_label;
 use super::super::{
@@ -990,7 +990,7 @@ impl Review {
                 .map(|(_, line)| line.role.code().to_owned())
                 .collect(),
             hydrations: flat_lines(proposal)
-                .map(|(_, line)| line.hydration.map(pct_value).unwrap_or_default())
+                .map(|(_, line)| line.hydration.map(bakers_pct_value).unwrap_or_default())
                 .collect(),
         }
     }

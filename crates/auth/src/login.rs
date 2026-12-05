@@ -128,3 +128,49 @@ fn bounds(now: Timestamp) -> (i64, i64, i64) {
     };
     (to_micros(now), since(IDLE_TIMEOUT), since(ABSOLUTE_TIMEOUT))
 }
+
+/// The `audit_log` entity and action of a successful staff sign-in.
+pub const AUDIT_ENTITY: &str = "staff_user";
+pub const AUDIT_SIGNED_IN: &str = "signed_in";
+
+/// How a staff member proved who they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInMethod {
+    EmailLink,
+    Passkey,
+}
+
+impl SignInMethod {
+    /// The `method` stored in the audit entry.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::EmailLink => "email-link",
+            Self::Passkey => "passkey",
+        }
+    }
+}
+
+/// Records a sign-in in `audit_log`, in the transaction that checked the person. The entry
+/// holds only the method, never the address.
+pub(crate) async fn record_sign_in(
+    conn: &mut PgConnection,
+    staff: StaffUserId,
+    method: SignInMethod,
+    now: Timestamp,
+) -> Result<(), Error> {
+    db::audit::record(
+        conn,
+        &db::audit::Entry {
+            entity: AUDIT_ENTITY,
+            entity_id: staff.get(),
+            action: AUDIT_SIGNED_IN,
+            before: None,
+            after: Some(serde_json::json!({ "method": method.code() })),
+            actor: db::audit::Actor::Staff(staff),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(())
+}

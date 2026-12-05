@@ -1016,3 +1016,90 @@ async fn drop_lines_made_by_a_job_are_marked_automatic(pool: PgPool) {
     );
     assert!(!opened.contains(&english("logboek-automatic")), "{opened}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_ins_and_swaps_read_as_lines(pool: PgPool) {
+    let app = app(pool.clone());
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    for (method, at) in [
+        ("email-link", "2026-11-28T06:00:00Z"),
+        ("passkey", "2026-11-28T07:00:00Z"),
+    ] {
+        orders::audit::record(
+            &mut conn,
+            &orders::audit::Entry {
+                entity: "staff_user",
+                entity_id: baker.id.get(),
+                action: "signed_in",
+                before: None,
+                after: Some(serde_json::json!({ "method": method })),
+                actor: Actor::Staff(baker.id),
+                at: ts(at),
+            },
+        )
+        .await
+        .expect("sign-in");
+    }
+    let (recipe, version) = recipes::recipes::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Landbrood".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .expect("recipe");
+    orders::audit::record(
+        &mut conn,
+        &orders::audit::Entry {
+            entity: "recipe",
+            entity_id: recipe.id.get(),
+            action: "line_swapped",
+            before: Some(serde_json::json!({
+                "part": {"ingredient_id": 1, "name": "Roggebloem"},
+            })),
+            after: Some(serde_json::json!({
+                "version_id": version.id.get(),
+                "version": 1,
+                "position": 1,
+                "part": {"version_id": 9, "name": "Desem", "version": 2},
+            })),
+            actor: Actor::Staff(baker.id),
+            at: ts("2026-11-28T08:00:00Z"),
+        },
+    )
+    .await
+    .expect("swap");
+
+    let reply = baker.client.get("/staff/logboek/2026-11-28").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    for method in ["email-link", "passkey"] {
+        let text = english_with(
+            "logboek-event-staff-signed-in",
+            &[("staff", "Bakker Bas"), ("method", method)],
+        );
+        reply.shows(&format!("<p class=\"log-event\">{text}</p>"));
+    }
+    let swapped = english_with(
+        "logboek-event-recipe-line-swapped",
+        &[
+            ("recipe", "Landbrood"),
+            ("version", "1"),
+            ("from", "Roggebloem"),
+            (
+                "to",
+                &english_with(
+                    "logboek-swapped-sub",
+                    &[("name", "Desem"), ("version", "2")],
+                ),
+            ),
+        ],
+    );
+    reply.shows(&format!(
+        "href=\"/staff/recipes/{}/versions/{}\">{swapped}</a>",
+        recipe.id.get(),
+        version.id.get()
+    ));
+    reply.shows(&english_count("logboek-day-events", 3));
+}

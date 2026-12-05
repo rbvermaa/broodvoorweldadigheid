@@ -31,6 +31,8 @@ Activity kinds and where they come from:
 | `ingredient-price-added` | `ingredient_price.created_at` | `/staff/ingredients/{id}` |
 | `product-approved` | `audit_log` `product` `allergens_approved`, one per approval, plus the current `product.allergens_approved_at` when it has no entry | `/staff/products/{id}` |
 | `kitchen-may-contain-approved` | `audit_log` `company` `may_contain_approved`, plus the current `company.may_contain_approved_at` when it has no entry | `/staff/products/may-contain` |
+| `recipe-line-swapped` | `audit_log` `recipe` `line_swapped` (`recipes::recipes::edit_line`, ADR 0053), with the names stored in the entry | `/staff/recipes/{id}/versions/{version}` |
+| `staff-signed-in` | `audit_log` `staff_user` `signed_in`: the staff member's name and the method (email link, ADR 0062; passkey, ADR 0063); a deactivated one shows as removed | none |
 
 Recorded events (amended 2026-11-30). Bake day status changes, versions taken into use and
 allergen approvals are written to `audit_log` in the same transaction as the change, so a
@@ -57,8 +59,14 @@ Gaps that remain:
 - Corrections of actual pieces after baking: the baked line shows the current numbers at
   the first `baked_at`.
 
+Amended 2026-12-05: swapped recipe lines and staff sign-ins have lines. A sign-in line has
+no link, so the timeline shows its text without one. Sign-ins before the recording started
+have no line.
+
 Privacy: journal entries hold staff notes, never customer data, and the activity lines do
-not read orders or customers. The F12 export and erase (ADR 0031) do not touch the journal.
+not read orders or customers. A sign-in line shows the staff name, never an address: a
+name that is an address (the bootstrap owner's, ADR 0062) shows as "A staff member". The
+F12 export and erase (ADR 0031) do not touch the journal.
 
 ## Screens
 

@@ -793,6 +793,9 @@ async fn run_list(
     let kitchen = catalog::company::kitchen_may_contain(&mut conn)
         .await
         .map_err(|e| fail(state, &e))?;
+    let recipe_of = recipes::recipes::product_recipes(&mut conn)
+        .await
+        .map_err(|e| fail(state, &e))?;
     let margins = if staff.0.role.can(Permission::Costing) {
         let threshold = catalog::company::margin_threshold(&mut conn)
             .await
@@ -824,6 +827,7 @@ async fn run_list(
             Cell::text(t(state, "product-sold-online")),
             Cell::text(t(state, "product-active")),
             Cell::text(t(state, "product-allergen-status")),
+            Cell::text(t(state, "product-recipe")).secondary(),
         ]
         .into_iter()
         .chain(
@@ -853,6 +857,12 @@ async fn run_list(
                             "product-not-approved"
                         },
                     )),
+                    recipe_of.get(&p.id).map_or_else(
+                        || Cell::text(String::new()),
+                        |(id, name)| {
+                            Cell::link(name.clone(), format!("/staff/recipes/{}", id.get()))
+                        },
+                    ),
                 ];
                 if margins.is_some() {
                     match margin {

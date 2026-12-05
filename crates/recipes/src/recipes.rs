@@ -903,12 +903,69 @@ pub fn stamp(lines: &[LineInput]) -> String {
 /// the new line names an unknown ingredient or version, or as for [`save_draft`];
 /// [`Error::Nesting`] as for [`save_draft`]; [`Error::FlourOnly`] or [`Error::FlourTooHigh`]
 /// for a flour percentage that cannot keep the flour at 100% ([`crate::flour::apply`]).
+/// A swap is recorded in `audit_log` ([`AUDIT_LINE_SWAPPED`]); other line edits are not.
 pub async fn edit_line(
     conn: &mut PgConnection,
+    clock: &dyn Clock,
+    by: StaffUserId,
     id: RecipeVersionId,
     seen: &str,
     edit: &LineEdit,
 ) -> Result<Version, Error> {
+    let mut tx = conn.begin().await?;
+    let (saved, old) = change_line(&mut tx, id, seen, edit).await?;
+    if let LineEdit::Swap { position, part, to } = *edit
+        && part != to
+    {
+        let new = formula(&mut tx, id).await?;
+        audit::record(
+            &mut tx,
+            &audit::Entry {
+                entity: AUDIT_ENTITY,
+                entity_id: saved.recipe_id.get(),
+                action: AUDIT_LINE_SWAPPED,
+                before: Some(serde_json::json!({
+                    "part": part_json(old.lines.get(position)),
+                })),
+                after: Some(serde_json::json!({
+                    "version_id": id.get(),
+                    "version": saved.version,
+                    "position": position,
+                    "part": part_json(new.lines.get(position)),
+                })),
+                actor: Actor::Staff(by),
+                at: clock.now(),
+            },
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// The ingredient or sub-recipe of a line, with the name it had then.
+fn part_json(line: Option<&Line>) -> serde_json::Value {
+    match line.map(|line| &line.part) {
+        Some(Part::Ingredient(ingredient)) => serde_json::json!({
+            "ingredient_id": ingredient.id.get(),
+            "name": ingredient.name,
+        }),
+        Some(Part::Sub(sub)) => serde_json::json!({
+            "version_id": sub.version_id.get(),
+            "name": sub.name,
+            "version": sub.version,
+        }),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// [`edit_line`] without the audit entry; gives the saved version and the formula before.
+async fn change_line(
+    conn: &mut PgConnection,
+    id: RecipeVersionId,
+    seen: &str,
+    edit: &LineEdit,
+) -> Result<(Version, Formula), Error> {
     let mut tx = conn.begin().await?;
     lock_graph(&mut tx).await?;
     let recipe_id = lock_draft(&mut tx, id).await?;
@@ -926,7 +983,7 @@ pub async fn edit_line(
     write_lines(&mut tx, recipe_id, id, &new_lines).await?;
     let saved = version(&mut tx, recipe_id, id).await?;
     tx.commit().await?;
-    Ok(saved)
+    Ok((saved, old))
 }
 
 /// "Bloem herverdelen naar 100%": scales the version's own flour lines in proportion to
@@ -1003,7 +1060,7 @@ pub async fn add_new_ingredient(
         part: LinePart::Ingredient(created.id),
         amount,
     };
-    edit_line(&mut tx, id, seen, &add).await?;
+    change_line(&mut tx, id, seen, &add).await?;
     tx.commit().await?;
     Ok(created)
 }
@@ -1486,6 +1543,8 @@ pub const AUDIT_ENTITY: &str = "recipe";
 pub const AUDIT_TAKEN_INTO_USE: &str = "taken_into_use";
 /// A recipe made from photos (F20); `after` names the import and the draft.
 pub const AUDIT_IMPORTED: &str = "imported";
+/// A line of a draft swapped for another ingredient or sub-recipe ([`edit_line`]).
+pub const AUDIT_LINE_SWAPPED: &str = "line_swapped";
 
 /// Makes `id` the version production uses and records the change in `audit_log`, in the
 /// same transaction ([`taken_into_use`]). Choosing the current version again records
@@ -1632,6 +1691,28 @@ pub async fn products(
     .map(|row| LinkedProduct {
         id: ProductId::new(row.id),
         name: row.name_nl,
+    })
+    .collect())
+}
+
+/// The recipe of each product made from one, by product.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn product_recipes(
+    conn: &mut PgConnection,
+) -> Result<HashMap<ProductId, (RecipeId, String)>, Error> {
+    Ok(sqlx::query!(
+        "SELECT p.id, r.id AS recipe_id, r.name FROM product p JOIN recipe r ON r.id = p.recipe_id"
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        (
+            ProductId::new(row.id),
+            (RecipeId::new(row.recipe_id), row.name),
+        )
     })
     .collect())
 }

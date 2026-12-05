@@ -1954,6 +1954,47 @@ async fn each_ingredient_field_saves_on_its_own(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn starter_hydration_shows_and_saves_in_tenths(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let hydration = |typed: &'static str| [("role", "starter"), ("hydration", typed)];
+
+    let rounded = baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("75.25"))
+        .await;
+    assert_eq!(rounded.status, StatusCode::OK, "{}", rounded.text);
+    rounded.shows("value=\"75.3\"");
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(stored, Some(Pct::from_thousandths(75_300)));
+
+    sqlx::query("UPDATE ingredient SET starter_hydration_x1000 = 66667 WHERE id = $1")
+        .bind(k.salt.get())
+        .execute(&pool)
+        .await
+        .expect("older value");
+    let page = baker.get(&ingredient_page(k.salt)).await;
+    page.shows("value=\"66.7\"");
+    page.lacks("66.667");
+    let kept = baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("66.7"))
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(
+        stored,
+        Some(Pct::from_thousandths(66_667)),
+        "posted back as shown"
+    );
+
+    baker
+        .htmx_post(&field_path(k.salt, "role"), &hydration("66,75"))
+        .await;
+    let stored = stored_ingredient(&pool, k.salt).await.hydration;
+    assert_eq!(stored, Some(Pct::from_thousandths(66_800)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_refused_field_keeps_what_was_typed_and_says_why(pool: PgPool) {
     let app = app(pool.clone());
     let k = kitchen(&pool).await;
@@ -2392,7 +2433,7 @@ async fn flour_off_a_hundred_is_rebalanced_and_blocks_vastzetten(pool: PgPool) {
     let v2 = store::versions(&mut conn, old).await.expect("versions")[0].clone();
     assert_eq!(v2.version, 2);
     made.redirects_to(&format!(
-        "{}/edit?gewicht=1000&opgeslagen=1",
+        "{}/edit?gewicht=700&opgeslagen=1",
         version_path(old, v2.id)
     ));
     assert_eq!(stored_lines(&pool, old_v1).await, migrated);
@@ -3372,4 +3413,25 @@ async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
         .collect();
     assert_eq!(flour.iter().sum::<u32>(), 100_000);
     assert!(flour.iter().all(|p| p % 100 == 0), "{flour:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_version_starts_at_700_grams_of_dough(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let (recipe, version) = draft_with(
+        &pool,
+        "Proefbrood",
+        vec![
+            line(LinePart::Ingredient(k.flour), 100_000),
+            line(LinePart::Ingredient(k.water), 75_000),
+        ],
+    )
+    .await;
+    let page = baker.get(&version_path(recipe, version)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&english_with("recipe-lines-caption", &[("grams", "700")]));
+    page.shows("<td class=\"recipe-grams\">400</td>");
+    page.shows("<td class=\"recipe-grams\">300</td>");
 }
