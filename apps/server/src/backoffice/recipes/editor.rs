@@ -46,7 +46,7 @@ use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
 
-const DEFAULT_WEIGHT_G: u64 = 1000;
+const DEFAULT_WEIGHT_G: u64 = 700;
 const MAX_WEIGHT_G: u64 = 1_000_000;
 const MAX_PIECES: u64 = 10_000;
 /// Suggestions the type-ahead shows at most.

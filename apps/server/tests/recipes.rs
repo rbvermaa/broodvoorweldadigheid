@@ -2433,7 +2433,7 @@ async fn flour_off_a_hundred_is_rebalanced_and_blocks_vastzetten(pool: PgPool) {
     let v2 = store::versions(&mut conn, old).await.expect("versions")[0].clone();
     assert_eq!(v2.version, 2);
     made.redirects_to(&format!(
-        "{}/edit?gewicht=1000&opgeslagen=1",
+        "{}/edit?gewicht=700&opgeslagen=1",
         version_path(old, v2.id)
     ));
     assert_eq!(stored_lines(&pool, old_v1).await, migrated);
@@ -3413,4 +3413,25 @@ async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
         .collect();
     assert_eq!(flour.iter().sum::<u32>(), 100_000);
     assert!(flour.iter().all(|p| p % 100 == 0), "{flour:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_version_starts_at_700_grams_of_dough(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let (recipe, version) = draft_with(
+        &pool,
+        "Proefbrood",
+        vec![
+            line(LinePart::Ingredient(k.flour), 100_000),
+            line(LinePart::Ingredient(k.water), 75_000),
+        ],
+    )
+    .await;
+    let page = baker.get(&version_path(recipe, version)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&english_with("recipe-lines-caption", &[("grams", "700")]));
+    page.shows("<td class=\"recipe-grams\">400</td>");
+    page.shows("<td class=\"recipe-grams\">300</td>");
 }
