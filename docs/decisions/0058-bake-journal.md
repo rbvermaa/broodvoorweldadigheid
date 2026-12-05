@@ -64,7 +64,9 @@ no link, so the timeline shows its text without one. Sign-ins before the recordi
 have no line.
 
 Privacy: journal entries hold staff notes, never customer data, and the activity lines do
-not read orders or customers. A sign-in line shows the staff name, never an address. The F12 export and erase (ADR 0031) do not touch the journal.
+not read orders or customers. A sign-in line shows the staff name, never an address: a
+name that is an address (the bootstrap owner's, ADR 0062) shows as "A staff member". The
+F12 export and erase (ADR 0031) do not touch the journal.
 
 ## Screens
 

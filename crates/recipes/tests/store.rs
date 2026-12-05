@@ -2016,6 +2016,12 @@ async fn a_swap_is_recorded_and_other_line_edits_are_not(mut conn: PoolConnectio
         amount: Amount::Pct(pct(72)),
     };
     edit_now(&mut conn, v1.id, &set).await.unwrap();
+    let same = store::LineEdit::Swap {
+        position: 1,
+        part: rye,
+        to: rye,
+    };
+    edit_now(&mut conn, v1.id, &same).await.unwrap();
     let to_levain = store::LineEdit::Swap {
         position: 1,
         part: rye,
@@ -2058,7 +2064,7 @@ async fn a_swap_is_recorded_and_other_line_edits_are_not(mut conn: PoolConnectio
             }),
             clock().now(),
         )],
-        "only the swap, with both names"
+        "only the real swap, with both names"
     );
 }
 

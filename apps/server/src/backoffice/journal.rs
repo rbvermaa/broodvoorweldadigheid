@@ -507,6 +507,9 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
             (
                 "staff",
                 match staff {
+                    Author::Staff { name, .. } if name.is_empty() => {
+                        t(state, "logboek-unnamed-staff")
+                    }
                     Author::Staff { name, .. } => name.clone(),
                     Author::Removed => t(state, "vandaag-note-removed-author"),
                 },

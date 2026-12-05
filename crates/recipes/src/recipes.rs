@@ -914,7 +914,9 @@ pub async fn edit_line(
 ) -> Result<Version, Error> {
     let mut tx = conn.begin().await?;
     let (saved, old) = change_line(&mut tx, id, seen, edit).await?;
-    if let LineEdit::Swap { position, .. } = *edit {
+    if let LineEdit::Swap { position, part, to } = *edit
+        && part != to
+    {
         let new = formula(&mut tx, id).await?;
         audit::record(
             &mut tx,

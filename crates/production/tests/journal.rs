@@ -1238,6 +1238,8 @@ async fn staff_sign_ins_get_a_line_with_the_method(pool: PgPool) {
     signed_in(&mut conn, anna, "email-link", "2026-12-02T07:00:00Z").await;
     signed_in(&mut conn, anna, "passkey", "2026-12-02T08:00:00Z").await;
     signed_in(&mut conn, bob, "passkey", "2026-12-02T09:00:00Z").await;
+    let owner = staff(&mut conn, "owner@example.org").await;
+    signed_in(&mut conn, owner, "email-link", "2026-12-02T10:00:00Z").await;
     sqlx::query("UPDATE staff_user SET active = false WHERE id = $1")
         .bind(bob.get())
         .execute(&mut *conn)
@@ -1247,7 +1249,7 @@ async fn staff_sign_ins_get_a_line_with_the_method(pool: PgPool) {
     let clock = clock("2026-12-03T12:00:00Z");
     let page = journal::months(&mut conn, &clock, None, 1).await.unwrap();
     assert_eq!(page.months[0].days[0].day, date(2026, 12, 2), "{page:?}");
-    assert_eq!(page.months[0].days[0].events, 3);
+    assert_eq!(page.months[0].days[0].events, 4);
     let events: Vec<(Kind, Subject, String)> = journal::day(&mut conn, &clock, date(2026, 12, 2))
         .await
         .unwrap()
@@ -1289,6 +1291,18 @@ async fn staff_sign_ins_get_a_line_with_the_method(pool: PgPool) {
                 },
                 String::new(),
             ),
-        ]
+            (
+                Kind::StaffSignedIn,
+                Subject::SignIn {
+                    staff: Author::Staff {
+                        id: owner,
+                        name: String::new(),
+                    },
+                    method: SignInMethod::EmailLink,
+                },
+                String::new(),
+            ),
+        ],
+        "a name that is an address is left out"
     );
 }

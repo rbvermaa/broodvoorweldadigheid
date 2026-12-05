@@ -61,6 +61,7 @@ logboek-event-ingredient-price-changed = New price for { $ingredient }, from { $
 logboek-event-product-approved = Allergens of { $product } approved
 logboek-event-kitchen-may-contain-approved = Allergen traces in the kitchen approved
 # $staff: a staff member's name.
+logboek-unnamed-staff = A staff member
 logboek-event-staff-signed-in = { $staff } signed in { $method ->
     [passkey] with a passkey
    *[email-link] with an email link

@@ -974,7 +974,8 @@ async fn recipe_events(
 }
 
 /// Staff sign-ins (ADR 0062, ADR 0063): the name and the method, nothing else. A
-/// deactivated or deleted staff member shows as removed, as on entries.
+/// deactivated or deleted staff member shows as removed, as on entries. A name that is an
+/// email address (the bootstrap owner's, ADR 0062) is left empty.
 async fn sign_in_events(
     conn: &mut PgConnection,
     range: Range,
@@ -995,11 +996,13 @@ async fn sign_in_events(
     .fetch_all(conn)
     .await?
     {
+        let id = StaffUserId::new(row.entity_id);
         let staff = match row.name {
-            Some(name) => Author::Staff {
-                id: StaffUserId::new(row.entity_id),
-                name,
+            Some(name) if name.contains('@') => Author::Staff {
+                id,
+                name: String::new(),
             },
+            Some(name) => Author::Staff { id, name },
             None => Author::Removed,
         };
         events.push(Event {

@@ -59,6 +59,7 @@ logboek-event-ingredient-price-added = Nieuwe prijs voor { $ingredient }: { $pri
 logboek-event-ingredient-price-changed = Nieuwe prijs voor { $ingredient }, vanaf { $date }
 logboek-event-product-approved = Allergenen van { $product } goedgekeurd
 logboek-event-kitchen-may-contain-approved = Sporen van allergenen in de keuken goedgekeurd
+logboek-unnamed-staff = Een medewerker
 logboek-event-staff-signed-in = { $staff } is ingelogd { $method ->
     [passkey] met een passkey
    *[email-link] met een inloglink
