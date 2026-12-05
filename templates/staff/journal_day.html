@@ -58,7 +58,7 @@
 {%- if !note.edit_href.is_empty() %} · <a href="{{ note.edit_href }}" aria-label="{{ note.edit_label }}">{{ layout.t("logboek-note-edit")? }}</a>{% endif %}</p>
 {% endif %}
 {% else %}
-<p class="log-event"><a href="{{ line.href }}">{{ line.text }}</a>{% if line.scheduled %} {% call s::pill(layout.t("logboek-scheduled")?) %}{% endcall %}{% endif %}{% if line.automatic %} {% call s::pill(layout.t("logboek-automatic")?) %}{% endcall %}{% endif %}</p>
+<p class="log-event">{% if line.href.is_empty() %}{{ line.text }}{% else %}<a href="{{ line.href }}">{{ line.text }}</a>{% endif %}{% if line.scheduled %} {% call s::pill(layout.t("logboek-scheduled")?) %}{% endcall %}{% endif %}{% if line.automatic %} {% call s::pill(layout.t("logboek-automatic")?) %}{% endcall %}{% endif %}</p>
 {% endif %}
 </div>
 </li>

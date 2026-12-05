@@ -74,9 +74,11 @@ pub enum Kind {
     RecipeVersionFromBatch,
     RecipeVersionInUse,
     RecipeImported,
+    RecipeLineSwapped,
     IngredientPriceAdded,
     ProductApproved,
     KitchenMayContainApproved,
+    StaffSignedIn,
 }
 
 impl Kind {
@@ -96,9 +98,11 @@ impl Kind {
             Self::RecipeVersionFromBatch => "recipe-version-from-batch",
             Self::RecipeVersionInUse => "recipe-version-in-use",
             Self::RecipeImported => "recipe-imported",
+            Self::RecipeLineSwapped => "recipe-line-swapped",
             Self::IngredientPriceAdded => "ingredient-price-added",
             Self::ProductApproved => "product-approved",
             Self::KitchenMayContainApproved => "kitchen-may-contain-approved",
+            Self::StaffSignedIn => "staff-signed-in",
         }
     }
 }
@@ -147,6 +151,45 @@ pub enum Subject {
         product: String,
     },
     KitchenMayContain,
+    /// A line of a draft swapped for another ingredient or sub-recipe, with the names as
+    /// they were then.
+    LineSwap {
+        recipe_id: RecipeId,
+        version_id: RecipeVersionId,
+        recipe: String,
+        version: i32,
+        from: SwappedPart,
+        to: SwappedPart,
+    },
+    SignIn {
+        staff: Author,
+        method: SignInMethod,
+    },
+}
+
+/// The ingredient, or the sub-recipe and its version, on a swapped line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwappedPart {
+    pub name: String,
+    /// The sub-recipe's version; `None` for an ingredient.
+    pub version: Option<i32>,
+}
+
+/// How a staff member signed in (ADR 0062, ADR 0063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInMethod {
+    EmailLink,
+    Passkey,
+}
+
+impl SignInMethod {
+    fn from_db(code: Option<&str>) -> Result<Self, Error> {
+        match code {
+            Some("email-link") => Ok(Self::EmailLink),
+            Some("passkey") => Ok(Self::Passkey),
+            _ => Err(Error::Corrupt("audit_log sign-in method".to_owned())),
+        }
+    }
 }
 
 /// A line built from recorded activity.
@@ -155,7 +198,7 @@ pub struct Event {
     pub at: Timestamp,
     pub kind: Kind,
     pub subject: Subject,
-    /// The staff page to link to.
+    /// The staff page to link to; empty when there is none (a sign-in).
     pub link: String,
     /// `at` is the planned time (opening time or bestel-deadline), not a recorded moment:
     /// the drop changed before its changes were recorded (ADR 0058).
@@ -531,8 +574,9 @@ async fn latest_day_before(
             UNION ALL SELECT frozen_at FROM recipe_version
             UNION ALL SELECT at FROM audit_log
             WHERE (entity, action) IN (('batch', 'promote'), ('recipe', 'taken_into_use'),
-                    ('recipe', 'imported'), ('product', 'allergens_approved'),
-                    ('company', 'may_contain_approved'))
+                    ('recipe', 'imported'), ('recipe', 'line_swapped'),
+                    ('product', 'allergens_approved'), ('company', 'may_contain_approved'),
+                    ('staff_user', 'signed_in'))
                 OR entity = 'bake_day'
             UNION ALL SELECT created_at FROM ingredient_price
             UNION ALL SELECT allergens_approved_at FROM product
@@ -595,6 +639,7 @@ async fn events_between(
         recipe_events(conn, range, &mut events).await?;
         price_events(conn, range, &mut events).await?;
         product_events(conn, range, &mut events).await?;
+        sign_in_events(conn, range, &mut events).await?;
     }
     events.sort_by_key(|e| (e.at, e.kind));
     Ok(events)
@@ -853,7 +898,7 @@ async fn recipe_events(
         range.from_us,
         range.to_us,
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?
     {
         let (kind, link) = if row.action == "imported" {
@@ -877,6 +922,93 @@ async fn recipe_events(
                 recipe: row.name,
                 version: row.version,
                 from_batch: None,
+            },
+            scheduled: false,
+        });
+    }
+    for row in sqlx::query!(
+        r#"SELECT a.entity_id AS recipe_id, r.name,
+            (a.after ->> 'version_id')::bigint AS "version_id!",
+            (a.after ->> 'version')::integer AS "version!",
+            a.before -> 'part' ->> 'name' AS from_name,
+            (a.before -> 'part' ->> 'version')::integer AS from_version,
+            a.after -> 'part' ->> 'name' AS to_name,
+            (a.after -> 'part' ->> 'version')::integer AS to_version,
+            (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
+        FROM audit_log a JOIN recipe r ON r.id = a.entity_id
+        WHERE a.entity = 'recipe' AND a.action = 'line_swapped'
+            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY a.id"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(conn)
+    .await?
+    {
+        let part = |name: Option<String>, version| {
+            Ok::<_, Error>(SwappedPart {
+                name: name.ok_or_else(|| Error::Corrupt("audit_log swapped part".to_owned()))?,
+                version,
+            })
+        };
+        events.push(Event {
+            at: from_micros(row.at_us)?,
+            kind: Kind::RecipeLineSwapped,
+            link: format!(
+                "/staff/recipes/{}/versions/{}",
+                row.recipe_id, row.version_id
+            ),
+            subject: Subject::LineSwap {
+                recipe_id: RecipeId::new(row.recipe_id),
+                version_id: RecipeVersionId::new(row.version_id),
+                recipe: row.name,
+                version: row.version,
+                from: part(row.from_name, row.from_version)?,
+                to: part(row.to_name, row.to_version)?,
+            },
+            scheduled: false,
+        });
+    }
+    Ok(())
+}
+
+/// Staff sign-ins (ADR 0062, ADR 0063): the name and the method, nothing else. A
+/// deactivated or deleted staff member shows as removed, as on entries.
+async fn sign_in_events(
+    conn: &mut PgConnection,
+    range: Range,
+    events: &mut Vec<Event>,
+) -> Result<(), Error> {
+    for row in sqlx::query!(
+        r#"SELECT a.entity_id, a.after ->> 'method' AS method,
+            CASE WHEN s.active THEN s.name END AS name,
+            (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
+        FROM audit_log a LEFT JOIN staff_user s ON s.id = a.entity_id
+        WHERE a.entity = 'staff_user' AND a.action = 'signed_in'
+            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY a.id"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(conn)
+    .await?
+    {
+        let staff = match row.name {
+            Some(name) => Author::Staff {
+                id: StaffUserId::new(row.entity_id),
+                name,
+            },
+            None => Author::Removed,
+        };
+        events.push(Event {
+            at: from_micros(row.at_us)?,
+            kind: Kind::StaffSignedIn,
+            link: String::new(),
+            subject: Subject::SignIn {
+                staff,
+                method: SignInMethod::from_db(row.method.as_deref())?,
             },
             scheduled: false,
         });

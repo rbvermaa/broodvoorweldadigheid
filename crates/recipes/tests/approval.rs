@@ -599,9 +599,16 @@ async fn rebalancing_the_flour_clears_the_approval_only_where_lines_in_use_chang
         .await
         .unwrap();
     approve(&mut conn, bread).await;
-    store::edit_line(&mut conn, v2.id, &store::stamp(&lines), &edit)
-        .await
-        .unwrap();
+    store::edit_line(
+        &mut conn,
+        &clock,
+        StaffUserId::new(1),
+        v2.id,
+        &store::stamp(&lines),
+        &edit,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         state(&mut conn, bread).await,
         cleared("recipe"),

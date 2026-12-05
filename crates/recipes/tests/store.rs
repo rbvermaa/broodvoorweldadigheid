@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Allergen, IngredientId, Money, ProductId, RecipeId, RecipeVersionId, StaffUserId};
+use domain::{
+    Allergen, Clock, IngredientId, Money, ProductId, RecipeId, RecipeVersionId, StaffUserId,
+};
 use jiff::{SignedDuration, Timestamp};
 use recipes::cost::UnitPrice;
 use recipes::prices::{self, NewPrice};
@@ -17,6 +19,14 @@ use testkit::FakeClock;
 
 fn ts(s: &str) -> Timestamp {
     s.parse().unwrap()
+}
+
+fn clock() -> FakeClock {
+    FakeClock::new(ts("2026-12-01T10:00:00Z"))
+}
+
+fn baker() -> StaffUserId {
+    StaffUserId::new(7)
 }
 
 fn pct(percent: u32) -> Pct {
@@ -1056,7 +1066,7 @@ async fn edit_now(
         Ok(lines) => store::stamp(&lines),
         Err(_) => String::new(),
     };
-    store::edit_line(conn, id, &seen, edit).await
+    store::edit_line(conn, &clock(), baker(), id, &seen, edit).await
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1077,10 +1087,10 @@ async fn an_edit_from_an_out_of_date_page_is_refused(mut conn: PoolConnection<Po
         position: 1,
         part: water,
     };
-    store::edit_line(&mut conn, v1.id, &page, &first)
+    store::edit_line(&mut conn, &clock(), baker(), v1.id, &page, &first)
         .await
         .unwrap();
-    let again = store::edit_line(&mut conn, v1.id, &page, &first).await;
+    let again = store::edit_line(&mut conn, &clock(), baker(), v1.id, &page, &first).await;
     assert!(matches!(again, Err(Error::Stale)), "{again:?}");
     assert_eq!(
         store::lines(&mut conn, v1.id).await.unwrap(),
@@ -1982,6 +1992,73 @@ async fn a_swap_keeps_the_percentage_and_the_flour_at_a_hundred(
     assert!(
         matches!(refused, Err(Error::Invalid("line"))),
         "{refused:?}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_swap_is_recorded_and_other_line_edits_are_not(mut conn: PoolConnection<Postgres>) {
+    let k = kitchen(&mut conn).await;
+    let rye_id = ingredient(&mut conn, "Roggebloem", IngredientRole::Flour).await;
+    let (_, levain_v1) = levain(&mut conn, &k).await;
+    let (landbrood, v1) = recipe(&mut conn, "Landbrood", RecipeKind::Dough).await;
+    let (wheat, rye) = (LinePart::Ingredient(k.flour), LinePart::Ingredient(rye_id));
+    let water = LinePart::Ingredient(k.water);
+    store::save_draft(
+        &mut conn,
+        v1.id,
+        &draft(vec![line(wheat, 80), line(rye, 20), line(water, 70)]),
+    )
+    .await
+    .unwrap();
+    let set = store::LineEdit::Set {
+        position: 2,
+        part: water,
+        amount: Amount::Pct(pct(72)),
+    };
+    edit_now(&mut conn, v1.id, &set).await.unwrap();
+    let to_levain = store::LineEdit::Swap {
+        position: 1,
+        part: rye,
+        to: LinePart::Sub(levain_v1.id),
+    };
+    edit_now(&mut conn, v1.id, &to_levain).await.unwrap();
+
+    let rows: Vec<(i64, String, serde_json::Value, serde_json::Value, Timestamp)> =
+        sqlx::query_as::<_, (i64, String, serde_json::Value, serde_json::Value, i64)>(
+            "SELECT entity_id, actor, before, after, (extract(epoch FROM at) * 1000000)::bigint
+            FROM audit_log WHERE entity = 'recipe' ORDER BY id",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(id, actor, before, after, at)| {
+            (
+                id,
+                actor,
+                before,
+                after,
+                Timestamp::from_microsecond(at).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![(
+            landbrood.get(),
+            format!("staff:{}", baker().get()),
+            serde_json::json!({
+                "part": {"ingredient_id": rye_id.get(), "name": "Roggebloem"},
+            }),
+            serde_json::json!({
+                "version_id": v1.id.get(),
+                "version": 1,
+                "position": 1,
+                "part": {"version_id": levain_v1.id.get(), "name": "Desem", "version": 1},
+            }),
+            clock().now(),
+        )],
+        "only the swap, with both names"
     );
 }
 

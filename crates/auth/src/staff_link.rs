@@ -192,7 +192,8 @@ pub async fn link_is_valid(
 
 /// Uses up the link and gives the staff member it signs in; `None` for an unknown, used or
 /// expired link, a deactivated staff member, one whose address changed since, or a
-/// bootstrap link once there is an owner or the setting no longer names the address.
+/// bootstrap link once there is an owner or the setting no longer names the address. A
+/// sign-in is recorded in `audit_log` ([`crate::login::SignInMethod::EmailLink`]).
 ///
 /// # Errors
 /// A database error, or a role the code does not know.
@@ -234,8 +235,18 @@ pub async fn redeem_link(
         }
         None => bootstrap_owner(&mut tx, &link.email, bootstrap).await?,
     };
+    let staff = row.map(StaffUser::try_from).transpose()?;
+    if let Some(staff) = &staff {
+        crate::login::record_sign_in(
+            &mut tx,
+            staff.id,
+            crate::login::SignInMethod::EmailLink,
+            now,
+        )
+        .await?;
+    }
     tx.commit().await?;
-    row.map(StaffUser::try_from).transpose()
+    Ok(staff)
 }
 
 async fn bootstrap_owner(

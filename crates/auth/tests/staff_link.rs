@@ -72,6 +72,32 @@ async fn redeem(pool: &PgPool, token: &str, now: Timestamp) -> Option<StaffUser>
     redeem_with(pool, token, &no_bootstrap(), now).await
 }
 
+async fn sign_ins(pool: &PgPool) -> Vec<(i64, String, String, Timestamp)> {
+    let rows: Vec<(i64, String, serde_json::Value, i64)> = sqlx::query_as(
+        "SELECT entity_id, actor, after, (extract(epoch FROM at) * 1000000)::bigint
+         FROM audit_log WHERE entity = 'staff_user' AND action = 'signed_in' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("audit");
+    rows.into_iter()
+        .map(|(id, actor, after, at)| {
+            assert_eq!(
+                after.as_object().map(|o| o.len()),
+                Some(1),
+                "only the method: {after}"
+            );
+            let method = after["method"].as_str().expect("method").to_owned();
+            (
+                id,
+                actor,
+                method,
+                Timestamp::from_microsecond(at).expect("at"),
+            )
+        })
+        .collect()
+}
+
 async fn valid(pool: &PgPool, token: &str, now: Timestamp) -> bool {
     let mut conn = pool.acquire().await.expect("conn");
     staff_link::link_is_valid(&mut conn, token, &no_bootstrap(), now)
@@ -152,6 +178,16 @@ async fn a_link_signs_in_once(pool: PgPool) {
     assert_eq!(signed_in.role, Role::Baker);
     assert!(!valid(&pool, link.token.as_str(), later).await);
     assert_eq!(redeem(&pool, link.token.as_str(), later).await, None);
+    assert_eq!(
+        sign_ins(&pool).await,
+        vec![(
+            bas.id.get(),
+            format!("staff:{}", bas.id.get()),
+            "email-link".to_owned(),
+            later
+        )],
+        "one audited sign-in, with the method and no address"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

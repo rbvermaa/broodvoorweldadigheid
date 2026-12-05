@@ -10,7 +10,9 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use jiff::ToSpan;
 use jiff::civil::Date;
-use production::journal::{self, Author, Entry, EntryInput, Event, Kind, Line, Pieces, Subject};
+use production::journal::{
+    self, Author, Entry, EntryInput, Event, Kind, Line, Pieces, SignInMethod, Subject, SwappedPart,
+};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -377,9 +379,11 @@ const fn icon(kind: Kind) -> &'static str {
         Kind::RecipeVersionFromBatch => "git-branch-plus",
         Kind::RecipeVersionInUse => "file-check",
         Kind::RecipeImported => "camera",
+        Kind::RecipeLineSwapped => "replace",
         Kind::IngredientPriceAdded => "euro",
         Kind::ProductApproved => "badge-check",
         Kind::KitchenMayContainApproved => "list-checks",
+        Kind::StaffSignedIn => "log-in",
     }
 }
 
@@ -420,9 +424,11 @@ const fn message(kind: Kind) -> &'static str {
         Kind::RecipeVersionFromBatch => "logboek-event-recipe-version-from-batch",
         Kind::RecipeVersionInUse => "logboek-event-recipe-version-in-use",
         Kind::RecipeImported => "logboek-event-recipe-imported",
+        Kind::RecipeLineSwapped => "logboek-event-recipe-line-swapped",
         Kind::IngredientPriceAdded => "logboek-event-ingredient-price-added",
         Kind::ProductApproved => "logboek-event-product-approved",
         Kind::KitchenMayContainApproved => "logboek-event-kitchen-may-contain-approved",
+        Kind::StaffSignedIn => "logboek-event-staff-signed-in",
     }
 }
 
@@ -485,8 +491,52 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
         ],
         Subject::Product { product, .. } => vec![("product", product.clone())],
         Subject::KitchenMayContain => Vec::new(),
+        Subject::LineSwap {
+            recipe,
+            version,
+            from,
+            to,
+            ..
+        } => vec![
+            ("recipe", recipe.clone()),
+            ("version", version.to_string()),
+            ("from", swapped_part(state, from)),
+            ("to", swapped_part(state, to)),
+        ],
+        Subject::SignIn { staff, method } => vec![
+            (
+                "staff",
+                match staff {
+                    Author::Staff { name, .. } => name.clone(),
+                    Author::Removed => t(state, "vandaag-note-removed-author"),
+                },
+            ),
+            (
+                "method",
+                match method {
+                    SignInMethod::EmailLink => "email-link",
+                    SignInMethod::Passkey => "passkey",
+                }
+                .to_owned(),
+            ),
+        ],
     };
     t_with(state, message(event.kind), &args)
+}
+
+/// `Roggebloem`, or `Desem version 2` for a sub-recipe.
+fn swapped_part(state: &AppState, part: &SwappedPart) -> String {
+    match part.version {
+        Some(version) => t_with(
+            state,
+            "logboek-swapped-sub",
+            &[
+                ("name", part.name.clone()),
+                ("version", version.to_string()),
+            ],
+        ),
+        None => part.name.clone(),
+    }
 }
 
 fn line_row(

@@ -212,7 +212,8 @@ pub fn clean_name(name: &str) -> String {
 ///
 /// # Errors
 /// `UnknownCredential`, `WebAuthn` for a failed check, `Raced` when another sign-in with
-/// the same passkey stored a counter first, or a database error.
+/// the same passkey stored a counter first, or a database error. A successful sign-in is
+/// recorded in `audit_log` ([`crate::login::SignInMethod::Passkey`]).
 pub async fn sign_in(
     pool: &PgPool,
     rp: &RelyingParty,
@@ -261,6 +262,8 @@ pub async fn sign_in(
     .ok_or(Error::Raced)?;
     let staff = StaffUser::try_from(row)?;
     let login = crate::login::start_in(&mut tx, staff.id, now).await?;
+    crate::login::record_sign_in(&mut tx, staff.id, crate::login::SignInMethod::Passkey, now)
+        .await?;
     tx.commit().await?;
     Ok((staff, login))
 }

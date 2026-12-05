@@ -53,9 +53,17 @@ logboek-event-recipe-version-frozen = { $recipe } version { $version } frozen
 logboek-event-recipe-version-from-batch = { $recipe } version { $version } made from batch { $code }
 logboek-event-recipe-version-in-use = { $recipe } version { $version } put into use
 logboek-event-recipe-imported = { $recipe } imported from photos
+# $from and $to: an ingredient name, or logboek-swapped-sub for a sub-recipe.
+logboek-event-recipe-line-swapped = { $recipe } version { $version }: { $from } swapped for { $to }
+logboek-swapped-sub = { $name } version { $version }
 logboek-event-ingredient-price-added = New price for { $ingredient }: { $price }, from { $date }
 logboek-event-ingredient-price-changed = New price for { $ingredient }, from { $date }
 logboek-event-product-approved = Allergens of { $product } approved
 logboek-event-kitchen-may-contain-approved = Allergen traces in the kitchen approved
+# $staff: a staff member's name.
+logboek-event-staff-signed-in = { $staff } signed in { $method ->
+    [passkey] with a passkey
+   *[email-link] with an email link
+}
 logboek-pieces = { $n } { $product }
 logboek-pieces-waste = { $n } { $product } ({ $waste } wasted)

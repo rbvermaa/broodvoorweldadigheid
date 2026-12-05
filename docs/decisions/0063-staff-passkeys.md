@@ -51,3 +51,10 @@ Once passkeys were in, Kanidm went (owner decision 2026-12-01).
 | `staff_user.oidc_sub` stays, `NOT NULL UNIQUE`, filled with a random UUID for new staff; `cli staff add` has no `--sub` | Migrations only add (CLAUDE.md rule 7); dropping the column is a later release |
 | The `kanidm` and `kanidm_ca` volumes are not deleted; compose no longer names them. `make down` passes `--remove-orphans`, so a Kanidm container from before stops | The owner deletes the volumes by hand when the old data is no longer wanted (deploy/README.md) |
 | `make smoke` checks that /staff/login carries the passkey button instead of the Kanidm redirect, and that a backup run is complete | |
+
+Amended 2026-12-05: a passkey sign-in writes an `audit_log` entry (`staff_user` `signed_in`,
+`{"method": "passkey"}`) in the transaction that updates the passkey and starts the login, as
+an email link does (ADR 0062). The logboek shows it (ADR 0058). `auth::staff::find_by_sub`
+is gone: nothing looks staff up by `oidc_sub` any more; the column stays. The workspace
+`reqwest` no longer turns on `rustls-tls-manual-roots`; only the OIDC client used it.
+Passkey names also lose the bidi marks U+200E, U+200F and U+061C.

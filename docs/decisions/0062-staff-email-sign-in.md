@@ -21,7 +21,7 @@ and works when `OIDC_ISSUER` is set.
 | Staff added without Kanidm get a random UUID as `oidc_sub` (`identity::random_sub`) | The column stays `NOT NULL UNIQUE`; Kanidm never issues that UUID |
 | `make staff-add NAME=… ROLE=… EMAIL=…` (SUB optional), `make staff-list`, `make staff-email ID=… EMAIL=…` | No staff screen yet. A Kanidm login still overwrites the address with Kanidm's verified one |
 | The email is English (ADR 0060), composed with the staff translator, with the company name as its only footer. It expires from the outbox with its link (ADR 0029). Emails now carry the translator's `<html lang>` | It goes to the bakery's own people, not customers, so no address or KvK number is needed |
-| Sign-ins are logged with tracing, like the other methods; there is no audit row | No sign-in audit exists yet |
+| Sign-ins are logged with tracing, like the other methods. Amended 2026-12-05: a used link also writes an `audit_log` entry (`staff_user` `signed_in`, `{"method": "email-link"}`) in the transaction that uses it up, shown in the logboek (ADR 0058). No address in the entry | The owner wants to see who signed in and how |
 | Expired links are deleted by the cleanup job (ADR 0031) and when a new link is asked for | |
 
 The e2e VM signs in through the link: it reads the email from the outbox, like the customer

@@ -5,6 +5,7 @@ use auth::webauthn::{self, Assertion, RelyingParty, User};
 use auth::{NewStaff, Role, StaffUser};
 use db::PgPool;
 use jiff::{SignedDuration, Timestamp};
+use serde_json::json;
 use testkit::FakeAuthenticator;
 use testkit::webauthn::{Alg, Tamper};
 
@@ -12,6 +13,16 @@ const ORIGIN: &str = "https://bakery.test";
 
 fn rp() -> RelyingParty {
     RelyingParty::from_public_url(ORIGIN, "Bakery").expect("rp")
+}
+
+async fn sign_ins(pool: &PgPool) -> Vec<(i64, String, serde_json::Value)> {
+    sqlx::query_as(
+        "SELECT entity_id, actor, after FROM audit_log
+         WHERE entity = 'staff_user' AND action = 'signed_in' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("audit")
 }
 
 fn now() -> Timestamp {
@@ -219,6 +230,7 @@ async fn an_inactive_staff_member_cannot_sign_in_or_add_a_passkey(pool: PgPool) 
         sign_in(&pool, &mut fake, &Tamper::default(), now()).await,
         Err(Error::UnknownCredential)
     ));
+    assert!(sign_ins(&pool).await.is_empty());
     assert!(matches!(
         register(&pool, &mut fake, &bas, "Another").await,
         Err(Error::UnknownCredential)
@@ -380,6 +392,14 @@ async fn a_passkey_sign_in_starts_the_login(pool: PgPool) {
         .await
         .expect("current");
     assert_eq!(current.map(|s| s.id), Some(bas.id));
+    assert_eq!(
+        sign_ins(&pool).await,
+        vec![(
+            bas.id.get(),
+            format!("staff:{}", bas.id.get()),
+            json!({"method": "passkey"})
+        )]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

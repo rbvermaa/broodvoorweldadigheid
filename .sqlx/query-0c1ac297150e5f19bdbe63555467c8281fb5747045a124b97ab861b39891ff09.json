@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.entity_id AS recipe_id, r.name,\n            (a.after ->> 'version_id')::bigint AS \"version_id!\",\n            (a.after ->> 'version')::integer AS \"version!\",\n            a.before -> 'part' ->> 'name' AS from_name,\n            (a.before -> 'part' ->> 'version')::integer AS from_version,\n            a.after -> 'part' ->> 'name' AS to_name,\n            (a.after -> 'part' ->> 'version')::integer AS to_version,\n            (extract(epoch FROM a.at) * 1000000)::bigint AS \"at_us!\"\n        FROM audit_log a JOIN recipe r ON r.id = a.entity_id\n        WHERE a.entity = 'recipe' AND a.action = 'line_swapped'\n            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recipe_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "audit_log",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "version!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "from_name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "from_version",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "to_name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "to_version",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0c1ac297150e5f19bdbe63555467c8281fb5747045a124b97ab861b39891ff09"
+}
