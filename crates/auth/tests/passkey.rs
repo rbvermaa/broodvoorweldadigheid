@@ -357,6 +357,10 @@ fn names_are_trimmed_and_capped() {
 fn names_lose_control_and_bidi_characters() {
     assert_eq!(passkey::clean_name("Work\nphone\u{202e}"), "Workphone");
     assert_eq!(passkey::clean_name("\u{2066}\t"), "Passkey");
+    assert_eq!(
+        passkey::clean_name("\u{200f}Pixel\u{200e} 8\u{61c}"),
+        "Pixel 8"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

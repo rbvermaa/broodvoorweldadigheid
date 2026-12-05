@@ -183,11 +183,12 @@ pub async fn add(
     })
 }
 
-/// Trimmed, without control or bidi-override characters, at most [`MAX_NAME`] characters,
-/// never empty. The name goes into the owners' notice, where it must read as typed.
+/// Trimmed, without control characters or bidi marks and overrides, at most [`MAX_NAME`]
+/// characters, never empty. The name goes into the owners' notice, where it must read as
+/// typed.
 #[must_use]
 pub fn clean_name(name: &str) -> String {
-    let bidi = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let bidi = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let name: String = name
         .chars()
         .filter(|c| !c.is_control() && !bidi(*c))

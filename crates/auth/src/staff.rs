@@ -114,20 +114,6 @@ pub async fn find(pool: &PgPool, id: StaffUserId) -> Result<Option<StaffUser>, E
     .transpose()
 }
 
-/// # Errors
-/// A database error, or a role the code does not know.
-pub async fn find_by_sub(pool: &PgPool, sub: &str) -> Result<Option<StaffUser>, Error> {
-    sqlx::query_as!(
-        Row,
-        "SELECT id, oidc_sub, name, email, role, active FROM staff_user WHERE oidc_sub = $1",
-        sub,
-    )
-    .fetch_optional(pool)
-    .await?
-    .map(StaffUser::try_from)
-    .transpose()
-}
-
 /// Every staff member, oldest first.
 ///
 /// # Errors
