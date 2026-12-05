@@ -139,3 +139,33 @@ async fn repeatable_read_cannot_remove_the_owner_another_transaction_kept(pool: 
             .expect("count");
     assert_eq!(owners, 1);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_staff_member_sets_a_name_that_is_not_an_address(pool: PgPool) {
+    let added = staff::add(&pool, &new_staff("sub-1", Role::Owner))
+        .await
+        .expect("add");
+    assert!(
+        staff::set_name(&pool, added.id, "  Rob  ")
+            .await
+            .expect("rename")
+    );
+    let found = staff::find(&pool, added.id)
+        .await
+        .expect("find")
+        .expect("staff");
+    assert_eq!(found.name, "Rob");
+
+    let too_long = "a".repeat(staff::MAX_NAME + 1);
+    for wrong in ["", "   ", "rob@example.org", too_long.as_str()] {
+        let error = staff::set_name(&pool, added.id, wrong)
+            .await
+            .expect_err("refused");
+        assert!(matches!(error, Error::InvalidName), "{wrong:?}: {error}");
+    }
+    staff::set_name(&pool, added.id, &"é".repeat(staff::MAX_NAME))
+        .await
+        .expect("the longest name");
+    let gone = staff::set_name(&pool, domain::StaffUserId::new(999), "Niemand").await;
+    assert!(matches!(gone, Ok(false)), "{gone:?}");
+}

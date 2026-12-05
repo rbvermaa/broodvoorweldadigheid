@@ -20,6 +20,7 @@ pub mod lists;
 pub mod locations;
 pub mod nav;
 pub mod orders;
+pub mod own_name;
 pub mod payouts;
 pub mod polls;
 pub mod product_labels;
@@ -65,6 +66,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     lists::routes,
     locations::routes,
     orders::routes,
+    own_name::routes,
     payouts::routes,
     polls::routes,
     product_labels::routes,

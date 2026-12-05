@@ -243,6 +243,26 @@ async fn an_entry_is_validated(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_note_author_named_by_an_address_is_left_unnamed(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let owner = staff(&mut conn, "owner@example.org").await;
+    let clock = clock("2026-12-02T10:00:00Z");
+    let today = date(2026, 12, 2);
+    let added = journal::add(&mut conn, &clock, owner, &note(today, "oven op 250"))
+        .await
+        .unwrap();
+    let unnamed = Author::Staff {
+        id: owner,
+        name: String::new(),
+    };
+    assert_eq!(added.author, unnamed);
+    assert!(added.written_by(owner));
+    let listed = journal::entries(&mut conn, today).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].author, unnamed);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_table_refuses_what_the_store_refuses(pool: PgPool) {
     for (note, temp, humidity) in [
         ("a".repeat(2001), None, None),

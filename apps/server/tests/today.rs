@@ -731,6 +731,45 @@ async fn a_quick_note_needs_the_csrf_token(pool: PgPool) {
     assert!(entries(&pool, date(2026, 12, 1)).await.is_empty());
 }
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_change_their_own_name(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "eigenaar@example.org", Role::Owner).await;
+    owner.get("/staff").await.shows(&format!(
+        "href=\"/staff/name\">{}",
+        english("staff-name-link")
+    ));
+    let page = owner.get("/staff/name").await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&english("staff-name-title"));
+    page.shows("id=\"name\" name=\"name\" value=\"\"");
+
+    let refused = owner
+        .post("/staff/name", &[("name", "rob@example.org")])
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("staff-name-error"));
+    refused.shows("value=\"rob@example.org\"");
+
+    owner
+        .post("/staff/name", &[("name", " Rob ")])
+        .await
+        .redirects_to("/staff/name?opgeslagen=1");
+    owner
+        .get("/staff/name?opgeslagen=1")
+        .await
+        .shows("id=\"name\" name=\"name\" value=\"Rob\"");
+    owner.get("/staff").await.shows("<strong>Rob</strong>");
+
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    counter
+        .post("/staff/name", &[("name", "Tineke")])
+        .await
+        .redirects_to("/staff/name?opgeslagen=1");
+    counter.get("/staff").await.shows("<strong>Tineke</strong>");
+    owner.get("/staff").await.shows("<strong>Rob</strong>");
+}
+
 async fn price(pool: &PgPool, name: &str, cents: i64, from: jiff::civil::Date) {
     let id: i64 = sqlx::query_scalar("SELECT id FROM ingredient WHERE name = $1")
         .bind(name)

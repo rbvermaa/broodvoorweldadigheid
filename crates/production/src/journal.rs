@@ -32,11 +32,21 @@ pub struct EntryInput {
     pub humidity_pct: Option<u8>,
 }
 
-/// Who wrote an entry. A deactivated or deleted staff user shows as removed.
+/// Who wrote an entry. A deactivated or deleted staff user shows as removed; a name that
+/// is an email address is left empty (`domain::shown_staff_name`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Author {
     Staff { id: StaffUserId, name: String },
     Removed,
+}
+
+impl Author {
+    fn staff(id: StaffUserId, name: &str) -> Self {
+        Self::Staff {
+            id,
+            name: domain::shown_staff_name(name).to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,10 +377,7 @@ impl TryFrom<EntryRow> for Entry {
 
     fn try_from(row: EntryRow) -> Result<Self, Error> {
         let author = match (row.staff_id, row.staff_name, row.staff_active) {
-            (Some(id), Some(name), Some(true)) => Author::Staff {
-                id: StaffUserId::new(id),
-                name,
-            },
+            (Some(id), Some(name), Some(true)) => Author::staff(StaffUserId::new(id), &name),
             _ => Author::Removed,
         };
         Ok(Self {
@@ -974,8 +981,7 @@ async fn recipe_events(
 }
 
 /// Staff sign-ins (ADR 0062, ADR 0063): the name and the method, nothing else. A
-/// deactivated or deleted staff member shows as removed, as on entries. A name that is an
-/// email address (the bootstrap owner's, ADR 0062) is left empty.
+/// deactivated or deleted staff member shows as removed, as on entries.
 async fn sign_in_events(
     conn: &mut PgConnection,
     range: Range,
@@ -997,14 +1003,9 @@ async fn sign_in_events(
     .await?
     {
         let id = StaffUserId::new(row.entity_id);
-        let staff = match row.name {
-            Some(name) if name.contains('@') => Author::Staff {
-                id,
-                name: String::new(),
-            },
-            Some(name) => Author::Staff { id, name },
-            None => Author::Removed,
-        };
+        let staff = row
+            .name
+            .map_or(Author::Removed, |name| Author::staff(id, &name));
         events.push(Event {
             at: from_micros(row.at_us)?,
             kind: Kind::StaffSignedIn,

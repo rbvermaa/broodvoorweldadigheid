@@ -798,6 +798,36 @@ async fn only_the_author_edits_a_note(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_note_author_named_by_an_address_shows_as_a_staff_member(pool: PgPool) {
+    let app = app(pool.clone());
+    let owner = client(&app, "eigenaar@example.org", Role::Owner).await;
+    note(
+        &pool,
+        owner.id,
+        date(2026, 12, 1),
+        "2026-12-01T06:00:00Z",
+        "Oven op 250",
+    )
+    .await;
+    let unnamed = english("logboek-unnamed-staff");
+
+    let home = owner.client.get("/staff").await;
+    home.shows("Oven op 250");
+    home.shows(&english_with(
+        "vandaag-note-byline",
+        &[("name", &unnamed), ("time", "07:00")],
+    ));
+    home.lacks(&english_with(
+        "vandaag-note-byline",
+        &[("name", "eigenaar@example.org"), ("time", "07:00")],
+    ));
+    let day = owner.client.get("/staff/logboek/2026-12-01").await;
+    day.shows("Oven op 250");
+    day.shows(&unnamed);
+    day.lacks("eigenaar@example.org");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_removed_author_is_shown_without_a_name(pool: PgPool) {
     let app = app(pool.clone());
     let bas = client(&app, "Bakker Bas", Role::Baker).await;

@@ -63,6 +63,12 @@ staff-passkeys-last = Je kunt je enige passkey niet verwijderen: je hebt geen ma
 staff-passkeys-duplicate = Deze passkey is al toegevoegd.
 staff-passkeys-unavailable = Passkeys werken alleen met de naam van de site in de adresbalk, niet met een IP-adres. Log hier in met de link per mail.
 staff-passkeys-link = Je passkeys
+staff-name-link = Je naam
+staff-name-title = Je naam
+staff-name-intro = Staat bij je notities en inlogmomenten in het logboek en op Vandaag.
+staff-name-label = Naam
+staff-name-error = Vul een naam in van hoogstens 80 tekens die geen mailadres is.
+staff-name-save = Opslaan
 
 # Back office: shared
 staff-nav-label = Beheer
