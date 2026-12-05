@@ -29,7 +29,7 @@ const STARTER_WORDS: [&str; 4] = ["levain", "desem", "starter", "poolish"];
 const WATER_WORDS: [&str; 3] = ["water", "melk", "milk"];
 
 /// Words and phrases for an amount that cannot be measured, after `search_key`.
-const VAGUE_AMOUNTS: [&str; 22] = [
+const VAGUE_AMOUNTS: [&str; 31] = [
     "a little",
     "some",
     "snufje",
@@ -42,6 +42,11 @@ const VAGUE_AMOUNTS: [&str; 22] = [
     "scheut",
     "handje",
     "handjevol",
+    "handvol",
+    "klontje",
+    "klont",
+    "eigroot",
+    "ter grootte van",
     "naar smaak",
     "naar behoefte",
     "naar wens",
@@ -49,6 +54,10 @@ const VAGUE_AMOUNTS: [&str; 22] = [
     "dash",
     "splash",
     "handful",
+    "knob",
+    "egg sized",
+    "walnut sized",
+    "size of",
     "to taste",
     "as needed",
     "as required",
@@ -229,8 +238,9 @@ pub enum LineWarning {
     HydrationDiffers { read: Pct, ingredient: Pct },
     /// The line uses another section, but none fits: it stays an ingredient line.
     UnresolvedReference { to: String },
-    /// An amount was read, but the line has no number or says "a pinch", "to taste" and
-    /// the like: the amount is most likely made up.
+    /// The line says "a pinch", "an egg-sized piece", "to taste" and the like, or an amount
+    /// was read for a line without a number. A read amount without a number in the line is
+    /// not turned into grams: it is most likely made up.
     AmountNotMeasurable,
 }
 
@@ -386,9 +396,12 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
     } else {
         None
     };
-    let grams_x1000 = grams(line, role, &mut warnings);
+    let mut grams_x1000 = grams(line, role, &mut warnings);
     if not_measurable(line) {
         warnings.push(LineWarning::AmountNotMeasurable);
+        if !line.text.chars().any(char::is_numeric) {
+            grams_x1000 = None;
+        }
     }
     let read_pct = read_pct(line, &mut warnings);
     let proposed = ProposedLine {
@@ -631,12 +644,9 @@ fn percentages(
     warnings
 }
 
-/// An amount was read for a line such as "een snufje" or "to taste", or for one that prints
-/// neither a number nor a number word.
+/// A line such as "een snufje", "an egg-sized piece" or "to taste", or one that prints
+/// neither a number nor a number word while an amount was read for it.
 fn not_measurable(line: &ExtractLine) -> bool {
-    if line.amount.is_none() {
-        return false;
-    }
     let padded = |text: &str| {
         let key = search_key(text);
         let words: Vec<&str> = key
@@ -653,7 +663,9 @@ fn not_measurable(line: &ExtractLine) -> bool {
     };
     has(&text, &VAGUE_AMOUNTS)
         || has(&name, &VAGUE_AMOUNTS)
-        || (!line.text.chars().any(char::is_numeric) && !has(&text, &NUMBER_WORDS))
+        || (line.amount.is_some()
+            && !line.text.chars().any(char::is_numeric)
+            && !has(&text, &NUMBER_WORDS))
 }
 
 fn is_starter_name(name: &str) -> bool {

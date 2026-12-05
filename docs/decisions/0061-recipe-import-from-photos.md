@@ -70,6 +70,12 @@ as `AmbiguousNumber`. A line without a number ("een snufje gist") can get amount
 flagged as `AmountNotMeasurable`, and so is a line with words such as "snufje", "naar smaak",
 "pinch" or "to taste". `AI_HF_REPO` and `AI_MODEL` change the model without code changes.
 
+Amended 2026-12-05: a vague amount ("an egg-sized piece", "een handvol", "a pinch",
+"klontje") is flagged as `AmountNotMeasurable` also when the model left the amount empty,
+next to the unit or number warning. When the line prints no number, an amount the model
+read anyway is not turned into grams, so no percentage is proposed and the baker fills it
+in.
+
 ## Providers
 
 Owner, 2026-12-01: an import can also be read by Claude, Gemini or a hosted model. The
