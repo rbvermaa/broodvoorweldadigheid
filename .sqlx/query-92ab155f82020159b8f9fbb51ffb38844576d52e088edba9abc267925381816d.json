@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.name_nl, p.description_nl, p.price_incl_cents,\n            p.pay_what_you_want, p.unit_weight_g\n        FROM bake_day_product r JOIN product p ON p.id = r.product_id\n        WHERE r.bake_day_id = $1 AND p.active AND p.sold_online\n        ORDER BY p.name_nl, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "description_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "price_incl_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "price_incl_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "pay_what_you_want",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "pay_what_you_want"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "unit_weight_g",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "unit_weight_g"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "92ab155f82020159b8f9fbb51ffb38844576d52e088edba9abc267925381816d"
+}

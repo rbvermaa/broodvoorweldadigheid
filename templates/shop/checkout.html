@@ -30,7 +30,9 @@
 {%- if let Some(donation) = donation %}
 {% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true) %}{% endcall %}
 {%- endif %}
+{%- if layout.drop_alerts() %}
 {% call f::checkbox("nieuwsbrief", layout.t("checkout-marketing")?, checked = form.marketing) %}{% endcall %}
+{%- endif %}
 </form>
 </div>
 <section class="card order-summary" id="mandje" aria-labelledby="mandje-titel">

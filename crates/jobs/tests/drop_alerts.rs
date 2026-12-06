@@ -166,6 +166,10 @@ async fn alert_rows(conn: &mut PgConnection) -> Vec<(i64, String, i32)> {
 
 async fn setup(conn: &mut PgConnection, clock: &FakeClock) {
     company_details(conn).await;
+    sqlx::query("UPDATE company SET drop_alerts = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     subscriber(conn, clock, "ja@example.nl", State::Confirmed).await;
     subscriber(conn, clock, "nog-niet@example.nl", State::Unconfirmed).await;
     subscriber(conn, clock, "weg@example.nl", State::Unsubscribed).await;

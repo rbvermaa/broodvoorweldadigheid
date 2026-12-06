@@ -152,20 +152,43 @@ pub enum DropAlertKind {
     OrderingOpen,
 }
 
-/// F9a: sent only to confirmed subscribers.
+/// What a drop alert says about the drop, the same for every reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DropAlert {
-    pub to: String,
+pub struct DropNews {
     pub kind: DropAlertKind,
     pub drop_date: Date,
     pub pickup: Pickup,
     pub deadline: Option<Timestamp>,
     /// `None` for a normal sale.
     pub charity: Option<String>,
-    pub menu: Vec<String>,
+    pub menu: Vec<MenuLine>,
     pub shop_url: String,
+}
+
+/// A product on the menu with its price including BTW.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuLine {
+    pub name: String,
+    pub price: Money,
+    /// Pay what you want: `price` is only what the bakery suggests.
+    pub suggested: bool,
+}
+
+/// F9a: sent only to confirmed subscribers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropAlert {
+    pub to: String,
+    pub news: DropNews,
     /// Opens the unsubscribe page and accepts the RFC 8058 one-click POST.
     pub unsubscribe_url: String,
+}
+
+/// A drop alert as subject and plain text without the footer, for the owner to paste
+/// into a newsletter sent outside this system (ADR 0065).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropMail {
+    pub subject: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -532,6 +555,31 @@ impl<'a> Composer<'a> {
     /// # Errors
     /// See [`Composer::order_confirmation`].
     pub fn drop_alert(&self, alert: &DropAlert) -> Result<Email, ComposeError> {
+        let mut parts = self.drop_news(&alert.news)?;
+        let unsubscribe = https(&alert.unsubscribe_url)?;
+        parts.unsubscribe = Some(Link {
+            label: self.t("email-unsubscribe", &[])?,
+            url: unsubscribe.clone(),
+        });
+        let mut email = self.email(EmailKind::DropAlert, &alert.to, parts)?;
+        email.list_unsubscribe = Some(unsubscribe);
+        Ok(email)
+    }
+
+    /// The subject and body of [`Composer::drop_alert`], without the footer that explains
+    /// the subscription and names the company.
+    ///
+    /// # Errors
+    /// See [`Composer::order_confirmation`].
+    pub fn drop_mail(&self, news: &DropNews) -> Result<DropMail, ComposeError> {
+        let content = self.content(self.drop_news(news)?, String::new(), "email-signoff")?;
+        Ok(DropMail {
+            text: content.body_text(),
+            subject: content.subject,
+        })
+    }
+
+    fn drop_news(&self, alert: &DropNews) -> Result<Parts, ComposeError> {
         let date = self.i18n.long_date(alert.drop_date);
         let (subject, heading, intro) = match alert.kind {
             DropAlertKind::MenuPublished => (
@@ -571,26 +619,34 @@ impl<'a> Composer<'a> {
         ];
         if !alert.menu.is_empty() {
             blocks.push(Block::Paragraph(self.t("email-drop-menu", &[])?));
-            blocks.push(Block::Items(alert.menu.clone()));
+            let mut items = Vec::new();
+            for line in &alert.menu {
+                let id = if line.suggested {
+                    "email-drop-menu-item-suggested"
+                } else {
+                    "email-drop-menu-item"
+                };
+                items.push(self.t(
+                    id,
+                    &[
+                        ("name", line.name.clone()),
+                        ("price", self.i18n.money(line.price.cents())),
+                    ],
+                )?);
+            }
+            blocks.push(Block::Items(items));
         }
         blocks.push(Block::Button(Link {
             label: self.t("email-drop-shop", &[])?,
             url: https(&alert.shop_url)?,
         }));
-        let unsubscribe = https(&alert.unsubscribe_url)?;
-        let parts = Parts {
+        Ok(Parts {
             subject: self.t(subject, &[("date", date)])?,
             heading: self.t(heading, &[])?,
             greeting: self.greeting(None)?,
             blocks,
-            unsubscribe: Some(Link {
-                label: self.t("email-unsubscribe", &[])?,
-                url: unsubscribe.clone(),
-            }),
-        };
-        let mut email = self.email(EmailKind::DropAlert, &alert.to, parts)?;
-        email.list_unsubscribe = Some(unsubscribe);
-        Ok(email)
+            unsubscribe: None,
+        })
     }
 
     /// # Errors
@@ -775,11 +831,25 @@ impl<'a> Composer<'a> {
         signoff: &str,
     ) -> Result<Email, ComposeError> {
         let to = address(to)?;
+        let content = self.content(parts, company, signoff)?;
+        Ok(Email {
+            kind,
+            to,
+            html: content.html()?,
+            text: content.text(),
+            subject: content.subject,
+            list_unsubscribe: None,
+            reply_to: None,
+            cc: None,
+        })
+    }
+
+    fn content(&self, parts: Parts, company: String, signoff: &str) -> Result<Content, I18nError> {
         let reason = match parts.unsubscribe {
             Some(_) => Some(self.t("email-drop-reason", &[])?),
             None => None,
         };
-        let content = Content {
+        Ok(Content {
             lang: self.i18n.locale().html_lang(),
             subject: parts.subject,
             brand: self.t("app-name", &[])?,
@@ -791,16 +861,6 @@ impl<'a> Composer<'a> {
             reason,
             unsubscribe: parts.unsubscribe,
             company,
-        };
-        Ok(Email {
-            kind,
-            to,
-            html: content.html()?,
-            text: content.text(),
-            subject: content.subject,
-            list_unsubscribe: None,
-            reply_to: None,
-            cc: None,
         })
     }
 

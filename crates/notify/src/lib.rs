@@ -14,9 +14,10 @@ mod token;
 
 pub use compose::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
-    DropAlertKind, Item, LoginLink, OnAccountConfirmation, OrderCancelled, OrderConfirmation,
-    OrderLine, PasskeyChange, PasskeyChanged, Pickup, PickupMoved, PickupReminder, Recipient,
-    SickDayCancelled, SubscriptionConfirmation, VoteConfirmation, is_address,
+    DropAlertKind, DropMail, DropNews, Item, LoginLink, MenuLine, OnAccountConfirmation,
+    OrderCancelled, OrderConfirmation, OrderLine, PasskeyChange, PasskeyChanged, Pickup,
+    PickupMoved, PickupReminder, Recipient, SickDayCancelled, SubscriptionConfirmation,
+    VoteConfirmation, is_address,
 };
 pub use content::RenderError;
 pub use email::{Email, EmailKind, EmailSender, OutgoingEmail, SendError, SendFuture};

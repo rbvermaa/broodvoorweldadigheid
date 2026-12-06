@@ -512,6 +512,13 @@ pub async fn submit(
         Err(response) => return *response,
     };
     let mut form = Fields::from_form(&raw);
+    match catalog::company::drop_alerts(&mut conn).await {
+        Ok(true) => {}
+        // A held order keeps the wish it was placed with, so an unchanged retry still
+        // matches it.
+        Ok(false) => form.marketing = unpaid.as_ref().is_some_and(|order| order.marketing_opt_in),
+        Err(err) => return server_error(&state, "cannot read the drop alert switch", &err),
+    }
     let slot = check_fields(&state, &mut form);
     let choice = match donation_choice(&mut conn, &drop, &form.donation).await {
         Ok(Some(choice)) => choice,

@@ -33,6 +33,28 @@
 <a href="{{ path }}/ingredients">{{ layout.t("needs-title")? }}</a>
 <a href="{{ path }}/pickup-list">{{ layout.t("pickup-list-title")? }}</a>
 {% endcall %}
+{%- if let Some(card) = newsletter %}
+{% call l::card() %}
+<h2 id="nieuwsbrief-mail">{{ layout.t("day-mail-title")? }}</h2>
+<p>{{ layout.t("day-mail-intro")? }}</p>
+{%- if !card.missing.is_empty() %}
+<p>{{ card.missing }}</p>
+{%- endif %}
+{%- for mail in card.mails %}
+<section aria-labelledby="{{ mail.heading_id }}">
+<h3 id="{{ mail.heading_id }}">{{ mail.title }}</h3>
+{% call f::field("text", mail.subject_id, layout.t("day-mail-subject")?, value = mail.subject, readonly = true) %}{% endcall %}
+{% call l::cluster() %}
+{% call b::button(layout.t("day-mail-copy-subject")?, variant = "secondary", copies = mail.subject_id) %}{% endcall %}
+{% endcall %}
+{% call f::field("textarea", mail.text_id, layout.t("day-mail-text")?, value = mail.text, readonly = true, rows = "16") %}{% endcall %}
+{% call l::cluster() %}
+{% call b::button(layout.t("day-mail-copy-text")?, variant = "secondary", copies = mail.text_id) %}{% endcall %}
+{% endcall %}
+</section>
+{%- endfor %}
+{% endcall %}
+{%- endif %}
 
 <h2>{{ layout.t("day-slots")? }}</h2>
 {% if slots.is_empty() %}<p>{{ layout.t("day-no-slots")? }}</p>{% else %}

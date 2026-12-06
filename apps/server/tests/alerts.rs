@@ -129,6 +129,7 @@ async fn active(pool: &PgPool) -> i64 {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn sign_up_page_asks_for_consent_and_carries_a_csrf_token(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let page = get(&app, "/meldingen").await;
     assert_eq!(page.status, StatusCode::OK);
@@ -145,6 +146,7 @@ async fn sign_up_page_asks_for_consent_and_carries_a_csrf_token(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn signing_up_needs_the_csrf_token(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let reply = post(&app, "/meldingen", None, "email=iemand%40example.nl").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
@@ -153,6 +155,7 @@ async fn signing_up_needs_the_csrf_token(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn every_address_gets_the_same_answer(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let new = sign_up(&app, "iemand@example.nl").await;
     assert_eq!(new.status, StatusCode::OK);
@@ -172,6 +175,7 @@ async fn every_address_gets_the_same_answer(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_bad_address_shows_the_form_again(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let reply = sign_up(&app, "geen-adres").await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -182,6 +186,7 @@ async fn a_bad_address_shows_the_form_again(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_confirmation_link_confirms_once_valid(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     sign_up(&app, "iemand@example.nl").await;
     let mail = &confirmations(&pool).await[0];
@@ -218,6 +223,7 @@ async fn unsubscribe_token(pool: &PgPool) -> String {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn unsubscribe_page_shows_a_button_that_posts_without_a_session(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     sign_up(&app, "iemand@example.nl").await;
     let token = link_token(&confirmations(&pool).await[0], "/meldingen/bevestig/");
@@ -244,6 +250,7 @@ async fn unsubscribe_page_shows_a_button_that_posts_without_a_session(pool: PgPo
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn unknown_unsubscribe_links_are_not_found(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let path = format!("/meldingen/afmelden/{}", "x".repeat(43));
     assert_eq!(get(&app, &path).await.status, StatusCode::NOT_FOUND);
@@ -254,6 +261,7 @@ async fn unknown_unsubscribe_links_are_not_found(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn sign_ups_are_rate_limited(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let (cookie, token) = session(&app).await;
     let mut statuses = Vec::new();
@@ -286,6 +294,7 @@ async fn subscribers(pool: &PgPool) -> i64 {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn switched_off_the_sign_up_page_points_to_the_newsletter(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     let (cookie, token) = session(&app).await;
     settings(&pool, false, Some(NEWSLETTER)).await;
@@ -328,6 +337,7 @@ async fn switched_off_without_a_newsletter_link_the_page_still_explains(pool: Pg
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn switched_off_confirmation_and_unsubscribe_links_keep_working(pool: PgPool) {
+    settings(&pool, true, None).await;
     let app = app(&pool).await;
     sign_up(&app, "iemand@example.nl").await;
     let token = link_token(&confirmations(&pool).await[0], "/meldingen/bevestig/");
@@ -387,4 +397,26 @@ async fn the_footer_links_to_the_newsletter_only_when_a_link_is_set(pool: PgPool
     assert!(!votes.body.contains("href=\"/meldingen\""));
     assert!(votes.body.contains(&dutch("alerts-newsletter-link")));
     assert!(votes.body.contains(&footer));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_footer_offers_the_alerts_only_while_the_shop_sends_them(pool: PgPool) {
+    let alerts = format!("<a href=\"/meldingen\">{}</a>", dutch("footer-alerts"));
+    let newsletter = format!("<a {NEWSLETTER_LINK}>{}</a>", dutch("footer-newsletter"));
+
+    settings(&pool, false, Some(NEWSLETTER)).await;
+    let off = app(&pool).await;
+    for path in ["/", "/faq", "/drops", "/stemmen"] {
+        let page = get(&off, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(!page.body.contains("href=\"/meldingen\""), "{path}");
+        assert!(!page.body.contains(&dutch("footer-alerts")), "{path}");
+        assert!(page.body.contains(&newsletter), "{path}");
+    }
+
+    settings(&pool, true, None).await;
+    let on = app(&pool).await;
+    let page = get(&on, "/faq").await;
+    assert!(page.body.contains(&alerts), "{}", page.body);
+    assert!(!page.body.contains(&dutch("footer-newsletter")));
 }

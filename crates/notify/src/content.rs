@@ -82,6 +82,24 @@ impl Content {
     }
 
     pub fn text(&self) -> String {
+        let mut out = self.body_text();
+        let mut footer = String::from("-- \n");
+        if let Some(reason) = &self.reason {
+            footer.push_str(reason);
+            footer.push('\n');
+        }
+        if let Some(link) = &self.unsubscribe {
+            let _ = writeln!(footer, "{}: {}", link.label, link.url);
+        }
+        footer.push_str(&self.company);
+        out.push('\n');
+        out.push_str(&footer);
+        out.push('\n');
+        out
+    }
+
+    /// The plain text without the footer.
+    pub fn body_text(&self) -> String {
         let mut out = String::new();
         let mut paragraph = |text: &str| {
             if !out.is_empty() {
@@ -96,16 +114,6 @@ impl Content {
             paragraph(&block.text());
         }
         paragraph(&self.signoff);
-        let mut footer = String::from("-- \n");
-        if let Some(reason) = &self.reason {
-            footer.push_str(reason);
-            footer.push('\n');
-        }
-        if let Some(link) = &self.unsubscribe {
-            let _ = writeln!(footer, "{}: {}", link.label, link.url);
-        }
-        footer.push_str(&self.company);
-        paragraph(&footer);
         out
     }
 }

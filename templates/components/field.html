@@ -1,5 +1,6 @@
 {# Form fields. kind: text, email, number, money, whole (a whole number typed as text, so
-   `25.000` reaches the server as typed) or textarea. #}
+   `25.000` reaches the server as typed) or textarea. `readonly` (text and textarea) shows a
+   text to select and copy; `rows` is the height of a textarea. #}
 {% macro label(name, label, required, currency = false) %}
 <label class="field-label" for="{{ name }}">{{ label }}
 {%- if currency %} <span class="visually-hidden">{{ layout.t("field-currency")? }}</span>{% endif %}
@@ -18,12 +19,12 @@
 {%- if disabled %} disabled{% endif %}
 {%- endmacro %}
 
-{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false) %}
+{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false, readonly = false, rows = "3") %}
 <div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call label(name, label, required, kind == "money") %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
 {%- if kind == "textarea" %}
-<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="3"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
+<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
 {%- else if kind == "money" %}
 <div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}></div>
 {%- else if kind == "whole" %}
@@ -31,7 +32,7 @@
 {%- else if kind == "number" %}
 <input class="field-input field-input-number" type="number" inputmode="numeric" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else %}
-<input class="field-input" type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
+<input class="field-input" type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- endif %}
 </div>
 {% endmacro %}

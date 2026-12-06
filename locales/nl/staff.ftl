@@ -303,6 +303,16 @@ day-copy = Kopiëren
 day-repeat-weeks = Elke week herhalen, aantal weken
 day-repeat-hint = Maakt een kopie op dezelfde dag in elk van de komende weken (1 tot 52).
 day-repeat = Herhalen
+day-mail-title = Nieuwsbriefmail
+day-mail-intro = De shop stuurt zelf geen Bread Drop-alerts. Kopieer deze mail naar je nieuwsbrief.
+day-mail-no-slot = Voeg eerst een ophaalmoment toe: de mail noemt het.
+day-mail-failed = De mail kon niet worden gemaakt. Controleer het webadres van de shop in de serverinstellingen: het moet met https beginnen.
+day-mail-menu = Als het menu online staat
+day-mail-open = Als bestellen open gaat
+day-mail-subject = Onderwerp
+day-mail-text = Tekst
+day-mail-copy-subject = Kopieer onderwerp
+day-mail-copy-text = Kopieer tekst
 day-error-location = Kies een ophaallocatie.
 day-error-no-window = Deze locatie heeft geen actief ophaalvenster op { $weekday }. Voeg eerst een ophaalvenster toe, of kies alleen productie.
 day-error-date-taken = Er is al een Bread Drop op { $date } bij deze ophaallocatie.
@@ -594,7 +604,7 @@ search-count = { $n ->
    *[other] { $n } gevonden
 }
 settings-drop-alerts-title = Bread Drop-alerts
-settings-drop-alerts-intro = De shop kan abonnees mailen als het menu van een Bread Drop online staat en als bestellen open gaat. Zet dit uit als je dat nieuws met je eigen nieuwsbrief verstuurt: de shop stuurt dan geen alerts, neemt geen aanmeldingen aan en verwijst naar de nieuwsbrieflink. Abonnees blijven op de lijst en kunnen zich altijd afmelden. Zet je het weer aan, dan sturen alleen Bread Drops waarvan het menu daarna online komt of het bestellen daarna open gaat een alert.
+settings-drop-alerts-intro = Staat uit tot je het aanzet. Aan: de shop mailt abonnees als het menu van een Bread Drop online staat en als bestellen open gaat. Laat dit uit zolang je dat nieuws met je eigen nieuwsbrief verstuurt: de shop stuurt dan geen alerts, neemt geen aanmeldingen aan en verwijst naar de nieuwsbrieflink. Abonnees blijven op de lijst en kunnen zich altijd afmelden. Zet je het weer aan, dan sturen alleen Bread Drops waarvan het menu daarna online komt of het bestellen daarna open gaat een alert.
 settings-drop-alerts = Bread Drop-alerts vanuit de shop
 settings-newsletter-url = Aanmeldlink van de nieuwsbrief
 settings-newsletter-url-hint = Niet verplicht. De shop linkt ernaar in de voettekst. Begint met https://.
