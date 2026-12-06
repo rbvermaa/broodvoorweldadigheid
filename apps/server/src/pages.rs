@@ -162,6 +162,14 @@ impl<'a> Layout<'a> {
         self
     }
 
+    /// For a page whose handler read the drop alert settings itself: the footer then agrees
+    /// with the page instead of with the cached settings.
+    #[must_use]
+    pub fn with_drop_alerts(mut self, shown: &Shown) -> Self {
+        self.drop_alerts = shown.clone();
+        self
+    }
+
     /// For the page with the cart: the shop menu then links to it at `href`.
     #[must_use]
     pub fn with_basket(mut self, href: &'static str) -> Self {

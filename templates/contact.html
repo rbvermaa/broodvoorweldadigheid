@@ -1,15 +1,18 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/button.html" as b %}
 {% import "components/field.html" as f %}
 {% import "components/feedback.html" as fb %}
 {% block title %}{{ layout.t("contact-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("sky", true) %}
 <h1>{{ layout.t("contact-title")? }}</h1>
 <p>{{ layout.t("contact-intro")? }}</p>
 {%- if !errors.form.is_empty() %}
 {% call fb::alert("error", errors.form) %}{% endcall %}
 {%- endif %}
-<form class="contact-form" method="post" action="/contact">
+<form class="card contact-form" method="post" action="/contact">
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
@@ -20,4 +23,5 @@
 {% call b::button(layout.t("contact-send")?, kind = "submit") %}{% endcall %}
 </form>
 <p><a href="/faq">{{ layout.t("contact-faq")? }}</a></p>
+{% endcall %}
 {% endblock %}

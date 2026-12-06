@@ -791,6 +791,35 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
         "marketing unticked: {}",
         form_page.body
     );
+    for expected in [
+        "<main id=\"inhoud\" class=\"site-main site-main-bands\">",
+        "<div class=\"panel\" data-tone=\"lilac\">",
+        "<div class=\"split drop-split\">",
+        "<form class=\"card form-stack\" id=\"afrekenen\" method=\"post\"",
+        "<section class=\"card order-summary\" id=\"mandje\" aria-labelledby=\"mandje-titel\">",
+        "<span>2 × Donatiebrood</span><span class=\"order-line-amount\">€\u{a0}25,00</span>",
+        "<a class=\"site-nav-basket\" href=\"#mandje\">",
+        "id=\"naam\" name=\"naam\" value=\"\" required>",
+        "id=\"email\" name=\"email\" value=\"\" aria-describedby=\"email-hint\" required>",
+        "id=\"telefoon\" name=\"telefoon\" value=\"\" aria-describedby=\"telefoon-hint\">",
+        "type=\"radio\" id=\"ophaalmoment-1\" name=\"ophaalmoment\"",
+        "id=\"donatie\" name=\"donatie\" aria-describedby=\"donatie-hint\" required>",
+        "<button type=\"submit\" class=\"button button-primary\" form=\"afrekenen\">",
+    ] {
+        assert!(
+            form_page.body.contains(expected),
+            "{expected}: {}",
+            form_page.body
+        );
+    }
+    for text in ["checkout-hold", "checkout-pay", "checkout-marketing"] {
+        assert!(form_page.body.contains(&dutch(text)), "{text}");
+    }
+    assert!(
+        !form_page.body.contains("split-aside-first") && !form_page.body.contains("hx-post"),
+        "{}",
+        form_page.body
+    );
 
     let reply = browser.checkout(drop.day, &drop.slot).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
@@ -832,6 +861,21 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
         waiting.body
     );
     assert!(waiting.body.contains(&dutch("order-status-waiting")));
+    for expected in [
+        format!(
+            "<span class=\"pill pill-warn\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch("account-status-pending_payment")
+        ),
+        "<span>2 × Donatiebrood</span><span class=\"order-line-amount\">€\u{a0}25,00</span>"
+            .to_owned(),
+        "<dl class=\"drop-facts\">".to_owned(),
+    ] {
+        assert!(
+            waiting.body.contains(&expected),
+            "{expected}: {}",
+            waiting.body
+        );
+    }
 
     let id = ProviderPaymentId::new("tr_fake1").unwrap();
     shop.mollie.pay(&id);
@@ -896,6 +940,23 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
         !done.body.contains("hx-get=\"/bestelling/"),
         "polling stops"
     );
+    for expected in [
+        "<main id=\"inhoud\" class=\"site-main site-main-bands\">".to_owned(),
+        "<div class=\"panel\" data-tone=\"lilac\">".to_owned(),
+        "<div class=\"card order-summary\">".to_owned(),
+        dutch_with("order-number", &[("number", &paid.number.to_string())]),
+        format!(
+            "<span class=\"pill pill-ok\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch("account-status-paid")
+        ),
+        "<span>2 × Donatiebrood</span><span class=\"order-line-amount\">€\u{a0}25,00</span>"
+            .to_owned(),
+        "<span class=\"price\">€\u{a0}25,00</span>".to_owned(),
+        "11:00–12:00</time> De Proef</span>".to_owned(),
+        "<span>Voedselbank</span>".to_owned(),
+    ] {
+        assert!(done.body.contains(&expected), "{expected}: {}", done.body);
+    }
     let cart = browser.get(&format!("/drops/{}", drop.day.get())).await;
     assert!(
         cart.body.contains(&dutch("cart-empty")),
@@ -932,6 +993,20 @@ async fn a_payment_after_the_hold_is_recorded_as_refund_due(pool: PgPool) {
     assert!(
         expired.body.contains(&dutch("order-status-expired")),
         "{}",
+        expired.body
+    );
+    assert!(
+        expired.body.contains(&format!(
+            "<span class=\"pill pill-alert\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch("account-status-cancelled")
+        )),
+        "{}",
+        expired.body
+    );
+    assert!(expired.body.contains("<ul class=\"order-lines\">"));
+    assert!(
+        !expired.body.contains("drop-facts"),
+        "no pickup facts for an order that is off: {}",
         expired.body
     );
 

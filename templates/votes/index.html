@@ -1,7 +1,10 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/feedback.html" as fb %}
 {% block title %}{{ layout.t("votes-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("butter", true) %}
 <h1>{{ layout.t("votes-title")? }}</h1>
 <p>{{ layout.t("votes-intro")? }}</p>
 {%- if polls.is_empty() %}
@@ -15,10 +18,13 @@
 {%- endif %}
 {%- endif %}
 {%- else %}
-<ul>
+{% call l::card() %}
+<ul class="link-list">
 {%- for poll in polls %}
 <li><a href="{{ poll.href }}">{{ poll.title }}</a> {{ poll.when }}</li>
 {%- endfor %}
 </ul>
+{% endcall %}
 {%- endif %}
+{% endcall %}
 {% endblock %}

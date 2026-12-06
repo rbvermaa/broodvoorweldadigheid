@@ -57,9 +57,10 @@
 </section>
 {% endmacro %}
 
-{# card: a white round card with a soft shadow, for the shop. #}
-{% macro card() %}
-<div class="card">
+{# card: a white round card with a soft shadow, for the shop. `text` keeps it at the reading
+   width on a wide page. #}
+{% macro card(text = false) %}
+<div class="card{% if text %} card-text{% endif %}">
 {{ caller() }}
 </div>
 {% endmacro %}
@@ -74,4 +75,15 @@
 {{ caller() }}
 </div>
 </section>
+{% endmacro %}
+
+{# page: a whole shop page as one band, for a page whose main has class site-main-bands.
+   tone as for panel. `reading` keeps everything at the reading width, for a page of text
+   or one form. #}
+{% macro page(tone, reading = false) %}
+<div class="panel" data-tone="{{ tone }}">
+<div class="wrap{% if reading %} wrap-reading{% endif %}">
+{{ caller() }}
+</div>
+</div>
 {% endmacro %}

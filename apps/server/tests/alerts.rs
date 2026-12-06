@@ -398,3 +398,25 @@ async fn the_footer_links_to_the_newsletter_only_when_a_link_is_set(pool: PgPool
     assert!(votes.body.contains(&dutch("alerts-newsletter-link")));
     assert!(votes.body.contains(&footer));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_footer_offers_the_alerts_only_while_the_shop_sends_them(pool: PgPool) {
+    let alerts = format!("<a href=\"/meldingen\">{}</a>", dutch("footer-alerts"));
+    let newsletter = format!("<a {NEWSLETTER_LINK}>{}</a>", dutch("footer-newsletter"));
+
+    settings(&pool, false, Some(NEWSLETTER)).await;
+    let off = app(&pool).await;
+    for path in ["/", "/faq", "/drops", "/stemmen"] {
+        let page = get(&off, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(!page.body.contains("href=\"/meldingen\""), "{path}");
+        assert!(!page.body.contains(&dutch("footer-alerts")), "{path}");
+        assert!(page.body.contains(&newsletter), "{path}");
+    }
+
+    settings(&pool, true, None).await;
+    let on = app(&pool).await;
+    let page = get(&on, "/faq").await;
+    assert!(page.body.contains(&alerts), "{}", page.body);
+    assert!(!page.body.contains(&dutch("footer-newsletter")));
+}
