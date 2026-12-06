@@ -108,11 +108,12 @@ pub(crate) fn view(
         } else {
             Cell::text(t.t("cart-line-unavailable", None)?)
         };
-        summary.push(components::SummaryLine::new(
+        summary.push(super::summary_line(
+            t,
             line.qty,
             &product.name_nl,
             amount_cell.text.clone(),
-        ));
+        )?);
         rows.push(vec![
             Cell::text(product.name_nl.clone()),
             Cell::number(line.qty.to_string()),

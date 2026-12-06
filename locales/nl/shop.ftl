@@ -76,6 +76,7 @@ refund-description = Terugbetaling bestelling { $number } bij { app-name }
 order-title = Je bestelling
 order-number = Bestelnummer { $number }
 order-total = Totaal
+order-line = { $qty } × { $product }
 order-status-waiting = We wachten op je betaling. Deze pagina ververst vanzelf.
 order-status-paid = We hebben je betaling ontvangen. Je krijgt een bevestiging per mail.
 order-status-failed = Je betaling is niet gelukt, dus je bestelling gaat niet door.

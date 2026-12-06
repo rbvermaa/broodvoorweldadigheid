@@ -11,7 +11,7 @@ use crate::backoffice::SearchBox;
 use crate::components::{
     ApprovedAllergens, BarChart, Cart, CartRemove, Cell, CharityCard, Drop, DropCharity,
     DropMoment, DropOrdering, DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product,
-    ProductOrder, SelectOption, SummaryLine, Table, Tone,
+    ProductOrder, SelectOption, Table, Tone,
 };
 use crate::icons::{ALLERGEN_ICONS, ICONS};
 use crate::pages::{self, Layout};
@@ -338,7 +338,12 @@ impl<'a> Gallery<'a> {
                         Cell::number(i18n::money(1_300)),
                     ]],
                 },
-                summary: vec![SummaryLine::new(2, &long, i18n::money(1_300))],
+                summary: vec![crate::shop::summary_line(
+                    i18n,
+                    2,
+                    &long,
+                    i18n::money(1_300),
+                )?],
                 total_cents: 1_300,
                 removes: vec![CartRemove {
                     product_id: 1,

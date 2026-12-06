@@ -415,15 +415,6 @@ pub struct SummaryLine {
     pub amount: String,
 }
 
-impl SummaryLine {
-    pub fn new(qty: u32, name: &str, amount: String) -> Self {
-        Self {
-            text: format!("{qty} × {name}"),
-            amount,
-        }
-    }
-}
-
 /// A charity on the public donation page with what was raised for it, as display text.
 pub struct CharityCard {
     pub name: String,

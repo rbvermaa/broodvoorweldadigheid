@@ -209,9 +209,9 @@ fn status_view(
         .zip(&details.products)
         .map(|(line, name)| {
             let amount = line.unit_price.cents().saturating_mul(i64::from(line.qty));
-            SummaryLine::new(line.qty, name, i18n::money(amount))
+            super::summary_line(t, line.qty, name, i18n::money(amount))
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let pickup = if matches!(shown, Shown::Waiting | Shown::Paid) {
         let zone = Amsterdam::new();
         let (starts, ends) = (details.pickup.starts, details.pickup.ends);
