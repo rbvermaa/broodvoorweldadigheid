@@ -707,11 +707,6 @@ textarea.field-input {
   font-weight: var(--font-weight-bold);
 }
 
-.drop-row-pickup {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
 .drop-row-status {
   padding: 0 var(--space-2);
   font-size: var(--font-size-xs);
@@ -747,13 +742,8 @@ textarea.field-input {
   background: var(--color-surface);
 }
 
-.drop-feature-title,
 .drop-feature p {
   margin: 0;
-}
-
-.home-drops {
-  margin: var(--space-7) 0 0;
 }
 
 .cart {
@@ -1509,7 +1499,6 @@ textarea.field-input {
   }
 
   .drop-row-date,
-  .drop-row-pickup,
   .drop-row-status,
   .drop-row-order,
   .drop-row-charity {
@@ -1518,10 +1507,6 @@ textarea.field-input {
 
   .drop-row-date {
     grid-column: date;
-  }
-
-  .drop-row-pickup {
-    grid-column: pickup;
   }
 
   .drop-row-order {

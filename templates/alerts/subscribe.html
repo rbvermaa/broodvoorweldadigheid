@@ -1,11 +1,14 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/field.html" as f %}
 {% import "components/button.html" as b %}
 {% block title %}{{ layout.t("alerts-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("sky", true) %}
 <h1>{{ layout.t("alerts-title")? }}</h1>
 <p>{{ layout.t("alerts-intro")? }}</p>
-<form method="post" action="/meldingen" novalidate>
+<form class="card" method="post" action="/meldingen" novalidate>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
@@ -13,4 +16,5 @@
 <p>{{ layout.t("alerts-consent")? }}</p>
 {% call b::button(layout.t("alerts-submit")?, kind = "submit") %}{% endcall %}
 </form>
+{% endcall %}
 {% endblock %}

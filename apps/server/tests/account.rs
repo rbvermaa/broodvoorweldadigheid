@@ -459,6 +459,27 @@ async fn my_orders_lists_the_customers_orders_with_links(pool: PgPool) {
     assert!(page.body.contains(&format!("/bestelling/{token}")));
     assert!(page.body.contains(&dutch("account-status-pending_payment")));
     assert!(page.body.contains("9,00"));
+    for expected in [
+        "<main id=\"inhoud\" class=\"site-main site-main-bands\">".to_owned(),
+        "<div class=\"panel\" data-tone=\"lilac\">".to_owned(),
+        format!(
+            "<ul class=\"order-rows\" aria-label=\"{}\">",
+            dutch("account-orders-caption")
+        ),
+        format!(
+            "<span class=\"visually-hidden\">{}</span> <a href=\"/bestelling/{token}\">{}</a>",
+            dutch("account-orders-number"),
+            order.number
+        ),
+        format!(
+            "<span class=\"pill pill-warn\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch("account-status-pending_payment")
+        ),
+        "zaterdag 31 oktober 2026".to_owned(),
+    ] {
+        assert!(page.body.contains(&expected), "{expected}: {}", page.body);
+    }
+    assert!(!page.body.contains("<table"), "{}", page.body);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

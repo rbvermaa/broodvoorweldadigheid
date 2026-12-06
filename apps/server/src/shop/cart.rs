@@ -85,6 +85,7 @@ pub(crate) fn view(
 ) -> Result<components::Cart, i18n::I18nError> {
     let t = &state.i18n;
     let mut rows = Vec::new();
+    let mut summary = Vec::new();
     let mut removes = Vec::new();
     let mut total: i64 = 0;
     for (product_id, line) in cart
@@ -107,6 +108,11 @@ pub(crate) fn view(
         } else {
             Cell::text(t.t("cart-line-unavailable", None)?)
         };
+        summary.push(components::SummaryLine::new(
+            line.qty,
+            &product.name_nl,
+            amount_cell.text.clone(),
+        ));
         rows.push(vec![
             Cell::text(product.name_nl.clone()),
             Cell::number(line.qty.to_string()),
@@ -136,6 +142,7 @@ pub(crate) fn view(
             ],
             rows,
         },
+        summary,
         total_cents: total,
         removes,
         checkout,

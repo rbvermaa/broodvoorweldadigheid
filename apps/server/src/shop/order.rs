@@ -3,11 +3,13 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use domain::{PaymentStatus, ProviderPaymentId};
-use i18n::FluentArgs;
-use orders::{CancelReason, Order, OrderStatus};
+use i18n::{Amsterdam, FluentArgs};
+use orders::{CancelReason, Order, OrderDetails, OrderStatus};
 use sqlx::PgConnection;
 
-use super::{drop_path, server_error};
+use super::{datetime, drop_path, server_error, short_date};
+use crate::account::{status_id, status_tone};
+use crate::components::{self, DropCharity, DropPickup, SummaryLine};
 use crate::pages::{self, Layout};
 use crate::state::AppState;
 
@@ -63,10 +65,16 @@ struct StatusView {
     /// Where htmx polls while waiting; empty once the status is final.
     poll: String,
     number: String,
+    /// The status in a word or two, and its colour as in the `pill` macro.
+    pill: String,
+    pill_tone: &'static str,
     kind: &'static str,
     text: String,
     thanks: String,
+    lines: Vec<SummaryLine>,
     total_cents: i64,
+    /// When and where to pick up, and the charity; only for an order that is still on.
+    pickup: Option<components::Drop>,
     again: String,
 }
 
@@ -152,7 +160,11 @@ pub async fn page(
             Err(err) => return server_error(&state, "cannot load the payment", &err),
         };
     }
-    let view = match status_view(&state, &order, status, &token) {
+    let details = match orders::details(&mut conn, order.id).await {
+        Ok(details) => details,
+        Err(err) => return server_error(&state, "cannot load the order lines", &err),
+    };
+    let view = match status_view(&state, &details, status, &token) {
         Ok(view) => view,
         Err(err) => return server_error(&state, "cannot show the order", &err),
     };
@@ -180,11 +192,47 @@ pub async fn page(
 
 fn status_view(
     state: &AppState,
-    order: &Order,
+    details: &OrderDetails,
     shown: Shown,
     token: &str,
 ) -> Result<StatusView, i18n::I18nError> {
     let t = &state.i18n;
+    let order = &details.order;
+    let pill = if matches!(shown, Shown::Failed | Shown::Expired) {
+        OrderStatus::Cancelled
+    } else {
+        order.status
+    };
+    let lines = order
+        .lines
+        .iter()
+        .zip(&details.products)
+        .map(|(line, name)| {
+            let amount = line.unit_price.cents().saturating_mul(i64::from(line.qty));
+            SummaryLine::new(line.qty, name, i18n::money(amount))
+        })
+        .collect();
+    let pickup = if matches!(shown, Shown::Waiting | Shown::Paid) {
+        let zone = Amsterdam::new();
+        let (starts, ends) = (details.pickup.starts, details.pickup.ends);
+        let day = short_date(t, zone.date(starts), zone.date(state.clock.now()));
+        Some(components::Drop {
+            pickups: vec![DropPickup {
+                when: format!("{day} {}", zone.time_range(starts, ends)?),
+                datetime: datetime(&zone, starts),
+                location: details.pickup.location.clone(),
+                address: details.pickup.address.clone(),
+            }],
+            charity: details.charity.as_ref().map(|name| DropCharity {
+                name: name.clone(),
+                description: String::new(),
+                url: String::new(),
+            }),
+            ..components::Drop::default()
+        })
+    } else {
+        None
+    };
     let mut number = FluentArgs::new();
     number.set("number", order.number.to_string());
     let thanks = if shown == Shown::Paid {
@@ -201,10 +249,14 @@ fn status_view(
             String::new()
         },
         number: t.t("order-number", Some(&number))?,
+        pill: t.t(status_id(pill), None)?,
+        pill_tone: status_tone(pill).map_or("", components::Tone::name),
         kind: shown.alert(),
         text: t.t(shown.text_id(), None)?,
         thanks,
+        lines,
         total_cents: order.total.cents(),
+        pickup,
         again: if matches!(shown, Shown::Failed | Shown::Expired | Shown::Refund) {
             drop_path(order.bake_day_id)
         } else {

@@ -230,7 +230,9 @@ async fn render_page(
     };
     let page = drop_view(state, drop, false).and_then(|view| {
         Ok(CheckoutPage {
-            layout: Layout::new(state).with_csrf_token(token),
+            layout: Layout::new(state)
+                .with_csrf_token(token)
+                .with_basket("#mandje"),
             drop: view,
             action: format!("{}/bestellen", drop_path(drop.bake_day_id)),
             cart: cart::view(

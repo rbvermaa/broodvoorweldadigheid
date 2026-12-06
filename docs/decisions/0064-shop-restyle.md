@@ -23,7 +23,7 @@ drop page; slice 3 the order, checkout, charity, FAQ, contact and account pages.
 | Shape: cards (`.card`, product tiles, the featured drop, the cart, the dialog, drop rows) are white, 22px round (`radius.shop-card`), with `shadow.shop-card` and no border. Buttons stay pills: ink with paper text, or white with a light edge. Fields are 14px round (`radius.shop-field`). Alerts are a pastel per kind without a border | The mock-up's geometry |
 | Status pills have a dot: a `<span class="pill-dot">` in the markup, in `fb::pill` and the drop status | The design rules refuse `content: ""` (text in CSS), so the dot cannot be a pseudo-element |
 | New macros: `brand::disc` (the logo on a pastel disc; `mix-blend-mode: multiply` lets the pastel show through the PNG's white), `l::panel`, `l::card`, `fb::pill`, `f::stepper` and `pick::choice_pills`. The stepper's buttons call `stepUp`/`stepDown` from `design/app.js`; without JavaScript it is a number field | Ready for slices 2 and 3. The gallery shows each of them |
-| The header has a menu: Bread Drops, Vragen, Contact and the account link, with `aria-current` (`Layout::site_current`). `.site-nav-basket` is the filled pill for a basket link; only the gallery uses it so far | The cart belongs to one Bread Drop, so there is no basket to link to from every page yet |
+| The header has a menu: Bread Drops, Vragen, Contact and the account link, with `aria-current` (`Layout::site_current`). `.site-nav-basket` is the filled pill for a basket link, on the drop page and the checkout (`Layout::with_basket`) | The cart belongs to one Bread Drop, so there is no basket to link to from every page |
 | Focus is a 3px `shop-sky-ink` outline with a 3px offset, at least 6.3:1 on every shop background. No transitions or animations | The mock-up's focus ring. With no motion there is nothing to switch off for `prefers-reduced-motion` |
 
 ## Slice 2: home, the Bread Drops list and the drop page (2026-12-06)
@@ -45,11 +45,28 @@ drop page; slice 3 the order, checkout, charity, FAQ, contact and account pages.
 | No "Bijna op" tag and no "nog N broden" on the featured drop | Neither the spec nor the data has a threshold for "almost gone" or a total per drop. No angle token was added |
 | New size tokens: `shop-hero-art` (the logo on home from lg) and `shop-photo` (the height of the photo slot) | The design rules allow no `aspect-ratio` numbers |
 
-Open, for slice 3:
+## Slice 3: checkout, order, donations and the other pages (2026-12-06)
+
+| Choice | Why |
+|---|---|
+| Every shop page is now one band (`l::page(tone, reading)`): lilac for checkout, the order page, sign-in and "Mijn bestellingen"; sage for the donation page; sky for FAQ, contact, Bread Drop-alerts and error pages; butter for the bread vote. `reading` keeps a page of text or one form at the reading width | One pastel per section, as in slice 1. The vote is a highlight, not an order or an info page |
+| Checkout: the form on a card and "Je bestelling" on a card beside it from md, below it on a phone (`split drop-split`). The summary has the lines, the total, the remove buttons, the drop facts, the hold text and the pay button, which submits the form through its `form` attribute | The mock-up. The same fields are required and the same texts are shown; only the order changed: the pickup moment comes first |
+| The pickup moment stays a list of round cards (`pick::pickup_picker`), not `choice_pills` | A moment has a day, a time, a place with its address and sometimes "Vol" or "Nog N plekken". That does not fit a pill, and a drop can have several locations |
+| The remove buttons on the checkout are plain forms: they go back to the drop page | htmx swapped the whole cart panel, which would replace the summary and its pay button |
+| The header shows the "Mandje" pill on the checkout too; it jumps to the summary | On a phone the summary is below the form |
+| Order page: the alert, then one card with the order number, the status as a pill, the lines, the total and, while the order is on (waiting or paid), the pickup moment and the charity in the shared drop facts | Owner brief. An expired, failed or cancelled order shows no pickup moment: nobody should come for it |
+| The pill uses the texts of "Mijn bestellingen" (`account-status-*`). A failed or expired payment shows "Geannuleerd" even while the order row still waits for its hold to end | The alert above it says the order is off; the pill must not contradict it |
+| "Mijn bestellingen" is a list of rows (`o::order_rows`) instead of a table: number and status, then bakdatum and total on a phone; one line in shared columns from md. Every value has a label for screen readers | The table scrolled sideways on a phone. Same pattern as the Bread Drops list |
+| Donation page: the total as a dark green block with the number of Bread Drops it covers, a card per charity with its description and amount, the chart and the table per Bread Drop on cards. The table per charity is gone | The cards show the same amounts, and the owner wants each fact once. No tag such as "Deze Bread Drop": the page is about closed drops |
+| The bar chart keeps `shop-sage-ink` on a white card. The `chart-stack-*` tokens are not changed | Only the back office draws a stacked bar (costing); its colours must stay |
+| Footer: Bread Drop-alerts, Giften (when switched on) and Instagram, all in the style of the menu | The alerts page had no link from any page |
+| Removed from `app.css` and `components.css`: `.site-header-hero`, `.drop-feature-title`, `.drop-row-pickup` and `.home-drops` | No template, script or Rust source names them, so no page, email, label or PDF can use them. `.split-aside-first` stays: the `l::split` macro still offers it |
+
+Open:
 
 - Real product photos: a field in the back office and a route that serves them; the card
   has the slot.
-- A basket link on the checkout page, and a count in it.
+- A count in the basket link.
 - "Bijna op": needs a threshold from the owner first.
 - The Stempel rules in `app.css` and `components.css` now serve only as the base under
   `staff.css` and the sign-in pages. Moving them there would shrink what the shop loads.

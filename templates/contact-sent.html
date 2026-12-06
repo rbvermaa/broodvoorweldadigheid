@@ -1,9 +1,13 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/feedback.html" as fb %}
 {% block title %}{{ layout.t("contact-sent-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("sky", true) %}
 <h1>{{ layout.t("contact-sent-title")? }}</h1>
 {% call fb::alert("success", layout.t("contact-sent-text")?) %}{% endcall %}
 <p><a href="/faq">{{ layout.t("contact-faq")? }}</a></p>
 <p><a href="/">{{ layout.t("error-back-home")? }}</a></p>
+{% endcall %}
 {% endblock %}

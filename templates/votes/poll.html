@@ -1,10 +1,13 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/button.html" as b %}
 {% import "components/chart.html" as c %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% block title %}{{ title }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("butter", true) %}
 <h1>{{ title }}</h1>
 {%- if !drop.is_empty() %}
 <p>{{ drop }}</p>
@@ -12,7 +15,7 @@
 <p>{{ when }}</p>
 {%- if open %}
 {% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
-<form method="post" action="{{ action }}" novalidate>
+<form class="card" method="post" action="{{ action }}" novalidate>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
@@ -29,8 +32,11 @@
 {% call fb::alert("info", layout.t("votes-closed")?) %}{% endcall %}
 {%- endif %}
 {%- if let Some(chart) = chart %}
+{% call l::card() %}
 <h2>{{ layout.t("votes-results")? }}</h2>
 {% call c::bar_chart(chart) %}{% endcall %}
+{% endcall %}
 {%- endif %}
 <p><a href="/stemmen">{{ layout.t("votes-title")? }}</a></p>
+{% endcall %}
 {% endblock %}
