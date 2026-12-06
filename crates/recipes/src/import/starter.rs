@@ -173,9 +173,9 @@ pub(super) struct Hints {
     pub(super) kind: Kind,
     /// The name has a grain word, a "stiff" or "liquid" word, or a hydration.
     pub(super) typed: bool,
-    /// A percentage in the name, such as the 100 in "liquid levain 100%".
-    pub(super) read: Option<Pct>,
-    /// 50% for "stiff" and 100% for "liquid": a default, never used without saying so.
+    /// A percentage in the name, such as the 100 in "liquid levain 100%", or else 50% for
+    /// "stiff" and 100% for "liquid". The name is not where a hydration is printed for
+    /// sure, so it is never used without saying so.
     pub(super) assumed: Option<Pct>,
 }
 
@@ -186,18 +186,18 @@ pub(super) fn hints(line: &ExtractLine) -> Hints {
         .filter(|word| !word.is_empty())
         .collect();
     let says = |list: &[&str]| words.iter().any(|word| list.contains(word));
-    let assumed = if says(&STIFF_WORDS) {
-        Some(Pct::from_thousandths(STIFF))
-    } else if says(&LIQUID_WORDS) {
-        Some(Pct::from_thousandths(LIQUID))
-    } else {
-        None
-    };
-    let read = name_pct(&line.name);
+    let assumed = name_pct(&line.name).or_else(|| {
+        if says(&STIFF_WORDS) {
+            Some(Pct::from_thousandths(STIFF))
+        } else if says(&LIQUID_WORDS) {
+            Some(Pct::from_thousandths(LIQUID))
+        } else {
+            None
+        }
+    });
     Hints {
         kind: Kind::of(&line.name),
-        typed: !plain(&line.name) || assumed.is_some() || read.is_some(),
-        read,
+        typed: !plain(&line.name) || assumed.is_some(),
         assumed,
     }
 }

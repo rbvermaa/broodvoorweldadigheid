@@ -362,8 +362,7 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
     };
     let hints = (read_role == IngredientRole::Starter).then(|| starter::hints(line));
     let mut hydration_warnings = Vec::new();
-    let read_hydration = read_hydration(line, &mut hydration_warnings)
-        .or_else(|| hints.and_then(|hints| hints.read));
+    let read_hydration = read_hydration(line, &mut hydration_warnings);
     let wanted = read_hydration.or_else(|| hints.and_then(|hints| hints.assumed));
     let mut found = matching::find(&line.name, ingredients);
     // A similar name is not enough when the line says another type of starter.

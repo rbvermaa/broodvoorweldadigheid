@@ -1902,6 +1902,17 @@ fn plan(
                 };
                 let name = new_name(line);
                 let key = i18n::search_key(&name);
+                // The name of a new starter that stands for a section is not this line's.
+                if starters.values().any(|part| {
+                    matches!(part, Some(Part::New(at))
+                        if i18n::search_key(&new_ingredients[*at].name) == key)
+                }) {
+                    errors.add(
+                        &format!("line-{index}"),
+                        t(state, "import-error-duplicate-ingredient"),
+                    );
+                    continue;
+                }
                 let at = new_ingredients
                     .iter()
                     .position(|new| i18n::search_key(&new.name) == key)

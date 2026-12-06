@@ -2624,16 +2624,8 @@ fn a_starter_line_says_its_type_in_its_name() {
 
     let line = starter_line("levain 97%", &starters());
     assert_eq!(line.matched, existing(6));
-    assert_eq!(
-        line.warnings,
-        vec![
-            similar("Liquid levain"),
-            LineWarning::HydrationDiffers {
-                read: pct(97_000),
-                ingredient: pct(100_000)
-            }
-        ]
-    );
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.warnings, vec![similar("Liquid levain")]);
 
     // Two rye starters and no word for which: not chosen between.
     let line = starter_line("roggedesem 75%", &starters());
@@ -2644,7 +2636,15 @@ fn a_starter_line_says_its_type_in_its_name() {
         }
     );
     assert_eq!(line.hydration, Some(pct(75_000)));
-    assert_eq!(line.warnings, vec![LineWarning::NoMatch]);
+    assert_eq!(
+        line.warnings,
+        vec![
+            LineWarning::NoMatch,
+            LineWarning::StarterHydrationAssumed {
+                hydration: pct(75_000)
+            }
+        ]
+    );
     let two_rye = vec![
         ingredient(8, "Rye starter A", Starter, Some(100_000)),
         ingredient(9, "Rye starter B", Starter, Some(50_000)),
@@ -2703,7 +2703,7 @@ fn stiff_and_liquid_fill_in_a_hydration_and_say_so() {
             "{name}"
         );
     }
-    // A number in the name is read, not assumed.
+    // A number in the name wins over the word, and is flagged the same way.
     for (name, hydration) in [
         ("liquid levain 100%", Some(100_000)),
         ("stiff levain (60 %)", Some(60_000)),
@@ -2715,8 +2715,13 @@ fn stiff_and_liquid_fill_in_a_hydration_and_say_so() {
     ] {
         let line = starter_line(name, &[]);
         assert_eq!(line.hydration, hydration.map(pct), "{name}");
-        let expected = if hydration.is_some() {
-            vec![LineWarning::NoMatch]
+        let expected = if let Some(hydration) = hydration {
+            vec![
+                LineWarning::NoMatch,
+                LineWarning::StarterHydrationAssumed {
+                    hydration: pct(hydration),
+                },
+            ]
         } else {
             vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
         };

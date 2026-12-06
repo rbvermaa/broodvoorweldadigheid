@@ -2035,6 +2035,20 @@ async fn a_new_starter_needs_a_free_name_and_a_hydration(pool: PgPool) {
     let html = refused.text();
     assert!(html.contains("id=\"starter-name-0-error\""));
     assert!(html.contains("id=\"starter-hydration-0-error\""));
+    // The schmear's new "zachte boter" (line 9) comes after the starter of that name: it
+    // must not become the starter.
+    let refused = baker
+        .post(
+            &format!("{path}/create"),
+            &as_pairs(&starter_fields("new", "Zachte boter", "100")),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    assert!(html.contains("id=\"line-9-error\""));
+    assert!(
+        section_html(&html, 3).contains(&escaped(&english("import-error-duplicate-ingredient")))
+    );
     assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
     assert_eq!(count(&pool, "SELECT count(*) FROM ingredient").await, 1);
 }
