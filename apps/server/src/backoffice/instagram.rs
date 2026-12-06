@@ -423,8 +423,13 @@ mod with_ai {
                 return Err(not_found(&state).into());
             }
             let back = format!("{}#instagram", day_path(day.id));
-            let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-            let Some(provider) = provider(&state, &mut conn, &fields).await? else {
+            let mut tx = state.pool.begin().await.map_err(|e| fail(&state, &e))?;
+            let conn: &mut PgConnection = &mut tx;
+            // One draft at a time per drop, also when two posts arrive together.
+            social::lock_day(conn, day.id)
+                .await
+                .map_err(|e| fail(&state, &e))?;
+            let Some(provider) = provider(&state, conn, &fields).await? else {
                 return Ok(redirect(&headers, back));
             };
             let model = state
@@ -443,11 +448,11 @@ mod with_ai {
                 .chars()
                 .take(social::MAX_HINT_CHARS)
                 .collect();
-            let stored = company::instagram_texts(&mut conn)
+            let stored = company::instagram_texts(conn)
                 .await
                 .map_err(|e| fail(&state, &e))?;
-            let facts = facts(&state, &mut conn, &day).await?;
-            let drafts = social::for_day(&mut conn, day.id)
+            let facts = facts(&state, conn, &day).await?;
+            let drafts = social::for_day(conn, day.id)
                 .await
                 .map_err(|e| fail(&state, &e))?;
             if drafts.first().is_some_and(|draft| writing(&state, draft)) {
@@ -463,7 +468,7 @@ mod with_ai {
                 },
             );
             let task = social::create(
-                &mut conn,
+                conn,
                 state.clock.as_ref(),
                 &NewDraft {
                     day: day.id,
@@ -477,7 +482,7 @@ mod with_ai {
             )
             .await
             .map_err(|e| fail(&state, &e))?;
-            drop(conn);
+            tx.commit().await.map_err(|e| fail(&state, &e))?;
             tracing::info!(
                 staff = staff.0.id.get(),
                 bake_day = day.id.get(),

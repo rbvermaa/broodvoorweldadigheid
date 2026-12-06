@@ -388,8 +388,22 @@ fn times(text: &str) -> BTreeSet<String> {
         word.reverse();
         TIME_WORDS.contains(&word.iter().collect::<String>().as_str())
     };
-    let range_follows =
-        |from: usize| matches!(chars.get(from), Some('-' | '–')) && digits(from + 1) > 0;
+    let blanks = |from: usize| {
+        chars.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|c| c.is_whitespace()).count()
+        })
+    };
+    let range_follows = |from: usize| {
+        let dash = from + blanks(from);
+        matches!(chars.get(dash), Some('-' | '–')) && digits(dash + 1 + blanks(dash + 1)) > 0
+    };
+    let after_range = |at: usize| {
+        let mut before = chars[..at].iter().rev().skip_while(|c| c.is_whitespace());
+        matches!(before.next(), Some('-' | '–'))
+            && before
+                .find(|c| !c.is_whitespace())
+                .is_some_and(char::is_ascii_digit)
+    };
     let mut found = BTreeSet::new();
     let mut at = 0;
     while at < chars.len() {
@@ -422,7 +436,7 @@ fn times(text: &str) -> BTreeSet<String> {
                     at = end + 3;
                     continue;
                 }
-                _ if hour_word(end) && after_time_word(at) => {
+                _ if hour_word(end) && (after_time_word(at) || after_range(at)) => {
                     found.insert(format!("{hour}:00"));
                 }
                 _ => {}
@@ -536,6 +550,22 @@ pub struct NewDraft<'a> {
     pub staff_user_id: Option<StaffUserId>,
 }
 
+/// Holds the drop until the transaction ends, so two callers cannot both find no draft
+/// being written and each start one.
+///
+/// # Errors
+/// [`Error::NotFound`] for an unknown bake day, or [`Error::Db`].
+pub async fn lock_day(conn: &mut PgConnection, day: BakeDayId) -> Result<(), Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM bake_day WHERE id = $1 FOR UPDATE",
+        day.get()
+    )
+    .fetch_optional(conn)
+    .await?
+    .map(|_| ())
+    .ok_or(Error::NotFound)
+}
+
 /// A pending task for a post about a drop.
 ///
 /// # Errors
@@ -615,6 +645,10 @@ mod tests {
             set(&["10:00", "12:30", "13:00", "14:30", "11:00", "15:45"])
         );
         assert_eq!(times("tot\u{a0}17\u{a0}uur"), set(&["17:00"]));
+        assert_eq!(
+            times("Ophalen 10.00 – 12.30 uur of van 11-13 uur."),
+            set(&["10:00", "12:30", "13:00"])
+        );
         for none in [
             "700g, 2026, 20% volkoren, € 6,50, 12:75",
             "Het deeg heeft 18 uur gerezen, na 2 uur rusten, daarna 24 uur in de koelkast.",

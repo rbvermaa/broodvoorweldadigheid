@@ -377,7 +377,8 @@ async fn store(
         }
         Field::Instagram(which) => {
             let typed = fields.raw(field.slug());
-            if typed.trim().chars().count() > which.max_chars() {
+            let length = typed.replace("\r\n", "\n").trim().chars().count();
+            if length > which.max_chars() {
                 v.errors.add(
                     field.slug(),
                     t_with(

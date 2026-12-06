@@ -46,7 +46,8 @@ Consequences:
 - The card has no browser test of its own: it is a plain form, a polling block like the
   recipe import's and the Copy button the newsletter card already uses. Server tests cover
   the states.
-- While a draft is being written, another "Write a post" for the same drop is ignored.
+- While a draft is being written, another "Write a post" for the same drop is ignored;
+  the check and the new task run in one transaction that holds the bake day's row.
 - An emptied instructions or style field stays empty while the owner types; the built-in
   text shows again on the next visit. A text equal to the built-in one is stored as "the
   default".
