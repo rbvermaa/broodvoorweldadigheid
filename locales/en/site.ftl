@@ -2,4 +2,4 @@
 
 giften-title = Donations
 footer-instagram = Follow us on Instagram
-alerts-title = Bread Drop alerts
+footer-alerts = Bread Drop alerts
