@@ -7092,3 +7092,477 @@ async fn the_bake_day_page_still_opens_when_the_newsletter_mail_cannot_be_made(p
     page.shows(&english("day-mail-failed"));
     page.lacks("mail-menu-text");
 }
+
+/// ADR 0066: the "Instagram post" card on the bake day page and its settings.
+#[cfg(feature = "ai")]
+mod instagram {
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    use ai::social;
+    use ai::tasks::Status;
+    use axum::routing::post;
+    use catalog::company;
+    use server::ai_reader::Reader;
+
+    use super::*;
+
+    const SETTINGS: &str = "/staff/settings";
+
+    /// An OpenAI-compatible server that answers with canned captions, in order.
+    async fn fake_model(captions: &[&str]) -> String {
+        let replies: VecDeque<String> = captions
+            .iter()
+            .map(|caption| {
+                serde_json::json!({
+                    "model": "fake-writer",
+                    "choices": [{
+                        "message": {
+                            "content": serde_json::json!({ "caption": caption }).to_string(),
+                        },
+                        "finish_reason": "stop",
+                    }],
+                })
+                .to_string()
+            })
+            .collect();
+        let replies = Arc::new(Mutex::new(replies));
+        let model = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let replies = Arc::clone(&replies);
+                async move {
+                    let reply = replies
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .pop_front();
+                    match reply {
+                        Some(body) => (StatusCode::OK, [(CONTENT_TYPE, "application/json")], body),
+                        None => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            [(CONTENT_TYPE, "text/plain")],
+                            "no reply left".to_owned(),
+                        ),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move { axum::serve(listener, model).await });
+        url
+    }
+
+    fn app_with_model(pool: PgPool, url: &str) -> App {
+        let providers = ai::Providers::from_vars(|name| match name {
+            "AI_BASE_URL" => Some(url.to_owned()),
+            "AI_MODEL" => Some("fake-writer".to_owned()),
+            "AI_TIMEOUT_SECS" => Some("5".to_owned()),
+            _ => None,
+        })
+        .expect("providers");
+        let config = Config::from_lookup(|key| {
+            (key == "DATABASE_URL").then(|| "postgres://unused/db".to_string())
+        })
+        .expect("config");
+        let clock = Arc::new(FakeClock::new(ts(NOW)));
+        let mollie = Arc::new(FakePaymentProvider::new());
+        let state = AppState::new(
+            pool.clone(),
+            Translator::dutch().expect("Dutch texts"),
+            config,
+        )
+        .with_clock(clock.clone())
+        .with_payments(mollie.clone())
+        .with_ai(Reader::new(providers));
+        App {
+            router: server::router(state),
+            pool,
+            clock,
+            mollie,
+        }
+    }
+
+    async fn drafts(pool: &PgPool, day: BakeDayId) -> Vec<social::Draft> {
+        let mut conn = pool.acquire().await.expect("conn");
+        social::for_day(&mut conn, day).await.expect("drafts")
+    }
+
+    /// The drafts once the newest is written or has failed, newest first.
+    async fn written(pool: &PgPool, day: BakeDayId) -> Vec<social::Draft> {
+        for _ in 0..200 {
+            let drafts = drafts(pool, day).await;
+            if drafts
+                .first()
+                .is_some_and(|draft| matches!(draft.task.status, Status::Done | Status::Failed))
+            {
+                return drafts;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the post was not written in time");
+    }
+
+    /// A drop for a charity with bread on the range.
+    async fn drop_with_bread(pool: &PgPool) -> BakeDayId {
+        let mut conn = pool.acquire().await.expect("conn");
+        let charity = charities::create(
+            &mut conn,
+            &CharityInput {
+                name: "Voedselbank Voorbeeld".to_owned(),
+                description: "Eten voor wie het nodig heeft.".to_owned(),
+                url: "https://example.org".to_owned(),
+                ..CharityInput::default()
+            },
+        )
+        .await
+        .expect("charity");
+        drop(conn);
+        let day = saturday_for(pool, Some(charity.id)).await;
+        let bread = product(pool).await;
+        let mut conn = pool.acquire().await.expect("conn");
+        range::set_product(
+            &mut conn,
+            day,
+            &BakeDayProduct {
+                product_id: bread,
+                max_qty: None,
+            },
+        )
+        .await
+        .expect("range");
+        day
+    }
+
+    const FIRST: &str = "Zaterdag bak ik weer Desembrood wit.\n\nBestellen via de link in bio.";
+    const SECOND: &str = "Kom vrijdag om 10:30 langs! #brood www.voorbeeld.example";
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn a_post_is_written_shown_and_written_again_with_a_wish(pool: PgPool) {
+        let url = fake_model(&[FIRST, SECOND]).await;
+        let app = app_with_model(pool.clone(), &url);
+        let day = drop_with_bread(&pool).await;
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        let path = format!("/staff/bake-days/{}", day.get());
+        let write = format!("{path}/instagram");
+
+        let empty = baker.get(&path).await;
+        assert_eq!(empty.status, StatusCode::OK, "{}", empty.text);
+        empty.shows(&english("instagram-title"));
+        empty.shows(&format!("action=\"{write}\""));
+        empty.shows(&english("instagram-write"));
+        empty.lacks(&english("instagram-again"));
+        empty.lacks("hx-trigger=\"every 2s\"");
+        empty.lacks("instagram-template");
+        empty.lacks("name=\"read_with\"");
+
+        baker
+            .post(&write, &[("hint", ""), ("read_with", "claude")])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        let stored = written(&pool, day).await;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].task.status, Status::Done);
+        assert_eq!(stored[0].task.model, "local:fake-writer");
+        assert_eq!(stored[0].caption().as_deref(), Some(FIRST));
+        let prompt = &stored[0].task.prompt;
+        assert!(prompt.starts_with(company::DEFAULT_INSTAGRAM_INSTRUCTIONS));
+        assert!(prompt.contains(company::DEFAULT_INSTAGRAM_STYLE));
+        let bread = format!(
+            "  - Desembrood wit; Licht zuur; 800 g; {}\n",
+            Translator::dutch().expect("Dutch texts").money(650)
+        );
+        for fact in [
+            "- Bake day: zaterdag 5 december 2026\n",
+            "between 11:00 and 12:00, at De Proef",
+            "- Order deadline: donderdag 3 december 2026, 20:00\n",
+            bread.as_str(),
+            "- Charity: Voedselbank Voorbeeld; Eten voor wie het nodig heeft.\n",
+        ] {
+            assert!(prompt.contains(fact), "{fact}\n{prompt}");
+        }
+        assert!(!prompt.contains("Earlier draft"));
+
+        let done = baker.get(&path).await;
+        let field = format!("instagram-draft-{}", stored[0].task.id.get());
+        done.shows(&format!(
+            "<textarea class=\"field-input\" id=\"{field}\" name=\"{field}\""
+        ));
+        done.shows(&format!(">{FIRST}</textarea>"));
+        done.shows(&format!("data-copy=\"{field}\""));
+        done.shows(&english("instagram-again"));
+        done.lacks("hx-trigger=\"every 2s\"");
+        done.lacks("class=\"alert alert-warning\"");
+        done.lacks(&english("instagram-earlier"));
+
+        baker
+            .post(
+                &write,
+                &[("hint", " korter,\n en vrolijker "), ("read_with", "local")],
+            )
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        let stored = written(&pool, day).await;
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[0].hint, "korter, en vrolijker");
+        assert_eq!(stored[0].caption().as_deref(), Some(SECOND));
+        let prompt = &stored[0].task.prompt;
+        assert!(prompt.contains("Write a clearly different one"));
+        assert!(prompt.contains(&format!("Earlier draft 1:\n{FIRST}")));
+        assert!(prompt.contains("The baker's wish for this draft: korter, en vrolijker\n"));
+
+        let again = baker.get(&path).await;
+        again.shows(&format!(">{SECOND}</textarea>"));
+        again.shows("korter, en vrolijker");
+        for warning in [
+            english("instagram-warning-url"),
+            english("instagram-warning-hashtag"),
+            english_with("instagram-warning-time", &[("time", "10:30")]),
+            english_with("instagram-warning-day", &[("day", "vrijdag")]),
+        ] {
+            again.shows(&warning);
+        }
+        again.shows(&english("instagram-earlier"));
+        let newest = again.text.find(SECOND).expect("the new draft");
+        let older = again.text.find(FIRST).expect("the earlier draft");
+        assert!(newest < older, "newest first");
+        again.shows(&format!(
+            "data-copy=\"instagram-draft-{}\"",
+            stored[1].task.id.get()
+        ));
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn the_card_waits_for_a_draft_and_says_when_it_failed(pool: PgPool) {
+        let url = fake_model(&[]).await;
+        let app = app_with_model(pool.clone(), &url);
+        let day = drop_with_bread(&pool).await;
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        let path = format!("/staff/bake-days/{}", day.get());
+
+        let mut conn = pool.acquire().await.expect("conn");
+        let facts = "Facts (use only these; add no others):\n- Bakery: Test";
+        let prompt = social::Prompt {
+            system: "s".to_owned(),
+            user: facts.to_owned(),
+        };
+        social::create(
+            &mut conn,
+            app.clock.as_ref(),
+            &social::NewDraft {
+                day,
+                model: "local:fake-writer",
+                prompt: &prompt,
+                facts,
+                no_hashtags: true,
+                hint: "",
+                staff_user_id: None,
+            },
+        )
+        .await
+        .expect("draft");
+        drop(conn);
+        let waiting = baker.get(&path).await;
+        waiting.shows(&english("instagram-writing"));
+        waiting.shows(&format!(
+            "id=\"instagram-latest\" hx-get=\"{path}\" hx-trigger=\"every 2s\" \
+             hx-select=\"#instagram-latest\""
+        ));
+
+        app.clock.advance(jiff::SignedDuration::from_hours(1));
+        let stale = sign_in(&app, &staff(&pool, "Bakker Bea", Role::Baker).await).await;
+        let lost = stale.get(&path).await;
+        lost.shows(&english("instagram-failed"));
+        lost.shows(&english("instagram-interrupted"));
+        lost.lacks("hx-trigger=\"every 2s\"");
+
+        stale
+            .post(&format!("{path}/instagram"), &[])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        let stored = written(&pool, day).await;
+        assert_eq!(stored[0].task.status, Status::Failed);
+        let failed = stale.get(&path).await;
+        failed.shows(&english("instagram-failed"));
+        failed.shows("500");
+        failed.shows(&english("instagram-again"));
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn only_who_manages_bake_days_writes_a_post_and_only_for_a_drop_that_sells(pool: PgPool) {
+        let url = fake_model(&[FIRST]).await;
+        let app = app_with_model(pool.clone(), &url);
+        let day = drop_with_bread(&pool).await;
+        let write = format!("/staff/bake-days/{}/instagram", day.get());
+
+        let counter = client(&app, "Balie Bo", Role::Counter).await;
+        assert_eq!(
+            counter.post(&write, &[]).await.status,
+            StatusCode::FORBIDDEN
+        );
+        assert!(drafts(&pool, day).await.is_empty());
+
+        sqlx::query(
+            "UPDATE bake_day SET status = 'cancelled', cancel_message = 'Ziek' WHERE id = $1",
+        )
+        .bind(day.get())
+        .execute(&pool)
+        .await
+        .expect("cancel");
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        assert_eq!(baker.post(&write, &[]).await.status, StatusCode::NOT_FOUND);
+        baker
+            .get(&format!("/staff/bake-days/{}", day.get()))
+            .await
+            .lacks(&english("instagram-title"));
+        assert!(drafts(&pool, day).await.is_empty());
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn without_a_model_the_card_has_a_standard_post_and_a_prompt_to_copy(pool: PgPool) {
+        let app = app(pool.clone());
+        let day = drop_with_bread(&pool).await;
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        let path = format!("/staff/bake-days/{}", day.get());
+
+        let page = baker.get(&path).await;
+        page.shows(&english("instagram-no-model"));
+        page.shows(
+            "Op zaterdag 5 december 2026 bak ik weer: Desembrood wit.\n\nDe opbrengst gaat deze \
+             keer naar Voedselbank Voorbeeld.\n\nBestellen kan tot donderdag 3 december 2026, ",
+        );
+        page.shows(" via de website (link in bio). Ophalen op zaterdag 5 december 2026 tussen ");
+        page.shows(", bij De Proef.</textarea>");
+        page.shows("data-copy=\"instagram-template\"");
+        page.shows("data-copy=\"instagram-prompt\"");
+        page.shows("- Charity: Voedselbank Voorbeeld; Eten voor wie het nodig heeft.");
+        page.shows("Answer with only the caption text.</textarea>");
+        page.lacks(&format!("action=\"{path}/instagram\""));
+
+        baker
+            .post(&format!("{path}/instagram"), &[])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        assert!(drafts(&pool, day).await.is_empty());
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn the_prompt_has_no_customer_data(pool: PgPool) {
+        let url = fake_model(&[FIRST]).await;
+        let app = app_with_model(pool.clone(), &url);
+        let paid = paid_order(&app).await;
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        let path = format!("/staff/bake-days/{}", paid.day.get());
+
+        baker
+            .post(&format!("{path}/instagram"), &[])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        let stored = written(&pool, paid.day).await;
+        assert_eq!(stored[0].task.status, Status::Done);
+        let number = paid.order.number.to_string();
+        for text in [&stored[0].task.prompt, &stored[0].facts] {
+            assert!(text.contains("Desembrood wit"), "{text}");
+            for private in [
+                paid.order.customer_name.as_str(),
+                "klant@example.org",
+                "example.org",
+                "Klant",
+                number.as_str(),
+            ] {
+                assert!(!text.contains(private), "{private} in:\n{text}");
+            }
+        }
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn the_owner_edits_the_prompt_texts_and_resets_them(pool: PgPool) {
+        let url = fake_model(&[FIRST]).await;
+        let app = app_with_model(pool.clone(), &url);
+        let day = drop_with_bread(&pool).await;
+        let owner = client(&app, "Eigenaar Els", Role::Owner).await;
+        let field = |name: &str| format!("{SETTINGS}/veld/{name}");
+
+        let page = owner.get(SETTINGS).await;
+        page.shows(&english("settings-instagram-title"));
+        assert!(
+            company::DEFAULT_INSTAGRAM_INSTRUCTIONS.contains("Follow the style description.\n")
+        );
+        assert!(company::DEFAULT_INSTAGRAM_STYLE.contains("- No hashtags. Almost no emoji"));
+        page.shows("Follow the style description.\n");
+        page.shows("- No hashtags. Almost no emoji");
+        page.shows(&english("settings-instagram-reset-instructions"));
+        page.shows(&english("settings-instagram-reset-style"));
+
+        let saved = owner
+            .htmx(
+                &field("instagram_instructions"),
+                &[("instagram_instructions", "Schrijf een heel korte post.")],
+            )
+            .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+        saved.shows(">Schrijf een heel korte post.</textarea>");
+        owner
+            .post(
+                &field("instagram_style"),
+                &[("instagram_style", "Vrolijk, met hashtags.")],
+            )
+            .await
+            .redirects_to(SETTINGS);
+        owner
+            .post(
+                &field("instagram_examples"),
+                &[("instagram_examples", "Voorbeeld: vandaag vers brood.")],
+            )
+            .await
+            .redirects_to(SETTINGS);
+        let long = "a".repeat(company::MAX_INSTAGRAM_TEXT_CHARS + 1);
+        let refused = owner
+            .htmx(&field("instagram_style"), &[("instagram_style", &long)])
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        refused.shows(&english_with(
+            "settings-instagram-too-long",
+            &[("max", "4000")],
+        ));
+
+        let path = format!("/staff/bake-days/{}", day.get());
+        owner
+            .post(&format!("{path}/instagram"), &[("hint", "")])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        let stored = written(&pool, day).await;
+        let prompt = &stored[0].task.prompt;
+        assert!(prompt.starts_with("Schrijf een heel korte post.\n\nStyle of the posts:\n"));
+        assert!(prompt.contains("Vrolijk, met hashtags."));
+        assert!(prompt.contains("never their facts:\nVoorbeeld: vandaag vers brood."));
+        assert!(prompt.contains("- Bake day: zaterdag 5 december 2026\n"));
+        assert!(!stored[0].no_hashtags);
+
+        for name in ["instagram_instructions", "instagram_style"] {
+            owner
+                .post(&field(name), &[(name, "")])
+                .await
+                .redirects_to(SETTINGS);
+        }
+        let mut conn = pool.acquire().await.expect("conn");
+        let texts = company::instagram_texts(&mut conn).await.expect("texts");
+        assert!(texts.default_instructions && texts.default_style);
+        assert_eq!(texts.examples, "Voorbeeld: vandaag vers brood.");
+
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        assert_eq!(
+            baker
+                .post(
+                    &field("instagram_style"),
+                    &[("instagram_style", "Van de bakker.")]
+                )
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+    }
+}

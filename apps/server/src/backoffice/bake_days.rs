@@ -591,6 +591,7 @@ struct DayPage<'a> {
     actions: Vec<Action>,
     cancel_day: Option<String>,
     newsletter: Option<super::drop_mail::Card>,
+    instagram: Option<super::instagram::Card>,
 }
 
 /// What the page needs beyond the day itself: the posted form values and the refusal, if
@@ -887,6 +888,7 @@ async fn render_day(
         choosable.push(archived);
     }
     let newsletter = super::drop_mail::card(state, &mut conn, day).await?;
+    let instagram = super::instagram::card(state, &mut conn, day).await?;
     drop(conn);
 
     let forms = answer.forms.unwrap_or_else(|| DayForms::of(day));
@@ -966,6 +968,7 @@ async fn render_day(
             cancel_day: (!day.status.is_final() && staff.0.role.can(Permission::CloseBakeDay))
                 .then(|| super::sick_day::cancel_path(day.id)),
             newsletter,
+            instagram,
             path,
         },
     ))

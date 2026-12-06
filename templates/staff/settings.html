@@ -22,5 +22,12 @@
 <p>{{ layout.t("settings-drop-alerts-intro")? }}</p>
 {% call sf::drop_alerts() %}{% endcall %}
 {% call sf::newsletter_url() %}{% endcall %}
+<h2 id="instagram">{{ layout.t("settings-instagram-title")? }}</h2>
+<p>{{ layout.t("settings-instagram-intro")? }}</p>
+{% call sf::instagram_instructions() %}{% endcall %}
+{% call sf::instagram_reset("instagram_instructions", layout.t("settings-instagram-reset-instructions")?) %}{% endcall %}
+{% call sf::instagram_style() %}{% endcall %}
+{% call sf::instagram_reset("instagram_style", layout.t("settings-instagram-reset-style")?) %}{% endcall %}
+{% call sf::instagram_examples() %}{% endcall %}
 {% endcall %}
 {% endblock %}

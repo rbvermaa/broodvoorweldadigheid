@@ -238,6 +238,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "delete",
         List("/staff/ingredients"),
     ),
+    (
+        "instagram.rs",
+        "/staff/bake-days/{id}/instagram",
+        "write",
+        Hub,
+    ),
     ("journal.rs", "DAY_ROUTE", "add_note", Hub),
     ("journal.rs", "EDIT_ROUTE", "edit_note", Hub),
     ("kitchen.rs", "PATH", "save", Settings),
