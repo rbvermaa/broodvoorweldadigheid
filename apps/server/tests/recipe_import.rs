@@ -2046,9 +2046,7 @@ async fn a_new_starter_needs_a_free_name_and_a_hydration(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     let html = refused.text();
     assert!(html.contains("id=\"new-name-9-error\""));
-    assert!(
-        section_html(&html, 3).contains(&escaped(&english("import-error-duplicate-ingredient")))
-    );
+    assert!(section_html(&html, 3).contains(&escaped(&english("import-error-name-twice"))));
     assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
     assert_eq!(count(&pool, "SELECT count(*) FROM ingredient").await, 1);
 }

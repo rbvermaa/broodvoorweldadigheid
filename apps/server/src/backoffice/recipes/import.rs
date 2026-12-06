@@ -1966,14 +1966,9 @@ fn plan(
                     );
                     continue;
                 }
-                // Taken by an ingredient, or by a new starter that stands for a section.
                 if by_id
                     .values()
                     .any(|ingredient| i18n::search_key(&ingredient.name) == key)
-                    || starters.values().any(|part| {
-                        matches!(part, Some(Part::New(at))
-                        if i18n::search_key(&new_ingredients[*at].name) == key)
-                    })
                 {
                     errors.add(&name_field, t(state, "import-error-duplicate-ingredient"));
                     continue;
