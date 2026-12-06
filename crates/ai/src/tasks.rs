@@ -13,18 +13,22 @@ use crate::recipe::{MAX_PASTE_BYTES, PastedSource};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     RecipeImport,
+    /// A draft caption for a Bread Drop (ADR 0066).
+    InstagramPost,
 }
 
 impl Kind {
     fn as_str(self) -> &'static str {
         match self {
             Self::RecipeImport => "recipe_import",
+            Self::InstagramPost => "instagram_post",
         }
     }
 
     fn parse(text: &str) -> Result<Self, Error> {
         match text {
             "recipe_import" => Ok(Self::RecipeImport),
+            "instagram_post" => Ok(Self::InstagramPost),
             other => Err(Error::Corrupt(format!("task kind {other:?}"))),
         }
     }

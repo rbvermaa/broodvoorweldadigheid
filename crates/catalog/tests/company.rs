@@ -436,3 +436,47 @@ fn a_newsletter_link_is_https_with_a_host_name_or_empty() {
         assert!(NewsletterUrl::parse(bad).is_err(), "{bad}");
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn instagram_texts_start_as_the_defaults_and_blank_goes_back_to_them(
+    mut conn: PoolConnection<Postgres>,
+) {
+    use company::InstagramText::{Examples, Instructions, Style};
+    let texts = company::instagram_texts(&mut conn).await.unwrap();
+    assert_eq!(texts.instructions, company::DEFAULT_INSTAGRAM_INSTRUCTIONS);
+    assert_eq!(texts.style, company::DEFAULT_INSTAGRAM_STYLE);
+    assert_eq!(texts.examples, "");
+    assert!(texts.default_instructions && texts.default_style);
+    assert!(texts.instructions.contains("Never invent"));
+    assert!(texts.style.contains("No hashtags"));
+
+    company::set_instagram_text(&mut conn, Instructions, "  Schrijf kort.  ")
+        .await
+        .unwrap();
+    company::set_instagram_text(&mut conn, Style, "Vrolijk.")
+        .await
+        .unwrap();
+    company::set_instagram_text(&mut conn, Examples, "Voorbeeld een.")
+        .await
+        .unwrap();
+    let texts = company::instagram_texts(&mut conn).await.unwrap();
+    assert_eq!(texts.instructions, "Schrijf kort.");
+    assert_eq!(texts.style, "Vrolijk.");
+    assert_eq!(texts.examples, "Voorbeeld een.");
+    assert!(!texts.default_instructions && !texts.default_style);
+
+    for which in [Instructions, Style, Examples] {
+        let long = "a".repeat(which.max_chars() + 1);
+        assert!(matches!(
+            company::set_instagram_text(&mut conn, which, &long).await,
+            Err(Error::Invalid(_))
+        ));
+        company::set_instagram_text(&mut conn, which, " ")
+            .await
+            .unwrap();
+    }
+    let texts = company::instagram_texts(&mut conn).await.unwrap();
+    assert_eq!(texts.instructions, company::DEFAULT_INSTAGRAM_INSTRUCTIONS);
+    assert_eq!(texts.style, company::DEFAULT_INSTAGRAM_STYLE);
+    assert_eq!(texts.examples, "");
+}

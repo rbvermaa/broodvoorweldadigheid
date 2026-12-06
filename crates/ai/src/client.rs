@@ -32,6 +32,29 @@ pub trait Output: DeserializeOwned {
     fn check(&self) -> Result<(), String>;
 }
 
+/// How freely the model picks its words, in tenths: 0 gives the same answer each time.
+/// Claude takes no temperature; its client leaves it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Temperature(u8);
+
+impl Temperature {
+    pub const ZERO: Self = Self(0);
+
+    /// At most 2.0, the most an OpenAI-compatible server takes.
+    #[must_use]
+    pub const fn tenths(tenths: u8) -> Self {
+        Self(if tenths > 20 { 20 } else { tenths })
+    }
+
+    fn json(self) -> Value {
+        if self.0 == 0 {
+            json!(0)
+        } else {
+            json!(f64::from(self.0) / 10.0)
+        }
+    }
+}
+
 /// An image exactly as uploaded; it goes to the model as base64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Image<'a> {
@@ -384,6 +407,7 @@ impl Client {
         system: &str,
         user: &str,
         images: &[Image<'_>],
+        temperature: Temperature,
         retry: Option<&Retry>,
     ) -> Value {
         let mut content = vec![json!({ "type": "text", "text": user })];
@@ -410,7 +434,7 @@ impl Client {
         }
         let mut body = json!({
             "model": self.model,
-            "temperature": 0,
+            "temperature": temperature.json(),
             "max_tokens": MAX_TOKENS,
             "messages": messages,
         });
@@ -438,8 +462,23 @@ impl Client {
         user: &str,
         images: &[Image<'_>],
     ) -> Result<Reply<T>, Failure> {
+        self.complete_at(system, user, images, Temperature::ZERO)
+            .await
+    }
+
+    /// [`Client::complete`] at `temperature`.
+    ///
+    /// # Errors
+    /// See [`Client::complete`].
+    pub async fn complete_at<T: Output>(
+        &self,
+        system: &str,
+        user: &str,
+        images: &[Image<'_>],
+        temperature: Temperature,
+    ) -> Result<Reply<T>, Failure> {
         run(|retry| async move {
-            self.attempt::<T>(system, user, images, retry.as_ref())
+            self.attempt::<T>(system, user, images, temperature, retry.as_ref())
                 .await
         })
         .await
@@ -452,13 +491,14 @@ impl Client {
         system: &str,
         user: &str,
         images: &[Image<'_>],
+        temperature: Temperature,
         retry: Option<&Retry>,
     ) -> Result<Attempt<T>, Error> {
         let stored = self.format();
         let mut format = stored;
         loop {
             let body = self
-                .request_body::<T>(format, system, user, images, retry)
+                .request_body::<T>(format, system, user, images, temperature, retry)
                 .to_string();
             let mut request = self
                 .http

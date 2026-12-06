@@ -422,3 +422,126 @@ pub async fn set_import_provider(
     }
     Ok(())
 }
+
+/// What the model is told before it drafts an Instagram post (ADR 0066), until the owner
+/// writes their own.
+pub const DEFAULT_INSTAGRAM_INSTRUCTIONS: &str = "\
+You write the caption of an Instagram post for a small sourdough bakery that bakes for \
+charity. The post announces one bake day.
+Write in Dutch.
+Use only the facts listed under \"Facts\". Never invent a bread, a date, a time, a place, a \
+price or a charity, and leave out what the facts do not give.
+Follow the style description.
+Answer with the caption only: no title, no quotation marks around it, no explanation.";
+
+/// How the bakery's Instagram posts read (ADR 0066), until the owner describes it
+/// themselves. Not the shop glossary: the feed says "jullie" and "bakdag".
+pub const DEFAULT_INSTAGRAM_STYLE: &str = "\
+- Dutch, informal and sober. Speak to the readers as \"jullie\". The baker writes as \"ik\", \
+sometimes \"we\".
+- Short: one to three short paragraphs with a blank line between them. Plain sentences.
+- Usual order: (1) what is baked this bake day, with at most one or two facts about the \
+bread, such as its kind, weight or flours; (2) the charity, with a short reason when one is \
+given; (3) the practical line: order until when, pick up when and where.
+- The practical line has this shape: \"Bestellen kan tot donderdagavond via de website (link \
+in bio), ophalen op zaterdag tussen 11:00 en 12:00, bij De Proef.\" Take the days, times and \
+place from the facts.
+- Say \"link in bio\". Never put a web address in the caption.
+- No hashtags. Almost no emoji: at most one at the very end, usually none.
+- No sales language, no hype, no rows of exclamation marks. At most one exclamation mark.
+- Honest and direct, also about bad news (\"helaas\").
+- Times as 11:00 and 12:00; days by name (\"donderdagavond\", \"zaterdag\").
+- Words to use: \"zuurdesem\", \"bakdag\", \"ophalen\" or \"afhalen\". Do not say \"Bread Drop\".";
+
+pub const MAX_INSTAGRAM_TEXT_CHARS: usize = 4000;
+pub const MAX_INSTAGRAM_EXAMPLES_CHARS: usize = 8000;
+
+/// One of the owner's texts for Instagram post drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstagramText {
+    Instructions,
+    Style,
+    Examples,
+}
+
+impl InstagramText {
+    #[must_use]
+    pub const fn max_chars(self) -> usize {
+        match self {
+            Self::Instructions | Self::Style => MAX_INSTAGRAM_TEXT_CHARS,
+            Self::Examples => MAX_INSTAGRAM_EXAMPLES_CHARS,
+        }
+    }
+}
+
+/// The texts a draft is asked with: the owner's, or the built-in default where the owner
+/// wrote none. Example posts have no default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstagramTexts {
+    pub instructions: String,
+    pub style: String,
+    pub examples: String,
+    /// Whether the instructions and the style are the built-in ones.
+    pub default_instructions: bool,
+    pub default_style: bool,
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn instagram_texts(conn: &mut PgConnection) -> Result<InstagramTexts, Error> {
+    let row = sqlx::query!(
+        "SELECT instagram_instructions, instagram_style, instagram_examples FROM company"
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    Ok(InstagramTexts {
+        default_instructions: row.instagram_instructions.is_none(),
+        default_style: row.instagram_style.is_none(),
+        instructions: row
+            .instagram_instructions
+            .unwrap_or_else(|| DEFAULT_INSTAGRAM_INSTRUCTIONS.to_owned()),
+        style: row
+            .instagram_style
+            .unwrap_or_else(|| DEFAULT_INSTAGRAM_STYLE.to_owned()),
+        examples: row.instagram_examples,
+    })
+}
+
+/// Stores one text. Blank instructions or style go back to the built-in default.
+///
+/// # Errors
+/// [`Error::Invalid`] when longer than [`InstagramText::max_chars`]; [`Error::Db`] or
+/// [`Error::Corrupt`].
+pub async fn set_instagram_text(
+    conn: &mut PgConnection,
+    which: InstagramText,
+    text: &str,
+) -> Result<(), Error> {
+    let text = text.trim();
+    if text.chars().count() > which.max_chars() {
+        return Err(Error::Invalid("instagram text"));
+    }
+    let or_default = Some(text).filter(|text| !text.is_empty());
+    let updated = match which {
+        InstagramText::Instructions => {
+            sqlx::query!("UPDATE company SET instagram_instructions = $1", or_default)
+                .execute(conn)
+                .await?
+        }
+        InstagramText::Style => {
+            sqlx::query!("UPDATE company SET instagram_style = $1", or_default)
+                .execute(conn)
+                .await?
+        }
+        InstagramText::Examples => {
+            sqlx::query!("UPDATE company SET instagram_examples = $1", text)
+                .execute(conn)
+                .await?
+        }
+    };
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}

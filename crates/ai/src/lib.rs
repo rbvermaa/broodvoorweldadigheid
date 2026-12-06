@@ -9,13 +9,14 @@ mod config;
 mod provider;
 pub mod recipe;
 mod secret;
+pub mod social;
 pub mod tasks;
 
 pub use claude::{
     ANTHROPIC_VERSION, CLAUDE_BASE_URL, CLAUDE_DEFAULT_MODEL, ClaudeClient, ClaudeConfig,
     FALLBACK_BETA,
 };
-pub use client::{Client, Error, Failure, Image, Output, Rejected, Reply};
+pub use client::{Client, Error, Failure, Image, Output, Rejected, Reply, Temperature};
 pub use config::{AI, AI2, Config, ConfigError, DEFAULT_TIMEOUT, Vars};
 pub use domain::AiProvider;
 pub use provider::{

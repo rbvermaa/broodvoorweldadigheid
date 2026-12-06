@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO instagram_draft (ai_task_id, bake_day_id, hint, facts, no_hashtags)\n        VALUES ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "753e612d43a97dd78cbe1efa0dcc8e3d036570521da313f11fef5b0e7ae36b41"
+}
