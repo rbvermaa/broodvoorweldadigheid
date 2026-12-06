@@ -893,7 +893,7 @@ fn back_to(headers: &HeaderMap, path: &str, fields: &Fields) -> String {
 
 /// For a start time asked through htmx (it targets #werkwijze; a scale change does not):
 /// the query of the page as the browser shows it, whose scale may have changed since the
-/// start field was drawn, with the new start.
+/// start field was drawn, with the new start and the `versie` a recipe page shows.
 pub fn start_on_page(headers: &HeaderMap, uri: &axum::http::Uri) -> Option<String> {
     if headers.get("hx-target").and_then(|v| v.to_str().ok()) != Some("werkwijze") {
         return None;
@@ -905,10 +905,15 @@ pub fn start_on_page(headers: &HeaderMap, uri: &axum::http::Uri) -> Option<Strin
     if !page.ends_with(uri.path()) {
         return None;
     }
-    let kept = query
+    let kept = query.split('&').filter(|p| {
+        !p.is_empty()
+            && !p.starts_with("start=")
+            && !p.starts_with("opgeslagen=")
+            && !p.starts_with("versie=")
+    });
+    let start = own
         .split('&')
-        .filter(|p| !p.is_empty() && !p.starts_with("start=") && !p.starts_with("opgeslagen="));
-    let start = own.split('&').filter(|p| p.starts_with("start="));
+        .filter(|p| p.starts_with("start=") || p.starts_with("versie="));
     Some(kept.chain(start).collect::<Vec<_>>().join("&"))
 }
 

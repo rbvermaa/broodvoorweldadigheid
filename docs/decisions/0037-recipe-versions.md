@@ -131,3 +131,17 @@ weight it is baked at, so its version page and a product made from it start ther
 | It saves on its own on the recipe page (ADR 0056), with any version frozen or not | It is a setting of the recipe, like its name |
 | A version page without `gewicht` or `stuks` in the URL opens at it; without it at 700 g. The URL still wins | The URL keeps the scale per viewer, as before |
 | "Nieuw product" from a recipe fills the product's dough per piece with it; the field stays editable, and the product keeps its own `dough_g_per_piece` | A product may be cut differently from the recipe's usual loaf; batches read the product's value |
+
+**The version in use on the recipe page (F14, amended 2026-12-06).** Owner: the recipe
+page shows the current version without a click.
+
+| Choice | Why |
+|---|---|
+| The recipe page shows the version in use read-only: its table, scale field and method, the same partials as the version page. Without a version in use it shows the newest version and says none is in use | One look at the recipe gives the formula the bakery uses |
+| A draft shown there stays read-only, with the "Edit" link to its editor; a frozen one has "Edit new version". The version page and its URLs stay | The editor's line forms post back to the version's own URLs and re-render its page; embedding them would need a second set of htmx targets |
+| `gewicht`, `stuks`, `product`, `open` and `start` on the recipe page work as on the version page. Its scale and start requests carry `versie`, the version shown, and a version not in use says which one is | Same scale code (`Scale::read`); the URL keeps the scale per viewer. A partial update never mixes two versions when another tab changes the version in use |
+
+Follow-ups (review, 2026-12-06): a native GET submit of the scale form ("Show" of the start
+time, Enter, noscript) drops `versie`, so it shows the version in use again; the aside's
+wholegrain card always reads the version in use; a scale or start update does not refresh
+the shown version's heading and notice.

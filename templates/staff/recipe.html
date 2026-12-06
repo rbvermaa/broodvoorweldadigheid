@@ -2,6 +2,8 @@
 {% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
+{% import "components/method.html" as m %}
+{% import "components/recipe.html" as r %}
 {% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
 {% import "staff/recipe_fields.html" as rf %}
@@ -15,6 +17,23 @@
 {% call rf::kind() %}{% endcall %}
 {% call rf::dough_weight() %}{% endcall %}
 {% call rf::label() %}{% endcall %}
+{%- if let Some(shown) = shown %}
+<section aria-labelledby="versie-in-gebruik">
+<h2 id="versie-in-gebruik">{{ shown.heading }}</h2>
+{%- if !shown.not_in_use.is_empty() %}
+{% call fb::alert("warning", shown.not_in_use) %}{% endcall %}
+{%- endif %}
+{% call fb::alert("info", shown.status) %}{% endcall %}
+{%- if !shown.new_version.is_empty() %}
+<form class="recipe-side-actions" method="post" action="{{ shown.new_version }}">
+{% call s::csrf() %}{% endcall %}
+{% call b::button(layout.t("recipe-edit-new-version")?, kind = "submit") %}{% endcall %}
+</form>
+{%- endif %}
+{% call r::editor(shown.view.editor) %}{% endcall %}
+{% call m::method(shown.view.method) %}{% endcall %}
+</section>
+{%- endif %}
 <section>
 <h2>{{ layout.t("recipe-versions")? }}</h2>
 {% call tb::table(details.versions) %}{% endcall %}
