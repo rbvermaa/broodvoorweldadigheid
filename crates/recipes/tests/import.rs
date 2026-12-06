@@ -2368,6 +2368,11 @@ fn a_preferment_with_anything_else_stays_its_own_recipe() {
     assert_eq!(none("Levain", &[flour, water, ("2", "zout", Other)]), None);
     assert_eq!(none("Levain", &[flour, ("100", "melk", Water)]), None);
     assert_eq!(none("Levain", &[flour, ("100", "karnemelk", Water)]), None);
+    assert_eq!(none("Levain", &[flour, ("100", "melk, lauw", Water)]), None);
+    assert_eq!(
+        none("Levain", &[flour, ("100", "milk (warm)", Water)]),
+        None
+    );
     assert_eq!(none("Levain", &[flour]), None);
     assert_eq!(none("Levain", &[water]), None);
     assert_eq!(none("Levain", &[flour, ("0", "water", Water)]), None);
@@ -2569,6 +2574,20 @@ fn a_starter_line_beside_the_one_unused_starter_section_takes_its_type() {
         line.warnings,
         vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
     );
+
+    // Two grains on both sides say nothing about being the same starter.
+    let mut mixed = page("rye spelt starter");
+    mixed.lines[0].name = "wheat rye flour".to_owned();
+    let proposal = propose_recipes(&mixed, &[]);
+    assert_eq!(
+        proposal.sections[0]
+            .starter
+            .as_ref()
+            .expect("a starter")
+            .grain,
+        None
+    );
+    assert_eq!(proposal.main().draft.lines[1].hydration, None);
 
     // An existing starter of the section's type is chosen for the line.
     let pantry = vec![ingredient(8, "Volkoren roggedesem", Starter, Some(102_000))];

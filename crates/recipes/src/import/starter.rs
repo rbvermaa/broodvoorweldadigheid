@@ -337,10 +337,8 @@ fn flour_kind(line: &ProposedLine, ingredients: &[Ingredient]) -> Kind {
 }
 
 fn is_milk(name: &str) -> bool {
-    search_key(name)
-        .split_whitespace()
-        .last()
-        .is_some_and(|last| MILK_WORDS.iter().any(|word| last.ends_with(word)))
+    let key = search_key(name);
+    MILK_WORDS.iter().any(|word| key.contains(word))
 }
 
 /// No grain word and no wholegrain word: nothing in the name says which starter.
@@ -352,5 +350,7 @@ fn plain(name: &str) -> bool {
 /// grain, or none.
 pub(super) fn stands_for(name: &str, starter: &StarterProposal) -> bool {
     let kind = Kind::of(name);
-    plain(name) || (kind.grain, kind.wholegrain) == (starter.grain, starter.wholegrain)
+    plain(name)
+        || (kind.grain.is_some()
+            && (kind.grain, kind.wholegrain) == (starter.grain, starter.wholegrain))
 }
