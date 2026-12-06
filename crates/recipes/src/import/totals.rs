@@ -30,27 +30,40 @@ pub fn weight_differs(sum_x1000: u64, printed_x1000: u64) -> bool {
     sum_x1000.abs_diff(printed_x1000) > tolerance
 }
 
-fn total_of(draft: &DraftProposal, optional: impl Fn(&ProposedLine) -> bool) -> Option<Total> {
-    let mut counted = draft.lines.iter().filter_map(|line| line.grams_x1000);
+/// How a line counts in a total.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Counts {
+    Read,
+    /// The line for a part the baker adds to the main recipe: not a line on the photo.
+    Added,
+    /// The line for a part the baker leaves out of the main recipe.
+    LeftOut,
+}
+
+fn total_of(draft: &DraftProposal, counts: impl Fn(&ProposedLine) -> Counts) -> Option<Total> {
+    let lines: Vec<(&ProposedLine, Counts)> = draft
+        .lines
+        .iter()
+        .map(|line| (line, counts(line)))
+        .filter(|(_, counts)| *counts != Counts::LeftOut)
+        .collect();
+    let mut counted = lines.iter().filter_map(|(line, _)| line.grams_x1000);
     let first = counted.next()?;
     let grams_x1000 = counted.try_fold(first, u64::checked_add)?;
-    let without_optional = grams_x1000.saturating_sub(
-        draft
-            .lines
-            .iter()
-            .filter(|line| optional(line))
-            .filter_map(|line| line.grams_x1000)
-            .sum(),
-    );
+    let added: u64 = lines
+        .iter()
+        .filter(|(_, counts)| *counts == Counts::Added)
+        .filter_map(|(line, _)| line.grams_x1000)
+        .sum();
+    let read = grams_x1000.saturating_sub(added);
     Some(Total {
         grams_x1000,
-        uncounted: draft
-            .lines
+        uncounted: lines
             .iter()
-            .filter(|line| line.grams_x1000.is_none())
+            .filter(|(line, counts)| *counts == Counts::Read && line.grams_x1000.is_none())
             .count(),
         printed_differs: draft.printed_grams_x1000.filter(|printed| {
-            weight_differs(grams_x1000, *printed) && weight_differs(without_optional, *printed)
+            weight_differs(grams_x1000, *printed) && weight_differs(read, *printed)
         }),
     })
 }
@@ -60,22 +73,31 @@ impl DraftProposal {
     /// fit.
     #[must_use]
     pub fn total(&self) -> Option<Total> {
-        total_of(self, |_| false)
+        total_of(self, |_| Counts::Read)
     }
 }
 
 impl Proposal {
-    /// [`DraftProposal::total`] for section `s`. A printed weight that fits the lines
-    /// without the parts the baker may leave out of the main recipe does not differ: the
-    /// photo may print the dough without its filling.
+    /// [`DraftProposal::total`] for section `s`. The line for a part the baker may leave
+    /// out of the main recipe counts only when `added` says so for that part's section,
+    /// and never as a line without grams. A printed weight that fits the lines without
+    /// those parts does not differ: the photo may print the dough without its filling.
     #[must_use]
-    pub fn total(&self, s: usize) -> Option<Total> {
+    pub fn total(&self, s: usize, added: impl Fn(usize) -> bool) -> Option<Total> {
         total_of(&self.sections.get(s)?.draft, |line| match line.matched {
-            Match::Section(to) => self
-                .sections
-                .get(to)
-                .is_some_and(|section| section.add_to_main.is_some()),
-            Match::Existing(_) | Match::New { .. } => false,
+            Match::Section(to)
+                if self
+                    .sections
+                    .get(to)
+                    .is_some_and(|section| section.add_to_main.is_some()) =>
+            {
+                if added(to) {
+                    Counts::Added
+                } else {
+                    Counts::LeftOut
+                }
+            }
+            _ => Counts::Read,
         })
     }
 }

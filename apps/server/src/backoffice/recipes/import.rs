@@ -1480,7 +1480,7 @@ fn section_views(
                 .iter()
                 .map(|w| warning(state, w))
                 .collect();
-            let total = proposal.total(s);
+            let total = proposal.total(s, |to| review.sections.get(to).is_some_and(|r| r.add));
             if let Some((total, printed)) =
                 total.and_then(|total| Some((total, total.printed_differs?)))
             {

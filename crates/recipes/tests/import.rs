@@ -3006,10 +3006,10 @@ fn only_the_main_recipe_is_compared_with_the_printed_weight() {
     ]);
     read.dough_weight_g = Some("2500".to_owned());
     let proposal = propose_recipes(&read, &pantry());
-    let levain = proposal.total(0).unwrap();
+    let levain = proposal.total(0, |_| true).unwrap();
     assert_eq!(levain.grams_x1000, 200_000);
     assert_eq!(levain.printed_differs, None);
-    let dough = proposal.total(proposal.main).unwrap();
+    let dough = proposal.total(proposal.main, |_| true).unwrap();
     assert_eq!(dough.grams_x1000, 1_900_000, "the levain counts as used");
     assert_eq!(dough.printed_differs, Some(2_500_000));
 }
@@ -3119,11 +3119,27 @@ fn a_printed_weight_may_leave_out_a_part_the_baker_can_leave_out() {
         read.dough_weight_g = Some(printed.to_owned());
         let proposal = propose_recipes(&read, &pantry());
         assert!(proposal.sections[1].add_to_main.is_some());
-        let total = proposal.total(proposal.main).unwrap();
+        let total = proposal.total(proposal.main, |_| true).unwrap();
         assert_eq!(total.grams_x1000, 2_000_000, "the filling's line counts");
         assert_eq!(total.printed_differs.is_some(), differs, "{printed}");
-        assert_eq!(proposal.total(1).unwrap().grams_x1000, 300_000);
-        assert_eq!(proposal.total(1).unwrap().printed_differs, None);
+        assert_eq!(proposal.total(1, |_| true).unwrap().grams_x1000, 300_000);
+        assert_eq!(proposal.total(1, |_| true).unwrap().printed_differs, None);
+        let alone = proposal.total(proposal.main, |_| false).unwrap();
+        assert_eq!(alone.grams_x1000, 1_700_000, "left out of the main recipe");
+        assert_eq!(
+            alone.printed_differs.is_some(),
+            printed != "1700",
+            "{printed}"
+        );
     }
-    assert_eq!(propose_recipes(&read, &pantry()).total(9), None);
+    assert_eq!(propose_recipes(&read, &pantry()).total(9, |_| true), None);
+
+    read.dough_weight_g = None;
+    read.lines[2] = line("2", Unit::El, "suiker", Other);
+    read.lines[2].section = Some("Vulling".to_owned());
+    let proposal = propose_recipes(&read, &pantry());
+    let total = proposal.total(proposal.main, |_| true).unwrap();
+    assert_eq!(total.grams_x1000, 1_700_000);
+    assert_eq!(total.uncounted, 0, "the filling's line is not on the photo");
+    assert_eq!(proposal.total(1, |_| true), None);
 }
