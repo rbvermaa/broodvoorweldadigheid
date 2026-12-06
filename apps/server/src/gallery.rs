@@ -9,9 +9,9 @@ use i18n::Translator;
 
 use crate::backoffice::SearchBox;
 use crate::components::{
-    ApprovedAllergens, BarChart, Cart, CartRemove, Cell, Drop, DropCharity, DropOrdering,
-    DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product, ProductOrder,
-    SelectOption, Table, Tone,
+    ApprovedAllergens, BarChart, Cart, CartRemove, Cell, Drop, DropCharity, DropMoment,
+    DropOrdering, DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product,
+    ProductOrder, SelectOption, Table, Tone,
 };
 use crate::icons::{ALLERGEN_ICONS, ICONS};
 use crate::pages::{self, Layout};
@@ -257,6 +257,7 @@ impl<'a> Gallery<'a> {
                 Drop {
                     date: t("gallery-drop-date")?,
                     heading: t("gallery-drop-heading")?,
+                    day: t("gallery-drop-day")?,
                     datetime: "2026-12-05".to_string(),
                     status: Some(DropStatus {
                         text: t("drop-status-open")?,
@@ -271,12 +272,15 @@ impl<'a> Gallery<'a> {
                     ordering: Some(DropOrdering {
                         label: t("drop-label-order-until")?,
                         when: t("gallery-drop-until")?,
-                        text: with("drop-order-until", "when", t("gallery-drop-until")?)?,
                         datetime: "2026-12-03T20:00+01:00".to_string(),
                     }),
+                    deadline: Some(DropMoment {
+                        when: t("gallery-drop-until")?,
+                        datetime: "2026-12-03T20:00+01:00".to_string(),
+                    }),
+                    opens: String::new(),
                     charity: Some(DropCharity {
                         name: t("gallery-charity-a")?,
-                        list_text: with("drop-for-charity", "charity", t("gallery-charity-a")?)?,
                         description: t("gallery-drop-charity")?,
                         url: "https://example.org".to_string(),
                     }),
@@ -285,6 +289,7 @@ impl<'a> Gallery<'a> {
                 Drop {
                     date: t("gallery-drop-date-year")?,
                     heading: long.clone(),
+                    day: long.clone(),
                     datetime: "2027-01-09".to_string(),
                     status: None,
                     pickups: vec![
@@ -304,9 +309,13 @@ impl<'a> Gallery<'a> {
                     ordering: Some(DropOrdering {
                         label: t("drop-label-order-from")?,
                         when: t("gallery-drop-from")?,
-                        text: with("drop-order-from", "when", t("gallery-drop-from")?)?,
                         datetime: "2027-01-04T09:00+01:00".to_string(),
                     }),
+                    deadline: Some(DropMoment {
+                        when: t("gallery-drop-until-year")?,
+                        datetime: "2027-01-07T20:00+01:00".to_string(),
+                    }),
+                    opens: with("drop-opens-from", "when", t("gallery-drop-from")?)?,
                     charity: None,
                     link: "/gallery".to_string(),
                 },

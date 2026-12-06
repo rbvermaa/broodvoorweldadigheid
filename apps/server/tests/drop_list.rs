@@ -127,12 +127,12 @@ fn rows(html: &str) -> &str {
     })
 }
 
-/// The featured open drop on the home page, or "".
+/// The card of the featured open drop on the home page, up to its button, or "".
 fn featured(html: &str) -> &str {
-    html.find("<section class=\"drop-feature\"")
+    html.find("<div class=\"card drop-feature\">")
         .map_or("", |start| {
-            let end = html[start..].find("</section>").unwrap() + start;
-            &html[start..end]
+            let end = html[start..].find("</a></p>").unwrap() + start;
+            &html[start..end + "</a>".len()]
         })
 }
 
@@ -221,20 +221,80 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
 
     assert!(!html.contains("Normale verkoop"), "{html}");
     assert!(!list.contains("Gepland"), "{list}");
-    let for_charity = dutch_with("drop-for-charity", &[("charity", "Voedselbank Westerveld")]);
-    assert_eq!(list.matches(&for_charity).count(), 1, "{list}");
 
-    assert!(list.contains(">11:00–12:00</time>"), "{list}");
-    assert!(list.contains("De Proef"), "{list}");
-    assert!(!list.contains("Majoor van Swietenlaan"), "{list}");
-    assert!(list.contains(&dutch_with(
-        "drop-order-until",
-        &[("when", "do 29 okt 20:00")]
-    )));
-    assert!(list.contains(&dutch_with(
-        "drop-order-from",
-        &[("when", "ma 2 nov 09:00")]
-    )));
+    let head = part(
+        list,
+        "<li class=\"drop-rows-head\" aria-hidden=\"true\">",
+        "</li>",
+    );
+    for id in [
+        "drop-label-pickup",
+        "drop-label-order-until",
+        "drop-label-charity",
+    ] {
+        assert!(head.contains(&format!(">{}</span>", dutch(id))), "{head}");
+    }
+    assert_eq!(
+        list.matches("class=\"drop-rows-head\"").count(),
+        1,
+        "{list}"
+    );
+    assert_eq!(list.matches("<li class=\"drop-row\">").count(), 6, "{list}");
+    assert_eq!(
+        list.matches(&format!(
+            "<span class=\"visually-hidden\">{}</span> <a href=",
+            dutch("drop-label-pickup")
+        ))
+        .count(),
+        6,
+        "{list}"
+    );
+
+    for gone in [
+        "11:00–12:00",
+        "De Proef",
+        "Majoor van Swietenlaan",
+        "Dorpshuis",
+        "ander moment",
+    ] {
+        assert!(!list.contains(gone), "{gone} in {list}");
+    }
+
+    let until = format!(
+        "<span class=\"drop-row-label\">{}</span>",
+        dutch("drop-label-order-until")
+    );
+    let row = row_of(list, open_day);
+    assert!(
+        row.contains(&format!(
+            "{until} <time datetime=\"2026-10-29T20:00+01:00\">do 29 okt 20:00</time></span>"
+        )),
+        "{row}"
+    );
+    assert!(
+        row.contains(&format!(
+            "<span class=\"drop-row-label\">{}</span> Voedselbank Westerveld</span>",
+            dutch("drop-label-charity")
+        )),
+        "{row}"
+    );
+    assert_eq!(list.matches("Voedselbank Westerveld").count(), 1, "{list}");
+    assert!(!list.contains("voor Voedselbank"), "{list}");
+    assert_eq!(
+        list.matches("class=\"drop-row-charity\"").count(),
+        1,
+        "{list}"
+    );
+
+    let opens = dutch_with("drop-opens-from", &[("when", "ma 2 nov 09:00")]);
+    let row = row_of(list, planned);
+    assert!(
+        row.contains(&format!(
+            "{until} <time datetime=\"2026-11-05T20:00+01:00\">do 5 nov 20:00</time> <span class=\"drop-row-more\">{opens}</span></span>"
+        )),
+        "{row}"
+    );
+    assert_eq!(list.matches("drop-row-more").count(), 1, "{list}");
 
     assert_eq!(list.matches("drop-row-status").count(), 3, "{list}");
     assert!(
@@ -249,23 +309,11 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
         (two_places, "do 19 nov 20:00"),
     ] {
         let row = row_of(list, day);
-        assert!(
-            row.contains(&dutch_with("drop-deadline", &[("when", when)])),
-            "{row}"
-        );
-        assert!(!row.contains("bestellen tot"), "{row}");
+        assert!(row.contains(&format!(">{when}</time></span>")), "{row}");
+        assert!(!row.contains("drop-row-status"), "{row}");
     }
     assert!(list.contains(&dutch("drop-status-open")), "{list}");
     assert!(list.contains(&dutch("drop-status-cancelled")), "{list}");
-
-    let mut one = FluentArgs::new();
-    one.set("n", 1);
-    let more = Translator::dutch()
-        .unwrap()
-        .t("drop-more-pickups", Some(&one))
-        .unwrap();
-    assert_eq!(list.matches(&more).count(), 1, "{list}");
-    assert!(!list.contains("Dorpshuis"), "{list}");
     assert!(html.contains(&dutch("drops-ical")), "{html}");
 }
 
@@ -395,4 +443,213 @@ async fn without_drops_the_home_page_shows_neither(pool: PgPool) {
     let html = get(&shop, "/").await;
     assert_eq!(featured(&html), "", "{html}");
     assert_eq!(rows(&html), "", "{html}");
+    assert!(!html.contains("data-tone=\"peach\""), "{html}");
+    assert!(html.contains("data-tone=\"sky\""), "{html}");
+}
+
+/// The part of `html` from `start` up to the next `end`.
+fn part<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+    let from = html
+        .find(start)
+        .unwrap_or_else(|| panic!("{start} missing:\n{html}"));
+    let to = html[from..].find(end).expect(end) + from;
+    &html[from..to]
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_home_page_has_the_menu_a_hero_and_a_panel_per_section(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let open_day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, open_day).await;
+    drop_on(&mut conn, "2026-11-07", None).await;
+
+    let html = get(&shop, "/").await;
+    let header = part(&html, "<header class=\"site-header\">", "</header>");
+    assert!(
+        header.contains("<a class=\"site-brand\" href=\"/\">"),
+        "{header}"
+    );
+    assert!(header.contains("<nav class=\"site-nav\""), "{header}");
+    assert!(header.contains("<a href=\"/drops\">"), "{header}");
+    assert!(!header.contains("site-nav-basket"), "{header}");
+    assert!(
+        html.contains("<main id=\"inhoud\" class=\"site-main site-main-bands\">"),
+        "{html}"
+    );
+
+    let hero = part(&html, "<div class=\"hero\">", "<section");
+    assert!(
+        hero.contains(&format!(
+            "<h1 class=\"hero-title\">{}</h1>",
+            dutch("home-hero-title")
+        )),
+        "{hero}"
+    );
+    assert!(hero.contains(&dutch("home-intro")), "{hero}");
+    assert!(
+        hero.contains(&format!(
+            "<a class=\"button button-primary\" href=\"/drops\">{}</a>",
+            dutch("home-hero-cta")
+        )),
+        "{hero}"
+    );
+    assert!(
+        hero.contains(&format!(
+            "<a href=\"#zo-werkt-het\">{}</a>",
+            dutch("home-steps-eyebrow")
+        )),
+        "{hero}"
+    );
+    assert_eq!(html.matches("logo-disc-hero").count(), 1, "{html}");
+    assert_eq!(html.matches("<h1").count(), 1, "{html}");
+
+    let next = part(
+        &html,
+        "<section class=\"panel\" data-tone=\"peach\" aria-labelledby=\"home-drop-titel\">",
+        "</section>",
+    );
+    assert!(next.contains("<div class=\"wrap\">"), "{next}");
+    assert!(
+        next.contains(&format!(
+            "<p class=\"eyebrow\">{}</p>",
+            dutch("home-next-drop")
+        )),
+        "{next}"
+    );
+    assert!(
+        next.contains("<h2 id=\"home-drop-titel\">zaterdag 31 oktober 2026</h2>"),
+        "{next}"
+    );
+    assert!(next.contains("<div class=\"card drop-feature\">"), "{next}");
+    assert!(next.contains("<ul class=\"drop-rows\""), "{next}");
+    assert!(
+        next.contains(&format!(
+            "<h3 id=\"home-drops-titel\">{}</h3>",
+            dutch("home-drops-title")
+        )),
+        "{next}"
+    );
+
+    let steps = part(
+        &html,
+        "<section class=\"panel\" data-tone=\"sky\" aria-labelledby=\"zo-werkt-het\">",
+        "</section>",
+    );
+    assert!(
+        steps.contains("<ol class=\"steps\" role=\"list\">"),
+        "{steps}"
+    );
+    assert_eq!(
+        steps.matches("<li class=\"card step\">").count(),
+        3,
+        "{steps}"
+    );
+    for n in ["1", "2", "3"] {
+        assert!(
+            steps.contains(&format!(
+                "<h3 class=\"step-title\">{}</h3>",
+                dutch(&format!("home-step-{n}-title"))
+            )),
+            "{steps}"
+        );
+        assert!(
+            steps.contains(&dutch(&format!("home-step-{n}-text"))),
+            "{steps}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn without_an_open_drop_the_home_panel_is_titled_for_the_list(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    drop_on(&mut conn, "2026-10-31", None).await;
+
+    let html = get(&shop, "/").await;
+    let panel = part(
+        &html,
+        "<section class=\"panel\" data-tone=\"peach\" aria-labelledby=\"home-drops-titel\">",
+        "</section>",
+    );
+    assert!(
+        panel.contains(&format!(
+            "<p class=\"eyebrow\">{}</p>",
+            dutch("drops-title")
+        )),
+        "{panel}"
+    );
+    assert!(
+        panel.contains(&format!(
+            "<h2 id=\"home-drops-titel\">{}</h2>",
+            dutch("home-drops-title")
+        )),
+        "{panel}"
+    );
+    assert!(!html.contains(&dutch("home-next-drop")), "{html}");
+    assert!(!html.contains("drop-feature"), "{html}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_calendar_is_a_peach_panel_from_edge_to_edge(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, day).await;
+
+    let html = get(&shop, "/drops").await;
+    assert!(
+        html.contains("<main id=\"inhoud\" class=\"site-main site-main-bands\">"),
+        "{html}"
+    );
+    let panel = part(
+        &html,
+        "<div class=\"panel\" data-tone=\"peach\">",
+        "</main>",
+    );
+    assert!(panel.contains("<div class=\"wrap\">"), "{panel}");
+    assert!(
+        panel.contains(&format!("<h1>{}</h1>", dutch("drops-title"))),
+        "{panel}"
+    );
+    let list = rows(panel);
+    assert!(
+        list.contains(&format!(
+            "drop-status drop-status-open\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch("drop-status-open")
+        )),
+        "{list}"
+    );
+    assert!(panel.contains(&dutch("drops-ical")), "{panel}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_row_shows_the_day_of_the_first_pickup_moment(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    let slot = days::list_slots(&mut conn, day).await.unwrap()[0].id;
+    days::update_slot(
+        &mut conn,
+        slot,
+        &PickupSlotInput {
+            starts_at: ts("2026-11-01T09:00:00Z"),
+            ends_at: ts("2026-11-01T10:00:00Z"),
+            max_orders: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let html = get(&shop, "/drops").await;
+    let row = row_of(rows(&html), day);
+    assert!(
+        row.contains(&format!(
+            "<span class=\"visually-hidden\">{}</span> <a {}><time datetime=\"2026-11-01\">zo 1 nov</time></a>",
+            dutch("drop-label-pickup"),
+            link(day)
+        )),
+        "{row}"
+    );
+    assert!(!row.contains("za 31 okt"), "{row}");
 }

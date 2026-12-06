@@ -120,6 +120,7 @@ pub struct Layout<'a> {
     path: String,
     staff_nav_compact: bool,
     staff_role: Option<Role>,
+    basket: &'static str,
 }
 
 impl<'a> Layout<'a> {
@@ -134,6 +135,7 @@ impl<'a> Layout<'a> {
                 .try_with(|compact| *compact)
                 .unwrap_or(false),
             staff_role: STAFF_ROLE.try_with(Cell::get).ok().flatten(),
+            basket: "",
         }
     }
 
@@ -142,6 +144,13 @@ impl<'a> Layout<'a> {
     #[must_use]
     pub fn with_csrf_token(mut self, token: String) -> Self {
         self.csrf_token = Some(token);
+        self
+    }
+
+    /// For the page with the cart: the shop menu then links to it at `href`.
+    #[must_use]
+    pub fn with_basket(mut self, href: &'static str) -> Self {
+        self.basket = href;
         self
     }
 
@@ -240,6 +249,11 @@ impl<'a> Layout<'a> {
         self.signed_in
     }
 
+    /// Where the shop menu's basket link goes; empty on a page without a cart.
+    pub fn basket(&self) -> &'static str {
+        self.basket
+    }
+
     /// Whether the footer links to the public donation page.
     pub fn donations_link(&self) -> bool {
         self.donations_link
@@ -250,7 +264,7 @@ impl<'a> Layout<'a> {
 #[template(path = "home.html")]
 struct Home<'a> {
     layout: Layout<'a>,
-    featured: Option<crate::components::Drop>,
+    featured: Option<crate::shop::Featured>,
     drops: Vec<crate::components::Drop>,
 }
 

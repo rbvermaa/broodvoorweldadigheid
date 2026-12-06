@@ -316,6 +316,13 @@ impl Cell {
     }
 }
 
+impl Product {
+    /// The `max` of the amount field: the pieces left, or empty without a limit.
+    pub fn max_qty(&self) -> String {
+        self.remaining.map(|n| n.to_string()).unwrap_or_default()
+    }
+}
+
 impl ProductOrder {
     pub fn qty_name(&self) -> String {
         format!("aantal-{}", self.product_id)
@@ -329,10 +336,13 @@ impl ProductOrder {
 /// One drop on the calendar (F1a). Text fields are display text; `datetime` fields are
 /// for `<time datetime>`.
 pub struct Drop {
-    /// `za 12 dec`, with the year when it is not this year.
+    /// The day of the first pickup moment, for the list: `za 12 dec`, with the year when it
+    /// is not this year.
     pub date: String,
     /// `Bread Drop zaterdag 12 december 2026`
     pub heading: String,
+    /// `zaterdag 12 december 2026`
+    pub day: String,
     pub datetime: String,
     /// Only a status the customer can act on; a planned drop has none.
     pub status: Option<DropStatus>,
@@ -340,17 +350,14 @@ pub struct Drop {
     pub pickups: Vec<DropPickup>,
     /// Until when, or from when, ordering is possible; `None` once it is over.
     pub ordering: Option<DropOrdering>,
+    /// The bestel-deadline, for the list; `None` once ordering is over.
+    pub deadline: Option<DropMoment>,
+    /// `vanaf ma 2 nov 09:00` when ordering opens later, for the list; else empty.
+    pub opens: String,
     /// `None` for a normal sale (F4c).
     pub charity: Option<DropCharity>,
     /// The drop's page; empty for none.
     pub link: String,
-}
-
-impl Drop {
-    /// How many pickup moments the compact list leaves out.
-    pub fn more_pickups(&self) -> i64 {
-        i64::try_from(self.pickups.len().saturating_sub(1)).unwrap_or(i64::MAX)
-    }
 }
 
 pub struct DropStatus {
@@ -372,15 +379,17 @@ pub struct DropOrdering {
     pub label: String,
     /// `do 10 dec 20:00`
     pub when: String,
-    /// `bestellen tot do 10 dec 20:00`, for the list.
-    pub text: String,
+    pub datetime: String,
+}
+
+pub struct DropMoment {
+    /// `do 10 dec 20:00`
+    pub when: String,
     pub datetime: String,
 }
 
 pub struct DropCharity {
     pub name: String,
-    /// `voor Voedselbank Westerveld`, for the list.
-    pub list_text: String,
     pub description: String,
     /// An http(s) link to the charity; empty for none.
     pub url: String,

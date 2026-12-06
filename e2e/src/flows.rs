@@ -214,8 +214,8 @@ async fn kitchen_traces_shown(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error
     Ok(())
 }
 
-/// Orders `qty` loaves on `drop` as `email`, with `donation` as the donation choice if
-/// given, pays in the mock and sends the webhook. With `audit`, it opens the drop from the
+/// Orders two loaves on `drop` as `email` (typed as 3, then one less with the stepper),
+/// with `donation` as the donation choice if given, pays in the mock and sends the webhook. With `audit`, it opens the drop from the
 /// Bread Drops list, and axe-core checks the home page, that list, the drop and checkout.
 async fn order_and_pay(
     ctx: &Ctx,
@@ -245,7 +245,13 @@ async fn order_and_pay(
     if audit {
         axe(ctx, driver, "drop").await?;
     }
-    fill(driver, &format!("#aantal-{}", drop.product), "2").await?;
+    let qty = format!("#aantal-{}", drop.product);
+    fill(driver, &qty, "3").await?;
+    click(driver, "form.product-order .stepper-button[data-step=down]").await?;
+    let stepped = driver.find(By::Css(&qty)).await?.prop("value").await?;
+    if stepped.as_deref() != Some("2") {
+        return Err(format!("the stepper went from 3 to {stepped:?}, not 2").into());
+    }
     click(driver, "form.product-order button[type=submit]").await?;
     wait_for_text(driver, "#mandje", &ctx.t("cart-added")?).await?;
     click(driver, "#mandje a.button-primary").await?;

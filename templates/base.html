@@ -21,14 +21,14 @@
    empties both blocks and keeps its own look (ADR 0055). #}
 <body{% block body_attrs %} class="shop-page shop"{% endblock %}>
 <a class="skip-link" href="#inhoud">{{ layout.t("skip-to-content")? }}</a>
-{%- block body %}{#- Pages that open with the hero logo put it in this block instead, so it is not shown twice. #}
+{%- block body %}
 {% block header %}
 <header class="site-header">
 <a class="site-brand" href="/">{% call brand::disc() %}{% endcall %}<span class="site-name">{{ layout.t("app-name")? }}</span></a>
 {% include "site_nav.html" %}
 </header>
 {% endblock %}
-<main id="inhoud" class="site-main">
+<main id="inhoud" class="site-main{% block main_class %}{% endblock %}">
 {% block content %}{% endblock %}
 </main>
 {% block footer -%}

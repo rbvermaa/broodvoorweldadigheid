@@ -679,14 +679,21 @@ async fn shop_pages_do_not_load_the_staff_style(pool: PgPool) {
     for path in ["/", "/drops", "/contact"] {
         let page = get_with(&app, path, Some("staff_nav=compact")).await;
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-        for needle in ["staff.css", "staff-shell", "staff-rail", "data-accent"] {
+        for needle in [
+            "staff.css",
+            "staff-shell",
+            "staff-rail",
+            "staff-main",
+            "data-accent",
+        ] {
             assert!(!page.body.contains(needle), "{path}: {needle}");
         }
-        assert!(
-            page.body
-                .contains("<main id=\"inhoud\" class=\"site-main\">"),
-            "{path}"
-        );
+        let main = if path == "/contact" {
+            "<main id=\"inhoud\" class=\"site-main\">"
+        } else {
+            "<main id=\"inhoud\" class=\"site-main site-main-bands\">"
+        };
+        assert!(page.body.contains(main), "{path}");
     }
 }
 

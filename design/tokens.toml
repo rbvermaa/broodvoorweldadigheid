@@ -190,11 +190,14 @@ logo-hero = "13.125rem"
 logo-header = "2.75rem"
 thumb = "5rem"
 digits = "4.25em"
-# The shop (ADR 0064): the pastel disc behind the logo in the header and the footer, and
-# the dot in a status pill.
+# The shop (ADR 0064): the pastel disc behind the logo in the header and the footer, the
+# dot in a status pill, the logo on the home page from md, and the height of a product's
+# photo slot.
 shop-disc = "3.25rem"
 shop-disc-lg = "5.25rem"
 shop-dot = "0.5rem"
+shop-hero-art = "20rem"
+shop-photo = "9rem"
 
 # ring: the logo's double ring (ink, paper, ink) around round and pill elements. It adds
 # 7px outside the element; leave at least --space-2 around it. Its colours must be

@@ -1,25 +1,52 @@
 {% extends "base.html" %}
 {% import "components/brand.html" as brand %}
 {% import "components/drop.html" as dr %}
+{% import "components/product.html" as p %}
+{% import "components/layout.html" as l %}
 {% block title %}{{ layout.t("home-title")? }}{% endblock %}
-{% block header %}
-<header class="site-header site-header-hero">
-{% call brand::disc("hero") %}{% endcall %}
-</header>
-{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
 <div class="hero">
-<h1 class="hero-title">{{ layout.t("home-title")? }}</h1>
+<div class="hero-body">
+<h1 class="hero-title">{{ layout.t("home-hero-title")? }}</h1>
 <p class="hero-text">{{ layout.t("home-intro")? }}</p>
+<p class="hero-actions"><a class="button button-primary" href="/drops">{{ layout.t("home-hero-cta")? }}</a><a href="#zo-werkt-het">{{ layout.t("home-steps-eyebrow")? }}</a></p>
 </div>
-{%- if let Some(drop) = featured %}
-{% call dr::drop_feature(drop) %}{% endcall %}
+{% call brand::disc("hero") %}{% endcall %}
+</div>
+{%- if let Some(open) = featured %}
+{% call l::band("peach", "home-drop-titel", layout.t("home-next-drop")?, open.drop.day) %}
+{% call dr::drop_feature(open.drop) %}{% endcall %}
+{%- if let Some(products) = open.menu %}
+<div class="product-grid">
+{%- for product in products %}
+{% call p::product_tile(product, false) %}{% endcall %}
+{%- endfor %}
+</div>
+{%- else %}
+<p>{{ layout.t("drop-menu-later")? }}</p>
 {%- endif %}
 {%- if !drops.is_empty() %}
-<section class="home-drops" aria-labelledby="home-drops-title">
-<h2 id="home-drops-title">{{ layout.t("home-drops-title")? }}</h2>
+<h3 id="home-drops-titel">{{ layout.t("home-drops-title")? }}</h3>
+{% call dr::drop_rows(drops) %}{% endcall %}
+{%- endif %}
+<p><a href="/drops">{{ layout.t("drop-back")? }}</a></p>
+{% endcall %}
+{%- else if !drops.is_empty() %}
+{% call l::band("peach", "home-drops-titel", layout.t("drops-title")?, layout.t("home-drops-title")?) %}
 {% call dr::drop_rows(drops) %}{% endcall %}
 <p><a href="/drops">{{ layout.t("drop-back")? }}</a></p>
-</section>
+{% endcall %}
 {%- endif %}
+{% call l::band("sky", "zo-werkt-het", layout.t("home-steps-eyebrow")?, layout.t("home-steps-title")?) %}
+<ol class="steps" role="list">
+{%- for (title, text) in [("home-step-1-title", "home-step-1-text"), ("home-step-2-title", "home-step-2-text"), ("home-step-3-title", "home-step-3-text")] %}
+<li class="card step">
+<span class="step-number" aria-hidden="true">{{ loop.index }}</span>
+<h3 class="step-title">{{ layout.t(title)? }}</h3>
+<p class="step-text">{{ layout.t(text)? }}</p>
+</li>
+{%- endfor %}
+</ol>
+{% endcall %}
 {% endblock %}

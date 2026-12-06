@@ -15,15 +15,7 @@ drop-label-order-from = Bestellen vanaf
 drop-label-deadline = Bestel-deadline
 drop-label-charity = Goed doel
 # $when: short date and time, such as "do 10 dec 20:00"
-drop-order-until = bestellen tot { $when }
-drop-order-from = bestellen vanaf { $when }
-drop-deadline = bestel-deadline { $when }
-drop-for-charity = voor { $charity }
-# Pickup moments the list leaves out
-drop-more-pickups = { $n ->
-    [one] +1 ander moment
-   *[other] +{ $n } andere momenten
-}
+drop-opens-from = vanaf { $when }
 drop-order-button = Bestellen
 home-drops-title = Komende Bread Drops
 drop-menu = Menu

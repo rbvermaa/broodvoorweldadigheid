@@ -73,17 +73,18 @@
 {% endmacro %}
 
 {# stepper: a whole number between a minus and a plus button (design/app.js), for the
-   shop (ADR 0064). Without JavaScript it is a plain number field. #}
-{% macro stepper(name, label, value = "0", min = "0", max = "", error = "") %}
+   shop (ADR 0064). Without JavaScript it is a plain number field. `about` names what is
+   counted in the buttons' labels, where a page has more than one stepper. #}
+{% macro stepper(name, label, value = "0", min = "0", max = "", error = "", about = "") %}
 <div class="field field-stepper{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call label(name, label, false) %}{% endcall %}
 {% call help(name, "", error) %}{% endcall %}
 {%- let less = layout.t("stepper-less")? %}
 {%- let more = layout.t("stepper-more")? %}
 <div class="stepper">
-<button type="button" class="stepper-button" data-step="down" aria-label="{{ less }}: {{ label }}">{{ layout.icon("minus")? }}</button>
+<button type="button" class="stepper-button" data-step="down" aria-label="{{ less }}: {% if about.is_empty() %}{{ label }}{% else %}{{ about }}{% endif %}">{{ layout.icon("minus")? }}</button>
 <input class="stepper-value" type="number" inputmode="numeric" id="{{ name }}" name="{{ name }}" value="{{ value }}" min="{{ min }}"{% if !max.is_empty() %} max="{{ max }}"{% endif %}{% call described(name, "", error, false, false) %}{% endcall %}>
-<button type="button" class="stepper-button" data-step="up" aria-label="{{ more }}: {{ label }}">{{ layout.icon("plus")? }}</button>
+<button type="button" class="stepper-button" data-step="up" aria-label="{{ more }}: {% if about.is_empty() %}{{ label }}{% else %}{{ about }}{% endif %}">{{ layout.icon("plus")? }}</button>
 </div>
 </div>
 {% endmacro %}

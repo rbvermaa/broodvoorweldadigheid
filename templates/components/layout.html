@@ -63,3 +63,15 @@
 {{ caller() }}
 </div>
 {% endmacro %}
+
+{# band: a panel from edge to edge, for a page whose main has class site-main-bands; its
+   content sits in a .wrap at the page width. Arguments as for panel. #}
+{% macro band(tone, id, eyebrow, title) %}
+<section class="panel" data-tone="{{ tone }}" aria-labelledby="{{ id }}">
+<div class="wrap">
+<p class="eyebrow">{{ eyebrow }}</p>
+<h2 id="{{ id }}">{{ title }}</h2>
+{{ caller() }}
+</div>
+</section>
+{% endmacro %}

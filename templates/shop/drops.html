@@ -2,7 +2,10 @@
 {% import "components/drop.html" as dr %}
 {% import "components/feedback.html" as fb %}
 {% block title %}{{ layout.t("drops-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+<div class="panel" data-tone="peach">
+<div class="wrap">
 <h1>{{ layout.t("drops-title")? }}</h1>
 <p>{{ layout.t("drops-intro")? }}</p>
 {%- if drops.is_empty() %}
@@ -11,4 +14,6 @@
 {% call dr::drop_rows(drops) %}{% endcall %}
 {%- endif %}
 <p><a href="/drops.ics">{{ layout.t("drops-ical")? }}</a></p>
+</div>
+</div>
 {% endblock %}

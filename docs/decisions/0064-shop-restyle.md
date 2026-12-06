@@ -26,12 +26,29 @@ drop page; slice 3 the order, checkout, charity, FAQ, contact and account pages.
 | The header has a menu: Bread Drops, Vragen, Contact and the account link, with `aria-current` (`Layout::site_current`). `.site-nav-basket` is the filled pill for a basket link; only the gallery uses it so far | The cart belongs to one Bread Drop, so there is no basket to link to from every page yet |
 | Focus is a 3px `shop-sky-ink` outline with a 3px offset, at least 6.3:1 on every shop background. No transitions or animations | The mock-up's focus ring. With no motion there is nothing to switch off for `prefers-reduced-motion` |
 
-Open, for slices 2 and 3:
+## Slice 2: home, the Bread Drops list and the drop page (2026-12-06)
 
-- The mock-up's tilted "Bijna op" tag needs an angle, and the tokens have no angle type yet.
-- Product photos: a rounded slot on a pastel, once products have a photo field.
-- Edge-to-edge panels: `site-main-bands` on `main` and `.wrap` inside each panel are in
-  `shop.css`, but no page uses them yet.
-- A basket link in the header on the drop and checkout pages.
+| Choice | Why |
+|---|---|
+| `base.html` has a block `main_class`; home, `/drops` and the drop page set `site-main-bands`, so their panels run from edge to edge. `.wrap` is as wide as the header: the reading width below lg, the page width from lg. `l::band` is `l::panel` with a `.wrap` inside | The mock-up's bands. Slice 1 gave `.wrap` the page width on every screen, which was wider than the header between md and lg |
+| Home: the standard header with the menu; a hero with the headline, a lead text and "Bekijk de Bread Drops", and the logo on a round peach disc (below the text on a phone, beside it from md). The mock-up's blob needs border radii that are not tokens; a disc is close enough | Home had only the logo as its header |
+| The lead text says "Bij een Bread Drop met een goed doel gaat alles wat je betaalt naar het goede doel", not the mock-up's "Alles wat je betaalt gaat naar het goede doel van die Bread Drop" | A drop can be a normal sale (F4c), and the customer can move the donation to another charity (F4d) |
+| Home, peach panel: the earliest open drop with its date as the heading, a card with status, facts and one Bestellen button, and its menu as product cards without a form (`p::product_tile(product, false)`). The other drops follow as the list. Without an open drop the panel is only the list | Owner, 2026-12-06: show the open drop with its menu above the list |
+| The menu on home keeps "Bevat", "Kan sporen bevatten van" and the ingredients on every card | The spec asks for allergen information for every product in the shop; a card without it would be a product listed without it |
+| Home, sky panel "Zo werkt het": three numbered cards: order before the bestel-deadline and pay online; we bake on the bakdatum; pick up at the chosen ophaalmoment and place. The mock-up's "zo blijft er niets over" and "haal op in Frederiksoord" are left out | Counter sales exist next to pre-orders, and a pickup location need not be in Frederiksoord |
+| Bread Drops list (`dr::drop_rows`): each row has the date (the link), the bestel-deadline and the charity's name; pickup time and place are only on the drop page. From md one row of headings (Ophalen, Bestellen tot, Goed doel) sits above aligned columns. On a phone there is no heading row and each value has a small label. A planned drop that opens later adds "vanaf …" after its deadline | Owner, 2026-12-06. This replaces the row of ADR 0054 |
+| The date under "Ophalen" is the day of the first pickup moment, which is the bakdatum unless a moment was moved to another day | The heading says pickup, so the date must be one |
+| The list stays a `ul`. The heading row is `aria-hidden`; each value carries its own label (visible on a phone, visually hidden from md, and "Ophalen" always hidden before the date) | A table loses its roles when its rows become cards on a phone. Every row reads the same way on every width |
+| Drop page: one peach panel with the facts on a card, the menu as cards and the cart beside it from md (`.drop-split`; below it on a phone). The shop menu gets a "Mandje" pill that jumps to the cart (`Layout::with_basket`), without a count | htmx swaps only the cart, so a count in the header would go stale |
+| Product card: a photo slot on butter, lilac or sky with the croissant icon, then name, description, allergens, ingredients, "Nog N over" or an "Uitverkocht" pill, and price and `f::stepper` on one row above "In je mandje". The stepper's `max` is the number left; its buttons name the product | No product has a photo yet: `photo_path` is in the database but nothing sets or serves it. The form posts the same fields as before, so it works without JavaScript |
+| No "Bijna op" tag and no "nog N broden" on the featured drop | Neither the spec nor the data has a threshold for "almost gone" or a total per drop. No angle token was added |
+| New size tokens: `shop-hero-art` (the logo on home from lg) and `shop-photo` (the height of the photo slot) | The design rules allow no `aspect-ratio` numbers |
+
+Open, for slice 3:
+
+- Real product photos: a field in the back office and a route that serves them; the card
+  has the slot.
+- A basket link on the checkout page, and a count in it.
+- "Bijna op": needs a threshold from the owner first.
 - The Stempel rules in `app.css` and `components.css` now serve only as the base under
   `staff.css` and the sign-in pages. Moving them there would shrink what the shop loads.
