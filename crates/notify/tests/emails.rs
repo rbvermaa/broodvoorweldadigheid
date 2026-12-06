@@ -6,10 +6,10 @@ use jiff::Timestamp;
 use jiff::civil::{Date, date};
 use notify::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
-    DropAlertKind, Email, EmailKind, Item, LoginLink, OnAccountConfirmation, OrderCancelled,
-    OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange, PasskeyChanged, Pickup,
-    PickupMoved, PickupReminder, Recipient, SendError, SickDayCancelled, SubscriptionConfirmation,
-    VoteConfirmation,
+    DropAlertKind, DropNews, Email, EmailKind, Item, LoginLink, MenuLine, OnAccountConfirmation,
+    OrderCancelled, OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange, PasskeyChanged,
+    Pickup, PickupMoved, PickupReminder, Recipient, SendError, SickDayCancelled,
+    SubscriptionConfirmation, VoteConfirmation,
 };
 
 const NBSP: char = '\u{a0}';
@@ -84,13 +84,24 @@ fn confirmation(donation: Donation) -> OrderConfirmation {
 fn drop_alert(kind: DropAlertKind) -> DropAlert {
     DropAlert {
         to: "abonnee@example.org".to_owned(),
-        kind,
-        drop_date: DROP,
-        pickup: pickup(),
-        deadline: Some(ts("2026-12-03T19:00:00Z")),
-        charity: Some("Voedselbank Westerkwartier".to_owned()),
-        menu: vec!["Desem wit".to_owned(), "Volkoren spelt".to_owned()],
-        shop_url: "https://broodvoorweldadigheid.nl/drops/2026-12-05".to_owned(),
+        news: DropNews {
+            kind,
+            drop_date: DROP,
+            pickup: pickup(),
+            deadline: Some(ts("2026-12-03T19:00:00Z")),
+            charity: Some("Voedselbank Westerkwartier".to_owned()),
+            menu: vec![
+                MenuLine {
+                    name: "Desem wit".to_owned(),
+                    price: Money::from_cents(650),
+                },
+                MenuLine {
+                    name: "Volkoren spelt".to_owned(),
+                    price: Money::from_cents(725),
+                },
+            ],
+            shop_url: "https://broodvoorweldadigheid.nl/drops/2026-12-05".to_owned(),
+        },
         unsubscribe_url: "https://broodvoorweldadigheid.nl/drop-alerts/afmelden/tok3n".to_owned(),
     }
 }
@@ -442,9 +453,9 @@ fn drop_alert_when_the_menu_is_published() {
 #[test]
 fn drop_alert_when_ordering_opens_for_a_normal_sale() {
     let mut alert = drop_alert(DropAlertKind::OrderingOpen);
-    alert.charity = None;
-    alert.menu.clear();
-    alert.deadline = None;
+    alert.news.charity = None;
+    alert.news.menu.clear();
+    alert.news.deadline = None;
     let email = compose(|c| c.drop_alert(&alert));
     assert!(
         email
@@ -453,6 +464,38 @@ fn drop_alert_when_ordering_opens_for_a_normal_sale() {
     );
     assert!(!email.text.contains("Bestel-deadline"));
     snapshot("drop-alert-open", &email);
+}
+
+#[test]
+fn the_mail_to_copy_is_the_alert_without_its_footer() {
+    for kind in [DropAlertKind::MenuPublished, DropAlertKind::OrderingOpen] {
+        let alert = drop_alert(kind);
+        let email = compose(|c| c.drop_alert(&alert));
+        let mail = compose(|c| c.drop_mail(&alert.news));
+        assert_eq!(mail.subject, email.subject);
+        let (body, footer) = email.text.split_once("\n-- \n").expect("footer");
+        assert_eq!(mail.text, body);
+        assert!(footer.contains("Afmelden"));
+        assert!(!mail.text.contains("fmeld"), "{}", mail.text);
+        assert!(mail.text.contains(&format!("- Desem wit, €{NBSP}6,50\n")));
+        assert!(
+            mail.text
+                .contains("Naar de webshop: https://broodvoorweldadigheid.nl/drops/2026-12-05")
+        );
+    }
+}
+
+#[test]
+fn the_mail_to_copy_needs_no_company_details() {
+    let i18n = i18n();
+    let company = Company {
+        name: "Brood voor Weldadigheid".to_owned(),
+        address: String::new(),
+        kvk: String::new(),
+    };
+    let composer = Composer::new(&i18n, &company);
+    let news = drop_alert(DropAlertKind::OrderingOpen).news;
+    assert!(composer.drop_mail(&news).is_ok());
 }
 
 #[test]

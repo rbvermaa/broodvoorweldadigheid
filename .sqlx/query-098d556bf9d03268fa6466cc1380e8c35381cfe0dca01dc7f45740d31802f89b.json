@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.name_nl, p.description_nl\n        FROM bake_day_product r JOIN product p ON p.id = r.product_id\n        WHERE r.bake_day_id = $1 AND p.active AND p.sold_online\n        ORDER BY p.name_nl, p.id",
+  "query": "SELECT p.id, p.name_nl, p.description_nl, p.price_incl_cents, p.unit_weight_g\n        FROM bake_day_product r JOIN product p ON p.id = r.product_id\n        WHERE r.bake_day_id = $1 AND p.active AND p.sold_online\n        ORDER BY p.name_nl, p.id",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,28 @@
             "name": "description_nl"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "price_incl_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "price_incl_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "unit_weight_g",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "unit_weight_g"
+          }
+        }
       }
     ],
     "parameters": {
@@ -45,8 +67,10 @@
     "nullable": [
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "6934a7d0edca6778a29f0d3f1097c5e51d43dd9e089c453183b3ae9d8537b4b9"
+  "hash": "098d556bf9d03268fa6466cc1380e8c35381cfe0dca01dc7f45740d31802f89b"
 }

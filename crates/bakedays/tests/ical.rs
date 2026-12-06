@@ -3,7 +3,7 @@
 use bakedays::PublicStatus;
 use bakedays::calendar::{MenuItem, PublicCharity, PublicDrop, PublicPickup};
 use bakedays::ical;
-use domain::{BakeDayId, PickupSlotId, ProductId};
+use domain::{BakeDayId, Money, PickupSlotId, ProductId};
 use i18n::Translator;
 use jiff::Timestamp;
 
@@ -44,11 +44,15 @@ fn drops() -> Vec<PublicDrop> {
                     product_id: ProductId::new(1),
                     name: "Desem wit".to_owned(),
                     description: String::new(),
+                    price_incl: Money::from_cents(650),
+                    unit_weight_g: 800,
                 },
                 MenuItem {
                     product_id: ProductId::new(2),
                     name: "Spelt-rogge".to_owned(),
                     description: String::new(),
+                    price_incl: Money::from_cents(650),
+                    unit_weight_g: 800,
                 },
             ]),
         },

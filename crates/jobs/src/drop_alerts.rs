@@ -3,7 +3,7 @@ use db::time::to_micros;
 use domain::{BakeDayId, Clock};
 use i18n::Translator;
 use notify::subscribers::{self, Links, SubscriberError};
-use notify::{Composer, DropAlert, DropAlertKind, Pickup};
+use notify::{Composer, DropAlert, DropAlertKind, DropNews, MenuLine, Pickup};
 use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
@@ -239,7 +239,7 @@ async fn send(
         Err(bakedays::Error::Db(err)) => return Err(err.into()),
         Err(err) => return Err(Failure::Skip(err.to_string())),
     };
-    let Some(pickup) = first_pickup(&drop) else {
+    let Some(news) = news(&drop, kind, links) else {
         return Err(Failure::Skip("the drop has no pickup slot".to_owned()));
     };
     let mut recipients: u32 = 0;
@@ -249,13 +249,7 @@ async fn send(
         let email = composer
             .drop_alert(&DropAlert {
                 to: subscriber.email,
-                kind,
-                drop_date: drop.date,
-                pickup: pickup.clone(),
-                deadline: drop.cutoff_at,
-                charity: drop.charity.as_ref().map(|c| c.name.clone()),
-                menu: drop.menu.iter().map(|m| m.name.clone()).collect(),
-                shop_url: links.drop_page(day),
+                news: news.clone(),
                 unsubscribe_url,
             })
             .map_err(|err| Failure::Skip(err.to_string()))?;
@@ -285,12 +279,30 @@ async fn send(
     Ok(Some(recipients))
 }
 
-/// Alerts name one ophaalmoment: the first.
-fn first_pickup(drop: &Announcement) -> Option<Pickup> {
-    drop.pickups.first().map(|p| Pickup {
-        starts: p.starts_at,
-        ends: p.ends_at,
-        location: p.location_name.clone(),
-        address: p.address.clone(),
+/// What the alert of `kind` says about `drop`: its first ophaalmoment, deadline, charity,
+/// menu with prices and the link to its page. `None` for a drop without a pickup slot.
+#[must_use]
+pub fn news(drop: &Announcement, kind: DropAlertKind, links: &Links) -> Option<DropNews> {
+    let pickup = drop.pickups.first()?;
+    Some(DropNews {
+        kind,
+        drop_date: drop.date,
+        pickup: Pickup {
+            starts: pickup.starts_at,
+            ends: pickup.ends_at,
+            location: pickup.location_name.clone(),
+            address: pickup.address.clone(),
+        },
+        deadline: drop.cutoff_at,
+        charity: drop.charity.as_ref().map(|c| c.name.clone()),
+        menu: drop
+            .menu
+            .iter()
+            .map(|m| MenuLine {
+                name: m.name.clone(),
+                price: m.price_incl,
+            })
+            .collect(),
+        shop_url: links.drop_page(drop.bake_day_id),
     })
 }

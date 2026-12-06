@@ -37,3 +37,10 @@ sign-ups by itself. A second migration sets the column default to false and sets
 existing row to false; there is no production data yet, so nobody's choice is overwritten.
 The first migration is left as it was. Tests that need the alerts switch them on first.
 While the server cannot read the setting it shows the shop as with alerts off.
+
+| Choice | Why |
+|---|---|
+| With alerts off, the bake day page in the back office shows a card "Newsletter mail": the subject and plain text of the alert the shop would have sent, each with a Copy button. With alerts on the card is not shown | The owner pastes each Bread Drop mail into the newsletter by hand. Hidden when on: the shop sends the mail itself, and one rule is simpler than a collapsed card |
+| The text comes from `Composer::drop_mail`, which builds the same parts as `Composer::drop_alert` from one `notify::DropNews`; `jobs::drop_alerts::news` fills it for both. It ends before the footer: no unsubscribe link, no "why you get this", no company line | The copy and the real alert cannot drift. The newsletter tool adds its own footer and unsubscribe link |
+| Kinds offered: "menu published" for a draft with a menu time, "ordering open" for an open drop or a draft with an opening time; none for production-only drops, after the deadline, or once ordering has closed. A drop without a pickup slot gets a line saying the mail needs one | The owner can prepare the newsletter before the moment itself; the alert tick only sends at the moment |
+| The alert's menu lines now carry the price ("Desem wit, € 6,50"; for pay what you want the suggested price) | The owner asked for prices in the mail, and the alert and the copy share the text |

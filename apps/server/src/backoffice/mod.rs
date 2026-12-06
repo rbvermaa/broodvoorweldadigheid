@@ -10,6 +10,7 @@ pub mod business;
 pub mod charities;
 pub mod costing;
 pub mod customers;
+pub mod drop_mail;
 pub mod extras;
 pub mod form;
 pub mod ingredients;
