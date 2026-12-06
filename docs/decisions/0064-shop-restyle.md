@@ -59,7 +59,7 @@ drop page; slice 3 the order, checkout, charity, FAQ, contact and account pages.
 | "Mijn bestellingen" is a list of rows (`o::order_rows`) instead of a table: number and status, then bakdatum and total on a phone; one line in shared columns from md. Every value has a label for screen readers | The table scrolled sideways on a phone. Same pattern as the Bread Drops list |
 | Donation page: the total as a dark green block with the number of Bread Drops it covers, a card per charity with its description and amount, the chart and the table per Bread Drop on cards. The table per charity is gone | The cards show the same amounts, and the owner wants each fact once. No tag such as "Deze Bread Drop": the page is about closed drops |
 | The bar chart keeps `shop-sage-ink` on a white card. The `chart-stack-*` tokens are not changed | Only the back office draws a stacked bar (costing); its colours must stay |
-| Footer: Bread Drop-alerts, Giften (when switched on) and Instagram, all in the style of the menu | The alerts page had no link from any page |
+| Footer: Bread Drop-alerts (while the shop takes sign-ups, ADR 0065), Giften (when switched on), Nieuwsbrief (when a link is set) and Instagram, all in the style of the menu. The alerts pages pass the settings they read to the footer, so both agree | The alerts page had no link from any page |
 | Removed from `app.css` and `components.css`: `.site-header-hero`, `.drop-feature-title`, `.drop-row-pickup` and `.home-drops` | No template, script or Rust source names them, so no page, email, label or PDF can use them. `.split-aside-first` stays: the `l::split` macro still offers it |
 
 Open:

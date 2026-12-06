@@ -1,6 +1,7 @@
 //! Drop alerts (F9a, ADR 0021): sign-up with double opt-in, the confirmation link and
 //! the unsubscribe link, which also takes the RFC 8058 one-click POST.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use askama::Template;
@@ -9,9 +10,12 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Form, Router, middleware};
+use db::PgPool;
 use notify::Composer;
 use notify::subscribers::{self, Links, SubscriberError};
 use serde::Deserialize;
+use sqlx::PgConnection;
+use tokio::time::Instant;
 use tower_sessions::Session;
 
 use crate::pages::{self, Layout};
@@ -21,6 +25,78 @@ use crate::{csrf, rate_limit, security};
 /// Sign-ups: a burst of 5, then one every 12 seconds per client (spec, Security).
 pub const SUBSCRIBE_PERIOD: Duration = Duration::from_secs(12);
 pub const SUBSCRIBE_BURST: u32 = 5;
+
+/// What the owner set for drop alerts (ADR 0065): whether the shop sends its own and takes
+/// sign-ups, and the link to the newsletter the owner runs elsewhere (empty: none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub on: bool,
+    pub newsletter: String,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self {
+            on: true,
+            newsletter: String::new(),
+        }
+    }
+}
+
+impl Shown {
+    /// # Errors
+    /// When the database cannot be read.
+    pub async fn stored(conn: &mut PgConnection) -> Result<Self, catalog::Error> {
+        Ok(Self {
+            on: catalog::company::drop_alerts(conn).await?,
+            newsletter: catalog::company::newsletter_url(conn)
+                .await?
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The newsletter link for where the sign-up link would be: only when alerts are off.
+    fn instead(&self) -> String {
+        if self.on {
+            String::new()
+        } else {
+            self.newsletter.clone()
+        }
+    }
+}
+
+/// [`Shown`] for the links on every shop page, cached for
+/// [`crate::public_donations::FRESH`].
+#[derive(Default)]
+pub struct Settings {
+    cached: Mutex<Option<(Instant, Shown)>>,
+}
+
+impl Settings {
+    /// # Errors
+    /// When the database cannot be read.
+    pub async fn shown(&self, pool: &PgPool) -> Result<Shown, catalog::Error> {
+        let cached = self
+            .cached
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some((at, shown)) = cached
+            && at.elapsed() < crate::public_donations::FRESH
+        {
+            return Ok(shown);
+        }
+        let mut conn = pool.acquire().await?;
+        let shown = Shown::stored(&mut conn).await?;
+        self.remember(shown.clone());
+        Ok(shown)
+    }
+
+    /// After the owner changed it on this server.
+    pub fn remember(&self, shown: Shown) {
+        *self.cached.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), shown));
+    }
+}
 
 /// The pages, behind the session and CSRF layers; the sign-up POST is rate limited.
 pub fn routes(state: &AppState) -> Router<AppState> {
@@ -62,6 +138,7 @@ struct Message<'a> {
     text: &'static str,
     kind: &'static str,
     subscribe_link: bool,
+    newsletter: String,
 }
 
 #[derive(Template)]
@@ -82,6 +159,10 @@ const CONFIRMED: (&str, &str) = ("alerts-confirmed-title", "alerts-confirmed-tex
 const CONFIRM_FAILED: (&str, &str) = ("alerts-confirm-failed-title", "alerts-confirm-failed-text");
 const UNSUBSCRIBED: (&str, &str) = ("alerts-unsubscribed-title", "alerts-unsubscribed-text");
 const UNKNOWN_LINK: (&str, &str) = ("alerts-unknown-link-title", "alerts-unknown-link-text");
+const SWITCHED_OFF: (&str, &str) = ("alerts-off-title", "alerts-off-text");
+const CONFIRMED_OFF: (&str, &str) = ("alerts-confirmed-title", "alerts-confirmed-off-text");
+const UNSUBSCRIBED_OFF: (&str, &str) =
+    ("alerts-unsubscribed-title", "alerts-unsubscribed-off-text");
 
 fn message(
     state: &AppState,
@@ -89,16 +170,22 @@ fn message(
     (title, text): (&'static str, &'static str),
     kind: &'static str,
     subscribe_link: bool,
+    shown: &Shown,
 ) -> Response {
     pages::render(
         state,
         status,
         &Message {
-            layout: Layout::new(state),
+            layout: Layout::new(state).with_drop_alerts(shown),
             title,
             text,
             kind,
-            subscribe_link,
+            subscribe_link: subscribe_link && shown.on,
+            newsletter: if subscribe_link {
+                shown.instead()
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -130,7 +217,25 @@ async fn subscribe_form(
     )
 }
 
+/// What the owner set, read now: the pages here follow the switch at once.
+async fn stored(state: &AppState) -> Result<Shown, catalog::Error> {
+    let mut conn = state.pool.acquire().await?;
+    Shown::stored(&mut conn).await
+}
+
+/// In place of the sign-up form while the shop sends no alerts of its own.
+fn switched_off(state: &AppState, shown: &Shown) -> Response {
+    message(state, StatusCode::OK, SWITCHED_OFF, "info", true, shown)
+}
+
 async fn form(State(state): State<AppState>, session: Session) -> Response {
+    let shown = match stored(&state).await {
+        Ok(shown) => shown,
+        Err(error) => return server_error(&state, &error),
+    };
+    if !shown.on {
+        return switched_off(&state, &shown);
+    }
     subscribe_form(
         &state,
         &session,
@@ -152,6 +257,13 @@ async fn subscribe(
         Ok(conn) => conn,
         Err(error) => return server_error(&state, &error),
     };
+    let shown = match Shown::stored(&mut conn).await {
+        Ok(shown) => shown,
+        Err(error) => return server_error(&state, &error),
+    };
+    if !shown.on {
+        return switched_off(&state, &shown);
+    }
     let company = match notify::Company::load(&mut conn).await {
         Ok(company) => company,
         Err(error) => return server_error(&state, &error),
@@ -167,7 +279,7 @@ async fn subscribe(
     )
     .await;
     match result {
-        Ok(_) => message(&state, StatusCode::OK, CHECK_MAIL, "info", false),
+        Ok(_) => message(&state, StatusCode::OK, CHECK_MAIL, "info", false, &shown),
         Err(SubscriberError::Address) => {
             let error = match state.i18n.t("alerts-email-error", None) {
                 Ok(text) => text,
@@ -191,14 +303,29 @@ async fn confirm(State(state): State<AppState>, Path(token): Path<String>) -> Re
         Ok(conn) => conn,
         Err(error) => return server_error(&state, &error),
     };
+    let shown = match Shown::stored(&mut conn).await {
+        Ok(shown) => shown,
+        Err(error) => return server_error(&state, &error),
+    };
     match subscribers::confirm(&mut conn, state.clock.as_ref(), &token).await {
-        Ok(true) => message(&state, StatusCode::OK, CONFIRMED, "success", false),
+        Ok(true) if shown.on => {
+            message(&state, StatusCode::OK, CONFIRMED, "success", false, &shown)
+        }
+        Ok(true) => message(
+            &state,
+            StatusCode::OK,
+            CONFIRMED_OFF,
+            "success",
+            true,
+            &shown,
+        ),
         Ok(false) => message(
             &state,
             StatusCode::NOT_FOUND,
             CONFIRM_FAILED,
             "warning",
             true,
+            &shown,
         ),
         Err(error) => server_error(&state, &error),
     }
@@ -224,6 +351,7 @@ async fn unsubscribe_page(State(state): State<AppState>, Path(token): Path<Strin
             UNKNOWN_LINK,
             "warning",
             false,
+            &Shown::default(),
         ),
         Err(error) => server_error(&state, &error),
     }
@@ -236,14 +364,34 @@ async fn unsubscribe(State(state): State<AppState>, Path(token): Path<String>) -
         Ok(conn) => conn,
         Err(error) => return server_error(&state, &error),
     };
+    let shown = match Shown::stored(&mut conn).await {
+        Ok(shown) => shown,
+        Err(error) => return server_error(&state, &error),
+    };
     match subscribers::unsubscribe(&mut conn, state.clock.as_ref(), &token).await {
-        Ok(true) => message(&state, StatusCode::OK, UNSUBSCRIBED, "success", true),
+        Ok(true) if shown.on => message(
+            &state,
+            StatusCode::OK,
+            UNSUBSCRIBED,
+            "success",
+            true,
+            &shown,
+        ),
+        Ok(true) => message(
+            &state,
+            StatusCode::OK,
+            UNSUBSCRIBED_OFF,
+            "success",
+            true,
+            &shown,
+        ),
         Ok(false) => message(
             &state,
             StatusCode::NOT_FOUND,
             UNKNOWN_LINK,
             "warning",
             false,
+            &Shown::default(),
         ),
         Err(error) => server_error(&state, &error),
     }
@@ -264,6 +412,9 @@ mod tests {
             CONFIRM_FAILED,
             UNSUBSCRIBED,
             UNKNOWN_LINK,
+            SWITCHED_OFF,
+            CONFIRMED_OFF,
+            UNSUBSCRIBED_OFF,
         ] {
             i18n.t(title, None).expect(title);
             i18n.t(text, None).expect(text);

@@ -1,6 +1,7 @@
 //! Company settings for the owner: the switch for the public donation page (F11d) and the
 //! address printed on labels (F18, F18a), the margin that counts as healthy (F16a) and who
-//! reads recipe photos unless the baker picks another (F20).
+//! reads recipe photos unless the baker picks another (F20), and the switch for the shop's own
+//! drop alerts with the link to the newsletter (F9a, ADR 0065).
 //! Each field saves on its own (ADR 0056).
 
 use askama::Template;
@@ -10,7 +11,7 @@ use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
-use catalog::company::{self, MAX_ADDRESS_CHARS, MarginThreshold};
+use catalog::company::{self, MAX_ADDRESS_CHARS, MarginThreshold, NewsletterUrl};
 use domain::AiProvider;
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -39,14 +40,18 @@ enum Field {
     Address,
     Margin,
     ImportProvider,
+    DropAlerts,
+    NewsletterUrl,
 }
 
 impl Field {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 6] = [
         Self::PublicDonations,
         Self::Address,
         Self::Margin,
         Self::ImportProvider,
+        Self::DropAlerts,
+        Self::NewsletterUrl,
     ];
 
     const fn slug(self) -> &'static str {
@@ -55,6 +60,8 @@ impl Field {
             Self::Address => "address",
             Self::Margin => "margin_threshold",
             Self::ImportProvider => "import_provider",
+            Self::DropAlerts => "drop_alerts",
+            Self::NewsletterUrl => "newsletter_url",
         }
     }
 
@@ -68,6 +75,8 @@ impl Field {
             Self::Address => "settings-address",
             Self::Margin => "settings-margin",
             Self::ImportProvider => "settings-import-provider",
+            Self::DropAlerts => "settings-drop-alerts",
+            Self::NewsletterUrl => "settings-newsletter-url",
         }
     }
 }
@@ -80,6 +89,8 @@ pub struct FieldsView {
     pub address: String,
     pub margin: String,
     pub import_provider: AiProvider,
+    pub drop_alerts: bool,
+    pub newsletter_url: String,
     /// The providers set up on this server; the others show as not set up.
     set_up: Vec<AiProvider>,
     pub errors: Errors,
@@ -105,6 +116,13 @@ impl FieldsView {
             import_provider: company::import_provider(conn)
                 .await
                 .map_err(|e| fail(state, &e))?,
+            drop_alerts: company::drop_alerts(conn)
+                .await
+                .map_err(|e| fail(state, &e))?,
+            newsletter_url: company::newsletter_url(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .unwrap_or_default(),
             set_up: set_up(state),
             errors: Errors::default(),
         })
@@ -208,6 +226,14 @@ pub async fn page(State(state): State<AppState>, staff: Staff, session: Session)
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+/// The shop pages of this server show a change at once.
+fn remember_alerts(state: &AppState, v: &FieldsView) {
+    state.drop_alerts.remember(crate::alerts::Shown {
+        on: v.drop_alerts,
+        newsletter: v.newsletter_url.clone(),
+    });
+}
+
 /// Stores `field` from `fields` and puts what the field shows into `v`; a refusal goes
 /// into `v.errors`.
 async fn store(
@@ -295,6 +321,37 @@ async fn store(
                     "import_provider",
                     t(state, "settings-import-provider-error"),
                 ),
+            }
+        }
+        Field::DropAlerts => {
+            let on = fields.checked("drop_alerts");
+            jobs::drop_alerts::switch(conn, state.clock.as_ref(), on)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            tracing::info!(staff = staff.0.id.get(), on, "drop alerts switched");
+            v.drop_alerts = on;
+            remember_alerts(state, v);
+        }
+        Field::NewsletterUrl => {
+            let typed = fields.raw("newsletter_url");
+            match NewsletterUrl::parse(typed) {
+                Ok(url) => {
+                    company::set_newsletter_url(conn, url.as_ref())
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        set = url.is_some(),
+                        "newsletter link saved"
+                    );
+                    v.newsletter_url = url.map(|u| u.as_str().to_owned()).unwrap_or_default();
+                    remember_alerts(state, v);
+                }
+                Err(_) => {
+                    v.errors
+                        .add("newsletter_url", t(state, "settings-newsletter-url-error"));
+                    typed.clone_into(&mut v.newsletter_url);
+                }
             }
         }
     }

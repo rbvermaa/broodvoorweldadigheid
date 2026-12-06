@@ -593,3 +593,9 @@ search-count = { $n ->
     [one] 1 gevonden
    *[other] { $n } gevonden
 }
+settings-drop-alerts-title = Bread Drop-alerts
+settings-drop-alerts-intro = De shop kan abonnees mailen als het menu van een Bread Drop online staat en als bestellen open gaat. Zet dit uit als je dat nieuws met je eigen nieuwsbrief verstuurt: de shop stuurt dan geen alerts, neemt geen aanmeldingen aan en verwijst naar de nieuwsbrieflink. Abonnees blijven op de lijst en kunnen zich altijd afmelden. Zet je het weer aan, dan sturen alleen Bread Drops waarvan het menu daarna online komt of het bestellen daarna open gaat een alert.
+settings-drop-alerts = Bread Drop-alerts vanuit de shop
+settings-newsletter-url = Aanmeldlink van de nieuwsbrief
+settings-newsletter-url-hint = Niet verplicht. De shop linkt ernaar in de voettekst. Begint met https://.
+settings-newsletter-url-error = Vul een link in die begint met https://, of laat het veld leeg.

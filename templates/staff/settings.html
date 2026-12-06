@@ -18,5 +18,9 @@
 <h2>{{ layout.t("settings-import-provider-title")? }}</h2>
 <p>{{ layout.t("settings-import-provider-intro")? }}</p>
 {% call sf::import_provider() %}{% endcall %}
+<h2>{{ layout.t("settings-drop-alerts-title")? }}</h2>
+<p>{{ layout.t("settings-drop-alerts-intro")? }}</p>
+{% call sf::drop_alerts() %}{% endcall %}
+{% call sf::newsletter_url() %}{% endcall %}
 {% endcall %}
 {% endblock %}

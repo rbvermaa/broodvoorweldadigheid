@@ -45,3 +45,4 @@ giften-empty-title = Nog geen giften
 giften-empty = Na de eerste Bread Drop met een goed doel zie je hier de totalen.
 footer-instagram = Volg ons op Instagram
 footer-alerts = Bread Drop-alerts
+footer-newsletter = Nieuwsbrief

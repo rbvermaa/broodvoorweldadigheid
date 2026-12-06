@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM email_outbox WHERE kind = 'drop_alert' AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9ee88f7b63b0fdad1a88fa8e496b02e2a4e10263d86cc829d8080b98af25c099"
+}

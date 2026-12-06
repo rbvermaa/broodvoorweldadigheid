@@ -8,7 +8,7 @@ use bakedays::{BakeDay, BakeDayStatus, NewBakeDay, Schedule, days};
 use domain::PickupLocationId;
 use i18n::Translator;
 use jiff::Timestamp;
-use jobs::drop_alerts::{AlertReport, QueuedAlert, tick};
+use jobs::drop_alerts::{AlertReport, QueuedAlert, switch, tick};
 use jobs::{Mail, work};
 use notify::subscribers::{self, Links};
 use notify::{Company, Composer, DropAlertKind, EmailSender};
@@ -546,4 +546,157 @@ async fn unsubscribing_withdraws_alerts_still_waiting_to_be_sent(pool: PgPool) {
     );
     let left: Vec<String> = alerts(&mut conn).await.into_iter().map(|a| a.0).collect();
     assert_eq!(left, ["blijft@example.nl"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn switched_off_nothing_is_queued_or_recorded_and_waiting_alerts_are_withdrawn(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = FakeClock::new(ts("2026-10-20T08:00:00Z"));
+    setup(&mut conn, &clock).await;
+    let sent_before = saturday(&mut conn, Some("2026-10-21T08:00:00Z"), None).await;
+    alert_tick(&mut conn, &clock, "2026-10-21T08:00:00Z").await;
+    assert_eq!(alerts(&mut conn).await.len(), 1);
+    let confirmations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_outbox WHERE kind = 'subscription_confirmation'",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+
+    assert!(switch(&mut conn, &clock, false).await.unwrap());
+    assert!(
+        !switch(&mut conn, &clock, false).await.unwrap(),
+        "already off"
+    );
+    assert_eq!(
+        alerts(&mut conn).await,
+        [],
+        "the waiting alert is withdrawn"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM email_outbox WHERE kind = 'subscription_confirmation'"
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap(),
+        confirmations,
+        "other mail stays"
+    );
+    assert_eq!(
+        subscribers::active(&mut conn).await.unwrap().len(),
+        1,
+        "subscribers are kept"
+    );
+
+    let day = days::create(
+        &mut conn,
+        &NewBakeDay {
+            date: "2026-11-07".parse().unwrap(),
+            location_id: PickupLocationId::new(1),
+            online_ordering: true,
+            charity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    schedule(&mut conn, &day, Some("2026-10-22T08:00:00Z"), None).await;
+    let report = alert_tick(&mut conn, &clock, "2026-10-22T08:00:00Z").await;
+    assert_eq!(report, AlertReport::default());
+    clock.set(ts("2026-10-23T08:00:00Z"));
+    days::open(&mut conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
+    let report = alert_tick(&mut conn, &clock, "2026-10-23T08:00:00Z").await;
+    assert_eq!(report, AlertReport::default());
+    assert_eq!(alerts(&mut conn).await, []);
+    assert_eq!(
+        alert_rows(&mut conn).await,
+        [(sent_before.id.get(), "menu_published".to_owned(), 1)],
+        "nothing is recorded while off"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn switched_on_again_only_later_moments_alert(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = FakeClock::new(ts("2026-10-20T08:00:00Z"));
+    setup(&mut conn, &clock).await;
+    assert!(switch(&mut conn, &clock, false).await.unwrap());
+
+    let new_day = |date: &str| NewBakeDay {
+        date: date.parse().unwrap(),
+        location_id: PickupLocationId::new(1),
+        online_ordering: true,
+        charity_id: None,
+    };
+    // Opened while off.
+    let opened = saturday(&mut conn, Some("2026-10-21T08:00:00Z"), None).await;
+    clock.set(ts("2026-10-22T08:00:00Z"));
+    days::open(&mut conn, &clock, opened.id, Actor::System("test"))
+        .await
+        .unwrap();
+    // Menu online while off, opens after the switch is on again.
+    let menu = days::create(&mut conn, &new_day("2026-11-07"))
+        .await
+        .unwrap();
+    schedule(&mut conn, &menu, Some("2026-10-22T08:00:00Z"), None).await;
+    // Due to open a minute before the switch, not opened yet.
+    let opening = days::create(&mut conn, &new_day("2026-11-14"))
+        .await
+        .unwrap();
+    schedule(
+        &mut conn,
+        &opening,
+        Some("2026-10-22T08:00:00Z"),
+        Some("2026-10-23T07:59:00Z"),
+    )
+    .await;
+    // Menu goes online after the switch.
+    let later = days::create(&mut conn, &new_day("2026-11-21"))
+        .await
+        .unwrap();
+    schedule(&mut conn, &later, Some("2026-10-24T08:00:00Z"), None).await;
+    assert_eq!(
+        alert_tick(&mut conn, &clock, "2026-10-23T07:59:30Z").await,
+        AlertReport::default()
+    );
+
+    clock.set(ts("2026-10-23T08:00:00Z"));
+    assert!(switch(&mut conn, &clock, true).await.unwrap());
+    assert!(
+        !switch(&mut conn, &clock, true).await.unwrap(),
+        "already on"
+    );
+    days::open(&mut conn, &clock, opening.id, Actor::System("test"))
+        .await
+        .unwrap();
+    let report = alert_tick(&mut conn, &clock, "2026-10-23T08:00:00Z").await;
+    assert_eq!(report, AlertReport::default(), "no burst of stale alerts");
+    assert_eq!(alerts(&mut conn).await, []);
+
+    let report = alert_tick(&mut conn, &clock, "2026-10-24T08:00:00Z").await;
+    assert_eq!(
+        report.queued,
+        [QueuedAlert {
+            bake_day: later.id,
+            kind: DropAlertKind::MenuPublished,
+            recipients: 1,
+        }]
+    );
+    clock.set(ts("2026-10-25T08:00:00Z"));
+    days::open(&mut conn, &clock, menu.id, Actor::System("test"))
+        .await
+        .unwrap();
+    let report = alert_tick(&mut conn, &clock, "2026-10-25T08:00:00Z").await;
+    assert_eq!(
+        report.queued,
+        [QueuedAlert {
+            bake_day: menu.id,
+            kind: DropAlertKind::OrderingOpen,
+            recipients: 1,
+        }],
+        "a drop that opens after the switch still alerts"
+    );
+    assert_eq!(alerts(&mut conn).await.len(), 2);
 }

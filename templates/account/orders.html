@@ -30,6 +30,7 @@
 <h2 id="gegevens-titel">{{ layout.t("privacy-heading")? }}</h2>
 <p>{{ layout.t("privacy-intro")? }}</p>
 <p><a href="/mijn-bestellingen/gegevens" download>{{ layout.t("privacy-download")? }}</a></p>
+{%- if layout.drop_alerts() || drop_alerts %}
 <form method="post" action="/mijn-bestellingen/meldingen">
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
@@ -37,6 +38,7 @@
 {% call f::checkbox("meldingen", layout.t("privacy-drop-alerts")?, checked = drop_alerts) %}{% endcall %}
 {% call b::button(layout.t("privacy-drop-alerts-save")?, variant = "secondary", kind = "submit") %}{% endcall %}
 </form>
+{%- endif %}
 <h3>{{ layout.t("privacy-delete-heading")? }}</h3>
 <p>{{ layout.t("privacy-delete-intro")? }}</p>
 {% call b::button(layout.t("privacy-delete")?, variant = "danger", opens = "account-verwijderen") %}{% endcall %}

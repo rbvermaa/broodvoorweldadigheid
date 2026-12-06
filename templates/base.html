@@ -36,9 +36,14 @@
 {% call brand::disc("footer") %}{% endcall %}
 <p class="site-footer-tagline">{{ layout.t("tagline")? }}</p>
 <ul class="site-footer-links">
+{%- if layout.drop_alerts() %}
 <li><a href="/meldingen">{{ layout.t("footer-alerts")? }}</a></li>
+{%- endif %}
 {%- if layout.donations_link() %}
 <li><a href="/giften">{{ layout.t("giften-title")? }}</a></li>
+{%- endif %}
+{%- if !layout.newsletter_url().is_empty() %}
+<li><a href="{{ layout.newsletter_url() }}" rel="noopener">{{ layout.t("footer-newsletter")? }}</a></li>
 {%- endif %}
 <li><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener">{{ layout.icon("instagram")? }}<span>{{ layout.t("footer-instagram")? }}</span></a></li>
 </ul>

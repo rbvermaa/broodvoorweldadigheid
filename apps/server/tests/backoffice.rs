@@ -5277,6 +5277,119 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_owner_switches_drop_alerts_off_and_sets_the_newsletter_link(pool: PgPool) {
+    let app = app(pool.clone());
+    let visitor = visitor(&app);
+    let alerts = "/staff/settings/veld/drop_alerts";
+    let link = "/staff/settings/veld/newsletter_url";
+    let newsletter = "https://nieuws.example.org/aanmelden";
+    let footer = format!(
+        "<a href=\"{newsletter}\" rel=\"noopener\">{}</a>",
+        dutch("footer-newsletter")
+    );
+    visitor
+        .get("/meldingen")
+        .await
+        .shows("action=\"/meldingen\"");
+    visitor.get("/faq").await.lacks(&dutch("footer-newsletter"));
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    for (path, fields) in [
+        (alerts, &[][..]),
+        (link, &[("newsletter_url", newsletter)][..]),
+    ] {
+        assert_eq!(baker.post(path, fields).await.status, StatusCode::FORBIDDEN);
+    }
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner.get("/staff/settings").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows(&english("settings-drop-alerts-title"));
+    page.shows(&english("settings-newsletter-url"));
+    page.shows("<form class=\"autosave\" id=\"veld-drop_alerts\"");
+    page.shows("name=\"drop_alerts\" value=\"ja\" checked");
+    page.shows("<form class=\"autosave\" id=\"veld-newsletter_url\"");
+    page.shows("name=\"newsletter_url\" value=\"\"");
+
+    for bad in [
+        "http://nieuws.example.org",
+        "nieuws.example.org",
+        "javascript:alert(1)",
+    ] {
+        let refused = owner.htmx(link, &[("newsletter_url", bad)]).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        refused.shows(&english("settings-newsletter-url-error"));
+        refused.shows(&format!("value=\"{bad}\""));
+    }
+    let refused = owner
+        .post(link, &[("newsletter_url", "http://nieuws.example.org")])
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("settings-newsletter-url-error"));
+    let mut conn = app.pool.acquire().await.expect("conn");
+    assert_eq!(
+        catalog::company::newsletter_url(&mut conn)
+            .await
+            .expect("link"),
+        None
+    );
+    visitor.get("/faq").await.lacks(&dutch("footer-newsletter"));
+
+    let saved = owner
+        .htmx(link, &[("newsletter_url", &format!(" {newsletter} "))])
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows(&format!("name=\"newsletter_url\" value=\"{newsletter}\""));
+    visitor.get("/faq").await.shows(&footer);
+    visitor
+        .get("/meldingen")
+        .await
+        .shows("action=\"/meldingen\"");
+
+    let off = owner.htmx(alerts, &[]).await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.text);
+    off.shows("<form class=\"autosave\" id=\"veld-drop_alerts\"");
+    off.lacks(" checked");
+    assert!(
+        !catalog::company::drop_alerts(&mut conn)
+            .await
+            .expect("switch")
+    );
+    let page = visitor.get("/meldingen").await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&dutch("alerts-off-title"));
+    page.lacks("action=\"/meldingen\"");
+    page.shows(&footer);
+    visitor.get("/stemmen").await.lacks("href=\"/meldingen\"");
+
+    owner
+        .post(alerts, &[("drop_alerts", "ja")])
+        .await
+        .redirects_to("/staff/settings");
+    assert!(
+        catalog::company::drop_alerts(&mut conn)
+            .await
+            .expect("switch")
+    );
+    visitor
+        .get("/meldingen")
+        .await
+        .shows("action=\"/meldingen\"");
+    visitor.get("/stemmen").await.shows("href=\"/meldingen\"");
+
+    owner
+        .htmx(link, &[("newsletter_url", "")])
+        .await
+        .shows("name=\"newsletter_url\" value=\"\"");
+    assert_eq!(
+        catalog::company::newsletter_url(&mut conn)
+            .await
+            .expect("link"),
+        None
+    );
+    visitor.get("/faq").await.lacks(&dutch("footer-newsletter"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_public_donation_page_shows_totals_only_from_five_orders(pool: PgPool) {
     let app = app(pool.clone());
     let (_, paid) = charity_order(&app).await;
