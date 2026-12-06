@@ -113,7 +113,12 @@ pub fn starter_name(grain: Option<&str>, wholegrain: bool, hydration: Pct) -> St
         };
     }
     let mut label = if wholegrain {
-        format!("Whole {grain}")
+        // Names `wholegrain::is_wholegrain` knows, so the starter's flour counts as such.
+        if grain == WHEAT {
+            "Whole wheat".to_owned()
+        } else {
+            format!("Wholemeal {grain}")
+        }
     } else {
         let mut chars = grain.chars();
         chars.next().map_or_else(String::new, |first| {

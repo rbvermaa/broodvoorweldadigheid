@@ -73,6 +73,13 @@
 <div class="import-starter" data-import-starter="{{ starter.mode }}" data-import-starter-choice="{{ starter.choice }}">
 {% call f::select(starter.mode, layout.t("import-starter-as")?, starter.modes.iter(), hint = starter.computed, error = errors.get(starter.mode), required = true) %}{% endcall %}
 <fieldset class="import-as" data-import-as="{{ starter.as_starter }}"{% if !starter.on %} hidden{% endif %}>
+{%- if !starter.doubts.is_empty() %}
+<ul class="import-warnings">
+{%- for doubt in starter.doubts %}
+<li><span class="import-section">{{ doubt.text }}</span> {{ doubt.warning }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {% call f::select(starter.choice, layout.t("import-starter-ingredient")?, starter.options.iter(), error = errors.get(starter.choice)) %}{% endcall %}
 <div data-import-starter-new{% if !starter.new %} hidden{% endif %}>
 {% call f::field("text", starter.name, layout.t("import-starter-name")?, value = starter.name_value, error = errors.get(starter.name)) %}{% endcall %}

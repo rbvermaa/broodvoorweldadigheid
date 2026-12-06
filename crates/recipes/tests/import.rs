@@ -2129,13 +2129,13 @@ fn a_stiff_levain_section_is_a_stiff_starter() {
 fn the_grain_comes_from_the_flour_of_the_section() {
     for (flour, water, grain, whole, name) in [
         ("roggebloem", "100", "rye", false, "Rye starter"),
-        ("roggemeel", "100", "rye", true, "Whole rye starter"),
+        ("roggemeel", "100", "rye", true, "Wholemeal rye starter"),
         (
             "Rye Wholemeal Flour",
             "100",
             "rye",
             true,
-            "Whole rye starter",
+            "Wholemeal rye starter",
         ),
         ("speltbloem", "60", "spelt", false, "Spelt stiff starter"),
         ("speltbloem", "80", "spelt", false, "Spelt starter 80%"),
@@ -2497,8 +2497,35 @@ fn starter_names_follow_the_grain_and_the_hydration() {
     );
     assert_eq!(name(Some("rye"), false, 100_000), "Rye starter");
     assert_eq!(name(Some("rye"), false, 50_000), "Rye stiff starter");
-    assert_eq!(name(Some("rye"), true, 80_000), "Whole rye starter 80%");
+    assert_eq!(name(Some("rye"), true, 80_000), "Wholemeal rye starter 80%");
     assert_eq!(name(Some("spelt"), false, 100_000), "Spelt starter");
+    assert_eq!(
+        name(Some("spelt"), true, 50_000),
+        "Wholemeal spelt stiff starter"
+    );
+    // The wholegrain share of a recipe (F14) reads the name the same way.
+    for grain in ["wheat", "rye", "spelt", "emmer", "einkorn", "barley"] {
+        for whole in [false, true] {
+            for hydration in [50_000, 75_000, 100_000] {
+                let name = name(Some(grain), whole, hydration);
+                assert_eq!(recipes::wholegrain::is_wholegrain(&name), whole, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_misspelled_wholegrain_starter_is_not_taken_for_a_sifted_one() {
+    let pantry = vec![ingredient(6, "Wheat starter", Starter, Some(100_000))];
+    for name in [
+        "liquid whol wheat starter",
+        "liquid wholemael wheat starter",
+    ] {
+        let line = starter_line(name, &pantry);
+        assert!(matches!(line.matched, Match::New { .. }), "{name}");
+    }
+    let line = starter_line("liquid wheat starter", &pantry);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(6)));
 }
 
 #[test]
@@ -2517,7 +2544,7 @@ fn a_starter_line_beside_the_one_unused_starter_section_takes_its_type() {
     assert_eq!(
         line.matched,
         Match::New {
-            name: "Whole rye starter".to_owned()
+            name: "Wholemeal rye starter".to_owned()
         }
     );
     assert_eq!(line.hydration, Some(pct(100_000)));

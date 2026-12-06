@@ -195,7 +195,7 @@ pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
 /// word is `Some(None)`; two grains, or a word that only looks like one, is `None`.
 pub(super) fn grain(name: &str) -> Option<(Option<&'static str>, bool)> {
     let name = Name::new(name);
-    let whole = name.tokens.contains(WHOLE);
+    let whole = wholegrain(&name);
     let mut grains = name.grains.iter();
     match (grains.next(), grains.next()) {
         (None, _) => Some((None, whole)),

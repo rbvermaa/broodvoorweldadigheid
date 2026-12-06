@@ -2370,3 +2370,29 @@ async fn a_starter_ingredient_is_not_a_level_of_nesting(pool: PgPool) {
     made_recipe(&made);
     assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 4);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_doubt_about_the_flour_or_water_shows_with_the_starter(pool: PgPool) {
+    let read = SECTIONS.replacen(
+        r#""name": "warm water", "amount": "60""#,
+        r#""name": "warm water", "amount": "1.000""#,
+        1,
+    );
+    assert!(read.contains(r#""amount": "1.000""#));
+    let model = fake_model(vec![(200, completion(&read))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    let html = baker.get(&path).await.text();
+    let start = html
+        .find("data-import-as=\"as-0:starter\"")
+        .expect("the starter's fields");
+    let fields = &html[start..start + html[start..].find("</fieldset>").expect("their end")];
+    assert!(fields.contains("60 g warm water"));
+    assert!(fields.contains(&escaped(&english("import-warn-ambiguous-number"))));
+    assert!(
+        !fields.contains(&escaped(&english("import-warn-no-match"))),
+        "its flour and water are not made into ingredients"
+    );
+}

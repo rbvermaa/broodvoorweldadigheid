@@ -1182,6 +1182,8 @@ struct StarterView {
     as_recipe: String,
     /// The grain and hydration worked out from the section.
     computed: String,
+    /// What was read for the section's lines with a warning that matters for that.
+    doubts: Vec<Doubt>,
     choice: String,
     options: Vec<SelectOption>,
     /// A new starter is chosen: its name and hydration fields show.
@@ -1192,6 +1194,11 @@ struct StarterView {
     hydration_value: String,
 }
 
+struct Doubt {
+    text: String,
+    warning: String,
+}
+
 fn as_value(s: usize, choice: &str) -> String {
     format!("as-{s}:{choice}")
 }
@@ -1199,6 +1206,7 @@ fn as_value(s: usize, choice: &str) -> String {
 fn starter_view(
     state: &AppState,
     s: usize,
+    lines: &[ProposedLine],
     starter: &StarterProposal,
     ingredients: &[Ingredient],
     review: &StarterReview,
@@ -1272,6 +1280,25 @@ fn starter_view(
         as_starter: as_value(s, AS_STARTER),
         as_recipe: as_value(s, AS_RECIPE),
         computed,
+        doubts: lines
+            .iter()
+            .flat_map(|line| {
+                line.warnings
+                    .iter()
+                    .filter(|warning| {
+                        !matches!(
+                            warning,
+                            LineWarning::NoMatch
+                                | LineWarning::AmbiguousMatch
+                                | LineWarning::StarterNoHydration
+                        )
+                    })
+                    .map(|warning| Doubt {
+                        text: line.text.clone(),
+                        warning: line_warning(state, warning),
+                    })
+            })
+            .collect(),
         choice: format!("starter-{s}"),
         options,
         new: review.choice == NEW,
@@ -1470,7 +1497,14 @@ fn section_views(
                 lines,
                 starter: section.starter.as_ref().zip(review.sections.get(s)).map(
                     |(starter, review)| {
-                        starter_view(state, s, starter, ingredients, &review.starter)
+                        starter_view(
+                            state,
+                            s,
+                            &section.draft.lines,
+                            starter,
+                            ingredients,
+                            &review.starter,
+                        )
                     },
                 ),
             }
