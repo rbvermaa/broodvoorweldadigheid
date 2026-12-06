@@ -95,7 +95,9 @@ line, such as "Rye Flour" to "Rye Wholemeal Flour", without removing and adding 
 | A swap is recorded in `audit_log` (`recipe` `line_swapped`, amended 2026-12-05): the version, the position, and the ingredient or sub-recipe before and after with its name then. It shows in the logboek (ADR 0058). Other line edits are not logged | The owner wants to see in the logboek when an ingredient was switched; the version's lines are the record for the rest |
 
 **Rounding (F14, F20, amended 2026-12-01).** Owner: "Baker's percentages are usually whole
-percentages, at best one decimal — always round them."
+percentages, at best one decimal — always round them." Since 2026-12-06 a line that is not
+flour keeps two decimals below 1%: see "Small lines" below, which replaces the 0.1% step
+and the 0.1% minimum for those lines.
 
 | Choice | Why |
 |---|---|
@@ -116,3 +118,21 @@ up (`parse_hydration`, `bakers_pct_value`). Stored values stay in thousandths an
 rewritten; a hydration posted back as shown keeps what is stored (`kept_or_rounded`), so
 saving the role of a starter that a frozen version uses is not refused for a rounding. A
 hydration read from photos is compared as read.
+
+**Small lines (F14, F20, amended 2026-12-06).** Owner: lines under 1% keep two decimals;
+everything else stays at one. In steps of 0.1%, 12 g of yeast on 5 kg of flour (0.24%)
+was stored as 0.2% and came back as 10 g.
+
+| Choice | Why |
+|---|---|
+| A line that is not a flour line, typed or worked out below 1%, is rounded half up to 0.01% and is at least 0.01%; from 1% on to 0.1% as before (`flour::step_line`, `Pct::round_small`). "Below 1%" is decided on the value before rounding, in thousandths: 0.994% is 0.99%, 0.995% to 0.999% is 1%, 1.04% is 1%, 1.05% is 1.1%, 0.004% is 0.01% | One rule in one place. A result is never 1.00 with two decimals: what rounds up to 1% is a plain 1%. A higher percentage never rounds to a lower one, and rounding twice changes nothing (property test) |
+| Where it applies: a line set or added in the editor by percentage or by grams (`flour::apply`), a recipe read from photos (`flour::round_steps`, on the review and when the drafts are made), and a batch line set or added | Every place a baker's percentage is typed or worked out |
+| Flour lines stay in steps of 0.1%, at least 0.1%, and add up to exactly 100.0% (`flour::step`, `to_hundred`, unchanged); a small line swapped for a flour takes a share in tenths. A starter's hydration stays in steps of 0.1% | The flour rule and its largest-remainder split are not touched; nobody types a hydration under 1% |
+| Screens, PDFs and CSVs show a percentage below 1% with at most two decimals and no trailing zero (0.24%, 0.2%, 0.05%); from 1% on as before (`pct_text`). A line's input shows the same (`line_pct_value`); a flour line's input stays at one decimal | The field shows what was saved |
+| The inputs are text fields with a decimal keypad, without `step` or `pattern`, so 0.24 needs no change there. More than three decimals is still refused | Nothing in the browser enforced 0.1 |
+| Stored values are not rewritten. A line under 1% that was stored in thousandths (0.244%) shows as 0.24 and is kept when posted back as shown (`untouched`, `line_kept_or_rounded`). A line that was lifted to 0.1% earlier stays 0.1% until the baker changes it | No migration, as before |
+| The import's "printed % differs" warning still compares the percentage as read with the one the grams give, before rounding, and warns above one percentage point | Unchanged; a printed 0.2% next to 12 g is no warning |
+
+Scaling back, grams typed on a line that comes out below 1% are within the grams of
+0.006% of the flour plus 2 g of what was typed (property test): half a step of 0.01%, and
+the 0.001% the grams are first worked out in. 12 g on 5 kg of flour stays 12 g.

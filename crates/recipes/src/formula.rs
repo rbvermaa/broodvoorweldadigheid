@@ -27,16 +27,31 @@ impl Pct {
         self.0
     }
 
-    /// In tenths of a percent, rounded half up: what screens and PDFs show.
+    /// In tenths of a percent, rounded half up.
     #[must_use]
     pub const fn tenths(self) -> u32 {
         self.0 / 100 + (self.0 % 100) / 50
     }
 
-    /// Rounded half up to 0.1%, the step of every percentage the editor and import store.
+    /// Rounded half up to 0.1%, the step of a flour line and of every line from 1% on.
     #[must_use]
     pub const fn round_tenths(self) -> Self {
         Self(self.tenths().saturating_mul(100))
+    }
+
+    /// Rounded half up the way a line that is not flour is stored and every percentage is
+    /// shown (ADR 0053, "Rounding"): below 1%, as held here in thousandths, to 0.01%; from
+    /// 1% on to 0.1% ([`Self::round_tenths`]). 0.995% to 0.999% becomes 1%, so the result
+    /// below 1% has at most two decimals and from 1% on at most one. Never lower for a
+    /// higher percentage, and rounding the result again changes nothing.
+    #[must_use]
+    pub const fn round_small(self) -> Self {
+        const ONE: u32 = 1_000;
+        if self.0 < ONE {
+            Self((self.0 / 10 + (self.0 % 10) / 5) * 10)
+        } else {
+            self.round_tenths()
+        }
     }
 }
 

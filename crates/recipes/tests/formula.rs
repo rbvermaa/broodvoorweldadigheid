@@ -816,6 +816,31 @@ fn percentages_show_with_one_decimal_rounded_half_up() {
     assert_eq!(tenths(50), 1);
 }
 
+#[test]
+fn below_one_percent_rounds_to_two_decimals() {
+    for (thousandths, rounded) in [
+        (0, 0),
+        (4, 0),
+        (5, 10),
+        (240, 240),
+        (994, 990),
+        (995, 1_000),
+        (999, 1_000),
+        (1_000, 1_000),
+        (1_040, 1_000),
+        (1_050, 1_100),
+        (113_333, 113_300),
+    ] {
+        assert_eq!(
+            Pct::from_thousandths(thousandths)
+                .round_small()
+                .thousandths(),
+            rounded,
+            "{thousandths}"
+        );
+    }
+}
+
 /// What the main-dough migration (ADR 0053) does to a version's own lines: each
 /// percentage times total flour ÷ main flour, rounded half up to 0.001%.
 fn migrated(formula: &Formula) -> Option<Formula> {

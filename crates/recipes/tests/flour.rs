@@ -3,7 +3,9 @@
 use domain::IngredientId;
 use proptest::prelude::*;
 use recipes::flour::{self, Edit, dough_after, is_hundred, to_hundred};
-use recipes::{Amount, Error, Formula, IngredientRef, IngredientRole, Line, Part, Pct, Share};
+use recipes::{
+    Amount, Error, Formula, IngredientRef, IngredientRole, Line, Part, Pct, Share, pct_for_grams,
+};
 
 fn pct(thousandths: u32) -> Pct {
     Pct::from_thousandths(thousandths)
@@ -80,14 +82,14 @@ fn a_flour_line_leaves_the_others_at_least_a_tenth() {
 }
 
 #[test]
-fn typed_and_worked_out_percentages_are_rounded_to_a_tenth() {
+fn typed_and_worked_out_percentages_are_rounded_to_their_step() {
     let after = flour::apply(&wheat_rye(), &set(1, 10_822)).unwrap();
     assert_eq!(thousandths(&after), vec![89_200, 10_800, 70_000]);
     let after = flour::apply(&wheat_rye(), &set(2, 64_949)).unwrap();
     assert_eq!(thousandths(&after), vec![80_000, 20_000, 64_900]);
-    let after = flour::apply(&wheat_rye(), &set(2, 40)).unwrap();
-    assert_eq!(thousandths(&after), vec![80_000, 20_000, 100]);
-    // 0.4 g of yeast at 1700 g is 0.04%: at least 0.1%.
+    let after = flour::apply(&wheat_rye(), &set(2, 4)).unwrap();
+    assert_eq!(thousandths(&after), vec![80_000, 20_000, 10]);
+    // 1 g of yeast at 1700 g is 0.1%.
     let yeast = Edit::Add {
         flour: false,
         amount: grams(1, 1700),
@@ -96,14 +98,124 @@ fn typed_and_worked_out_percentages_are_rounded_to_a_tenth() {
     assert_eq!(thousandths(&after), vec![80_000, 20_000, 70_000, 100]);
     let lines = vec![flour(89_178), flour(10_822), other(64_949), other(0)];
     assert_eq!(
-        thousandths(&flour::round_tenths(&lines)),
+        thousandths(&flour::round_steps(&lines)),
         vec![89_200, 10_800, 64_900, 0]
     );
     let zero_flour = vec![flour(100_000), flour(0), other(65_000)];
     assert_eq!(
-        thousandths(&flour::round_tenths(&zero_flour)),
+        thousandths(&flour::round_steps(&zero_flour)),
         vec![100_000, 0, 65_000]
     );
+}
+
+#[test]
+fn a_line_below_one_percent_keeps_two_decimals() {
+    for (typed, stored) in [
+        (0, 0),
+        (1, 10),
+        (4, 10),
+        (5, 10),
+        (14, 10),
+        (15, 20),
+        (240, 240),
+        (244, 240),
+        (245, 250),
+        (994, 990),
+        (995, 1_000),
+        (999, 1_000),
+        (1_000, 1_000),
+        (1_040, 1_000),
+        (1_049, 1_000),
+        (1_050, 1_100),
+        (2_240, 2_200),
+        (64_949, 64_900),
+    ] {
+        assert_eq!(
+            flour::step_line(pct(typed)).thousandths(),
+            stored,
+            "{typed}"
+        );
+        assert_eq!(flour::step_for(other(typed)), flour::step_line(pct(typed)));
+        if typed > 0 {
+            let after = flour::apply(&wheat_rye(), &set(2, typed)).unwrap();
+            assert_eq!(after[2].thousandths(), stored, "typed {typed}");
+            let add = Edit::Add {
+                flour: false,
+                amount: Amount::Pct(pct(typed)),
+            };
+            let after = flour::apply(&wheat_rye(), &add).unwrap();
+            assert_eq!(after[3].thousandths(), stored, "added {typed}");
+        }
+    }
+}
+
+#[test]
+fn a_flour_line_stays_in_tenths_below_one_percent() {
+    for (typed, stored) in [
+        (4, 100),
+        (240, 200),
+        (250, 300),
+        (994, 1_000),
+        (1_040, 1_000),
+    ] {
+        assert_eq!(flour::step(pct(typed)).thousandths(), stored, "{typed}");
+        assert_eq!(flour::step_for(flour(typed)), flour::step(pct(typed)));
+    }
+    let after = flour::apply(&wheat_rye(), &set(1, 240)).unwrap();
+    assert_eq!(thousandths(&after), vec![99_800, 200, 70_000]);
+    let add = Edit::Add {
+        flour: true,
+        amount: Amount::Pct(pct(240)),
+    };
+    let after = flour::apply(&wheat_rye(), &add).unwrap();
+    assert_eq!(thousandths(&after), vec![79_800, 20_000, 70_000, 200]);
+    // A little yeast swapped for a flour takes a share in tenths.
+    let lines = vec![flour(100_000), other(240)];
+    let after = flour::apply(&lines, &swap(1, true)).unwrap();
+    assert_eq!(thousandths(&after), vec![99_800, 200]);
+    let lines = vec![flour(89_178), flour(10_822), other(240), other(4), other(0)];
+    assert_eq!(
+        thousandths(&flour::round_steps(&lines)),
+        vec![89_200, 10_800, 240, 10, 0]
+    );
+}
+
+#[test]
+fn a_little_yeast_in_a_large_batch_keeps_its_grams() {
+    // 5 kg of flour, 3.4 kg of water, 100 g of salt: 8500 g. 12 g of yeast is 0.24%.
+    let lines = vec![flour(100_000), other(68_000), other(2_000)];
+    let add = Edit::Add {
+        flour: false,
+        amount: grams(12, 8_500),
+    };
+    let after = flour::apply(&lines, &add).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 68_000, 2_000, 240]);
+    let dough = dough_after(&lines, 8_500, &add, &after);
+    assert_eq!(dough, 8_512);
+    let mut next = lines.clone();
+    next.push(other(0));
+    let grams_after: Vec<u64> = formula(&shares_of(&next, &after))
+        .scale(dough)
+        .unwrap()
+        .iter()
+        .map(|s| s.grams)
+        .collect();
+    assert_eq!(grams_after, vec![5_000, 3_400, 100, 12]);
+
+    let set_grams = Edit::Set {
+        index: 2,
+        amount: grams(12, 8_500),
+    };
+    let after = flour::apply(&lines, &set_grams).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 68_000, 240]);
+
+    // 1 g at 100 kg of dough is 0.0017%: at least 0.01%.
+    let pinch = Edit::Add {
+        flour: false,
+        amount: grams(1, 100_000),
+    };
+    let after = flour::apply(&lines, &pinch).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 68_000, 2_000, 10]);
 }
 
 #[test]
@@ -442,8 +554,9 @@ fn op() -> impl Strategy<Value = Op> {
 proptest! {
     /// After any sequence of edits the flour lines add up to exactly 100.000%, each at
     /// least 0.001%, and an edit to a flour line leaves every other line's percentage. An
-    /// edit that moves the flour leaves every flour line a multiple of 0.1%, and a set or
-    /// added line is a multiple of 0.1% (ADR 0053, "Rounding").
+    /// edit that moves the flour leaves every flour line a multiple of 0.1%. A set or
+    /// added line is a multiple of 0.1%, or of 0.01% when it is not flour and below 1%
+    /// (ADR 0053, "Rounding").
     #[test]
     fn flour_stays_at_exactly_a_hundred(start in balanced(), ops in prop::collection::vec(op(), 1..12)) {
         let mut lines = start;
@@ -489,7 +602,12 @@ proptest! {
                 prop_assert!(new_flour.iter().all(|p| p.thousandths() % 100 == 0), "{:?}", new_flour);
             }
             if let (Edit::Set { .. } | Edit::Add { .. }, Some(i)) = (edit, edited) {
-                prop_assert_eq!(after[i].thousandths() % 100, 0);
+                let (step, least) = match (next[i].flour, after[i].thousandths() < 1_000) {
+                    (false, true) => (10, 10),
+                    _ => (100, 100),
+                };
+                prop_assert_eq!(after[i].thousandths() % step, 0);
+                prop_assert!(after[i].thousandths() >= least);
             }
             for (i, (old, new)) in before.iter().zip(&next).enumerate() {
                 prop_assert!(new.pct.thousandths() >= 1 || Some(i) == edited);
@@ -499,6 +617,67 @@ proptest! {
             }
             lines = next;
         }
+    }
+
+    /// The step of a line that is not flour: a multiple of 0.01% within half of that below
+    /// 1%, the 0.1% step from 1% on; never 0 above 0, never lower for a higher percentage,
+    /// and the same when rounded again.
+    #[test]
+    fn the_small_step_is_close_ordered_and_stable(t in 0u32..=1_000_000) {
+        let stepped = flour::step_line(pct(t)).thousandths();
+        prop_assert_eq!(flour::step_line(pct(stepped)).thousandths(), stepped);
+        prop_assert!(stepped <= flour::step_line(pct(t + 1)).thousandths());
+        prop_assert_eq!(stepped == 0, t == 0);
+        if t < 1_000 {
+            prop_assert_eq!(stepped % 10, 0);
+            prop_assert!(stepped <= 1_000);
+            if t >= 5 {
+                let diff = i64::from(stepped) - i64::from(t);
+                prop_assert!((-4..=5).contains(&diff), "{} -> {}", t, stepped);
+            } else if t > 0 {
+                prop_assert_eq!(stepped, 10);
+            }
+        } else {
+            prop_assert_eq!(stepped, flour::step(pct(t)).thousandths());
+            prop_assert_eq!(stepped % 100, 0);
+        }
+        let shown = if (1..5).contains(&t) { 0 } else { stepped };
+        prop_assert_eq!(pct(t).round_small().thousandths(), shown);
+    }
+
+    /// Grams typed on a line that is not flour and comes out below 1%, scaled back at the
+    /// dough weight that follows, are what was typed within the grams of 0.006% (half a
+    /// step of 0.01%, and the 0.001% the grams are first worked out in) plus 2 g (whole
+    /// grams and the dough weight's rounding).
+    #[test]
+    fn small_line_grams_round_trip_within_the_rounding_bound(
+        lines in balanced(),
+        dough in 1_000u64..=1_000_000,
+        want in 5u64..1_000,
+    ) {
+        let old_sum: u64 = lines.iter().map(|s| u64::from(s.pct.thousandths())).sum();
+        let typed = (want * dough / old_sum).max(1);
+        let exact = pct_for_grams(typed, dough, old_sum).unwrap();
+        prop_assume!((5..1_000).contains(&exact.thousandths()));
+        let edit = Edit::Add { flour: false, amount: grams(typed, dough) };
+        let after = flour::apply(&lines, &edit).unwrap();
+        let added = after[lines.len()];
+        prop_assert_eq!(added, flour::step_line(exact));
+        prop_assert_eq!(added.thousandths() % 10, 0);
+        let new_dough = dough_after(&lines, dough, &edit, &after);
+        let mut next = lines.clone();
+        next.push(other(0));
+        let next = shares_of(&next, &after);
+        prop_assert_eq!(flour_sum(&next), 100_000);
+        let new_sum: u64 = after.iter().map(|p| u64::from(p.thousandths())).sum();
+        let formula_after = formula(&next);
+        let scaled = formula_after.scale(new_dough).unwrap();
+        let got = scaled[lines.len()].grams;
+        // |got − typed| ≤ new_dough · 6 / new_sum + 2, in integers.
+        prop_assert!(
+            (got * new_sum).abs_diff(typed * new_sum) <= new_dough * 6 + 2 * new_sum,
+            "{} vs {}", got, typed
+        );
     }
 
     /// A flour percentage, rounded to 0.1%, moves the other flour lines in proportion: each

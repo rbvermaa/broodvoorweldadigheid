@@ -18,7 +18,7 @@ use tower_sessions::Session;
 
 use super::bake_days::{self, day_path};
 use super::form::{
-    Errors, Fields, bakers_pct_value, kept_or_rounded, parse_count, parse_pct, pct_text,
+    Errors, Fields, line_kept_or_rounded, line_pct_value, parse_count, parse_pct, pct_text,
 };
 use super::recipes::method::{MethodView, Shown, load_view};
 use super::recipes::{Message, version_path};
@@ -406,7 +406,7 @@ fn apply(state: &AppState, mut batch: Batch, fields: &Fields) -> Posted {
         let name = line_field(line.id);
         let value = fields.text(&name);
         match parse_pct(value).filter(|p| *p <= recipes::recipes::MAX_LINE_PCT) {
-            Some(pct) => line.actual_pct = kept_or_rounded(pct, line.actual_pct),
+            Some(pct) => line.actual_pct = line_kept_or_rounded(pct, share(line)),
             None => errors.add(&name, t(state, "batch-error-pct")),
         }
         raw.push((name, value.to_owned()));
@@ -439,6 +439,17 @@ fn line_name(state: &AppState, line: &Part) -> String {
             state,
             "batch-sub",
             &[("name", sub.name.clone()), ("n", sub.version.to_string())],
+        ),
+    }
+}
+
+/// The line as the rounding rules see it (ADR 0053, "Rounding").
+fn share(line: &batches::BatchLine) -> recipes::Share {
+    recipes::Share {
+        pct: line.actual_pct,
+        flour: matches!(
+            &line.part,
+            LineRef::Ingredient(i) if i.role == recipes::IngredientRole::Flour
         ),
     }
 }
@@ -593,7 +604,7 @@ fn adjust_fields(
                     "batch-line-pct",
                     &[("name", ref_name(state, &line.part))],
                 ),
-                value: posted_or(raw, &name, bakers_pct_value(line.actual_pct)),
+                value: posted_or(raw, &name, line_pct_value(share(line))),
                 error: error(&name),
                 name,
             }
@@ -1034,7 +1045,6 @@ pub async fn add_line(
             errors.add("ingredient", t(&state, "batch-add-error-ingredient"));
         }
         let pct = parse_pct(&form.pct)
-            .map(recipes::flour::step)
             .filter(|p| p.thousandths() > 0 && *p <= recipes::recipes::MAX_LINE_PCT);
         if pct.is_none() {
             errors.add("add_pct", t(&state, "batch-add-error-pct"));
@@ -1048,6 +1058,10 @@ pub async fn add_line(
             return render_batch(&state, &session, status, &day, batch, answer).await;
         };
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let flour = ingredients::get(&mut conn, ingredient)
+            .await
+            .is_ok_and(|found| found.role == recipes::IngredientRole::Flour);
+        let pct = recipes::flour::step_for(recipes::Share { pct, flour });
         let result = batches::add_line(
             &mut conn,
             batch.id,

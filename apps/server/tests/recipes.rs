@@ -3418,6 +3418,108 @@ async fn percentages_show_and_save_with_at_most_one_decimal(pool: PgPool) {
     assert!(flour.iter().all(|p| p % 100 == 0), "{flour:?}");
 }
 
+/// ADR 0053, "Rounding": a line that is not flour keeps two decimals below 1%.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_line_below_one_percent_shows_and_saves_two_decimals(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let rye = ingredient(&pool, "Roggebloem", IngredientRole::Flour).await;
+    let yeast = ingredient(&pool, "Gist", IngredientRole::Other).await;
+    let i = LinePart::Ingredient;
+    let older = vec![
+        line(i(k.flour), 99_500),
+        line(i(rye), 500),
+        line(i(k.water), 68_000),
+        line(i(k.salt), 2_000),
+        line(i(yeast), 244),
+    ];
+    let (bread, v1) = draft_with(&pool, "Grootbrood", older.clone()).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(bread, v1);
+    let pcts =
+        |lines: Vec<LineInput>| -> Vec<u32> { lines.iter().map(|l| l.pct.thousandths()).collect() };
+
+    // 5 kg of flour: 8512 g of dough.
+    let page = baker.get(&format!("{version}/edit?gewicht=8512")).await;
+    page.shows("id=\"pct-4\" name=\"pct\" value=\"0.24\"");
+    page.shows("id=\"gram-4\" name=\"gram\" value=\"12\"");
+    page.shows("id=\"pct-1\" name=\"pct\" value=\"0.5\"");
+    let shown = baker.get(&format!("{version}?gewicht=8512")).await;
+    shown.shows("<td class=\"recipe-pct\">0.24%</td>");
+
+    let yeast_part = format!("i{}", yeast.get());
+    let set = |field: &'static str, value: &'static str| {
+        let (baker, version, part) = (&baker, &version, &yeast_part);
+        async move {
+            let reply = baker
+                .htmx_post(
+                    &format!("{version}/lines/4"),
+                    &[("part", part.as_str()), (field, value), ("gewicht", "8512")],
+                )
+                .await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+            reply
+        }
+    };
+    set("pct", "0.24").await;
+    assert_eq!(
+        stored_lines(&pool, v1).await,
+        older,
+        "Enter on a field as shown changes nothing"
+    );
+    for (typed, stored, value) in [
+        ("0,245", 250, "0.25"),
+        ("0.05", 50, "0.05"),
+        ("0,004", 10, "0.01"),
+        ("0,2", 200, "0.2"),
+        ("0,994", 990, "0.99"),
+        ("0,995", 1_000, "1"),
+        ("1,04", 1_000, "1"),
+        ("1,05", 1_100, "1.1"),
+        ("0,24", 240, "0.24"),
+    ] {
+        let reply = set("pct", typed).await;
+        reply.shows(&format!("id=\"pct-4\" name=\"pct\" value=\"{value}\""));
+        assert_eq!(
+            pcts(stored_lines(&pool, v1).await),
+            vec![99_500, 500, 68_000, 2_000, stored],
+            "{typed}"
+        );
+    }
+
+    // 15 g at 8512 g of dough is 0.3% of the flour; 12 g is 0.24%, not 0.2%.
+    set("gram", "15").await;
+    assert_eq!(pcts(stored_lines(&pool, v1).await)[4], 300);
+    let reply = set("gram", "12").await;
+    reply.shows("id=\"pct-4\" name=\"pct\" value=\"0.24\"");
+    reply.shows("id=\"gram-4\" name=\"gram\" value=\"12\"");
+    assert_eq!(pcts(stored_lines(&pool, v1).await)[4], 240);
+
+    let added = baker
+        .post(
+            &format!("{version}/lines"),
+            &[("part", &yeast_part), ("pct", "0,125"), ("gewicht", "8512")],
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.text);
+    assert_eq!(pcts(stored_lines(&pool, v1).await)[5], 130);
+
+    // Flour stays in steps of 0.1% and at exactly 100%.
+    let rye_part = format!("i{}", rye.get());
+    let reply = baker
+        .htmx_post(
+            &format!("{version}/lines/1"),
+            &[("part", &rye_part), ("pct", "0,24"), ("gewicht", "8512")],
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    reply.shows("id=\"pct-1\" name=\"pct\" value=\"0.2\"");
+    assert_eq!(
+        pcts(stored_lines(&pool, v1).await),
+        vec![99_800, 200, 68_000, 2_000, 240, 130]
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_version_starts_at_700_grams_of_dough(pool: PgPool) {
     let app = app(pool.clone());
