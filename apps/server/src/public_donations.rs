@@ -17,7 +17,7 @@ use domain::{CharityId, Money};
 use reports::public::{self, Amount, MIN_ORDERS};
 use tokio::time::Instant;
 
-use crate::components::{BarChart, Cell, Table};
+use crate::components::{BarChart, Cell, CharityCard, Table};
 use crate::pages::{self, Layout};
 use crate::state::AppState;
 
@@ -67,8 +67,10 @@ impl Switch {
 struct Page<'a> {
     layout: Layout<'a>,
     total: Option<String>,
+    /// How many Bread Drops the total covers.
+    drop_count: i64,
     chart: Option<BarChart>,
-    charities: Table,
+    charities: Vec<CharityCard>,
     drops: Table,
     min_orders: i64,
 }
@@ -98,47 +100,57 @@ async fn page(State(state): State<AppState>) -> Response {
         Ok(false) => return pages::error(&state, StatusCode::NOT_FOUND),
         Err(error) => return server_error(&state, &error),
     }
-    let names: BTreeMap<CharityId, String> = match catalog::charities::list_all(&mut conn).await {
-        Ok(list) => list.into_iter().map(|c| (c.id, c.name)).collect(),
-        Err(error) => return server_error(&state, &error),
-    };
+    let known: BTreeMap<CharityId, (String, String)> =
+        match catalog::charities::list_all(&mut conn).await {
+            Ok(list) => list
+                .into_iter()
+                .map(|c| (c.id, (c.name, c.description)))
+                .collect(),
+            Err(error) => return server_error(&state, &error),
+        };
     let totals = match public::donations(&mut conn).await {
         Ok(totals) => totals,
         Err(error) => return server_error(&state, &error),
     };
     drop(conn);
 
-    let name = |id: CharityId| names.get(&id).cloned().unwrap_or_default();
+    let name = |id: CharityId| known.get(&id).map(|c| c.0.clone()).unwrap_or_default();
+    let description = |id: CharityId| known.get(&id).map(|c| c.1.clone()).unwrap_or_default();
     let hidden = text(&state, "giften-hidden");
     let shown = |amount: Amount| match amount {
         Amount::Shown(m) => money(m),
         Amount::Hidden => hidden.clone(),
     };
 
-    let mut charities: Vec<(String, Amount)> = totals
+    let mut charities: Vec<(String, Amount, String)> = totals
         .charities
         .iter()
-        .map(|c| (name(c.charity), c.amount))
+        .map(|c| (name(c.charity), c.amount, description(c.charity)))
         .collect();
     charities.sort_by(|a, b| a.0.cmp(&b.0));
     let bars: Vec<(String, i64, String)> = charities
         .iter()
-        .filter_map(|(label, amount)| match amount {
+        .filter_map(|(label, amount, _)| match amount {
             Amount::Shown(m) => Some((label.clone(), m.cents(), money(*m))),
             Amount::Hidden => None,
         })
         .collect();
     let chart = (!bars.is_empty())
         .then(|| BarChart::new("giften-per-doel", text(&state, "giften-chart"), bars));
-    let mut charity_rows: Vec<Vec<Cell>> = charities
+    let mut cards: Vec<CharityCard> = charities
         .into_iter()
-        .map(|(label, amount)| vec![Cell::text(label), Cell::number(shown(amount))])
+        .map(|(name, amount, description)| CharityCard {
+            name,
+            description,
+            amount: shown(amount),
+        })
         .collect();
     if let Some(amount) = totals.unassigned {
-        charity_rows.push(vec![
-            Cell::text(text(&state, "giften-unassigned")),
-            Cell::number(shown(amount)),
-        ]);
+        cards.push(CharityCard {
+            name: text(&state, "giften-unassigned"),
+            description: String::new(),
+            amount: shown(amount),
+        });
     }
     let drop_rows = totals
         .drops
@@ -158,16 +170,9 @@ async fn page(State(state): State<AppState>) -> Response {
             Amount::Shown(m) if !totals.drops.is_empty() => Some(money(m)),
             _ => None,
         },
+        drop_count: i64::try_from(totals.drops.len()).unwrap_or(i64::MAX),
         chart,
-        charities: Table {
-            id: "giften-doelen".to_owned(),
-            caption: text(&state, "giften-charities-title"),
-            head: vec![
-                Cell::text(text(&state, "giften-col-charity")),
-                Cell::number(text(&state, "giften-col-amount")),
-            ],
-            rows: charity_rows,
-        },
+        charities: cards,
         drops: Table {
             id: "giften-drops".to_owned(),
             caption: text(&state, "giften-drops-title"),

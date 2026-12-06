@@ -755,6 +755,7 @@ const STAFF_SOURCES: &[&str] = &[
 const NOT_STAFF: &[&str] = &[
     "templates/components/cart.html",
     "templates/components/drop.html",
+    "templates/components/order.html",
     "crates/production/src/label_files.rs",
     "crates/production/src/tests.rs",
 ];

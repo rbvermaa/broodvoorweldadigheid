@@ -556,7 +556,7 @@ Every screen is built from one small set of design tokens and components, so the
 
 - product and freezer labels on the Niimbot, where a black-and-white logo prints sharply; on a 50 × 30 mm label it sits in a corner at about 12 mm.
 
-The style is “Stempel”: ink #111111 on white, taken from the logo, with no accent colour. Headings use Oswald, a condensed bold sans with an open font licence close to the logo's lettering; body text uses Inter. Nix pins both fonts, and PDFs and labels embed them. The supplied 1024-pixel PNG is used everywhere; no SVG is needed.
+The shop uses the style “Rond” (ADR 0064): off-white paper, one pastel per section, round white cards and pill buttons, with the black logo on a pastel disc. Its headings use Baloo 2 and its body text Figtree, both with an open font licence. The back office (ADR 0055), emails, labels and PDFs keep the style “Stempel”: ink #111111 on white, taken from the logo, with no accent colour. Their headings use Oswald, a condensed bold sans with an open font licence close to the logo's lettering; body text uses Inter. Nix pins all four fonts, and PDFs and labels embed theirs. The supplied 1024-pixel PNG is used everywhere; no SVG is needed.
 
 **Design tokens.** Colours, type sizes, spacing, corner radius and shadows are defined once in design/tokens.toml and turned into CSS variables at build time. No other code may set a colour or size.
 

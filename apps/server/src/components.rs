@@ -335,6 +335,7 @@ impl ProductOrder {
 
 /// One drop on the calendar (F1a). Text fields are display text; `datetime` fields are
 /// for `<time datetime>`.
+#[derive(Default)]
 pub struct Drop {
     /// The day of the first pickup moment, for the list: `za 12 dec`, with the year when it
     /// is not this year.
@@ -399,11 +400,38 @@ pub struct Cart {
     /// Where the remove buttons post.
     pub action: String,
     pub lines: Table,
+    /// The same lines for the checkout summary.
+    pub summary: Vec<SummaryLine>,
     pub total_cents: i64,
     pub removes: Vec<CartRemove>,
     /// The checkout page; empty hides the button.
     pub checkout: String,
     pub message: Option<Message>,
+}
+
+/// One line of an order summary, as display text: `2 × Landbrood` and its amount.
+pub struct SummaryLine {
+    pub text: String,
+    pub amount: String,
+}
+
+/// A charity on the public donation page with what was raised for it, as display text.
+pub struct CharityCard {
+    pub name: String,
+    pub description: String,
+    pub amount: String,
+}
+
+/// One of the customer's own orders in "Mijn bestellingen", as display text.
+pub struct OrderRow {
+    pub number: String,
+    /// The order's status page.
+    pub href: String,
+    pub date: String,
+    pub status: String,
+    /// As in the `pill` macro.
+    pub tone: &'static str,
+    pub total: String,
 }
 
 pub struct CartRemove {

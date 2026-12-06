@@ -676,9 +676,23 @@ async fn the_staff_shell_shows_the_section_colour_and_remembers_a_narrow_rail(po
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn shop_pages_do_not_load_the_staff_style(pool: PgPool) {
     let app = app(pool, &[]);
-    for path in ["/", "/drops", "/contact"] {
+    for path in [
+        "/",
+        "/drops",
+        "/contact",
+        "/faq",
+        "/inloggen",
+        "/meldingen",
+        "/stemmen",
+        "/bestaat-niet",
+    ] {
         let page = get_with(&app, path, Some("staff_nav=compact")).await;
-        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let status = if path == "/bestaat-niet" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(page.status, status, "{path}: {}", page.body);
         for needle in [
             "staff.css",
             "staff-shell",
@@ -688,12 +702,25 @@ async fn shop_pages_do_not_load_the_staff_style(pool: PgPool) {
         ] {
             assert!(!page.body.contains(needle), "{path}: {needle}");
         }
-        let main = if path == "/contact" {
-            "<main id=\"inhoud\" class=\"site-main\">"
-        } else {
-            "<main id=\"inhoud\" class=\"site-main site-main-bands\">"
+        assert!(
+            page.body
+                .contains("<main id=\"inhoud\" class=\"site-main site-main-bands\">"),
+            "{path}"
+        );
+        let tone = match path {
+            "/drops" => "peach",
+            "/inloggen" => "lilac",
+            "/stemmen" => "butter",
+            _ => "sky",
         };
-        assert!(page.body.contains(main), "{path}");
+        assert!(
+            page.body
+                .contains(&format!("<div class=\"panel\" data-tone=\"{tone}\">"))
+                || page
+                    .body
+                    .contains(&format!("<section class=\"panel\" data-tone=\"{tone}\"")),
+            "{path}: {tone}"
+        );
     }
 }
 

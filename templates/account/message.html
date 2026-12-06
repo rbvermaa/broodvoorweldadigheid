@@ -1,10 +1,14 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/feedback.html" as fb %}
 {% block title %}{{ layout.t(title)? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("lilac", true) %}
 <h1>{{ layout.t(title)? }}</h1>
 {% call fb::alert(kind, layout.t(text)?) %}{% endcall %}
 {%- if login_link %}
 <p><a href="/inloggen">{{ layout.t("account-link-again")? }}</a></p>
 {%- endif %}
+{% endcall %}
 {% endblock %}

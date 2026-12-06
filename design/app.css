@@ -69,15 +69,6 @@ a {
   padding: var(--space-3) var(--space-4);
 }
 
-.site-header-hero {
-  justify-content: center;
-  padding-top: var(--space-5);
-}
-
-.site-header-hero .logo-hero {
-  margin: 0;
-}
-
 .site-brand {
   display: inline-flex;
   align-items: center;

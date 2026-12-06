@@ -1,43 +1,60 @@
 {% extends "base.html" %}
 {% import "components/drop.html" as dr %}
-{% import "components/cart.html" as c %}
+{% import "components/order.html" as o %}
 {% import "components/field.html" as f %}
 {% import "components/picker.html" as pick %}
 {% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
 {% import "components/layout.html" as l %}
 {% block title %}{{ layout.t("checkout-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("lilac") %}
+<p class="eyebrow">{{ drop.heading }}</p>
 <h1>{{ layout.t("checkout-title")? }}</h1>
-<div class="drop-header">
-<h2>{{ drop.heading }}</h2>
-{% call dr::drop_facts(drop) %}{% endcall %}
-</div>
-{% call l::split(aside_first = true) %}
-{% call c::cart_panel(cart) %}{% endcall %}
+<div class="split drop-split">
 <div>
 <div role="status">
 {%- if let Some(message) = message %}
 {% call fb::alert(message.kind, message.text) %}{% endcall %}
 {%- endif %}
 </div>
-<form class="form-stack" method="post" action="{{ action }}" novalidate>
+<form class="card form-stack" id="afrekenen" method="post" action="{{ action }}" novalidate>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
+{% call pick::pickup_picker("ophaalmoment", layout.t("checkout-pickup")?, windows, error = form.slot_error) %}{% endcall %}
 {% call f::field("text", "naam", layout.t("checkout-name")?, value = form.name, error = form.name_error, required = true) %}{% endcall %}
 {% call f::field("email", "email", layout.t("checkout-email")?, value = form.email, hint = layout.t("checkout-email-hint")?, error = form.email_error, required = true) %}{% endcall %}
 {% call f::field("tel", "telefoon", layout.t("checkout-phone")?, value = form.phone, hint = layout.t("checkout-phone-hint")?, error = form.phone_error) %}{% endcall %}
-{% call pick::pickup_picker("ophaalmoment", layout.t("checkout-pickup")?, windows, error = form.slot_error) %}{% endcall %}
 {%- if let Some(donation) = donation %}
 {% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true) %}{% endcall %}
 {%- endif %}
 {%- if layout.drop_alerts() %}
 {% call f::checkbox("nieuwsbrief", layout.t("checkout-marketing")?, checked = form.marketing) %}{% endcall %}
 {%- endif %}
-<p>{{ layout.t("checkout-hold")? }}</p>
-{% call b::button(layout.t("checkout-pay")?, kind = "submit") %}{% endcall %}
 </form>
+</div>
+<section class="card order-summary" id="mandje" aria-labelledby="mandje-titel">
+<h2 id="mandje-titel">{{ layout.t("checkout-summary")? }}</h2>
+{% call o::lines(cart.summary) %}{% endcall %}
+{% call o::total(cart.total_cents) %}{% endcall %}
+<div class="cart-actions">
+{%- for remove in cart.removes %}
+<form method="post" action="{{ cart.action }}">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+<input type="hidden" name="product" value="{{ remove.product_id }}">
+<input type="hidden" name="aantal-{{ remove.product_id }}" value="0">
+{% call b::button(remove.label, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+</form>
+{%- endfor %}
+</div>
+{% call dr::drop_facts(drop) %}{% endcall %}
+<p>{{ layout.t("checkout-hold")? }}</p>
+{% call b::button(layout.t("checkout-pay")?, kind = "submit", form = "afrekenen") %}{% endcall %}
+</section>
 </div>
 {% endcall %}
 {% endblock %}

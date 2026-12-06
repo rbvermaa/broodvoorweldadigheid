@@ -10,6 +10,7 @@
 {% import "components/dialog.html" as d %}
 {% import "components/drop.html" as dr %}
 {% import "components/cart.html" as c %}
+{% import "components/order.html" as o %}
 {% import "components/brand.html" as brand %}
 {% import "components/layout.html" as l %}
 {% import "components/staff.html" as s %}
@@ -149,6 +150,25 @@
 {%- for cart in carts %}
 {% call c::cart_panel(cart) %}{% endcall %}
 {%- endfor %}
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-order-summary">
+<h2 id="gallery-order-summary">{{ layout.t("gallery-order-summary")? }}</h2>
+{%- for cart in carts %}
+<div class="card order-summary">
+<p class="order-summary-head"><span>{{ layout.t("gallery-table-caption")? }}</span>{% call fb::pill(layout.t("gallery-pill-ok")?, "ok") %}{% endcall %}</p>
+{% call o::lines(cart.summary) %}{% endcall %}
+{% call o::total(cart.total_cents) %}{% endcall %}
+</div>
+{%- endfor %}
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-giving">
+<h2 id="gallery-giving">{{ layout.t("gallery-giving")? }}</h2>
+{% call o::giving(layout.t("giften-total")?, charity.amount, layout.t_count("giften-total-drops", charity_drops)?) %}{% endcall %}
+<div class="charities">
+{% call o::charity_card(charity) %}{% endcall %}
+</div>
 </section>
 
 <section class="gallery-section" aria-labelledby="gallery-allergens">

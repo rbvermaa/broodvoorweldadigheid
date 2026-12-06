@@ -1,8 +1,12 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/button.html" as b %}
 {% import "components/field.html" as f %}
 {% block title %}{{ layout.t("donation-choose-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("lilac", true) %}
 <h1>{{ layout.t("donation-choose-title")? }}</h1>
 {% include "account/choose_form.html" %}
+{% endcall %}
 {% endblock %}

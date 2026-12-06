@@ -255,3 +255,18 @@ pub(crate) fn server_error(
     tracing::error!(%error, "{what}");
     pages::error(state, StatusCode::INTERNAL_SERVER_ERROR)
 }
+
+pub(crate) fn summary_line(
+    t: &i18n::Translator,
+    qty: u32,
+    name: &str,
+    amount: String,
+) -> Result<crate::components::SummaryLine, i18n::I18nError> {
+    let mut args = i18n::FluentArgs::new();
+    args.set("qty", qty);
+    args.set("product", name);
+    Ok(crate::components::SummaryLine {
+        text: t.t("order-line", Some(&args))?,
+        amount,
+    })
+}

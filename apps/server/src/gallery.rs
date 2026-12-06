@@ -9,8 +9,8 @@ use i18n::Translator;
 
 use crate::backoffice::SearchBox;
 use crate::components::{
-    ApprovedAllergens, BarChart, Cart, CartRemove, Cell, Drop, DropCharity, DropMoment,
-    DropOrdering, DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product,
+    ApprovedAllergens, BarChart, Cart, CartRemove, Cell, CharityCard, Drop, DropCharity,
+    DropMoment, DropOrdering, DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product,
     ProductOrder, SelectOption, Table, Tone,
 };
 use crate::icons::{ALLERGEN_ICONS, ICONS};
@@ -34,6 +34,8 @@ pub struct Gallery<'a> {
     chart: BarChart,
     drops: Vec<Drop>,
     carts: Vec<Cart>,
+    charity: CharityCard,
+    charity_drops: i64,
     icons: Vec<&'static str>,
 }
 
@@ -336,6 +338,12 @@ impl<'a> Gallery<'a> {
                         Cell::number(i18n::money(1_300)),
                     ]],
                 },
+                summary: vec![crate::shop::summary_line(
+                    i18n,
+                    2,
+                    &long,
+                    i18n::money(1_300),
+                )?],
                 total_cents: 1_300,
                 removes: vec![CartRemove {
                     product_id: 1,
@@ -347,6 +355,12 @@ impl<'a> Gallery<'a> {
                     text: t("gallery-alert-success")?,
                 }),
             }],
+            charity: CharityCard {
+                name: t("gallery-charity-a")?,
+                description: t("gallery-charity-text")?,
+                amount: i18n::money(84_500),
+            },
+            charity_drops: 9,
             icons: ICONS.iter().map(|(name, _)| *name).collect(),
         })
     }

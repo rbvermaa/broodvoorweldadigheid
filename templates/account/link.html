@@ -1,13 +1,17 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/button.html" as b %}
 {% block title %}{{ layout.t("account-link-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("lilac", true) %}
 <h1>{{ layout.t("account-link-title")? }}</h1>
+<form class="card" method="post" action="{{ action }}">
 <p>{{ layout.t("account-link-text")? }}</p>
-<form method="post" action="{{ action }}">
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
 {% call b::button(layout.t("account-link-submit")?, kind = "submit") %}{% endcall %}
 </form>
+{% endcall %}
 {% endblock %}

@@ -1,0 +1,49 @@
+{% import "components/feedback.html" as fb %}
+{% import "components/product.html" as p %}
+
+{# lines: components::SummaryLine. What is ordered, to read only: one line per product with
+   its amount. #}
+{% macro lines(lines) %}
+<ul class="order-lines">
+{%- for line in lines.iter() %}
+<li class="order-line"><span>{{ line.text }}</span><span class="order-line-amount">{{ line.amount }}</span></li>
+{%- endfor %}
+</ul>
+{% endmacro %}
+
+{% macro total(cents) %}
+<p class="cart-total"><span>{{ layout.t("order-total")? }}</span>{% call p::price(cents) %}{% endcall %}</p>
+{% endmacro %}
+
+{# giving: the amount raised as one dark green block; `note` is the small line under it,
+   empty for none. #}
+{% macro giving(label, amount, note = "") %}
+<p class="giving"><span>{{ label }}</span><strong class="giving-amount">{{ amount }}</strong>{% if !note.is_empty() %}<span>{{ note }}</span>{% endif %}</p>
+{% endmacro %}
+
+{# charity: components::CharityCard. A charity with what was raised for it. #}
+{% macro charity_card(charity) %}
+<article class="card charity">
+<h3>{{ charity.name }}</h3>
+{%- if !charity.description.is_empty() %}
+<p>{{ charity.description }}</p>
+{%- endif %}
+<p class="charity-amount">{{ charity.amount }}</p>
+</article>
+{% endmacro %}
+
+{# rows: components::OrderRow. The customer's own orders, one short row each; the number
+   links to the order's page. Every value carries its label for screen readers. `label`
+   names the list. #}
+{% macro order_rows(rows, label) %}
+<ul class="order-rows" aria-label="{{ label }}">
+{%- for row in rows.iter() %}
+<li class="order-row">
+<span class="order-row-number"><span class="visually-hidden">{{ layout.t("account-orders-number")? }}</span> <a href="{{ row.href }}">{{ row.number }}</a></span>
+<span class="order-row-status"><span class="visually-hidden">{{ layout.t("account-orders-status")? }}</span> {% call fb::pill(row.status, row.tone) %}{% endcall %}</span>
+<span class="order-row-date"><span class="visually-hidden">{{ layout.t("account-orders-date")? }}</span> {{ row.date }}</span>
+<span class="order-row-total"><span class="visually-hidden">{{ layout.t("account-orders-total")? }}</span> {{ row.total }}</span>
+</li>
+{%- endfor %}
+</ul>
+{% endmacro %}

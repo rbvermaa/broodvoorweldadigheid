@@ -27,6 +27,10 @@ contact-faq = Bekijk ook de veelgestelde vragen
 giften-title = Giften
 giften-intro = Op een Bread Drop met een goed doel gaat alles wat je voor je brood betaalt naar dat doel. De BTW, de kosten en de ingrediënten betalen wij zelf.
 giften-total = Samen opgehaald
+giften-total-drops = { $n ->
+    [one] met 1 Bread Drop
+   *[other] met { $n } Bread Drops
+}
 giften-total-hidden = Zodra er genoeg bestellingen zijn, zie je hier hoeveel er is opgehaald.
 giften-charities-title = Per goed doel
 giften-drops-title = Per Bread Drop
@@ -40,4 +44,5 @@ giften-privacy = We tonen geen namen en geen losse giften. Bedragen met minder d
 giften-empty-title = Nog geen giften
 giften-empty = Na de eerste Bread Drop met een goed doel zie je hier de totalen.
 footer-instagram = Volg ons op Instagram
+footer-alerts = Bread Drop-alerts
 footer-newsletter = Nieuwsbrief

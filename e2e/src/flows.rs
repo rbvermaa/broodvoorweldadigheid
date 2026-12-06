@@ -269,7 +269,7 @@ async fn order_and_pay(
     // Firefox cannot load the checkout page, so the click reports an error page; the URL
     // check below decides whether the server sent the customer to Mollie.
     let submitted = driver
-        .find(By::Css("form.form-stack button[type=submit]"))
+        .find(By::Css("button[form=afrekenen]"))
         .await?
         .click()
         .await;

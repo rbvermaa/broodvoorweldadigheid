@@ -17,7 +17,7 @@ use orders::OrderStatus;
 use serde::Deserialize;
 use tower_sessions::Session;
 
-use crate::components::{Cell, Table};
+use crate::components::{OrderRow, Tone};
 use crate::csrf;
 use crate::customer_session;
 use crate::donation;
@@ -78,7 +78,7 @@ struct LinkPage<'a> {
 struct OrdersPage<'a> {
     layout: Layout<'a>,
     signed_in_as: String,
-    orders: Table,
+    orders: Vec<OrderRow>,
     /// Saved donations the customer can still choose a charity for (F4d).
     donations: Vec<donation::ChooseForm>,
     /// Whether the address gets drop alerts (F12).
@@ -149,7 +149,17 @@ pub(crate) fn server_error(state: &AppState, error: &dyn std::fmt::Display) -> R
     pages::error(state, StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-fn status_id(status: OrderStatus) -> &'static str {
+/// The colour of an order status as a pill; a refunded order is neutral.
+pub(crate) fn status_tone(status: OrderStatus) -> Option<Tone> {
+    match status {
+        OrderStatus::PendingPayment => Some(Tone::Warn),
+        OrderStatus::Paid | OrderStatus::Confirmed | OrderStatus::PickedUp => Some(Tone::Ok),
+        OrderStatus::Cancelled => Some(Tone::Alert),
+        OrderStatus::Refunded => None,
+    }
+}
+
+pub(crate) fn status_id(status: OrderStatus) -> &'static str {
     match status {
         OrderStatus::PendingPayment => "account-status-pending_payment",
         OrderStatus::Paid => "account-status-paid",
@@ -379,7 +389,7 @@ fn orders_page(
     state: &AppState,
     email: &str,
     list: &[orders::order::CustomerOrder],
-) -> Result<(String, Table), i18n::I18nError> {
+) -> Result<(String, Vec<OrderRow>), i18n::I18nError> {
     let t = |id: &str| state.i18n.t(id, None);
     let mut args = FluentArgs::new();
     args.set("email", email.to_owned());
@@ -387,29 +397,17 @@ fn orders_page(
     let rows = list
         .iter()
         .map(|order| {
-            Ok(vec![
-                Cell::link(
-                    order.number.to_string(),
-                    format!("/bestelling/{}", order.status_token),
-                ),
-                Cell::text(state.i18n.long_date(order.date)),
-                Cell::text(t(status_id(order.status))?),
-                Cell::number(i18n::money(order.total.cents())),
-            ])
+            Ok(OrderRow {
+                number: order.number.to_string(),
+                href: format!("/bestelling/{}", order.status_token),
+                date: state.i18n.long_date(order.date),
+                status: t(status_id(order.status))?,
+                tone: status_tone(order.status).map_or("", Tone::name),
+                total: i18n::money(order.total.cents()),
+            })
         })
         .collect::<Result<_, i18n::I18nError>>()?;
-    let table = Table {
-        id: "mijn-bestellingen".to_owned(),
-        caption: t("account-orders-caption")?,
-        head: vec![
-            Cell::text(t("account-orders-number")?),
-            Cell::text(t("account-orders-date")?),
-            Cell::text(t("account-orders-status")?),
-            Cell::number(t("account-orders-total")?),
-        ],
-        rows,
-    };
-    Ok((signed_in_as, table))
+    Ok((signed_in_as, rows))
 }
 
 async fn logout(State(state): State<AppState>, session: Session) -> Response {
