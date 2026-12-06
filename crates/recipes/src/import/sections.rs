@@ -7,6 +7,7 @@ use i18n::search_key;
 use super::{
     DraftHead, DraftProposal, Extract, HUNDRED, LineWarning, Match, ProposedLine, SectionHint,
     Warning, draft, propose_line, propose_reference,
+    starter::{self, StarterProposal},
 };
 use crate::formula::{IngredientRole, Pct, RecipeKind};
 use crate::ingredients::Ingredient;
@@ -82,6 +83,21 @@ pub struct SectionProposal {
     /// links it at its whole weight unless the baker says no. Not for a dough, which is
     /// more likely a second recipe on the page than a part of the first.
     pub add_to_main: Option<bool>,
+    /// For a preferment of only flour, water and the starter it is fed with: the starter
+    /// ingredient that can stand for it. The lines that use the section then become lines
+    /// of that ingredient ([`StarterProposal::line`]) and the section makes no recipe.
+    pub starter: Option<StarterProposal>,
+}
+
+impl Proposal {
+    /// The starter ingredient that can stand for the section `line` uses.
+    #[must_use]
+    pub fn starter_for(&self, line: &ProposedLine) -> Option<&StarterProposal> {
+        match line.matched {
+            Match::Section(to) => self.sections.get(to)?.starter.as_ref(),
+            Match::Existing(_) | Match::New { .. } => None,
+        }
+    }
 }
 
 impl Proposal {
@@ -430,6 +446,40 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
             )
         })
         .collect();
+    let starters: Vec<Option<StarterProposal>> = (0..recipes.len())
+        .map(|s| {
+            (s != main && kinds[s] == RecipeKind::Preferment)
+                .then(|| starter::of_section(&parts[recipes[s]].title, &read[s], ingredients))
+                .flatten()
+        })
+        .collect();
+    // A starter line that names no section, next to the one starter section no line uses:
+    // most likely that starter.
+    let mut spare = (0..recipes.len()).filter(|&s| starters[s].is_some() && used_in[s].is_empty());
+    if let (Some(s), None) = (spare.next(), spare.next())
+        && let Some(from) = &starters[s]
+    {
+        for (line, _) in &mut read[main] {
+            if line.role == IngredientRole::Starter
+                && matches!(line.matched, Match::New { .. })
+                && line.warnings.contains(&LineWarning::StarterNoHydration)
+                && starter::stands_for(&line.name, from)
+            {
+                let title = tidy(&parts[recipes[s]].title);
+                *line = from.line(line);
+                line.warnings.retain(|warning| {
+                    !matches!(
+                        warning,
+                        LineWarning::StarterNoHydration
+                            | LineWarning::NoMatch
+                            | LineWarning::AmbiguousMatch
+                    )
+                });
+                line.warnings
+                    .push(LineWarning::StarterFromSection { title });
+            }
+        }
+    }
 
     let name = extract.name.trim();
     let count = recipes.len();
@@ -524,6 +574,7 @@ pub fn propose_recipes(extract: &Extract, ingredients: &[Ingredient]) -> Proposa
                 draft,
                 used_in: used_in[s].clone(),
                 add_to_main: add_to_main[s],
+                starter: starters[s].clone(),
             }
         })
         .collect();

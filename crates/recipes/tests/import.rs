@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use domain::IngredientId;
 use proptest::prelude::*;
 use recipes::import::{
-    DraftProposal, Extract, ExtractLine, LineWarning, Match, Section, SectionHint, Unit, Warning,
-    propose, propose_recipes, section_kind,
+    DraftProposal, Extract, ExtractLine, HYDRATION_TOLERANCE, LineWarning, Match, Proposal,
+    Section, SectionHint, StarterProposal, Unit, Warning, propose, propose_recipes, section_kind,
+    starter_name,
 };
 use recipes::{Formula, Ingredient, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind};
 
@@ -2034,4 +2035,889 @@ fn a_dough_without_flour_of_its_own_is_relative_to_its_starter_flour() {
         vec![Some(200_000), Some(50_000), Some(2_000)],
         "the 100 g of flour in the starter is the base"
     );
+}
+
+/// A line under `section` in grams, nothing printed next to it.
+fn part(section: &str, grams: &str, name: &str, role: IngredientRole) -> ExtractLine {
+    let mut read = line(grams, Unit::G, name, role);
+    read.section = Some(section.to_owned());
+    read
+}
+
+/// A page with a "Levain" of `levain` lines and a dough of 1000 g flour, 700 g water and
+/// 220 g "levain", which is the levain section by its name.
+fn with_levain(levain: Vec<ExtractLine>) -> Extract {
+    let mut lines = levain;
+    lines.extend([
+        part("Deeg", "1000", "tarwebloem", Flour),
+        part("Deeg", "700", "water", Water),
+        part("Deeg", "220", "levain", Starter),
+        part("Deeg", "20", "zout", Other),
+    ]);
+    extract(lines)
+}
+
+fn levain_of(lines: &[(&str, &str, IngredientRole)]) -> Extract {
+    with_levain(
+        lines
+            .iter()
+            .map(|(grams, name, role)| part("Levain", grams, name, *role))
+            .collect(),
+    )
+}
+
+/// The starter the "Levain" section stands for, and the dough's line that uses it.
+fn starter_of(proposal: &Proposal) -> (&StarterProposal, &recipes::import::ProposedLine) {
+    let dough = &proposal.main().draft;
+    let line = dough
+        .lines
+        .iter()
+        .find(|line| matches!(line.matched, Match::Section(_)))
+        .expect("a line that uses the levain");
+    (proposal.starter_for(line).expect("a starter"), line)
+}
+
+#[test]
+fn a_liquid_wheat_levain_section_becomes_one_starter_line() {
+    let read = levain_of(&[("100", "tarwebloem", Flour), ("100", "water", Water)]);
+    let proposal = propose_recipes(&read, &[]);
+    let (starter, used) = starter_of(&proposal);
+    assert_eq!(starter.grain, Some("wheat"));
+    assert!(!starter.wholegrain && !starter.seed && starter.default);
+    assert_eq!(starter.hydration, pct(100_000));
+    assert_eq!(starter.existing, None);
+    assert_eq!(starter.name, "Liquid levain");
+
+    let line = starter.line(used);
+    assert_eq!(
+        line.matched,
+        Match::New {
+            name: "Liquid levain".to_owned()
+        }
+    );
+    assert_eq!(line.role, Starter);
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.grams_x1000, Some(220_000));
+    assert_eq!(line.pct, Some(pct(22_000)));
+    assert_eq!(line.text, used.text);
+
+    let dough = &proposal.main().draft;
+    assert_eq!(
+        pcts(dough),
+        vec![Some(100_000), Some(70_000), Some(22_000), Some(2_000)]
+    );
+    assert_eq!(
+        grams(dough),
+        vec![Some(1_000_000), Some(700_000), Some(220_000), Some(20_000)]
+    );
+    // An ordinary line has no section to stand for.
+    assert_eq!(proposal.starter_for(&dough.lines[0]), None);
+    assert_eq!(proposal.starter_for(&line), None);
+}
+
+#[test]
+fn a_stiff_levain_section_is_a_stiff_starter() {
+    let read = levain_of(&[("100", "tarwebloem", Flour), ("50", "water", Water)]);
+    let proposal = propose_recipes(&read, &[]);
+    let (starter, used) = starter_of(&proposal);
+    assert_eq!(starter.hydration, pct(50_000));
+    assert_eq!(starter.name, "Stiff levain");
+    assert_eq!(starter.line(used).hydration, Some(pct(50_000)));
+}
+
+#[test]
+fn the_grain_comes_from_the_flour_of_the_section() {
+    for (flour, water, grain, whole, name) in [
+        ("roggebloem", "100", "rye", false, "Rye starter"),
+        ("roggemeel", "100", "rye", true, "Wholemeal rye starter"),
+        (
+            "Rye Wholemeal Flour",
+            "100",
+            "rye",
+            true,
+            "Wholemeal rye starter",
+        ),
+        ("speltbloem", "60", "spelt", false, "Spelt stiff starter"),
+        ("speltbloem", "80", "spelt", false, "Spelt starter 80%"),
+        (
+            "volkoren tarwemeel",
+            "50",
+            "wheat",
+            true,
+            "Whole wheat stiff starter",
+        ),
+        ("bloem", "100", "wheat", false, "Liquid levain"),
+        ("bread flour", "72,5", "wheat", false, "Levain 72.5%"),
+    ] {
+        let read = levain_of(&[("100", flour, Flour), (water, "water", Water)]);
+        let proposal = propose_recipes(&read, &[]);
+        let (starter, _) = starter_of(&proposal);
+        assert_eq!(starter.grain, Some(grain), "{flour}");
+        assert_eq!(starter.wholegrain, whole, "{flour}");
+        assert_eq!(starter.name, name, "{flour}");
+    }
+}
+
+#[test]
+fn mixed_flour_takes_the_grain_with_the_most_weight() {
+    let of = |lines: &[(&str, &str, IngredientRole)]| {
+        let proposal = propose_recipes(&levain_of(lines), &[]);
+        let (starter, _) = starter_of(&proposal);
+        (starter.grain, starter.wholegrain, starter.hydration)
+    };
+    let water = ("100", "water", Water);
+    assert_eq!(
+        of(&[
+            ("30", "roggemeel", Flour),
+            ("70", "tarwebloem", Flour),
+            water
+        ]),
+        (Some("wheat"), false, pct(100_000))
+    );
+    assert_eq!(
+        of(&[
+            ("70", "roggemeel", Flour),
+            ("30", "tarwebloem", Flour),
+            water
+        ]),
+        (Some("rye"), true, pct(100_000))
+    );
+    // A tie: the first listed, and exactly half wholegrain is not wholegrain.
+    assert_eq!(
+        of(&[
+            ("50", "roggemeel", Flour),
+            ("50", "tarwebloem", Flour),
+            water
+        ]),
+        (Some("rye"), false, pct(100_000))
+    );
+    assert_eq!(
+        of(&[
+            ("50", "tarwebloem", Flour),
+            ("50", "roggemeel", Flour),
+            water
+        ]),
+        (Some("wheat"), false, pct(100_000))
+    );
+    assert_eq!(
+        of(&[
+            ("49", "tarwebloem", Flour),
+            ("51", "tarwemeel", Flour),
+            water
+        ]),
+        (Some("wheat"), true, pct(100_000))
+    );
+    // Two grains in one name, or a word that only looks like a grain: not clear.
+    assert_eq!(
+        of(&[("100", "tarwe-roggebloem", Flour), water]),
+        (None, false, pct(100_000))
+    );
+    assert_eq!(of(&[("100", "rey flour", Flour), water]).0, None);
+}
+
+#[test]
+fn flour_without_a_grain_word_takes_the_grain_of_its_ingredient() {
+    let pantry = vec![
+        ingredient(1, "Bloem", Flour, None),
+        ingredient(2, "Meel", Flour, None),
+        ingredient(3, "Roggebloem", Flour, None),
+    ];
+    let of = |flour: &str, pantry: &[Ingredient]| {
+        let read = levain_of(&[("100", flour, Flour), ("100", "water", Water)]);
+        let proposal = propose_recipes(&read, pantry);
+        let (starter, _) = starter_of(&proposal);
+        (starter.grain, starter.wholegrain)
+    };
+    assert_eq!(of("bloem", &pantry), (Some("wheat"), false));
+    assert_eq!(of("meel", &pantry), (Some("wheat"), true));
+    assert_eq!(of("roggebloem", &pantry), (Some("rye"), false));
+    // "Flour T65" is the bakery's name for its spelt.
+    let renamed = vec![ingredient(1, "Spelt flour T65", Flour, None)];
+    let read = levain_of(&[("100", "flour", Flour), ("100", "water", Water)]);
+    let mut proposal = propose_recipes(&read, &renamed);
+    assert_eq!(starter_of(&proposal).0.grain, Some("wheat"));
+    // Chosen by the same words: its grain counts.
+    let renamed = vec![ingredient(1, "Volkoren speltmeel", Flour, None)];
+    let read = levain_of(&[
+        ("100", "volkoren speltmeel", Flour),
+        ("100", "water", Water),
+    ]);
+    proposal = propose_recipes(&read, &renamed);
+    assert_eq!(starter_of(&proposal).0.grain, Some("spelt"));
+    assert!(starter_of(&proposal).0.wholegrain);
+}
+
+fn starters() -> Vec<Ingredient> {
+    vec![
+        ingredient(1, "Tarwebloem", Flour, None),
+        ingredient(2, "Water", Water, None),
+        ingredient(6, "Liquid levain", Starter, Some(100_000)),
+        ingredient(7, "Whole wheat stiff starter", Starter, Some(50_000)),
+        ingredient(8, "Roggedesem", Starter, Some(100_000)),
+        ingredient(9, "Stiff rye starter", Starter, Some(50_000)),
+    ]
+}
+
+#[test]
+fn an_existing_starter_of_the_same_grain_and_hydration_is_chosen() {
+    assert_eq!(HYDRATION_TOLERANCE, 5_000);
+    let existing = |flour: &str, water: &str| {
+        let read = levain_of(&[("100", flour, Flour), (water, "water", Water)]);
+        let proposal = propose_recipes(&read, &starters());
+        let (starter, used) = starter_of(&proposal);
+        let line = starter.line(used);
+        if let Some((id, stored)) = starter.existing {
+            assert_eq!(line.matched, Match::Existing(id));
+            assert_eq!(line.hydration, Some(stored));
+        }
+        (
+            starter.existing.map(|(id, _)| id.get()),
+            starter.name.clone(),
+        )
+    };
+    assert_eq!(existing("tarwebloem", "100").0, Some(6));
+    assert_eq!(existing("tarwebloem", "95").0, Some(6));
+    assert_eq!(existing("tarwebloem", "105").0, Some(6));
+    assert_eq!(existing("tarwebloem", "94,9").0, None);
+    assert_eq!(existing("tarwebloem", "105,1").0, None);
+    assert_eq!(existing("volkoren tarwemeel", "54").0, Some(7));
+    assert_eq!(existing("roggebloem", "100").0, Some(8));
+    assert_eq!(existing("roggebloem", "52").0, Some(9));
+    // A name that is taken by a starter that does not fit gets its hydration.
+    assert_eq!(
+        existing("volkoren tarwemeel", "56"),
+        (None, "Whole wheat stiff starter 56%".to_owned())
+    );
+    assert_eq!(
+        existing("tarwebloem", "108"),
+        (None, "Liquid levain 108%".to_owned())
+    );
+}
+
+#[test]
+fn the_closest_hydration_wins_and_the_first_on_a_tie() {
+    let pantry = vec![
+        ingredient(1, "Levain A", Starter, Some(98_000)),
+        ingredient(2, "Levain B", Starter, Some(103_000)),
+        ingredient(3, "Levain C", Starter, Some(104_000)),
+        ingredient(4, "Levain without hydration", Starter, None),
+        ingredient(5, "Levainbloem", Flour, None),
+    ];
+    let existing = |water: &str| {
+        let read = levain_of(&[("100", "tarwebloem", Flour), (water, "water", Water)]);
+        let proposal = propose_recipes(&read, &pantry);
+        starter_of(&proposal).0.existing.map(|(id, _)| id.get())
+    };
+    assert_eq!(existing("102"), Some(2));
+    assert_eq!(existing("99"), Some(1));
+    assert_eq!(existing("100,5"), Some(1));
+    assert_eq!(existing("104"), Some(3));
+}
+
+#[test]
+fn a_starter_of_another_grain_is_never_chosen() {
+    let rye_only = vec![ingredient(8, "Roggedesem", Starter, Some(100_000))];
+    let read = levain_of(&[("100", "tarwebloem", Flour), ("100", "water", Water)]);
+    let proposal = propose_recipes(&read, &rye_only);
+    assert_eq!(starter_of(&proposal).0.existing, None);
+
+    // Sifted and wholegrain are different starters too.
+    let whole = vec![ingredient(7, "Whole wheat starter", Starter, Some(100_000))];
+    let proposal = propose_recipes(&read, &whole);
+    assert_eq!(starter_of(&proposal).0.existing, None);
+
+    // A grain that is not clear fits nothing, not even a plain starter.
+    let plain = vec![ingredient(6, "Levain", Starter, Some(100_000))];
+    let read = levain_of(&[("100", "rey flour", Flour), ("100", "water", Water)]);
+    let proposal = propose_recipes(&read, &plain);
+    assert_eq!(starter_of(&proposal).0.existing, None);
+}
+
+#[test]
+fn the_starter_a_section_is_fed_with_counts_for_neither_grain_nor_hydration() {
+    let read = levain_of(&[
+        ("100", "tarwebloem", Flour),
+        ("100", "water", Water),
+        ("50", "roggedesem", Starter),
+    ]);
+    let proposal = propose_recipes(&read, &[]);
+    let (starter, _) = starter_of(&proposal);
+    assert!(starter.seed);
+    assert_eq!(starter.grain, Some("wheat"));
+    assert_eq!(starter.hydration, pct(100_000));
+    // The section keeps its lines and its whole weight, for when it is its own recipe.
+    assert_eq!(proposal.sections[0].draft.lines.len(), 3);
+    assert_eq!(proposal.sections[0].draft.dough_grams_x1000, Some(250_000));
+}
+
+#[test]
+fn a_preferment_with_anything_else_stays_its_own_recipe() {
+    let none = |title: &str, lines: &[(&str, &str, IngredientRole)]| {
+        let mut read: Vec<ExtractLine> = lines
+            .iter()
+            .map(|(grams, name, role)| part(title, grams, name, *role))
+            .collect();
+        read.push(part("Deeg", "1000", "tarwebloem", Flour));
+        let proposal = propose_recipes(&extract(read), &pantry());
+        assert_eq!(proposal.sections[0].kind, RecipeKind::Preferment, "{title}");
+        proposal.sections[0].starter.clone()
+    };
+    let flour = ("100", "tarwebloem", Flour);
+    let water = ("100", "water", Water);
+    assert_eq!(none("Poolish", &[flour, water, ("1", "gist", Other)]), None);
+    assert_eq!(none("Levain", &[flour, water, ("2", "zout", Other)]), None);
+    assert_eq!(none("Levain", &[flour, ("100", "melk", Water)]), None);
+    assert_eq!(none("Levain", &[flour, ("100", "karnemelk", Water)]), None);
+    assert_eq!(none("Levain", &[flour, ("100", "melk, lauw", Water)]), None);
+    assert_eq!(
+        none("Levain", &[flour, ("100", "milk (warm)", Water)]),
+        None
+    );
+    assert_eq!(none("Levain", &[flour]), None);
+    assert_eq!(none("Levain", &[water]), None);
+    assert_eq!(none("Levain", &[flour, ("0", "water", Water)]), None);
+    assert_eq!(none("Levain", &[("0", "tarwebloem", Flour), water]), None);
+    // More water than a starter can have.
+    assert_eq!(
+        none(
+            "Levain",
+            &[("10", "tarwebloem", Flour), ("51", "water", Water)]
+        ),
+        None
+    );
+    assert!(
+        none(
+            "Levain",
+            &[("10", "tarwebloem", Flour), ("50", "water", Water)]
+        )
+        .is_some()
+    );
+    // A poolish or biga without yeast in the lines can be a starter, but is not by default.
+    for (title, default) in [("Poolish", false), ("Biga", false), ("Voordeeg", true)] {
+        let starter = none(title, &[flour, water]).expect(title);
+        assert_eq!(starter.default, default, "{title}");
+    }
+}
+
+#[test]
+fn only_a_preferment_beside_the_main_recipe_can_be_a_starter() {
+    // A filling of flour and water is not a starter.
+    let read = extract(vec![
+        part("Vulling", "100", "tarwebloem", Flour),
+        part("Vulling", "100", "water", Water),
+        part("Deeg", "1000", "tarwebloem", Flour),
+    ]);
+    let proposal = propose_recipes(&read, &pantry());
+    assert_eq!(proposal.sections[0].kind, RecipeKind::Filling);
+    assert_eq!(proposal.sections[0].starter, None);
+    assert_eq!(proposal.main().starter, None);
+
+    // A levain on its own is the main recipe.
+    let read = extract(vec![
+        part("Levain", "100", "tarwebloem", Flour),
+        part("Levain", "100", "water", Water),
+    ]);
+    let proposal = propose_recipes(&read, &pantry());
+    assert_eq!(proposal.sections.len(), 1);
+    assert_eq!(proposal.main().starter, None);
+
+    // A section that uses another section is not flour and water only.
+    let read = extract(vec![
+        part("Desem", "50", "tarwebloem", Flour),
+        part("Desem", "50", "water", Water),
+        part("Levain", "100", "tarwebloem", Flour),
+        part("Levain", "100", "water", Water),
+        uses(part("Levain", "20", "desem", Starter), "Desem"),
+        part("Deeg", "1000", "tarwebloem", Flour),
+    ]);
+    let proposal = propose_recipes(&read, &pantry());
+    assert!(proposal.sections[0].starter.is_some());
+    assert_eq!(proposal.sections[1].starter, None);
+}
+
+#[test]
+fn without_grams_the_printed_percentages_give_the_hydration() {
+    let pct_line = |amount: &str, name: &str, role| {
+        let mut read = line(amount, Unit::Pct, name, role);
+        read.section = Some("Levain".to_owned());
+        read
+    };
+    let read = with_levain(vec![
+        pct_line("100", "roggebloem", Flour),
+        pct_line("60", "water", Water),
+    ]);
+    let proposal = propose_recipes(&read, &[]);
+    let (starter, _) = starter_of(&proposal);
+    assert_eq!(starter.hydration, pct(60_000));
+    assert_eq!(starter.grain, Some("rye"));
+
+    // Grams on one line only: neither grams nor percentages on every line.
+    let read = with_levain(vec![
+        part("Levain", "100", "roggebloem", Flour),
+        pct_line("60", "water", Water),
+    ]);
+    let proposal = propose_recipes(&read, &[]);
+    assert_eq!(proposal.sections[0].starter, None);
+
+    // Grams win over the percentages printed next to them.
+    let read = with_levain(vec![
+        under("Levain", "100", "200", "roggebloem", Flour),
+        under("Levain", "75", "100", "water", Water),
+    ]);
+    let proposal = propose_recipes(&read, &[]);
+    assert_eq!(starter_of(&proposal).0.hydration, pct(50_000));
+}
+
+#[test]
+fn the_hydration_is_rounded_half_up_to_a_tenth() {
+    let hydration = |flour: &str, water: &str| {
+        let read = levain_of(&[(flour, "tarwebloem", Flour), (water, "water", Water)]);
+        let proposal = propose_recipes(&read, &[]);
+        starter_of(&proposal).0.hydration
+    };
+    assert_eq!(hydration("300", "200"), pct(66_700));
+    assert_eq!(hydration("300", "100"), pct(33_300));
+    assert_eq!(hydration("2000", "1001"), pct(50_100));
+    assert_eq!(hydration("2000", "1000,9"), pct(50_000));
+}
+
+#[test]
+fn starter_names_follow_the_grain_and_the_hydration() {
+    let name = |grain, whole, hydration| starter_name(grain, whole, pct(hydration));
+    assert_eq!(name(Some("wheat"), false, 100_000), "Liquid levain");
+    assert_eq!(name(Some("wheat"), false, 90_000), "Liquid levain");
+    assert_eq!(name(Some("wheat"), false, 110_000), "Liquid levain");
+    assert_eq!(name(Some("wheat"), false, 110_100), "Levain 110.1%");
+    assert_eq!(name(Some("wheat"), false, 89_900), "Levain 89.9%");
+    assert_eq!(name(Some("wheat"), false, 50_000), "Stiff levain");
+    assert_eq!(name(Some("wheat"), false, 40_000), "Stiff levain");
+    assert_eq!(name(Some("wheat"), false, 60_000), "Stiff levain");
+    assert_eq!(name(Some("wheat"), false, 39_900), "Levain 39.9%");
+    assert_eq!(name(Some("wheat"), false, 75_000), "Levain 75%");
+    assert_eq!(name(None, false, 100_000), "Liquid levain");
+    assert_eq!(name(Some("wheat"), true, 100_000), "Whole wheat starter");
+    assert_eq!(
+        name(Some("wheat"), true, 50_000),
+        "Whole wheat stiff starter"
+    );
+    assert_eq!(name(Some("rye"), false, 100_000), "Rye starter");
+    assert_eq!(name(Some("rye"), false, 50_000), "Rye stiff starter");
+    assert_eq!(name(Some("rye"), true, 80_000), "Wholemeal rye starter 80%");
+    assert_eq!(name(Some("spelt"), false, 100_000), "Spelt starter");
+    assert_eq!(
+        name(Some("spelt"), true, 50_000),
+        "Wholemeal spelt stiff starter"
+    );
+    // The wholegrain share of a recipe (F14) reads the name the same way.
+    for grain in ["wheat", "rye", "spelt", "emmer", "einkorn", "barley"] {
+        for whole in [false, true] {
+            for hydration in [50_000, 75_000, 100_000] {
+                let name = name(Some(grain), whole, hydration);
+                assert_eq!(recipes::wholegrain::is_wholegrain(&name), whole, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_misspelled_wholegrain_starter_is_not_taken_for_a_sifted_one() {
+    let pantry = vec![ingredient(6, "Wheat starter", Starter, Some(100_000))];
+    for name in [
+        "liquid whol wheat starter",
+        "liquid wholemael wheat starter",
+    ] {
+        let line = starter_line(name, &pantry);
+        assert!(matches!(line.matched, Match::New { .. }), "{name}");
+    }
+    let line = starter_line("liquid wheat starter", &pantry);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(6)));
+}
+
+#[test]
+fn a_starter_line_beside_the_one_unused_starter_section_takes_its_type() {
+    let page = |starter: &str| {
+        extract(vec![
+            part("Levain", "100", "roggemeel", Flour),
+            part("Levain", "100", "water", Water),
+            part("Deeg", "1000", "tarwebloem", Flour),
+            part("Deeg", "200", starter, Starter),
+        ])
+    };
+    let proposal = propose_recipes(&page("rijpe desem"), &[]);
+    assert_eq!(proposal.sections[0].add_to_main, Some(false));
+    let line = &proposal.main().draft.lines[1];
+    assert_eq!(
+        line.matched,
+        Match::New {
+            name: "Wholemeal rye starter".to_owned()
+        }
+    );
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.grams_x1000, Some(200_000));
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::StarterFromSection {
+            title: "Levain".to_owned()
+        }]
+    );
+
+    // The same grain named on the line fits; another grain does not.
+    let proposal = propose_recipes(&page("volkoren roggedesem"), &[]);
+    assert!(matches!(
+        proposal.main().draft.lines[1].warnings[..],
+        [LineWarning::StarterFromSection { .. }]
+    ));
+    let proposal = propose_recipes(&page("speltdesem"), &[]);
+    let line = &proposal.main().draft.lines[1];
+    assert_eq!(line.hydration, None);
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
+    );
+
+    // Two grains on both sides say nothing about being the same starter.
+    let mut mixed = page("rye spelt starter");
+    mixed.lines[0].name = "wheat rye flour".to_owned();
+    let proposal = propose_recipes(&mixed, &[]);
+    assert_eq!(
+        proposal.sections[0]
+            .starter
+            .as_ref()
+            .expect("a starter")
+            .grain,
+        None
+    );
+    assert_eq!(proposal.main().draft.lines[1].hydration, None);
+
+    // An existing starter of the section's type is chosen for the line.
+    let pantry = vec![ingredient(8, "Volkoren roggedesem", Starter, Some(102_000))];
+    let proposal = propose_recipes(&page("actieve starter"), &pantry);
+    let line = &proposal.main().draft.lines[1];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(8)));
+    assert_eq!(line.hydration, Some(pct(102_000)));
+
+    // A line that already has its starter or its hydration keeps it.
+    let pantry = vec![ingredient(3, "Desem", Starter, Some(80_000))];
+    let proposal = propose_recipes(&page("desem"), &pantry);
+    let line = &proposal.main().draft.lines[1];
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+    assert!(line.warnings.is_empty());
+    let proposal = propose_recipes(&page("stiff levain"), &[]);
+    assert_eq!(proposal.main().draft.lines[1].hydration, Some(pct(50_000)));
+
+    // Two unused starter sections: no telling which one the line means.
+    let mut two = page("rijpe desem");
+    two.lines.extend([
+        part("Stijve starter", "100", "tarwebloem", Flour),
+        part("Stijve starter", "50", "water", Water),
+    ]);
+    let proposal = propose_recipes(&two, &[]);
+    assert!(
+        proposal
+            .main()
+            .draft
+            .lines
+            .iter()
+            .any(|line| line.warnings.contains(&LineWarning::StarterNoHydration))
+    );
+
+    // A section a line already uses is not the one meant either.
+    let mut used = page("rijpe desem");
+    used.lines.push(part("Deeg", "50", "levain", Starter));
+    let proposal = propose_recipes(&used, &[]);
+    assert!(
+        proposal.main().draft.lines[1]
+            .warnings
+            .contains(&LineWarning::StarterNoHydration)
+    );
+}
+
+/// One starter line named `name` against `pantry`, without the warning that a recipe of
+/// one starter of unknown hydration has no percentages.
+fn starter_line(name: &str, pantry: &[Ingredient]) -> recipes::import::ProposedLine {
+    let mut line = propose(&extract(vec![line("150", Unit::G, name, Other)]), pantry)
+        .lines
+        .remove(0);
+    line.warnings
+        .retain(|warning| *warning != LineWarning::NoPct);
+    line
+}
+
+#[test]
+fn a_starter_line_says_its_type_in_its_name() {
+    let similar = |name: &str| LineWarning::SimilarName {
+        ingredient_name: name.to_owned(),
+    };
+    let existing = |id| Match::Existing(IngredientId::new(id));
+
+    let line = starter_line("active rye starter", &starters());
+    assert_eq!(line.matched, existing(8));
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.warnings, vec![similar("Roggedesem")]);
+
+    let line = starter_line("stiff rye starter", &starters());
+    assert_eq!(line.matched, existing(9));
+    assert!(line.warnings.is_empty());
+
+    let line = starter_line("stijve roggedesem", &starters());
+    assert_eq!(line.matched, existing(9));
+    assert_eq!(line.warnings, vec![similar("Stiff rye starter")]);
+
+    let line = starter_line("vloeibare desem", &starters());
+    assert_eq!(line.matched, existing(6));
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.warnings, vec![similar("Liquid levain")]);
+
+    let line = starter_line("levain 97%", &starters());
+    assert_eq!(line.matched, existing(6));
+    assert_eq!(line.hydration, Some(pct(100_000)));
+    assert_eq!(line.warnings, vec![similar("Liquid levain")]);
+
+    // Two rye starters and no word for which: not chosen between.
+    let line = starter_line("roggedesem 75%", &starters());
+    assert_eq!(
+        line.matched,
+        Match::New {
+            name: "roggedesem 75%".to_owned()
+        }
+    );
+    assert_eq!(line.hydration, Some(pct(75_000)));
+    assert_eq!(
+        line.warnings,
+        vec![
+            LineWarning::NoMatch,
+            LineWarning::StarterHydrationAssumed {
+                hydration: pct(75_000)
+            }
+        ]
+    );
+    let two_rye = vec![
+        ingredient(8, "Rye starter A", Starter, Some(100_000)),
+        ingredient(9, "Rye starter B", Starter, Some(50_000)),
+    ];
+    let line = starter_line("rye levain", &two_rye);
+    assert!(matches!(line.matched, Match::New { .. }));
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::AmbiguousMatch, LineWarning::StarterNoHydration]
+    );
+    let two_rye = vec![
+        ingredient(8, "Roggedesem 100", Starter, Some(100_000)),
+        ingredient(9, "Roggedesem 50", Starter, Some(50_000)),
+    ];
+    let line = starter_line("active rye starter", &two_rye);
+    assert!(matches!(line.matched, Match::New { .. }));
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
+    );
+    let line = starter_line("active stiff rye starter", &two_rye);
+    assert_eq!(line.matched, existing(9));
+
+    // No grain word, no "stiff" or "liquid", no number: as before.
+    let line = starter_line("sourdough culture starter", &starters());
+    assert!(matches!(line.matched, Match::New { .. }));
+    assert_eq!(
+        line.warnings,
+        vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
+    );
+}
+
+#[test]
+fn stiff_and_liquid_fill_in_a_hydration_and_say_so() {
+    for (name, hydration) in [
+        ("stiff levain", 50_000),
+        ("Firm starter", 50_000),
+        ("vaste desem", 50_000),
+        ("stijve desem", 50_000),
+        ("lievito madre starter", 50_000),
+        ("liquid levain", 100_000),
+        ("vloeibare desem", 100_000),
+        ("vloeibaar desem", 100_000),
+    ] {
+        let line = starter_line(name, &[]);
+        assert_eq!(line.role, Starter, "{name}");
+        assert_eq!(line.hydration, Some(pct(hydration)), "{name}");
+        assert_eq!(
+            line.warnings,
+            vec![
+                LineWarning::NoMatch,
+                LineWarning::StarterHydrationAssumed {
+                    hydration: pct(hydration)
+                }
+            ],
+            "{name}"
+        );
+    }
+    // A number in the name wins over the word, and is flagged the same way.
+    for (name, hydration) in [
+        ("liquid levain 100%", Some(100_000)),
+        ("stiff levain (60 %)", Some(60_000)),
+        ("levain 72,5%", Some(72_500)),
+        ("100% hydration starter", Some(100_000)),
+        ("levain 600%", None),
+        ("levain %", None),
+        ("levain ±%", None),
+    ] {
+        let line = starter_line(name, &[]);
+        assert_eq!(line.hydration, hydration.map(pct), "{name}");
+        let expected = if let Some(hydration) = hydration {
+            vec![
+                LineWarning::NoMatch,
+                LineWarning::StarterHydrationAssumed {
+                    hydration: pct(hydration),
+                },
+            ]
+        } else {
+            vec![LineWarning::NoMatch, LineWarning::StarterNoHydration]
+        };
+        assert_eq!(line.warnings, expected, "{name}");
+    }
+    // The hydration read for the line wins over the name.
+    let mut read = line("150", Unit::G, "stiff levain 60%", Other);
+    read.hydration_pct = Some("55".to_owned());
+    let line = &propose(&extract(vec![read]), &[]).lines[0];
+    assert_eq!(line.hydration, Some(pct(55_000)));
+    // A word in a name that is not a starter says nothing.
+    let line = starter_line("stiff peaks 50%", &[]);
+    assert_eq!(line.role, Other);
+    assert_eq!(line.hydration, None);
+}
+
+#[test]
+fn a_similar_name_does_not_make_a_stiff_starter_a_liquid_one() {
+    let pantry = vec![ingredient(3, "Desem", Starter, Some(100_000))];
+    let line = starter_line("stijve desem", &pantry);
+    assert_eq!(
+        line.matched,
+        Match::New {
+            name: "stijve desem".to_owned()
+        }
+    );
+    assert_eq!(line.hydration, Some(pct(50_000)));
+    assert_eq!(
+        line.warnings,
+        vec![
+            LineWarning::NoMatch,
+            LineWarning::StarterHydrationAssumed {
+                hydration: pct(50_000)
+            }
+        ]
+    );
+    // Within the tolerance the similar name stands, at the edge too.
+    for stored in [95_000, 105_000] {
+        let pantry = vec![ingredient(3, "Desem", Starter, Some(stored))];
+        let line = starter_line("vloeibare desem", &pantry);
+        assert_eq!(
+            line.matched,
+            Match::Existing(IngredientId::new(3)),
+            "{stored}"
+        );
+    }
+    for stored in [94_900, 105_100] {
+        let pantry = vec![ingredient(3, "Desem", Starter, Some(stored))];
+        let line = starter_line("vloeibare desem", &pantry);
+        assert!(matches!(line.matched, Match::New { .. }), "{stored}");
+    }
+    // The same name always stands, and says when the hydration differs.
+    let pantry = vec![ingredient(3, "Stijve desem", Starter, Some(65_000))];
+    let line = starter_line("stijve desem", &pantry);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+    assert_eq!(line.hydration, Some(pct(65_000)));
+    assert!(line.warnings.is_empty());
+    // A similar name of something that is not a starter is left as it was.
+    let pantry = vec![ingredient(3, "Desem", Other, None)];
+    let line = starter_line("stijve desem", &pantry);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+    // A starter without a hydration cannot be of another type.
+    let pantry = vec![ingredient(3, "Desem", Starter, None)];
+    let line = starter_line("stijve desem", &pantry);
+    assert_eq!(line.matched, Match::Existing(IngredientId::new(3)));
+    assert_eq!(line.hydration, Some(pct(50_000)));
+}
+
+const STARTER_GRAINS: [(&str, &str); 4] = [
+    ("tarwebloem", "wheat"),
+    ("roggebloem", "rye"),
+    ("speltbloem", "spelt"),
+    ("emmerbloem", "emmer"),
+];
+
+proptest! {
+    #[test]
+    fn a_levain_as_a_starter_keeps_the_dough_as_read(
+        flour in 1u64..2_000,
+        water in 1u64..4_000,
+        seed in prop::option::of(1u64..500),
+        used in 1u64..1_000,
+        grain in 0usize..4,
+        stored in prop::collection::vec((0usize..4, 0u32..=3_000), 0..5),
+    ) {
+        let pantry: Vec<Ingredient> = stored
+            .iter()
+            .enumerate()
+            .map(|(i, (grain, tenths))| ingredient(
+                i64::try_from(i).unwrap() + 1,
+                &format!("{} starter {i}", STARTER_GRAINS[*grain].1),
+                Starter,
+                Some(tenths * 100),
+            ))
+            .collect();
+        let mut lines = vec![
+            part("Levain", &flour.to_string(), STARTER_GRAINS[grain].0, Flour),
+            part("Levain", &water.to_string(), "water", Water),
+        ];
+        if let Some(seed) = seed {
+            lines.push(part("Levain", &seed.to_string(), "desem", Starter));
+        }
+        lines.extend([
+            part("Deeg", "1000", "tarwebloem", Flour),
+            part("Deeg", "650", "water", Water),
+            part("Deeg", &used.to_string(), "levain", Starter),
+        ]);
+        let proposal = propose_recipes(&extract(lines), &pantry);
+        let dough = &proposal.main().draft;
+        let line = &dough.lines[2];
+        prop_assert_eq!(line.matched.clone(), Match::Section(0));
+        let exact = u128::from(water) * 100_000;
+        let Some(starter) = proposal.starter_for(line) else {
+            // Only more water than a starter can hold is not a starter.
+            prop_assert!(exact > 500_049 * u128::from(flour));
+            return Ok(());
+        };
+        // Water ÷ flour, half up to 0.1%; the starter it is fed with does not count.
+        let hydration = u128::from(starter.hydration.thousandths());
+        prop_assert_eq!(hydration % 100, 0);
+        prop_assert!(hydration * u128::from(flour) <= exact + 50 * u128::from(flour));
+        prop_assert!(hydration * u128::from(flour) > exact - 50 * u128::from(flour).min(exact / 50));
+        prop_assert_eq!(starter.seed, seed.is_some());
+        prop_assert_eq!(starter.grain, Some(STARTER_GRAINS[grain].1));
+        if let Some((id, kept)) = starter.existing {
+            let index = usize::try_from(id.get() - 1).unwrap();
+            prop_assert_eq!(stored[index].0, grain);
+            prop_assert_eq!(kept.thousandths(), stored[index].1 * 100);
+            let off = kept.thousandths().abs_diff(starter.hydration.thousandths());
+            prop_assert!(off <= HYDRATION_TOLERANCE);
+            for (other, tenths) in &stored {
+                if *other == grain {
+                    prop_assert!(off <= (tenths * 100).abs_diff(starter.hydration.thousandths()));
+                }
+            }
+        } else {
+            for (other, tenths) in &stored {
+                prop_assert!(
+                    *other != grain
+                        || (tenths * 100).abs_diff(starter.hydration.thousandths()) > HYDRATION_TOLERANCE
+                );
+            }
+        }
+        // As a starter line the dough is what was read: flour at 100%, the same grams.
+        let as_starter = starter.line(line);
+        prop_assert_eq!(as_starter.role, Starter);
+        prop_assert_eq!(as_starter.grams_x1000, Some(used * 1_000));
+        prop_assert_eq!(as_starter.pct, line.pct);
+        prop_assert_eq!(dough.lines[0].pct, Some(Pct::HUNDRED));
+        prop_assert_eq!(dough.lines[0].grams_x1000, Some(1_000_000));
+        prop_assert_eq!(dough.lines[1].grams_x1000, Some(650_000));
+    }
 }
