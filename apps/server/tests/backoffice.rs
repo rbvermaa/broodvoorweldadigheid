@@ -7326,6 +7326,13 @@ mod instagram {
             again.shows(&warning);
         }
         again.shows(&english("instagram-earlier"));
+        let third = baker.post(&write, &[]).await;
+        third.redirects_to(&format!("{path}#instagram"));
+        written(&pool, day).await;
+        let failed = baker.get(&path).await;
+        failed.shows(&english("instagram-failed"));
+        failed.shows(&english("instagram-warning-url"));
+        failed.shows(&format!(">{SECOND}</textarea>"));
         let newest = again.text.find(SECOND).expect("the new draft");
         let older = again.text.find(FIRST).expect("the earlier draft");
         assert!(newest < older, "newest first");
@@ -7371,6 +7378,12 @@ mod instagram {
             "id=\"instagram-latest\" hx-get=\"{path}\" hx-trigger=\"every 2s\" \
              hx-select=\"#instagram-latest\""
         ));
+
+        baker
+            .post(&format!("{path}/instagram"), &[])
+            .await
+            .redirects_to(&format!("{path}#instagram"));
+        assert_eq!(drafts(&pool, day).await.len(), 1, "one draft at a time");
 
         app.clock.advance(jiff::SignedDuration::from_hours(1));
         let stale = sign_in(&app, &staff(&pool, "Bakker Bea", Role::Baker).await).await;
@@ -7505,6 +7518,23 @@ mod instagram {
             .await;
         assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
         saved.shows(">Schrijf een heel korte post.</textarea>");
+        let cleared = owner
+            .htmx(
+                &field("instagram_instructions"),
+                &[("instagram_instructions", "")],
+            )
+            .await;
+        cleared.shows("rows=\"8\" aria-describedby=\"instagram_instructions-hint\"></textarea>");
+        owner
+            .get(SETTINGS)
+            .await
+            .shows("Follow the style description.\n");
+        owner
+            .htmx(
+                &field("instagram_instructions"),
+                &[("instagram_instructions", "Schrijf een heel korte post.")],
+            )
+            .await;
         owner
             .post(
                 &field("instagram_style"),

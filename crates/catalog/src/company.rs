@@ -508,7 +508,8 @@ pub async fn instagram_texts(conn: &mut PgConnection) -> Result<InstagramTexts, 
     })
 }
 
-/// Stores one text. Blank instructions or style go back to the built-in default.
+/// Stores one text, with `\n` line ends. Instructions or a style that are blank or the
+/// built-in text are stored as "the default", so a later default reaches them.
 ///
 /// # Errors
 /// [`Error::Invalid`] when longer than [`InstagramText::max_chars`]; [`Error::Db`] or
@@ -518,11 +519,17 @@ pub async fn set_instagram_text(
     which: InstagramText,
     text: &str,
 ) -> Result<(), Error> {
+    let text = text.replace("\r\n", "\n");
     let text = text.trim();
     if text.chars().count() > which.max_chars() {
         return Err(Error::Invalid("instagram text"));
     }
-    let or_default = Some(text).filter(|text| !text.is_empty());
+    let default = match which {
+        InstagramText::Instructions => DEFAULT_INSTAGRAM_INSTRUCTIONS,
+        InstagramText::Style => DEFAULT_INSTAGRAM_STYLE,
+        InstagramText::Examples => "",
+    };
+    let or_default = Some(text).filter(|text| !text.is_empty() && *text != default);
     let updated = match which {
         InstagramText::Instructions => {
             sqlx::query!("UPDATE company SET instagram_instructions = $1", or_default)

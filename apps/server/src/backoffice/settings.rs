@@ -386,12 +386,6 @@ async fn store(
                         &[("max", which.max_chars().to_string())],
                     ),
                 );
-                let shown = match which {
-                    InstagramText::Instructions => &mut v.instagram_instructions,
-                    InstagramText::Style => &mut v.instagram_style,
-                    InstagramText::Examples => &mut v.instagram_examples,
-                };
-                typed.clone_into(shown);
             } else {
                 company::set_instagram_text(conn, which, typed)
                     .await
@@ -401,13 +395,15 @@ async fn store(
                     text = field.slug(),
                     "instagram text saved"
                 );
-                let stored = company::instagram_texts(conn)
-                    .await
-                    .map_err(|e| fail(state, &e))?;
-                v.instagram_instructions = stored.instructions;
-                v.instagram_style = stored.style;
-                v.instagram_examples = stored.examples;
             }
+            // As typed, also when empty: the built-in text shows on the next visit, not
+            // under the owner's hands.
+            let shown = match which {
+                InstagramText::Instructions => &mut v.instagram_instructions,
+                InstagramText::Style => &mut v.instagram_style,
+                InstagramText::Examples => &mut v.instagram_examples,
+            };
+            typed.clone_into(shown);
         }
     }
     Ok(())

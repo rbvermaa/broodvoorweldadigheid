@@ -107,6 +107,9 @@
 {%- if !card.earlier.is_empty() %}
 <h3>{{ layout.t("instagram-earlier")? }}</h3>
 {%- for draft in card.earlier %}
+{%- for warning in draft.warnings %}
+{% call fb::alert("warning", warning.as_str()) %}{% endcall %}
+{%- endfor %}
 {% call f::field("textarea", draft.field_id.as_str(), draft.meta.as_str(), value = draft.caption, readonly = true, rows = "6") %}{% endcall %}
 {% call l::cluster() %}
 {% call b::button(layout.t("instagram-copy")?, variant = "secondary", copies = draft.field_id.as_str()) %}{% endcall %}

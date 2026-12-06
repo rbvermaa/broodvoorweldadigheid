@@ -465,6 +465,20 @@ async fn instagram_texts_start_as_the_defaults_and_blank_goes_back_to_them(
     assert_eq!(texts.examples, "Voorbeeld een.");
     assert!(!texts.default_instructions && !texts.default_style);
 
+    let default = company::DEFAULT_INSTAGRAM_STYLE.replace('\n', "\r\n");
+    company::set_instagram_text(&mut conn, Style, &default)
+        .await
+        .unwrap();
+    company::set_instagram_text(&mut conn, Examples, "Een.\r\n\r\nTwee.")
+        .await
+        .unwrap();
+    let texts = company::instagram_texts(&mut conn).await.unwrap();
+    assert!(
+        texts.default_style,
+        "the built-in text counts as the default"
+    );
+    assert_eq!(texts.examples, "Een.\n\nTwee.");
+
     for which in [Instructions, Style, Examples] {
         let long = "a".repeat(which.max_chars() + 1);
         assert!(matches!(

@@ -299,6 +299,12 @@ mod with_ai {
             .collect()
     }
 
+    /// Whether a model is still writing this draft.
+    fn writing(state: &AppState, draft: &Draft) -> bool {
+        matches!(draft.task.status, Status::Pending | Status::Running)
+            && !ai_reader::is_stale(state.ai.as_deref(), &draft.task, state.clock.now())
+    }
+
     /// `None` for a drop that sells nothing online, or that is cancelled or done.
     pub async fn card(
         state: &AppState,
@@ -334,7 +340,7 @@ mod with_ai {
             None
         };
 
-        let mut writing = false;
+        let mut waiting = false;
         let mut failed = String::new();
         let mut latest = None;
         let mut earlier = Vec::new();
@@ -350,10 +356,10 @@ mod with_ai {
                     }
                 }
                 (Status::Pending | Status::Running, _) if newest => {
-                    if ai_reader::is_stale(state.ai.as_deref(), &draft.task, state.clock.now()) {
-                        failed = t(state, "instagram-interrupted");
+                    if writing(state, draft) {
+                        waiting = true;
                     } else {
-                        writing = true;
+                        failed = t(state, "instagram-interrupted");
                     }
                 }
                 (Status::Failed | Status::Done, _) if newest => {
@@ -373,7 +379,7 @@ mod with_ai {
         Ok(Some(Card {
             action: format!("{path}/instagram"),
             poll: path,
-            writing,
+            writing: waiting,
             failed,
             latest,
             earlier,
@@ -441,12 +447,13 @@ mod with_ai {
                 .await
                 .map_err(|e| fail(&state, &e))?;
             let facts = facts(&state, &mut conn, &day).await?;
-            let earlier: Vec<String> = social::for_day(&mut conn, day.id)
+            let drafts = social::for_day(&mut conn, day.id)
                 .await
-                .map_err(|e| fail(&state, &e))?
-                .iter()
-                .filter_map(Draft::caption)
-                .collect();
+                .map_err(|e| fail(&state, &e))?;
+            if drafts.first().is_some_and(|draft| writing(&state, draft)) {
+                return Ok(redirect(&headers, back));
+            }
+            let earlier: Vec<String> = drafts.iter().filter_map(Draft::caption).collect();
             let prompt = social::prompt(
                 texts(&stored),
                 &facts,

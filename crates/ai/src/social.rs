@@ -26,8 +26,8 @@ pub const TEMPERATURE: Temperature = Temperature::tenths(9);
 /// One way to open a post per attempt, in turn.
 const ANGLES: [&str; 5] = [
     "Open with what is baked this week.",
-    "Open with one detail about one of the breads, such as its flour or its weight.",
-    "Open with the charity or the deal, then say what is baked.",
+    "Open with one detail the facts give about one of the breads, such as its weight.",
+    "Open with the charity if the facts name one, then say what is baked.",
     "Open with the bake day and keep the whole post to two short paragraphs.",
     "Open with a short question or remark to the readers, then say what is baked.",
 ];
@@ -303,7 +303,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 const TLDS: [&str; 12] = [
-    "nl", "com", "org", "net", "be", "eu", "de", "io", "app", "shop", "frl", "info",
+    "nl", "com", "org", "net", "be", "eu", "ly", "io", "app", "shop", "frl", "info",
 ];
 
 /// Whether the style description asks for posts without hashtags.
@@ -347,7 +347,12 @@ fn has_hashtag(text: &str) -> bool {
     false
 }
 
-/// The clock times in `text` as `H:MM`: `11:00`, `09.30 uur`, `11 uur` and `11u`.
+/// Words a clock time follows: `om 9 uur`, `tussen 10.00 en 12.30`.
+const TIME_WORDS: [&str; 7] = ["om", "tot", "vanaf", "van", "tussen", "en", "rond"];
+
+/// The clock times in `text` as `H:MM`: `11:00`, `09.30 uur`, `11u30`, and after a word
+/// such as `om` or `tussen` also `10.00`, `11 uur` and `11u`. A bare `18 uur` is a
+/// duration ("18 uur gerezen") and `6.50` a price.
 fn times(text: &str) -> BTreeSet<String> {
     let chars: Vec<char> = text.chars().collect();
     let digits = |from: usize| {
@@ -362,16 +367,29 @@ fn times(text: &str) -> BTreeSet<String> {
             .parse::<u32>()
             .ok()
     };
-    let hour_word = |from: usize| {
-        let rest: String = chars[from..]
-            .iter()
-            .skip_while(|c| **c == ' ')
-            .take(4)
-            .collect::<String>()
-            .to_lowercase();
-        let word: String = rest.chars().take_while(|c| c.is_alphabetic()).collect();
-        word == "uur" || word == "u"
+    let word_after = |from: usize| -> String {
+        chars.get(from..).map_or_else(String::new, |rest| {
+            rest.iter()
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|c| c.is_alphabetic())
+                .flat_map(|c| c.to_lowercase())
+                .collect()
+        })
     };
+    let hour_word = |from: usize| matches!(word_after(from).as_str(), "uur" | "u");
+    let after_time_word = |at: usize| {
+        let mut word: Vec<char> = chars[..at]
+            .iter()
+            .rev()
+            .skip_while(|c| c.is_whitespace())
+            .take_while(|c| c.is_alphabetic())
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        word.reverse();
+        TIME_WORDS.contains(&word.iter().collect::<String>().as_str())
+    };
+    let range_follows =
+        |from: usize| matches!(chars.get(from), Some('-' | '–')) && digits(from + 1) > 0;
     let mut found = BTreeSet::new();
     let mut at = 0;
     while at < chars.len() {
@@ -392,18 +410,19 @@ fn times(text: &str) -> BTreeSet<String> {
                 .then(|| number(end + 1, 2))
                 .flatten()
                 .filter(|minute| *minute <= 59);
+            let dotted = || hour_word(end + 3) || after_time_word(at) || range_follows(end + 3);
             match (separator, minute) {
-                (Some(':'), Some(minute)) => {
+                (Some(':' | 'u' | 'U'), Some(minute)) => {
                     found.insert(format!("{hour}:{minute:02}"));
                     at = end + 3;
                     continue;
                 }
-                (Some('.'), Some(minute)) if hour_word(end + 3) => {
+                (Some('.'), Some(minute)) if dotted() => {
                     found.insert(format!("{hour}:{minute:02}"));
                     at = end + 3;
                     continue;
                 }
-                _ if hour_word(end) => {
+                _ if hour_word(end) && after_time_word(at) => {
                     found.insert(format!("{hour}:00"));
                 }
                 _ => {}
@@ -584,13 +603,25 @@ mod tests {
 
     #[test]
     fn times_are_read_in_the_ways_people_write_them() {
-        let found = times("Tussen 11:00 en 12.30 uur, of om 9 uur. Niet 6.50 of 1,5 kg; 09:05.");
-        let expected: BTreeSet<String> = ["11:00", "12:30", "9:00", "9:05"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        assert_eq!(found, expected);
-        assert!(times("700g, 2026, 20% volkoren, € 6,50, 12:75").is_empty());
+        let set = |times: &[&str]| -> BTreeSet<String> {
+            times.iter().map(|time| (*time).to_owned()).collect()
+        };
+        assert_eq!(
+            times("Tussen 11:00 en 12.30 uur, of om 9 uur. Niet 6.50 of 1,5 kg; 09:05."),
+            set(&["11:00", "12:30", "9:00", "9:05"])
+        );
+        assert_eq!(
+            times("Ophalen tussen 10.00 en 12.30, of 13.00-14.30 uur, om 11u of 15u45."),
+            set(&["10:00", "12:30", "13:00", "14:30", "11:00", "15:45"])
+        );
+        assert_eq!(times("tot\u{a0}17\u{a0}uur"), set(&["17:00"]));
+        for none in [
+            "700g, 2026, 20% volkoren, € 6,50, 12:75",
+            "Het deeg heeft 18 uur gerezen, na 2 uur rusten, daarna 24 uur in de koelkast.",
+            "Voor 6.50 per brood.",
+        ] {
+            assert!(times(none).is_empty(), "{none}: {:?}", times(none));
+        }
     }
 
     #[test]
@@ -610,11 +641,13 @@ mod tests {
             "zie www.voorbeeld.example",
             "Bestellen via broodvoorweldadigheid.nl.",
             "(voorbeeld.org/doel)",
+            "kort.ly/brood",
         ] {
             assert!(has_url(with), "{with}");
         }
         for without in [
             "Ophalen bij De Proef. Tot zaterdag!",
+            "Vers brood.De volgende keer weer.",
             "Met dank aan @een.bakker",
             "Een brood van 1.5 kg voor € 6,50.",
             "link in bio",
