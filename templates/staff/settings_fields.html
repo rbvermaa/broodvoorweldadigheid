@@ -30,11 +30,25 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro drop_alerts() %}
+{% call st::autosave("drop_alerts", v.action("drop_alerts"), layout.t("settings-drop-alerts")?) %}
+{% call f::checkbox("drop_alerts", layout.t("settings-drop-alerts")?, checked = v.drop_alerts) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro newsletter_url() %}
+{% call st::autosave("newsletter_url", v.action("newsletter_url"), layout.t("settings-newsletter-url")?) %}
+{% call f::field("url", "newsletter_url", layout.t("settings-newsletter-url")?, value = v.newsletter_url, hint = layout.t("settings-newsletter-url-hint")?, error = v.errors.get("newsletter_url")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {# One field by its slug, for the answer to a save. #}
 {% macro field(which) %}
 {%- if which == "public_donations" %}{% call public_donations() %}{% endcall %}
 {%- else if which == "address" %}{% call address() %}{% endcall %}
 {%- else if which == "margin_threshold" %}{% call margin_threshold() %}{% endcall %}
 {%- else if which == "import_provider" %}{% call import_provider() %}{% endcall %}
+{%- else if which == "drop_alerts" %}{% call drop_alerts() %}{% endcall %}
+{%- else if which == "newsletter_url" %}{% call newsletter_url() %}{% endcall %}
 {%- endif %}
 {% endmacro %}

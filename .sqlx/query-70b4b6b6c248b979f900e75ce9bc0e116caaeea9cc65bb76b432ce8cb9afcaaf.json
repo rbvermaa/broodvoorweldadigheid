@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE company SET newsletter_url = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70b4b6b6c248b979f900e75ce9bc0e116caaeea9cc65bb76b432ce8cb9afcaaf"
+}

@@ -2,3 +2,4 @@
 
 giften-title = Donations
 footer-instagram = Follow us on Instagram
+footer-newsletter = Newsletter

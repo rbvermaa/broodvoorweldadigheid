@@ -363,3 +363,76 @@ async fn recipe_import_reads_with_the_local_model_until_another_is_chosen(
         .await;
     assert!(refused.is_err(), "the database knows the providers too");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn drop_alerts_are_on_and_no_newsletter_link_is_set_at_first(
+    mut conn: PoolConnection<Postgres>,
+) {
+    assert!(company::drop_alerts(&mut conn).await.unwrap());
+    assert_eq!(company::newsletter_url(&mut conn).await.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_newsletter_link_is_stored_and_cleared(mut conn: PoolConnection<Postgres>) {
+    let url = company::NewsletterUrl::parse(" https://nieuws.example.org/aanmelden?bron=shop ")
+        .unwrap()
+        .unwrap();
+    company::set_newsletter_url(&mut conn, Some(&url))
+        .await
+        .unwrap();
+    assert_eq!(
+        company::newsletter_url(&mut conn).await.unwrap().as_deref(),
+        Some("https://nieuws.example.org/aanmelden?bron=shop")
+    );
+    company::set_newsletter_url(&mut conn, None).await.unwrap();
+    assert_eq!(company::newsletter_url(&mut conn).await.unwrap(), None);
+
+    let err = sqlx::query("UPDATE company SET newsletter_url = 'http://nieuws.example.org'")
+        .execute(&mut *conn)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.constraint()),
+        Some("company_newsletter_url_check")
+    );
+}
+
+#[test]
+fn a_newsletter_link_is_https_with_a_host_name_or_empty() {
+    use company::NewsletterUrl;
+    assert_eq!(NewsletterUrl::parse("  ").unwrap(), None);
+    for good in [
+        "https://example.org",
+        "https://nieuws.example.org/aanmelden",
+        "https://example.org:8443/a?b=c#d",
+    ] {
+        assert_eq!(
+            NewsletterUrl::parse(good).unwrap().unwrap().as_str(),
+            good,
+            "{good}"
+        );
+    }
+    let long = format!("https://example.org/{}", "a".repeat(300));
+    for bad in [
+        "http://example.org",
+        "HTTPS://example.org",
+        "example.org",
+        "//example.org",
+        "javascript:alert(1)",
+        "mailto:iemand@example.org",
+        "https://",
+        "https:///pad",
+        "https://localhost",
+        "https://iemand@example.org",
+        "https://example..org",
+        "https://-example.org",
+        "https://example.org:poort",
+        "https://example.org/a b",
+        "https://example.org/\"onclick",
+        "https://example.org/<script>",
+        "https://exämple.org",
+        long.as_str(),
+    ] {
+        assert!(NewsletterUrl::parse(bad).is_err(), "{bad}");
+    }
+}

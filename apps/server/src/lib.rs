@@ -127,7 +127,7 @@ fn sessioned(routes: Router<AppState>, state: &AppState) -> Router<AppState> {
         .layer(middleware::from_fn(pages::header_login))
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            pages::footer_donations,
+            pages::footer_links,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), csrf::verify))
         .layer(session::layer(state.pool.clone(), &state.config))

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT drop_alerts FROM company FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "drop_alerts",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "drop_alerts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "73ae1dab57d61467f1b923d7425d9d172b58ae68482ec21f2d7c5838973a214e"
+}

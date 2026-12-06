@@ -40,6 +40,9 @@
 {%- if layout.donations_link() %}
 <li><a href="/giften">{{ layout.t("giften-title")? }}</a></li>
 {%- endif %}
+{%- if !layout.newsletter_url().is_empty() %}
+<li><a href="{{ layout.newsletter_url() }}" rel="noopener">{{ layout.t("footer-newsletter")? }}</a></li>
+{%- endif %}
 </ul>
 </footer>
 {%- endblock %}

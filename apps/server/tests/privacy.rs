@@ -718,3 +718,50 @@ async fn staff_see_an_erased_customer_as_deleted(pool: PgPool) {
         }
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_drop_alerts_switched_off_the_account_page_signs_nobody_up(pool: PgPool) {
+    customer(&pool, KNOWN).await;
+    sqlx::query("UPDATE company SET drop_alerts = false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool).await;
+    let (cookie, token) = customer_signed_in(&app, &pool, KNOWN).await;
+    let page = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("name=\"meldingen\""));
+
+    let on = post(
+        &app,
+        "/mijn-bestellingen/meldingen",
+        Some(&cookie),
+        &format!("_csrf={token}&meldingen=ja"),
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::SEE_OTHER);
+    assert_eq!(subscriber(&pool, KNOWN).await, None);
+
+    sqlx::query(
+        "INSERT INTO subscriber (email, confirmed_at, created_at) VALUES ($1, now(), now())",
+    )
+    .bind(KNOWN)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let page = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
+    assert!(
+        page.body
+            .contains("id=\"meldingen\" name=\"meldingen\" value=\"ja\" checked"),
+        "a subscriber can still take the address off"
+    );
+    let off = post(
+        &app,
+        "/mijn-bestellingen/meldingen",
+        Some(&cookie),
+        &format!("_csrf={token}"),
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::SEE_OTHER);
+    assert_eq!(subscriber(&pool, KNOWN).await, Some((true, true)));
+}
