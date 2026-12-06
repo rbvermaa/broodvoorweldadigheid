@@ -45,3 +45,21 @@
 {{ caller() }}
 </nav>
 {% endmacro %}
+
+{# panel: a section of a shop page on its own pastel (ADR 0064). tone: peach (Bread Drops),
+   sky (how it works), sage (charities), lilac (order) or butter (highlights). `id` names
+   the heading; the eyebrow is the small line above it. #}
+{% macro panel(tone, id, eyebrow, title) %}
+<section class="panel" data-tone="{{ tone }}" aria-labelledby="{{ id }}">
+<p class="eyebrow">{{ eyebrow }}</p>
+<h2 id="{{ id }}">{{ title }}</h2>
+{{ caller() }}
+</section>
+{% endmacro %}
+
+{# card: a white round card with a soft shadow, for the shop. #}
+{% macro card() %}
+<div class="card">
+{{ caller() }}
+</div>
+{% endmacro %}

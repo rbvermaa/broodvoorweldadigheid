@@ -2,6 +2,8 @@
 field-required = verplicht
 field-error-label = Fout:
 field-currency = in euro
+stepper-less = Eén minder
+stepper-more = Eén meer
 select-placeholder = Kies…
 button-loading = Bezig…
 button-copied = Gekopieerd

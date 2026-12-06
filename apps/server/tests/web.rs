@@ -623,7 +623,12 @@ async fn wrong_method_gets_the_dutch_405_page(pool: PgPool) {
 #[tokio::test]
 async fn fonts_are_served_from_static_fonts() {
     let app = server::router(state(unused_pool()));
-    for name in ["fonts/oswald.woff2", "fonts/inter.woff2"] {
+    for name in [
+        "fonts/oswald.woff2",
+        "fonts/inter.woff2",
+        "fonts/baloo2.woff2",
+        "fonts/figtree.woff2",
+    ] {
         let asset = assets::find(name).expect(name);
         let reply = get_path(&app, &asset.url()).await;
         assert_eq!(reply.status, StatusCode::OK, "{name}");
@@ -700,4 +705,91 @@ async fn gallery_renders_and_its_dialog_posts_back_opgeslagen(pool: PgPool) {
         "no htmx: back to the page"
     );
     assert_eq!(header(&plain, axum::http::header::LOCATION), "/gallery");
+}
+
+/// Every `href="…"` and `src="…"` of the `<link>` and `<script>` tags in `html`.
+fn linked_urls(html: &str) -> Vec<&str> {
+    html.split('<')
+        .filter(|tag| tag.starts_with("link ") || tag.starts_with("script "))
+        .filter_map(|tag| {
+            let at = tag.find(" href=\"").or_else(|| tag.find(" src=\""))?;
+            let rest = &tag[at..];
+            let rest = &rest[rest.find('"')? + 1..];
+            rest.split('"').next()
+        })
+        .collect()
+}
+
+/// The shop look (ADR 0064) is self-hosted: a shop page links its styles, scripts and
+/// icons only from /static/, and the stylesheets load fonts only from /static/fonts/.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn shop_pages_load_styles_and_fonts_only_from_this_server(pool: PgPool) {
+    let app = server::router(state(pool));
+    for path in ["/", "/drops", "/faq", "/contact", "/inloggen"] {
+        let reply = get_path(&app, path).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(
+            reply.body.contains("<body class=\"shop-page shop\">"),
+            "{path}"
+        );
+        let urls = linked_urls(&reply.body);
+        assert!(urls.len() >= assets::LINKED.len(), "{path}: {urls:?}");
+        for url in &urls {
+            assert!(url.starts_with("/static/"), "{path} links {url}");
+        }
+        let shop_css = assets::find("shop.css").expect("shop.css").url();
+        assert!(urls.contains(&shop_css.as_str()), "{path}: {urls:?}");
+        for needle in ["fonts.googleapis.com", "fonts.gstatic.com", "@import"] {
+            assert!(!reply.body.contains(needle), "{path}: {needle}");
+        }
+    }
+    let mut fonts = 0;
+    for name in [
+        "fonts.css",
+        "tokens.css",
+        "app.css",
+        "components.css",
+        "shop.css",
+    ] {
+        let css = get_path(&app, &assets::find(name).expect(name).url()).await;
+        assert_eq!(css.status, StatusCode::OK, "{name}");
+        assert!(!css.body.contains("@import"), "{name}");
+        assert!(!css.body.contains("//"), "{name} names another host");
+        for (at, _) in css.body.match_indices("url(") {
+            let url = &css.body[at..];
+            assert!(url.starts_with("url(\"/static/fonts/"), "{name}: {url:.60}");
+            fonts += 1;
+        }
+    }
+    assert_eq!(fonts, 4, "Oswald, Inter, Baloo 2 and Figtree");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_shop_menu_marks_the_current_page(pool: PgPool) {
+    let app = server::router(state(pool));
+    let reply = get_path(&app, "/faq").await;
+    let menu = &reply.body[reply.body.find("<nav class=\"site-nav\"").expect("menu")..];
+    let menu = &menu[..menu.find("</nav>").expect("closed menu")];
+    assert!(
+        menu.contains(&format!("aria-label=\"{}\"", dutch("site-nav-label"))),
+        "{menu}"
+    );
+    assert!(
+        menu.contains(&format!(
+            "<a href=\"/faq\" aria-current=\"page\">{}</a>",
+            dutch("site-nav-faq")
+        )),
+        "{menu}"
+    );
+    assert_eq!(menu.matches("aria-current").count(), 1, "{menu}");
+    for (path, id) in [
+        ("/drops", "site-nav-drops"),
+        ("/contact", "site-nav-contact"),
+        ("/inloggen", "site-nav-login"),
+    ] {
+        assert!(
+            menu.contains(&format!("<a href=\"{path}\">{}</a>", dutch(id))),
+            "{menu}"
+        );
+    }
 }

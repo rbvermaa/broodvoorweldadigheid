@@ -809,3 +809,40 @@ async fn the_refund_description_stays_dutch(pool: PgPool) {
         "Terugbetaling bestelling 2026-0007 bij Brood voor Weldadigheid"
     );
 }
+
+/// The back office and its sign-in pages keep their own look (ADR 0055, ADR 0064): no shop
+/// stylesheet, no shop class on the body, and the sign-in page keeps its old header.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_pages_do_not_load_the_shop_style(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+    for (path, cookie) in [
+        ("/staff", Some(cookie.as_str())),
+        ("/staff/bake-days/new", Some(cookie.as_str())),
+        ("/staff/nope", Some(cookie.as_str())),
+        (staff::LOGIN_PATH, None),
+    ] {
+        let page = get_with(&app, path, cookie).await;
+        assert!(page.body.contains("</head>\n<body>\n"), "{path}");
+        for needle in [
+            "shop.css",
+            "shop-page",
+            "class=\"shop\"",
+            "logo-disc",
+            "site-nav",
+        ] {
+            assert!(!page.body.contains(needle), "{path}: {needle}");
+        }
+    }
+    let login = get_with(&app, staff::LOGIN_PATH, None).await;
+    assert_eq!(login.status, StatusCode::OK);
+    assert!(
+        login
+            .body
+            .contains("<a class=\"site-brand\" href=\"/\">\n<img class=\"logo logo-header\""),
+        "{}",
+        login.body
+    );
+    assert!(login.body.contains("<hr class=\"rule\">"), "{}", login.body);
+}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "components/brand.html" as brand %}
+{#- The staff sign-in pages have no side rail yet, and are not part of the shop either: they
+   keep the header, the footer and the look they had before the shop's restyle (ADR 0064). #}
+{% block shop_style %}{% endblock %}
+{% block body_attrs %}{% endblock %}
+{% block header %}
+<header class="site-header">
+<a class="site-brand" href="/">{% call brand::logo() %}{% endcall %}<span class="site-name">{{ layout.t("app-name")? }}</span></a>
+<nav>
+{%- if layout.signed_in() %}
+<a href="/mijn-bestellingen">{{ layout.t("site-nav-orders")? }}</a>
+{%- else %}
+<a href="/inloggen">{{ layout.t("site-nav-login")? }}</a>
+{%- endif %}
+</nav>
+</header>
+{% endblock %}
+{% block footer -%}
+<footer class="site-footer">
+{% call brand::rule() %}{% endcall %}
+<p><span class="site-footer-name">{{ layout.t("app-name")? }}</span> {{ layout.t("tagline")? }}</p>
+<p><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener">{{ layout.icon("instagram")? }}<span>{{ layout.t("footer-instagram")? }}</span></a></p>
+{%- if layout.donations_link() %}
+<p><a href="/giften">{{ layout.t("giften-title")? }}</a></p>
+{%- endif %}
+</footer>
+{%- endblock %}

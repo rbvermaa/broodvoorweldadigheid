@@ -210,6 +210,16 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// The `aria-current` value of the shop menu link to `entry`: `page` on that page,
+    /// `true` on a page below it, empty elsewhere.
+    pub fn site_current(&self, entry: &str) -> &'static str {
+        match self.path.strip_prefix(entry) {
+            Some("") => "page",
+            Some(rest) if rest.starts_with('/') => "true",
+            _ => "",
+        }
+    }
+
     /// The `data-accent` of the staff shell: the colour of the current section.
     pub fn staff_accent(&self) -> &'static str {
         crate::backoffice::nav::accent(&self.path).name()

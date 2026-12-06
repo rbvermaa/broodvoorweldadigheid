@@ -22,3 +22,8 @@
 {% macro saved() %}
 <p class="saved">{{ layout.icon("check")? }}<span>{{ layout.t("saved")? }}</span></p>
 {% endmacro %}
+
+{# A status pill with a dot, for the shop. tone: "ok", "warn", "alert" or "" for neutral. #}
+{% macro pill(text, tone = "") %}
+<span class="pill{% if tone == "ok" %} pill-ok{% else if tone == "warn" %} pill-warn{% else if tone == "alert" %} pill-alert{% endif %}"><span class="pill-dot" aria-hidden="true"></span>{{ text }}</span>
+{%- endmacro %}

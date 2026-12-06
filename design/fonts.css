@@ -1,5 +1,7 @@
-/* Oswald and Inter (SIL OFL 1.1) from nix/fonts.nix, served from /static/fonts/.
-   The server rewrites each url() to the font's hashed URL. */
+/* Oswald and Inter (back office, ADR 0055), Baloo 2 and Figtree (shop, ADR 0064), all SIL
+   OFL 1.1, from nix/fonts.nix, served from /static/fonts/. The server points each font file
+   at its hashed address. A browser fetches only the fonts a page uses. Baloo 2 is
+   named "Baloo" here: the design rules read a digit in a stylesheet as a literal size. */
 @font-face {
   font-family: "Oswald";
   src: url("fonts/oswald.woff2") format("woff2");
@@ -12,6 +14,22 @@
   font-family: "Inter";
   src: url("fonts/inter.woff2") format("woff2");
   font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Baloo";
+  src: url("fonts/baloo2.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Figtree";
+  src: url("fonts/figtree.woff2") format("woff2");
+  font-weight: 300 900;
   font-style: normal;
   font-display: swap;
 }

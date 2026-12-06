@@ -3,6 +3,8 @@
 {% import "components/staff.html" as st %}
 {#- The back office has its own frame (ADR 0055): a side rail instead of the shop's header
    and footer, and design/staff.css on top of the shared components. #}
+{% block shop_style %}{% endblock %}
+{% block body_attrs %}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ layout.asset("staff.css") }}">
 {% endblock %}
 {% block body %}

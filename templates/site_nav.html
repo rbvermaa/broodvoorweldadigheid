@@ -1,0 +1,13 @@
+{#- The shop's main menu. The account link is last. A page can mark one more link as the
+   basket with class site-nav-basket (see the gallery). #}
+{%- let nav_label = layout.t("site-nav-label")? %}
+<nav class="site-nav" aria-label="{{ nav_label }}">
+{%- for (path, label) in [("/drops", "site-nav-drops"), ("/faq", "site-nav-faq"), ("/contact", "site-nav-contact")] %}
+<a href="{{ path }}"{% let current = layout.site_current(path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.t(label)? }}</a>
+{%- endfor %}
+{%- if layout.signed_in() %}
+<a href="/mijn-bestellingen"{% let current = layout.site_current("/mijn-bestellingen") %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.t("site-nav-orders")? }}</a>
+{%- else %}
+<a href="/inloggen"{% let current = layout.site_current("/inloggen") %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.t("site-nav-login")? }}</a>
+{%- endif %}
+</nav>

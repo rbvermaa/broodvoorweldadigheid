@@ -9,6 +9,19 @@
 {%- endif %}
 {% endmacro %}
 
+{# The logo on a pastel disc, for the shop (ADR 0064). size: header (next to the site name,
+   decorative), footer (larger, decorative) or hero (large, read out with its alt text). #}
+{% macro disc(size = "header") %}
+{%- if size == "hero" %}
+{%- let alt = layout.t("logo-alt")? %}
+<span class="logo-disc logo-disc-hero"><img class="logo" src="{{ layout.asset("logo.png") }}" alt="{{ alt }}"></span>
+{%- else if size == "footer" %}
+<span class="logo-disc logo-disc-footer"><img class="logo" src="{{ layout.asset("logo.png") }}" alt=""></span>
+{%- else %}
+<span class="logo-disc"><img class="logo" src="{{ layout.asset("logo.png") }}" alt=""></span>
+{%- endif %}
+{% endmacro %}
+
 {# The double rule (thick and thin line) between sections. #}
 {% macro rule() %}
 <hr class="rule">
