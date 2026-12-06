@@ -195,3 +195,15 @@ the model still only reads.
 
 Unchanged: nothing is frozen, new ingredients start without allergens, so labels stay
 blocked until someone approves them, and stored answers and pastes read as before.
+
+## Naming a new ingredient
+
+Owner, 2026-12-06: the name read from a photo is often not the name the bakery uses, so a
+new ingredient's name can be changed on its line of the review.
+
+| Choice | Why |
+|---|---|
+| Every line with an ingredient choice has a name field (`new-name-{i}`) under the choice, filled with the proposed name. It shows only while "New ingredient" is chosen (`design/app.js`, like the role and hydration); the option itself no longer repeats the name. The "Read" column keeps the text from the photo | One place for the name, and the baker still sees what the photo said |
+| The field is always sent. Without JavaScript a line switched to "New ingredient" keeps its field hidden and gets the proposed name; a form posted without the field also gets the proposed name | The same as before the field existed |
+| The name is trimmed and checked on its line: not empty, at most 80 characters (`MAX_NEW_NAME`), and not the name of an existing ingredient or of a new starter that stands for a section (compared with `i18n::search_key`, as for a new starter; the message says to choose it from the list). A name taken between the check and the save is still refused on the section, as before | Errors sit where the baker fixes them |
+| The same new name on several lines is one new ingredient, used on each of them, when role and hydration are the same. With another role or hydration the later line is refused (`import-error-name-twice`). Before, the first line's role won without a word | Renaming two flours to one name is a normal thing to do; two roles under one name is a mistake |

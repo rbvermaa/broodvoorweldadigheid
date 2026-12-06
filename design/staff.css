@@ -1768,6 +1768,10 @@
   min-width: calc(var(--size-thumb) + var(--size-thumb));
 }
 
+.staff-shell .import-name-input {
+  margin-top: var(--space-1);
+}
+
 .staff-shell .import-hydration-input {
   width: calc(var(--size-digits) + var(--space-4) + var(--border-thin) + var(--border-thin));
   text-align: right;

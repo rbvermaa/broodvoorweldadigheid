@@ -1275,13 +1275,18 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
 
     shown(driver, "#role-0", false).await?;
     shown(driver, "#role-1", true).await?;
+    shown(driver, "#new-name-0", false).await?;
+    shown(driver, "#new-name-1", true).await?;
+    fill(driver, "#new-name-1", &format!("Roggemeel {tag}")).await?;
     choose(driver, "#line-0", "new").await?;
     shown(driver, "#role-0", true).await?;
+    shown(driver, "#new-name-0", true).await?;
     shown(driver, "#hydration-0", false).await?;
     choose(driver, "#role-0", "starter").await?;
     shown(driver, "#hydration-0", true).await?;
     choose(driver, "#line-0", &kitchen.spelt.to_string()).await?;
     shown(driver, "#role-0", false).await?;
+    shown(driver, "#new-name-0", false).await?;
     wait_for_text(
         driver,
         "tbody[data-import-line] [data-import-role-text]",
@@ -1323,7 +1328,7 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .goto(ctx.url(&format!("/staff/recipes/{recipe}/versions/{version}")))
         .await?;
     wait_for_text(driver, "#receptuur", &format!("Speltbloem {tag}")).await?;
-    wait_for_text(driver, "#receptuur", &format!("Roggebloem {tag}")).await?;
+    wait_for_text(driver, "#receptuur", &format!("Roggemeel {tag}")).await?;
 
     driver
         .goto(ctx.url(&format!("/staff/recipes/{recipe}")))
