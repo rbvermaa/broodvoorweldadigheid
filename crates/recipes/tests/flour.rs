@@ -208,6 +208,14 @@ fn a_little_yeast_in_a_large_batch_keeps_its_grams() {
     };
     let after = flour::apply(&lines, &set_grams).unwrap();
     assert_eq!(thousandths(&after), vec![100_000, 68_000, 240]);
+
+    // 1 g at 100 kg of dough is 0.0017%: at least 0.01%.
+    let pinch = Edit::Add {
+        flour: false,
+        amount: grams(1, 100_000),
+    };
+    let after = flour::apply(&lines, &pinch).unwrap();
+    assert_eq!(thousandths(&after), vec![100_000, 68_000, 2_000, 10]);
 }
 
 #[test]

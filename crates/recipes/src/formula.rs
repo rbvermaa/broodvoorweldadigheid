@@ -27,13 +27,13 @@ impl Pct {
         self.0
     }
 
-    /// In tenths of a percent, rounded half up: what screens and PDFs show.
+    /// In tenths of a percent, rounded half up.
     #[must_use]
     pub const fn tenths(self) -> u32 {
         self.0 / 100 + (self.0 % 100) / 50
     }
 
-    /// Rounded half up to 0.1%, the step of every percentage the editor and import store.
+    /// Rounded half up to 0.1%, the step of a flour line and of every line from 1% on.
     #[must_use]
     pub const fn round_tenths(self) -> Self {
         Self(self.tenths().saturating_mul(100))
