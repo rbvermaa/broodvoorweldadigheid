@@ -2106,7 +2106,7 @@ fn plan(
                 flour: line.flour,
             })
             .collect();
-        for (line, pct) in recipe.lines.iter_mut().zip(flour::round_tenths(&shares)) {
+        for (line, pct) in recipe.lines.iter_mut().zip(flour::round_steps(&shares)) {
             line.pct = pct;
         }
     }

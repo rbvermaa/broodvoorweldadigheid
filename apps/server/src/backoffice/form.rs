@@ -178,9 +178,9 @@ pub fn pct_value(pct: recipes::Pct) -> String {
     }
 }
 
-/// A baker's percentage in an input: in steps of 0.1% ([`recipes::flour::step`]), no
-/// trailing `.0`: `89.2`, `5`, and `0.1` for 0.04. A value posted back unchanged keeps what
-/// is stored ([`kept_or_rounded`]).
+/// A starter's hydration in an input: in steps of 0.1% ([`recipes::flour::step`]), no
+/// trailing `.0`: `89.2`, `5`, and `0.1` for 0.04. A value posted back unchanged keeps
+/// what is stored ([`kept_or_rounded`]).
 pub fn bakers_pct_value(pct: recipes::Pct) -> String {
     pct_text(recipes::flour::step(pct))
         .trim_end_matches('%')
@@ -198,13 +198,38 @@ pub fn kept_or_rounded(typed: recipes::Pct, stored: recipes::Pct) -> recipes::Pc
     }
 }
 
-/// A percentage as shown on screens and PDFs: at most one decimal, rounded half up, with
-/// no trailing `.0`: `113.3%`, `2.2%`, `100%`. Inputs keep [`pct_value`].
+/// A line's percentage in an input, in the step it is stored in
+/// ([`recipes::flour::step_for`]): `89.2`, `5`, and for a line that is not flour `0.24`,
+/// or `0.01` for 0.004. A value posted back unchanged keeps what is stored
+/// ([`line_kept_or_rounded`]).
+pub fn line_pct_value(line: recipes::Share) -> String {
+    pct_text(recipes::flour::step_for(line))
+        .trim_end_matches('%')
+        .to_owned()
+}
+
+/// [`kept_or_rounded`] for a line's percentage: `stored.pct` when the input showed it and
+/// was left as it was, otherwise `typed` in the line's step.
+pub fn line_kept_or_rounded(typed: recipes::Pct, stored: recipes::Share) -> recipes::Pct {
+    if typed == recipes::flour::step_for(stored) {
+        stored.pct
+    } else {
+        recipes::flour::step_for(recipes::Share {
+            pct: typed,
+            ..stored
+        })
+    }
+}
+
+/// A percentage as shown on screens and PDFs, rounded half up with no trailing zero: at
+/// most one decimal from 1% on, at most two below ([`recipes::Pct::round_small`]):
+/// `113.3%`, `2.2%`, `100%`, `0.24%`, `0.2%`.
 pub fn pct_text(pct: recipes::Pct) -> String {
-    let tenths = pct.tenths();
-    match tenths % 10 {
-        0 => format!("{}%", tenths / 10),
-        digit => format!("{}.{digit}%", tenths / 10),
+    let hundredths = pct.round_small().thousandths() / 10;
+    match (hundredths % 100 / 10, hundredths % 10) {
+        (0, 0) => format!("{}%", hundredths / 100),
+        (tenth, 0) => format!("{}.{tenth}%", hundredths / 100),
+        (tenth, hundredth) => format!("{}.{tenth}{hundredth}%", hundredths / 100),
     }
 }
 
@@ -294,6 +319,54 @@ mod tests {
     }
 
     #[test]
+    fn a_line_below_one_percent_shows_and_keeps_two_decimals_unless_it_is_flour() {
+        let other = |thousandths| recipes::Share {
+            pct: recipes::Pct::from_thousandths(thousandths),
+            flour: false,
+        };
+        let flour = |thousandths| recipes::Share {
+            flour: true,
+            ..other(thousandths)
+        };
+        let pct = recipes::Pct::from_thousandths;
+        for (stored, shown) in [
+            (240, "0.24"),
+            (200, "0.2"),
+            (50, "0.05"),
+            (4, "0.01"),
+            (5, "0.01"),
+            (244, "0.24"),
+            (245, "0.25"),
+            (994, "0.99"),
+            (995, "1"),
+            (999, "1"),
+            (1_000, "1"),
+            (1_040, "1"),
+            (1_050, "1.1"),
+            (89_178, "89.2"),
+        ] {
+            assert_eq!(line_pct_value(other(stored)), shown, "{stored}");
+        }
+        assert_eq!(line_pct_value(flour(240)), "0.2");
+        assert_eq!(line_pct_value(flour(40)), "0.1");
+        assert_eq!(line_kept_or_rounded(pct(240), other(2_000)), pct(240));
+        assert_eq!(line_kept_or_rounded(pct(245), other(2_000)), pct(250));
+        assert_eq!(line_kept_or_rounded(pct(1_240), other(240)), pct(1_200));
+        assert_eq!(line_kept_or_rounded(pct(240), other(244)), pct(244));
+        assert_eq!(line_kept_or_rounded(pct(250), other(244)), pct(250));
+        assert_eq!(line_kept_or_rounded(pct(0), other(244)), pct(0));
+        assert_eq!(line_kept_or_rounded(pct(240), flour(2_000)), pct(200));
+        assert_eq!(
+            line_kept_or_rounded(pct(89_200), flour(89_178)),
+            pct(89_178)
+        );
+        assert_eq!(
+            line_kept_or_rounded(pct(89_200), other(89_178)),
+            pct(89_178)
+        );
+    }
+
+    #[test]
     fn percentages_read_both_separators_and_round_trip() {
         for (input, thousandths) in [
             ("2", 2000),
@@ -321,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn percentages_show_with_at_most_one_decimal() {
+    fn percentages_show_with_at_most_one_decimal_and_two_below_one_percent() {
         for (thousandths, shown) in [
             (113_333, "113.3%"),
             (79_050, "79.1%"),
@@ -329,7 +402,19 @@ mod tests {
             (100_000, "100%"),
             (99_960, "100%"),
             (66_667, "66.7%"),
-            (40, "0%"),
+            (40, "0.04%"),
+            (4, "0%"),
+            (5, "0.01%"),
+            (50, "0.05%"),
+            (200, "0.2%"),
+            (240, "0.24%"),
+            (994, "0.99%"),
+            (995, "1%"),
+            (999, "1%"),
+            (1_000, "1%"),
+            (1_040, "1%"),
+            (1_050, "1.1%"),
+            (0, "0%"),
             (1_000_000, "1000%"),
         ] {
             assert_eq!(pct_text(recipes::Pct::from_thousandths(thousandths)), shown);

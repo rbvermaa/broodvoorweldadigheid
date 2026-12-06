@@ -589,6 +589,70 @@ async fn baker_adjusts_mixes_and_records_the_bake(pool: PgPool) {
     assert_eq!(baked.outputs[0].waste_pieces, Some(1));
 }
 
+/// ADR 0053, "Rounding": a batch line that is not flour keeps two decimals below 1%.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_batch_line_below_one_percent_keeps_two_decimals(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let yeast = ingredient(&pool, "Gist", IngredientRole::Other).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = stored(&pool, id).await;
+    let path = batch_path(b.day, id);
+    let pieces = format!("pieces-{}", b.bread.get());
+
+    for (ingredient, typed) in [(yeast, "0,244"), (b.rye, "0,24")] {
+        baker
+            .post(
+                &format!("{path}/lines"),
+                &[
+                    ("ingredient", &ingredient.get().to_string()),
+                    ("add_pct", typed),
+                    ("add_reason", ""),
+                ],
+            )
+            .await
+            .redirects_to(&format!("{path}?opgeslagen=1"));
+    }
+    let added = stored(&pool, id).await;
+    let actual = |batch: &batches::Batch| -> Vec<u32> {
+        batch.lines[batch.lines.len() - 2..]
+            .iter()
+            .map(|line| line.actual_pct.thousandths())
+            .collect()
+    };
+    assert_eq!(actual(&added), vec![240, 200], "yeast, then rye flour");
+    let field = |line: &batches::BatchLine| format!("pct-{}", line.id.get());
+    let page = baker.get(&path).await;
+    let yeast_field = field(&added.lines[batch.lines.len()]);
+    page.shows(&format!("name=\"{yeast_field}\" value=\"0.24\""));
+
+    let rye_field = field(&added.lines[batch.lines.len() + 1]);
+    let mut fields: Vec<(String, String)> = batch
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                field(line),
+                (line.actual_pct.thousandths() / 1000).to_string(),
+            )
+        })
+        .collect();
+    fields.push((yeast_field, "0,125".to_owned()));
+    fields.push((rye_field, "0,25".to_owned()));
+    fields.push((pieces, "10".to_owned()));
+    fields.push(("reason".to_owned(), "minder gist".to_owned()));
+    let posted: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    baker
+        .post(&path, &posted)
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    assert_eq!(actual(&stored(&pool, id).await), vec![130, 300]);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn baker_starts_a_batch_by_hand(pool: PgPool) {
     let app = app(pool.clone());

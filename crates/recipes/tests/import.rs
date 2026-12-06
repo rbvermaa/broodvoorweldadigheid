@@ -9,7 +9,9 @@ use recipes::import::{
     Section, SectionHint, StarterProposal, Unit, Warning, propose, propose_recipes, section_kind,
     starter_name, weight_as_read, weight_differs,
 };
-use recipes::{Formula, Ingredient, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind};
+use recipes::{
+    Formula, Ingredient, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind, Share, flour,
+};
 
 use IngredientRole::{Flour, Other, Starter, Water};
 
@@ -398,6 +400,93 @@ fn with_grams_and_percentages_the_grams_win() {
             .iter()
             .any(|w| matches!(w, LineWarning::PctDiffers { .. }))
     );
+}
+
+/// ADR 0053, "Rounding": 12 g of yeast on 5 kg of flour is 0.24%. At 0.2% it would weigh
+/// 10 g.
+fn large_batch(yeast: ExtractLine) -> Extract {
+    extract(vec![
+        line("5", Unit::Kg, "tarwebloem", Flour),
+        line("3400", Unit::G, "water", Water),
+        line("100", Unit::G, "zout", Other),
+        yeast,
+    ])
+}
+
+#[test]
+fn a_small_line_in_a_large_batch_keeps_its_grams() {
+    let proposal = propose(&large_batch(line("12", Unit::G, "gist", Other)), &pantry());
+    assert_eq!(
+        pcts(&proposal),
+        vec![Some(100_000), Some(68_000), Some(2_000), Some(240)]
+    );
+    let read: Vec<(Option<u64>, Pct)> = proposal
+        .lines
+        .iter()
+        .map(|line| (line.grams_x1000, line.pct.unwrap()))
+        .collect();
+    let weight = weight_as_read(&read).unwrap();
+    assert_eq!(weight, 8_512);
+    let formula = Formula {
+        lines: proposal
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| Line {
+                pct: line.pct.unwrap(),
+                part: Part::Ingredient(IngredientRef {
+                    id: IngredientId::new(i64::try_from(i).unwrap()),
+                    name: String::new(),
+                    role: line.role,
+                    hydration: None,
+                }),
+            })
+            .collect(),
+    };
+    let back: Vec<u64> = formula
+        .scale(u64::from(weight))
+        .unwrap()
+        .iter()
+        .map(|s| s.grams)
+        .collect();
+    assert_eq!(back, vec![5_000, 3_400, 100, 12]);
+}
+
+#[test]
+fn a_small_percentage_is_kept_to_two_decimals_and_still_compared_with_the_grams() {
+    let printed = |pct: &str, grams: Option<&str>| {
+        let mut yeast = match grams {
+            Some(grams) => line(grams, Unit::G, "gist", Other),
+            None => line("1", Unit::Tl, "gist", Other),
+        };
+        yeast.pct = Some(pct.to_owned());
+        propose(&large_batch(yeast), &pantry()).lines.remove(3)
+    };
+    // A printed 0.2% next to 12 g: the grams decide, and less than 1% apart is no warning.
+    let rounded_on_paper = printed("0,2", Some("12"));
+    assert_eq!(rounded_on_paper.pct, Some(pct(240)));
+    assert!(
+        !rounded_on_paper
+            .warnings
+            .iter()
+            .any(|w| matches!(w, LineWarning::PctDiffers { .. }))
+    );
+    let differs = printed("2", Some("12"));
+    assert_eq!(differs.pct, Some(pct(240)));
+    assert!(differs.warnings.contains(&LineWarning::PctDiffers {
+        read: pct(2_000),
+        computed: pct(240)
+    }));
+    for (read, stored) in [
+        ("0,24", 240),
+        ("0,245", 250),
+        ("0,004", 10),
+        ("0,995", 1_000),
+        ("1,04", 1_000),
+        ("1,05", 1_100),
+    ] {
+        assert_eq!(printed(read, None).pct, Some(pct(stored)), "{read}");
+    }
 }
 
 #[test]
@@ -977,8 +1066,13 @@ proptest! {
             .filter_map(|line| line.pct.map(Pct::thousandths))
             .collect();
         prop_assert!(flour.is_empty() || flour.iter().sum::<u32>() == 100_000);
-        for pct in proposal.lines.iter().filter_map(|line| line.pct).filter(|p| p.thousandths() <= 1_000_000) {
-            prop_assert_eq!(pct.thousandths() % 100, 0, "{:?}", pct);
+        for line in &proposal.lines {
+            let Some(pct) = line.pct.filter(|p| p.thousandths() <= 1_000_000) else { continue };
+            // ADR 0053, "Rounding": only a line that is not flour keeps 0.01% below 1%.
+            let small = line.role != Flour && pct.thousandths() < 1_000;
+            let step = if small { 10 } else { 100 };
+            prop_assert_eq!(pct.thousandths() % step, 0, "{:?}", pct);
+            prop_assert_eq!(pct, flour::step_for(Share { pct, flour: line.role == Flour }));
         }
     }
 

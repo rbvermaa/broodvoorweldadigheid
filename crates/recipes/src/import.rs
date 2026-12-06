@@ -1,8 +1,8 @@
 //! Turns what was read from a recipe photo into a draft proposal the baker checks (F20).
 //! Pure: no I/O. Every number in a proposal is a number that was read, or integer
 //! arithmetic on those numbers: grams from the amount and its unit, baker's percentages
-//! against the main-dough flour (ADR 0053), rounded to 0.1% with the flour at exactly 100%
-//! ([`flour::round_tenths`]). A recipe with sections, such as a starter, a dough and a
+//! against the main-dough flour (ADR 0053), rounded with the flour at exactly 100%
+//! ([`flour::round_steps`]). A recipe with sections, such as a starter, a dough and a
 //! filling, becomes one draft per section ([`propose_recipes`]).
 
 use domain::IngredientId;
@@ -692,7 +692,7 @@ fn percentages(
             from: Pct::from_thousandths(u32::try_from(from).unwrap_or(u32::MAX)),
         });
     }
-    for (&i, pct) in counted.iter().zip(flour::round_tenths(&shares)) {
+    for (&i, pct) in counted.iter().zip(flour::round_steps(&shares)) {
         lines[i].pct = Some(pct);
     }
     for line in lines.iter_mut() {

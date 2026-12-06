@@ -38,6 +38,21 @@ impl Pct {
     pub const fn round_tenths(self) -> Self {
         Self(self.tenths().saturating_mul(100))
     }
+
+    /// Rounded half up the way a line that is not flour is stored and every percentage is
+    /// shown (ADR 0053, "Rounding"): below 1%, as held here in thousandths, to 0.01%; from
+    /// 1% on to 0.1% ([`Self::round_tenths`]). 0.995% to 0.999% becomes 1%, so the result
+    /// below 1% has at most two decimals and from 1% on at most one. Never lower for a
+    /// higher percentage, and rounding the result again changes nothing.
+    #[must_use]
+    pub const fn round_small(self) -> Self {
+        const ONE: u32 = 1_000;
+        if self.0 < ONE {
+            Self((self.0 / 10 + (self.0 % 10) / 5) * 10)
+        } else {
+            self.round_tenths()
+        }
+    }
 }
 
 /// How an ingredient counts for hydration and total flour. A starter brings flour and

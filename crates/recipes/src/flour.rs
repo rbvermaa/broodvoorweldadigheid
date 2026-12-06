@@ -7,8 +7,10 @@ use crate::formula::{Pct, pct_for_grams};
 use crate::recipes::MAX_LINE_PCT;
 
 const HUNDRED: u32 = Pct::HUNDRED.thousandths();
-/// The step every percentage this module works out is a multiple of: 0.1%.
+/// The step every flour percentage this module works out is a multiple of: 0.1%.
 const TENTH: u32 = 100;
+/// The step of a line that is not flour below 1%: 0.01% ([`step_line`]).
+const HUNDREDTH: u32 = 10;
 
 /// One line of a version as the flour rules see it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,11 +79,12 @@ pub fn to_hundred(lines: &[Share]) -> Vec<Pct> {
     pcts
 }
 
-/// The percentages rounded to 0.1%, as a recipe read from photos is stored: the flour lines
-/// above 0% scaled to exactly 100% ([`to_hundred`]), every other line [`step`]ped. A line
-/// at 0% stays 0%, so it is still flagged rather than made part of the recipe.
+/// The percentages rounded as a recipe read from photos is stored: the flour lines above
+/// 0% scaled to exactly 100% in steps of 0.1% ([`to_hundred`]), every other line
+/// [`step_line`]ped. A line at 0% stays 0%, so it is still flagged rather than made part
+/// of the recipe.
 #[must_use]
-pub fn round_tenths(lines: &[Share]) -> Vec<Pct> {
+pub fn round_steps(lines: &[Share]) -> Vec<Pct> {
     let counted: Vec<Share> = lines
         .iter()
         .map(|line| Share {
@@ -92,7 +95,7 @@ pub fn round_tenths(lines: &[Share]) -> Vec<Pct> {
     let mut pcts = to_hundred(&counted);
     for (pct, line) in pcts.iter_mut().zip(&counted) {
         if !line.flour {
-            *pct = step(*pct);
+            *pct = step_line(*pct);
         }
     }
     pcts
@@ -106,8 +109,8 @@ pub fn round_tenths(lines: &[Share]) -> Vec<Pct> {
 /// flour lines keeping theirs. An added flour line takes its share from the others the
 /// same way; the first flour line is 100%. A removed flour line's share goes back to the
 /// others in proportion. Every flour edit brings the flour back to exactly 100%, every
-/// flour line a multiple of 0.1%, and a percentage worked out or typed is rounded half up
-/// to 0.1% (ADR 0053, "Rounding"). A swap
+/// flour line a multiple of 0.1%. A percentage worked out or typed for another line is
+/// rounded half up to 0.1%, or to 0.01% below 1% ([`step_line`]; ADR 0053, "Rounding"). A swap
 /// keeps the line's percentage; a line that stops being flour gives its share back to the
 /// other flour lines, and one that becomes flour takes its share from them, as an added
 /// flour line does.
@@ -217,7 +220,7 @@ fn flour_indexes(lines: &[Share], except: Option<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// The percentage for a line that is not flour, in steps of 0.1% ([`step`]).
+/// The percentage for a line that is not flour ([`step_line`]).
 fn plain(lines: &[Share], amount: Amount) -> Result<Pct, Error> {
     let (pct, field) = match amount {
         Amount::Pct(pct) => (Some(pct), "pct"),
@@ -233,7 +236,7 @@ fn plain(lines: &[Share], amount: Amount) -> Result<Pct, Error> {
         }
     };
     pct.filter(|pct| *pct <= MAX_LINE_PCT)
-        .map(step)
+        .map(step_line)
         .filter(|pct| pct.thousandths() > 0)
         .ok_or(Error::Invalid(field))
 }
@@ -303,14 +306,38 @@ fn flour_at(lines: &[Share], index: Option<usize>, amount: Amount) -> Result<Vec
     }
 }
 
-/// `pct` half up to 0.1%; anything above 0% is at least 0.1%: how every baker's percentage
-/// that is typed or worked out is stored (ADR 0053, "Rounding").
+/// `pct` half up to 0.1%; anything above 0% is at least 0.1%: how a flour line's
+/// percentage and a starter's hydration that is typed or worked out is stored (ADR 0053,
+/// "Rounding").
 #[must_use]
 pub fn step(pct: Pct) -> Pct {
     if pct.thousandths() == 0 {
         pct
     } else {
         Pct::from_thousandths(pct.round_tenths().thousandths().max(TENTH))
+    }
+}
+
+/// `pct` as a line that is not flour stores it when typed or worked out (ADR 0053,
+/// "Rounding"): below 1% half up to 0.01%, so a little yeast in a large batch keeps its
+/// grams; from 1% on half up to 0.1% ([`Pct::round_small`]). Anything above 0% is at
+/// least 0.01%.
+#[must_use]
+pub fn step_line(pct: Pct) -> Pct {
+    if pct.thousandths() == 0 {
+        pct
+    } else {
+        Pct::from_thousandths(pct.round_small().thousandths().max(HUNDREDTH))
+    }
+}
+
+/// [`step`] for a flour line, [`step_line`] for any other line.
+#[must_use]
+pub fn step_for(share: Share) -> Pct {
+    if share.flour {
+        step(share.pct)
+    } else {
+        step_line(share.pct)
     }
 }
 

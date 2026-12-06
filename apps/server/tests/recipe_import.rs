@@ -2678,6 +2678,68 @@ const PERCENTAGES: &str = r#"{
     "notes": null
 }"#;
 
+/// ADR 0053, "Rounding": 12 g of yeast on 5 kg of flour is 0.24%; at 0.2% it would open
+/// at 10 g.
+const LARGE_BATCH: &str = r#"{
+    "name": "Grootbrood",
+    "kind": "brood",
+    "dough_weight_g": null,
+    "lines": [
+        {"text": "5 kg tarwebloem", "name": "tarwebloem", "amount": "5", "unit": "kg", "role_hint": "flour", "section": null},
+        {"text": "3400 g water", "name": "water", "amount": "3400", "unit": "g", "role_hint": "water", "section": null},
+        {"text": "100 g zout", "name": "zout", "amount": "100", "unit": "g", "role_hint": "other", "section": null},
+        {"text": "12 g gist", "name": "gist", "amount": "12", "unit": "g", "role_hint": "other", "section": null}
+    ],
+    "steps": [],
+    "notes": null
+}"#;
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_little_yeast_in_a_large_batch_opens_at_the_grams_of_the_photo(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(LARGE_BATCH))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let review = baker.get(&path).await;
+    assert_eq!(review.status, StatusCode::OK);
+    review.shows_text("0.24%");
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Grootbrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "water"),
+                ("line-2", "new"),
+                ("role-2", "other"),
+                ("line-3", "new"),
+                ("role-3", "other"),
+            ],
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.text());
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        made.header(LOCATION.as_str()),
+        format!("/staff/recipes/{}?nieuw=1&gewicht=8512", recipe.get())
+    );
+    assert_eq!(source_dough(&pool, "Grootbrood").await, Some(8_512));
+    assert_eq!(
+        draft_pcts(&pool, recipe).await,
+        [100_000, 68_000, 2_000, 240].map(Pct::from_thousandths)
+    );
+    assert_eq!(
+        scaled_grams(&pool, recipe, 8_512).await,
+        [5_000, 3_400, 100, 12]
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_photo_in_percentages_has_no_total_and_no_weight_to_open_at(pool: PgPool) {
     let model = fake_model(vec![(200, completion(PERCENTAGES))]).await;
