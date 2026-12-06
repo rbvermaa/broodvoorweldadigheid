@@ -180,6 +180,9 @@
 {%- if section.starter.is_some() %}
 </fieldset>
 {%- endif %}
+{%- if !section.total.is_empty() %}
+<p class="import-total"><strong>{{ section.total }}</strong>{% if !section.total_note.is_empty() %} {{ section.total_note }}{% endif %}</p>
+{%- endif %}
 </section>
 {%- endfor %}
 {% call f::field("textarea", "method", layout.t("import-method")?, value = method_text, error = errors.get("method")) %}{% endcall %}

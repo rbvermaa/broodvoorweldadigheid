@@ -207,3 +207,19 @@ new ingredient's name can be changed on its line of the review.
 | The field is always sent. Without JavaScript a line switched to "New ingredient" keeps its field hidden and gets the proposed name; a form posted without the field also gets the proposed name | The same as before the field existed |
 | The name is trimmed and checked on its line: not empty, at most 80 characters (`MAX_NEW_NAME`), and not the name of an existing ingredient (compared with `i18n::search_key`, as for a new starter; the message says to choose it from the list). A name taken between the check and the save is still refused on the section, as before | Errors sit where the baker fixes them |
 | The same new name on several lines, or on a line and a new starter that stands for a section, is one new ingredient, used on each of them, when role and hydration are the same. With another role or hydration the later line is refused (`import-error-name-twice`). Before, the first line's role won without a word | Renaming two flours to one name is a normal thing to do; two roles under one name is a mistake |
+
+## The weights of the photo
+
+Owner, 2026-12-06: an import is saved as baker's percentages, so the grams of the photo
+were gone after the review and a draft opened at 700 g. To check a draft against its photo
+the review now adds up each part, and the recipe opens at the weight of the photo.
+
+| Choice | Why |
+|---|---|
+| Every line of the review shows its grams as read (after unit conversion, whole grams) next to its percentage, also a line that is left out for having no percentage | The baker compares them with the photo |
+| Each part shows "Total as read": the grams of its lines added up (`Proposal::total`, `recipes::import::totals`). Lines without grams are not in the sum, and the review says how many. A part without any grams (a photo in percentages) has no total. The total stands outside the lines, so a preferment proposed as a starter ingredient shows it too | Rust adds up; a sum the model made is never used |
+| A dough weight the photo prints (`dough_weight_g`, kept as `DraftProposal::printed_grams_x1000`) is only compared with the main recipe's total. When they are more than 2 g and more than 1% of the printed weight apart (`weight_differs`), the part warns with both numbers. A printed weight that fits the lines without the parts the baker may leave out ("Add to the main recipe") does not warn | The lines stay the truth. 2 g covers rounding on a small recipe, 1% a pinch of salt without a weight on a large one. A photo may print the dough without its filling |
+| A created recipe keeps the dough weight at which its lines weigh what was read (`weight_as_read`): the grams of its draft's lines added up, in whole grams, rounded half up. A line that went in with a percentage only adds its share. No line with grams, or a weight outside 1 g to 1000 kg: nothing is kept. It is worked out from the draft as created, so a part left out of the main recipe is not in it, and each recipe of an import with several parts has its own | At that weight the recipe page shows the grams of the photo, line by line (within a gram: whole grams, percentages of 0.001%) |
+| It is stored in `recipe.source_dough_g` (nullable, 1 to 1 000 000), read and written on its own (`recipes::recipes::source_dough`, `set_source_dough`), not as part of `Recipe` | One number per recipe covers an import that makes several recipes; `ai_task` links only the main recipe directly. Deleting the recipe deletes it |
+| After "Create draft recipe" the main recipe opens with `gewicht=` at that weight. The recipe's Source card links "View at the photo's weight (N g)" to the same page | The first thing the baker sees matches the photo, and it can be found again later |
+| `recipe.dough_g_per_piece` is not set by an import | The weight on a photo is a batch, not a piece |

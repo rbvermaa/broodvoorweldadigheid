@@ -412,6 +412,9 @@ pub struct RecipeDetails {
     pub wholegrain: Option<String>,
     /// The imports from photos the recipe was made from (F20).
     pub sources: Vec<Source>,
+    /// Opens the page at the dough weight at which the lines weigh what the photos say;
+    /// `None` when the photos gave no weights.
+    pub source_weight: Option<Link>,
 }
 
 const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
@@ -562,10 +565,21 @@ async fn details(state: &AppState, staff: &Staff, recipe: &Recipe) -> Step<Recip
         ),
         None => None,
     };
+    let source_dough = store::source_dough(&mut conn, recipe.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
     drop(conn);
     let sources = sources(state, recipe.id).await?;
     let path = recipe_path(recipe.id);
     Ok(RecipeDetails {
+        source_weight: source_dough.map(|grams| Link {
+            href: format!("{path}?gewicht={grams}"),
+            label: t_with(
+                state,
+                "recipe-source-weight",
+                &[("grams", grams_text(u64::from(grams)))],
+            ),
+        }),
         versions: Table {
             id: "versies".to_owned(),
             caption: t(state, "recipe-versions"),

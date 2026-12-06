@@ -35,7 +35,7 @@ use super::super::ingredients::{parse_hydration, role_label};
 use super::super::settings::provider_label;
 use super::super::{
     Outcome, Rejection, Step, fail, invalid_status, layout, not_found, path_id, redirect, require,
-    t, t_with,
+    t, t_count, t_with,
 };
 use super::{PhotoLink, Source, date_text, grams_text, kind_options, recipe_path};
 use crate::ai_reader;
@@ -822,6 +822,11 @@ fn warning(state: &AppState, warning: &Warning) -> String {
     }
 }
 
+/// Thousandths of a gram as whole grams, rounded half up.
+fn whole_grams_text(grams_x1000: u64) -> String {
+    grams_text(grams_x1000.saturating_add(500) / 1000)
+}
+
 /// A line that can go into a draft: a percentage a draft line can hold.
 fn usable(line: &ProposedLine) -> Option<Pct> {
     line.pct
@@ -1180,6 +1185,10 @@ struct SectionView {
     /// Which recipes use this one.
     used_in: String,
     warnings: Vec<String>,
+    /// What the lines weigh together as read; empty when no line has a weight.
+    total: String,
+    /// How many lines are not in the total; empty when every line is.
+    total_note: String,
     lines: Vec<LineView>,
     starter: Option<StarterView>,
 }
@@ -1388,16 +1397,13 @@ fn line_view(
                     &[("section", section.to_owned())],
                 )
             }),
-        grams: line
-            .grams_x1000
-            .filter(|_| line.pct.is_some())
-            .map_or_else(String::new, |grams| {
-                t_with(
-                    state,
-                    "import-line-grams",
-                    &[("grams", grams_text((grams + 500) / 1000))],
-                )
-            }),
+        grams: line.grams_x1000.map_or_else(String::new, |grams| {
+            t_with(
+                state,
+                "import-line-grams",
+                &[("grams", whole_grams_text(grams))],
+            )
+        }),
         pct: line.pct.map_or_else(String::new, pct_text),
         left_out: match usable(line) {
             Some(_) => String::new(),
@@ -1474,6 +1480,19 @@ fn section_views(
                 .iter()
                 .map(|w| warning(state, w))
                 .collect();
+            let total = proposal.total(s);
+            if let Some((total, printed)) =
+                total.and_then(|total| Some((total, total.printed_differs?)))
+            {
+                warnings.push(t_with(
+                    state,
+                    "import-warn-total-differs",
+                    &[
+                        ("printed", whole_grams_text(printed)),
+                        ("sum", whole_grams_text(total.grams_x1000)),
+                    ],
+                ));
+            }
             if section.add_to_main.is_some() && !can_add(proposal, s) {
                 warnings.push(t(state, "import-warn-section-no-weight"));
             }
@@ -1508,6 +1527,23 @@ fn section_views(
                     )
                 },
                 warnings,
+                total: total.map_or_else(String::new, |total| {
+                    t_with(
+                        state,
+                        "import-total",
+                        &[("grams", whole_grams_text(total.grams_x1000))],
+                    )
+                }),
+                total_note: total.filter(|total| total.uncounted > 0).map_or_else(
+                    String::new,
+                    |total| {
+                        t_count(
+                            state,
+                            "import-total-uncounted",
+                            u32::try_from(total.uncounted).unwrap_or(u32::MAX),
+                        )
+                    },
+                ),
                 lines,
                 starter: section.starter.as_ref().zip(review.sections.get(s)).map(
                     |(starter, review)| {
@@ -1812,6 +1848,19 @@ struct PlannedRecipe {
     main: bool,
     input: RecipeInput,
     lines: Vec<Planned>,
+}
+
+impl PlannedRecipe {
+    /// The dough weight at which the draft's lines weigh what was read.
+    fn weight_as_read(&self) -> Option<u32> {
+        proposal::weight_as_read(
+            &self
+                .lines
+                .iter()
+                .map(|line| (line.grams_x1000, line.pct))
+                .collect::<Vec<_>>(),
+        )
+    }
 }
 
 struct Plan {
@@ -2240,6 +2289,11 @@ async fn make(
             }
             Err(other) => return Err(fail(state, &other).into()),
         };
+        if let Some(grams) = recipe.weight_as_read() {
+            store::set_source_dough(&mut tx, made_recipe.id, grams)
+                .await
+                .map_err(|e| fail(state, &e))?;
+        }
         let mut lines = Vec::with_capacity(recipe.lines.len());
         for line in &recipe.lines {
             let part = match line.part {
@@ -2360,9 +2414,15 @@ pub async fn create(
         let refused = match plan(&state, &proposal, &ingredients, &review) {
             Ok(plan) => match make(&state, &staff, &task, &plan).await? {
                 Ok(recipe) => {
+                    let weight = plan
+                        .recipes
+                        .iter()
+                        .find(|planned| planned.main)
+                        .and_then(PlannedRecipe::weight_as_read)
+                        .map_or_else(String::new, |grams| format!("&gewicht={grams}"));
                     return Ok(redirect(
                         &headers,
-                        format!("{}?nieuw=1", recipe_path(recipe)),
+                        format!("{}?nieuw=1{weight}", recipe_path(recipe)),
                     ));
                 }
                 Err(refused) => refused,

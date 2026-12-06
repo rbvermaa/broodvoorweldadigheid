@@ -81,6 +81,9 @@
 <p class="photo-source">{{ source.text }}</p>
 {% call st::photo_list(source.photos) %}{% endcall %}
 {%- endfor %}
+{%- if let Some(link) = details.source_weight %}
+<p class="photo-source"><a href="{{ link.href }}">{{ link.label }}</a></p>
+{%- endif %}
 {% endcall %}
 {% endif %}
 {% endcall %}

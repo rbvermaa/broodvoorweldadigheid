@@ -16,10 +16,12 @@ use crate::recipes::MAX_LINE_PCT;
 mod matching;
 mod sections;
 mod starter;
+mod totals;
 
 use matching::Found;
 pub use sections::{Proposal, SectionProposal, propose_recipes, section_kind};
 pub use starter::{HYDRATION_TOLERANCE, StarterProposal, starter_name};
+pub use totals::{Total, weight_as_read, weight_differs};
 
 const HUNDRED: u64 = Pct::HUNDRED.thousandths() as u64;
 
@@ -182,6 +184,9 @@ pub struct DraftProposal {
     pub kind: Option<RecipeKind>,
     /// The dough weight as read, or else the sum of the lines when every line has grams.
     pub dough_grams_x1000: Option<u64>,
+    /// The dough weight the photo prints, when it could be read. Only compared with the
+    /// lines (see [`DraftProposal::total`]).
+    pub printed_grams_x1000: Option<u64>,
     pub lines: Vec<ProposedLine>,
     pub steps: Vec<String>,
     pub notes: Option<String>,
@@ -326,12 +331,14 @@ fn draft(
     let (mut lines, read_pcts): (Vec<ProposedLine>, Vec<Option<Pct>>) = read.into_iter().unzip();
     let mut warnings = percentages(&read_pcts, &mut lines, sub_flour);
 
+    let mut printed_grams_x1000 = None;
     let dough_grams_x1000 = match head.dough_weight {
         Some(text) => match parse(text).and_then(|number| Some((number.thousandths(1)?, number))) {
             Some((grams, number)) => {
                 if number.ambiguous {
                     warnings.push(Warning::DoughWeightAmbiguous);
                 }
+                printed_grams_x1000 = Some(grams);
                 Some(grams)
             }
             None => {
@@ -345,6 +352,7 @@ fn draft(
         name: head.name,
         kind: head.kind,
         dough_grams_x1000,
+        printed_grams_x1000,
         lines,
         steps: head.steps,
         notes: head.notes,
