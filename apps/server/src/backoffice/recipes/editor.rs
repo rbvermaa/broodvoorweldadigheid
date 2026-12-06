@@ -38,7 +38,7 @@ use super::method::{
     error_text as method_error_text, load_view, start_on_page,
 };
 use super::{
-    Link, Message, date_text, grams_text, load_version, pct_text, recipe_error, recipe_path,
+    Link, Message, grams_text, info_text, load_version, pct_text, recipe_error, recipe_path,
     status_text, sub_label, version_path, wholegrain_text,
 };
 use crate::components::{Cell, SelectOption, Table};
@@ -332,6 +332,10 @@ pub(super) struct Loaded {
 
 pub(super) async fn load(state: &AppState, raw_id: &str, raw_version: &str) -> Step<Loaded> {
     let (recipe, version) = load_version(state, raw_id, raw_version).await?;
+    load_for(state, recipe, version).await
+}
+
+pub(super) async fn load_for(state: &AppState, recipe: Recipe, version: Version) -> Step<Loaded> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let formula = store::formula(&mut conn, version.id)
         .await
@@ -1049,43 +1053,54 @@ struct Asked<'a> {
     uri: &'a Uri,
 }
 
-/// The version page, with `notice` above its table when something was refused.
-async fn render_version(
-    asked: &Asked<'_>,
-    loaded: &Loaded,
+/// A version read-only: its table at the asked scale and its method, on `page`.
+pub struct ReadOnly {
+    pub editor: Editor,
+    pub method: MethodView,
+}
+
+/// The fields a page showing a version reads its scale and start from: for a start time
+/// asked through htmx, the query of the page as the browser shows it (also returned, for
+/// the address bar), else `fields`.
+pub(super) fn asked_fields(
+    headers: &HeaderMap,
+    uri: &Uri,
     fields: Fields,
-    notice: Option<Message>,
-    status: StatusCode,
-) -> Outcome {
-    let Asked {
-        state,
-        session,
-        headers,
-        uri,
-    } = *asked;
+) -> (Fields, Option<String>) {
     let on_page = start_on_page(headers, uri);
     let fields = on_page
         .as_ref()
         .and_then(|query| format!("{}?{query}", uri.path()).parse::<Uri>().ok())
         .and_then(|page| Query::<Fields>::try_from_uri(&page).ok())
         .map_or(fields, |Query(merged)| merged);
-    let scale = Scale::read(state, &fields, loaded);
+    (fields, on_page)
+}
+
+/// Puts `page?on_page` in the address bar after a start time asked through htmx.
+pub(super) fn replace_url(response: &mut Response, page: &str, on_page: Option<String>) {
+    if let Some(value) = on_page.and_then(|q| HeaderValue::try_from(format!("{page}?{q}")).ok()) {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("hx-replace-url"), value);
+    }
+}
+
+pub(super) async fn read_only(
+    state: &AppState,
+    loaded: &Loaded,
+    fields: &Fields,
+    page: &str,
+    notice: Option<Message>,
+) -> Step<ReadOnly> {
+    let scale = Scale::read(state, fields, loaded);
     let (recipe, version) = (&loaded.recipe, &loaded.version);
     let path = version_path(recipe.id, version.id);
-    let info = match version.frozen_at {
-        Some(at) => t_with(
-            state,
-            "recipe-frozen-info",
-            &[("date", date_text(state, at))],
-        ),
-        None => t(state, "recipe-draft-info"),
-    };
     let editor = editor(
         state,
         loaded,
         EditorInput {
             scale: &scale,
-            page: path.clone(),
+            page: page.to_owned(),
             switch: (!version.is_frozen()).then(|| {
                 (
                     format!("{path}/edit?{}", scale.query()),
@@ -1102,14 +1117,36 @@ async fn render_version(
     let method = load_view(
         state,
         version.id,
-        &fields,
+        fields,
         &Shown {
-            page: path.clone(),
+            page: page.to_owned(),
             form: "schaal",
             base: &default_start(&now),
         },
     )
     .await?;
+    Ok(ReadOnly { editor, method })
+}
+
+/// The version page, with `notice` above its table when something was refused.
+async fn render_version(
+    asked: &Asked<'_>,
+    loaded: &Loaded,
+    fields: Fields,
+    notice: Option<Message>,
+    status: StatusCode,
+) -> Outcome {
+    let Asked {
+        state,
+        session,
+        headers,
+        uri,
+    } = *asked;
+    let (fields, on_page) = asked_fields(headers, uri, fields);
+    let (recipe, version) = (&loaded.recipe, &loaded.version);
+    let path = version_path(recipe.id, version.id);
+    let info = info_text(state, version);
+    let ReadOnly { editor, method } = read_only(state, loaded, &fields, &path, notice).await?;
     let mut page = pages::render(
         state,
         status,
@@ -1138,10 +1175,7 @@ async fn render_version(
             method,
         },
     );
-    if let Some(value) = on_page.and_then(|q| HeaderValue::try_from(format!("{path}?{q}")).ok()) {
-        page.headers_mut()
-            .insert(HeaderName::from_static("hx-replace-url"), value);
-    }
+    replace_url(&mut page, &path, on_page);
     Ok(page)
 }
 

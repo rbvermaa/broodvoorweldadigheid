@@ -2720,7 +2720,10 @@ async fn each_recipe_field_saves_on_its_own(pool: PgPool) {
     for field in ["name", "kind", "label"] {
         page.shows(&format!("action=\"{}\"", recipe_field(k.dough, field)));
     }
-    page.lacks(&format!("action=\"{}\"", recipe_page(k.dough)));
+    page.lacks(&format!(
+        "method=\"post\" action=\"{}\"",
+        recipe_page(k.dough)
+    ));
     page.shows("<h1 id=\"detail-titel\">Desembrood</h1>");
     page.shows(&english("recipe-kind-dough"));
 
@@ -3538,4 +3541,121 @@ async fn a_saved_dough_weight_opens_the_version_and_fills_a_new_product(pool: Pg
         )
         .await;
     assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_recipe_page_shows_the_version_in_use(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let seen = recipes::method::stamp(
+        &recipes::method::method(&mut conn, k.dough_v1)
+            .await
+            .expect("method"),
+    );
+    recipes::method::set_kind(&mut conn, k.dough_v1, &seen, recipes::MethodKind::Steps)
+        .await
+        .expect("steps");
+    let seen = recipes::method::stamp(
+        &recipes::method::method(&mut conn, k.dough_v1)
+            .await
+            .expect("method"),
+    );
+    recipes::method::edit_step(
+        &mut conn,
+        k.dough_v1,
+        &seen,
+        recipes::StepEdit::Add(recipes::Step {
+            name: "Vouwen".to_owned(),
+            duration_min: Some(30),
+            temperature_c: None,
+            notes: String::new(),
+        }),
+    )
+    .await
+    .expect("step");
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page_path = recipe_page(k.dough);
+    let v1 = version_path(k.dough, k.dough_v1);
+
+    sqlx::query("UPDATE recipe SET current_version_id = NULL WHERE id = $1")
+        .bind(k.dough.get())
+        .execute(&pool)
+        .await
+        .expect("no version in use");
+
+    let newest = baker.get(&format!("{page_path}?gewicht=1770")).await;
+    assert_eq!(newest.status, StatusCode::OK);
+    newest.shows(&english_with("recipe-version-number", &[("n", "1")]));
+    newest.shows(&english("recipe-draft-info"));
+    newest.shows(&english("recipe-shown-not-in-use"));
+    newest.shows(&english_with("recipe-lines-caption", &[("grams", "1,770")]));
+    newest.shows("<td class=\"recipe-grams\">900</td>");
+    newest.shows("<td class=\"recipe-grams\">1,770</td>");
+    newest.shows(&format!("href=\"{v1}/edit?gewicht=1770\""));
+    newest.shows(&format!("hx-get=\"{page_path}\""));
+    newest.shows("Vouwen");
+    newest.lacks("name=\"gram\"");
+
+    store::freeze(&mut conn, k.dough, k.dough_v1, app.clock.as_ref())
+        .await
+        .expect("freeze");
+    baker
+        .post(&format!("{v1}/current"), &[])
+        .await
+        .redirects_to(&format!("{v1}?opgeslagen=1"));
+    let draft = store::new_version(&mut conn, k.dough)
+        .await
+        .expect("draft")
+        .id;
+    let salt = format!("i{}", k.salt.get());
+    baker
+        .post(
+            &format!("{}/lines/2", version_path(k.dough, draft)),
+            &[("part", &salt), ("pct", "3"), ("gewicht", "1770")],
+        )
+        .await;
+    assert_eq!(
+        stored_lines(&pool, draft).await[2].pct,
+        Pct::from_thousandths(3_000)
+    );
+
+    let in_use = baker.get(&format!("{page_path}?gewicht=1770")).await;
+    in_use.shows(&english_with(
+        "recipe-frozen-info",
+        &[("date", "1 Dec 2026")],
+    ));
+    in_use.shows(&english_with("recipe-shown-in-use", &[("n", "1")]));
+    in_use.lacks(&english("recipe-shown-not-in-use"));
+    in_use.shows(&english("recipe-edit-new-version"));
+    in_use.shows("<td class=\"recipe-grams\">20</td>");
+    in_use.lacks("<td class=\"recipe-grams\">30</td>");
+    in_use.lacks(&format!("href=\"{v1}/edit"));
+    in_use.shows(&english("recipe-versions"));
+
+    let product: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            recipe_id)
+        VALUES ('Desembrood', 550, 9, 800, 885, $1) RETURNING id",
+    )
+    .bind(k.dough.get())
+    .fetch_one(&pool)
+    .await
+    .expect("product");
+    let pieces = baker
+        .htmx_get(&format!("{page_path}?stuks=2&product={product}"))
+        .await;
+    pieces.shows("<div id=\"receptuur-regels\" data-grams=\"1770\">");
+    pieces.shows("<td class=\"recipe-grams\">900</td>");
+
+    sqlx::query("UPDATE recipe SET dough_g_per_piece = 885 WHERE id = $1")
+        .bind(k.dough.get())
+        .execute(&pool)
+        .await
+        .expect("dough weight");
+    baker
+        .get(&page_path)
+        .await
+        .shows(&english_with("recipe-lines-caption", &[("grams", "885")]));
 }

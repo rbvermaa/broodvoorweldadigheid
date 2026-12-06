@@ -305,7 +305,7 @@ pub async fn save_field(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     &before,
                     v,
-                    false,
+                    &Fields::default(),
                 )
                 .await
             }

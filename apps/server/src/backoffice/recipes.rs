@@ -11,7 +11,7 @@ use askama::Template;
 use auth::Permission;
 use axum::Router;
 use axum::extract::{Form, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use catalog::products as catalog_products;
@@ -464,7 +464,68 @@ struct DetailPage<'a> {
     head: Head,
     v: FieldsView,
     details: RecipeDetails,
+    shown: Option<ShownVersion>,
     delete: InlineDelete,
+}
+
+/// The version in use, else the newest, read-only on the recipe's page.
+pub struct ShownVersion {
+    pub heading: String,
+    pub status: String,
+    /// Says no version is in use; empty when this one is.
+    pub not_in_use: String,
+    /// "Edit new version" for a frozen version; empty for a draft, whose table links to
+    /// its editor.
+    pub new_version: String,
+    pub view: editor::ReadOnly,
+}
+
+async fn shown_version(
+    state: &AppState,
+    recipe: &Recipe,
+    fields: &Fields,
+) -> Step<Option<ShownVersion>> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let versions = store::versions(&mut conn, recipe.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
+    let in_use = versions
+        .iter()
+        .find(|v| recipe.current_version_id == Some(v.id));
+    let Some(version) = in_use.or_else(|| versions.first()).cloned() else {
+        return Ok(None);
+    };
+    let path = recipe_path(recipe.id);
+    let heading = t_with(
+        state,
+        if in_use.is_some() {
+            "recipe-shown-in-use"
+        } else {
+            "recipe-version-number"
+        },
+        &[("n", version.version.to_string())],
+    );
+    let status = info_text(state, &version);
+    let not_in_use = if in_use.is_some() {
+        String::new()
+    } else {
+        t(state, "recipe-shown-not-in-use")
+    };
+    let new_version = if version.is_frozen() {
+        format!("{path}/versions")
+    } else {
+        String::new()
+    };
+    let loaded = editor::load_for(state, recipe.clone(), version).await?;
+    let view = editor::read_only(state, &loaded, fields, &path, None).await?;
+    Ok(Some(ShownVersion {
+        heading,
+        status,
+        not_in_use,
+        new_version,
+        view,
+    }))
 }
 
 async fn details(state: &AppState, staff: &Staff, recipe: &Recipe) -> Step<RecipeDetails> {
@@ -580,6 +641,18 @@ fn status_text(state: &AppState, version: &Version) -> String {
     }
 }
 
+/// What a version's status means for editing it.
+fn info_text(state: &AppState, version: &Version) -> String {
+    match version.frozen_at {
+        Some(at) => t_with(
+            state,
+            "recipe-frozen-info",
+            &[("date", date_text(state, at))],
+        ),
+        None => t(state, "recipe-draft-info"),
+    }
+}
+
 /// Why the recipe cannot be deleted; empty when it can.
 fn refusals(state: &AppState, usage: &RecipeUsage) -> Vec<String> {
     let mut reasons = Vec::new();
@@ -621,7 +694,7 @@ async fn render_detail(
     status: StatusCode,
     recipe: &Recipe,
     v: FieldsView,
-    confirming: bool,
+    query: &Fields,
 ) -> Outcome {
     let path = recipe_path(recipe.id);
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
@@ -636,12 +709,13 @@ async fn render_detail(
             layout: layout(state, session).await?,
             head: head(state, recipe),
             details: details(state, staff, recipe).await?,
+            shown: shown_version(state, recipe, query).await?,
             delete: InlineDelete {
                 label: t(state, "recipe-delete"),
                 action: format!("{path}/verwijderen"),
                 ask_href: format!("{path}?verwijderen=1"),
                 cancel_href: path,
-                confirming,
+                confirming: query.checked("verwijderen"),
                 refused: refusals(state, &usage),
             },
             v,
@@ -649,33 +723,24 @@ async fn render_detail(
     ))
 }
 
-/// `?verwijderen=1` with the delete question open.
-#[derive(Debug, Default, Deserialize)]
-pub struct DetailQuery {
-    verwijderen: Option<String>,
-}
-
 pub async fn show(
     State(state): State<AppState>,
     staff: Staff,
     session: Session,
+    headers: HeaderMap,
+    uri: Uri,
     Path(id): Path<String>,
-    Query(query): Query<DetailQuery>,
+    Query(query): Query<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let recipe = load_recipe(&state, &id).await?;
         let v = FieldsView::of(&state, &recipe);
-        render_detail(
-            &state,
-            &staff,
-            &session,
-            StatusCode::OK,
-            &recipe,
-            v,
-            query.verwijderen.is_some(),
-        )
-        .await
+        let (query, on_page) = editor::asked_fields(&headers, &uri, query);
+        let mut page =
+            render_detail(&state, &staff, &session, StatusCode::OK, &recipe, v, &query).await?;
+        editor::replace_url(&mut page, &recipe_path(recipe.id), on_page);
+        Ok(page)
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
@@ -705,7 +770,7 @@ pub async fn delete(
                     StatusCode::CONFLICT,
                     &recipe,
                     v,
-                    false,
+                    &Fields::default(),
                 )
                 .await
             }
