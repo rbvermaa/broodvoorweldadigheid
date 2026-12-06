@@ -1768,6 +1768,10 @@
   min-width: calc(var(--size-thumb) + var(--size-thumb));
 }
 
+.staff-shell .import-name-input {
+  margin-top: var(--space-1);
+}
+
 .staff-shell .import-hydration-input {
   width: calc(var(--size-digits) + var(--space-4) + var(--border-thin) + var(--border-thin));
   text-align: right;
@@ -1813,7 +1817,8 @@
 
 /* Where the main column is narrow, a phone or beside the photos up to xl, each line takes
    two rows: what was read with its warning, then the ingredient with its grams and
-   percentage. The role and hydration of a new ingredient get a third. */
+   percentage. The name of a new ingredient sits under its choice; its role and hydration
+   get a third row. */
 @media (width < 36rem), (64rem <= width < 80rem) {
   .staff-shell .import-table,
   .staff-shell .import-table tbody,

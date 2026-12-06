@@ -690,7 +690,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
         "<option value=\"{}\" data-role=\"Flour\" selected>Tarwebloem</option>",
         tarwe.id.get()
     ));
-    review.shows_text(&english_with("import-line-new", &[("name", "roggebloem")]));
+    review.shows_text(&english("import-line-new"));
     review.shows_text(&english("import-warn-no-match"));
     review.shows_text(&english_with("import-warn-not-a-weight", &[("unit", "el")]));
     review.shows_text(&english("import-line-left-out"));
@@ -2045,10 +2045,8 @@ async fn a_new_starter_needs_a_free_name_and_a_hydration(pool: PgPool) {
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     let html = refused.text();
-    assert!(html.contains("id=\"line-9-error\""));
-    assert!(
-        section_html(&html, 3).contains(&escaped(&english("import-error-duplicate-ingredient")))
-    );
+    assert!(html.contains("id=\"new-name-9-error\""));
+    assert!(section_html(&html, 3).contains(&escaped(&english("import-error-name-twice"))));
     assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
     assert_eq!(count(&pool, "SELECT count(*) FROM ingredient").await, 1);
 }
@@ -2155,7 +2153,7 @@ async fn a_yeasted_preferment_stays_a_recipe_and_starter_lines_say_their_type(po
         "import-warn-starter-hydration-assumed",
         &[("hydration", "50%")],
     ));
-    page.shows_text(&english_with("import-line-new", &[("name", "Rye starter")]));
+    assert!(tag_of(&html, "new-name-8").contains("value=\"Rye starter\""));
     assert!(tag_of(&html, "hydration-8").contains("value=\"100\""));
     assert!(tag_of(&html, "hydration-9").contains("value=\"50\""));
 
@@ -2395,4 +2393,162 @@ async fn a_doubt_about_the_flour_or_water_shows_with_the_starter(pool: PgPool) {
         !fields.contains(&escaped(&english("import-warn-no-match"))),
         "its flour and water are not made into ingredients"
     );
+}
+
+async fn ingredient_names(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT name FROM ingredient ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .expect("ingredient names")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_ingredient_gets_the_name_typed_on_its_line(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let tarwe = flour(&pool, "Tarwebloem").await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let page = baker.get(&path).await.text();
+    let new = tag_of(&page, "new-name-1");
+    assert!(new.contains("value=\"roggebloem\""), "{new}");
+    assert!(!new.contains(" hidden"), "{new}");
+    assert!(new.contains("aria-labelledby=\"new-name-1-label import-read-1\""));
+    let existing = tag_of(&page, "new-name-0");
+    assert!(existing.contains("value=\"tarwebloem\""), "{existing}");
+    assert!(existing.contains(" hidden"), "{existing}");
+    assert!(tag_of(&page, "new-name-0-label").contains(" hidden"));
+    assert!(
+        !page.contains("id=\"new-name-3\""),
+        "a line left out has no fields"
+    );
+
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", &tarwe.id.get().to_string()),
+                ("new-name-0", "tarwebloem"),
+                ("line-1", "new"),
+                ("new-name-1", "  Roggemeel fijn "),
+                ("role-1", "flour"),
+                ("line-2", "new"),
+                ("role-2", "water"),
+            ],
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.text());
+    assert_eq!(
+        ingredient_names(&pool).await,
+        ["Tarwebloem", "Roggemeel fijn", "water"],
+        "a form without the name field uses the name read"
+    );
+    assert!(page.contains(&escaped("100 g roggebloem")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_name_is_checked_on_its_line(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let tarwe = flour(&pool, "Tarwebloem").await.id.get().to_string();
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let long = "a".repeat(81);
+    let too_long = english_with("import-error-name-long", &[("max", "80")]);
+    let cases = [
+        ("", english("ingredient-error-name")),
+        ("   ", english("ingredient-error-name")),
+        (long.as_str(), too_long),
+        ("TARWEBLOEM", english("import-error-duplicate-ingredient")),
+    ];
+    for (typed, message) in cases {
+        let refused = baker
+            .post(
+                &format!("{path}/create"),
+                &[
+                    ("name", "Fotobrood"),
+                    ("kind", "dough"),
+                    ("line-0", &tarwe),
+                    ("line-1", "new"),
+                    ("new-name-1", typed),
+                    ("role-1", "flour"),
+                    ("line-2", "new"),
+                    ("new-name-2", "Kraanwater"),
+                    ("role-2", "water"),
+                ],
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
+        let html = refused.text();
+        let line = html.split("<tbody").nth(2).expect("the second line");
+        let line = &line[..line.find("</tbody>").expect("its end")];
+        assert!(line.contains("id=\"new-name-1-error\""), "{typed}: {line}");
+        assert!(line.contains(&escaped(&message)), "{typed}: {line}");
+        let field = tag_of(&html, "new-name-1");
+        assert!(
+            field.contains(&format!("value=\"{}\"", typed.trim())),
+            "{field}"
+        );
+        assert!(field.contains("aria-describedby=\"new-name-1-error\""));
+        assert!(field.contains("aria-invalid=\"true\""));
+        assert!(!field.contains(" hidden"));
+        assert!(tag_of(&html, "new-name-2").contains("value=\"Kraanwater\""));
+        assert!(!html.contains("id=\"new-name-2-error\""));
+        refused.shows_text("100 g roggebloem");
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
+    assert_eq!(ingredient_names(&pool).await, ["Tarwebloem"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_new_name_on_two_lines_is_one_ingredient(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(READ))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let fields = |role: &'static str| {
+        [
+            ("name", "Fotobrood"),
+            ("kind", "dough"),
+            ("line-0", "new"),
+            ("new-name-0", "Meel"),
+            ("role-0", "flour"),
+            ("line-1", "new"),
+            ("new-name-1", "meel"),
+            ("role-1", role),
+            ("line-2", "new"),
+            ("new-name-2", "water"),
+            ("role-2", "water"),
+        ]
+    };
+    let refused = baker
+        .post(&format!("{path}/create"), &fields("other"))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    assert!(html.contains("id=\"new-name-1-error\""));
+    refused.shows_text(&english("import-error-name-twice"));
+    assert!(!html.contains("id=\"new-name-0-error\""));
+    assert!(ingredient_names(&pool).await.is_empty());
+
+    let made = baker
+        .post(&format!("{path}/create"), &fields("flour"))
+        .await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.text());
+    assert_eq!(ingredient_names(&pool).await, ["Meel", "water"]);
+    let lines = ingredient_lines(&pool, made_recipe(&made)).await;
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[0].0, "Meel");
+    assert_eq!(lines[1].0, "Meel");
 }

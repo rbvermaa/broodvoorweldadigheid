@@ -53,6 +53,8 @@ const MAX_FILENAME_CHARS: usize = 255;
 /// What the file input offers; iOS then hands over HEIC photos as JPEG.
 pub const ACCEPT: &str = "image/jpeg,image/png,image/webp";
 const NEW: &str = "new";
+/// The longest name the review takes for a new ingredient, in characters.
+const MAX_NEW_NAME: usize = 80;
 /// The values of a preferment's "use as" field: one starter ingredient, or its own recipe.
 const AS_STARTER: &str = "starter";
 const AS_RECIPE: &str = "recipe";
@@ -985,6 +987,8 @@ struct Review {
     notes: String,
     /// Per line: an ingredient id or [`NEW`]; empty for a sub-recipe line.
     choices: Vec<String>,
+    /// Per line: the name a new ingredient gets.
+    names: Vec<String>,
     roles: Vec<String>,
     hydrations: Vec<String>,
 }
@@ -1034,6 +1038,9 @@ impl Review {
                     Match::Section(_) => String::new(),
                 })
                 .collect(),
+            names: flat_lines(proposal)
+                .map(|(_, line)| new_name(line))
+                .collect(),
             roles: flat_lines(proposal)
                 .map(|(_, line)| line.role.code().to_owned())
                 .collect(),
@@ -1046,6 +1053,7 @@ impl Review {
     /// The form as posted. A preferment that can be a starter ingredient posts only the
     /// fields of the choice made (`design/app.js` switches the others off); the other
     /// choice keeps what was proposed, so it is still filled in when the baker switches.
+    /// A form without a line's name field keeps the name proposed.
     fn posted(fields: &Fields, proposal: &Proposal) -> Self {
         let mut proposed = Self::proposed(proposal);
         let section_of: Vec<usize> = flat_lines(proposal).map(|(s, _)| s).collect();
@@ -1062,15 +1070,17 @@ impl Review {
                 .into_iter()
                 .enumerate()
                 .map(|(i, proposed)| {
-                    if on[section_of[i]] {
+                    let field = format!("{prefix}-{i}");
+                    if on[section_of[i]] || (prefix == "new-name" && !fields.checked(&field)) {
                         proposed
                     } else {
-                        fields.text(&format!("{prefix}-{i}")).to_owned()
+                        fields.text(&field).to_owned()
                     }
                 })
                 .collect()
         };
         Self {
+            names: each("new-name", std::mem::take(&mut proposed.names)),
             choices: each("line", std::mem::take(&mut proposed.choices)),
             roles: each("role", std::mem::take(&mut proposed.roles)),
             hydrations: each("hydration", std::mem::take(&mut proposed.hydrations)),
@@ -1138,8 +1148,10 @@ struct LineView {
     sub_starter_on: bool,
     choice: String,
     options: Vec<ChoiceOption>,
-    /// A new ingredient is chosen: its role and hydration fields show.
+    /// A new ingredient is chosen: its name, role and hydration fields show.
     new: bool,
+    name: String,
+    name_value: String,
     /// The role of the chosen ingredient, shown instead of the role field.
     role_text: String,
     role: String,
@@ -1341,7 +1353,7 @@ fn line_view(
     if sub.is_empty() {
         options.push(ChoiceOption {
             value: NEW.to_owned(),
-            label: t_with(state, "import-line-new", &[("name", new_name(line))]),
+            label: t(state, "import-line-new"),
             selected: chosen == NEW,
             role: String::new(),
         });
@@ -1404,6 +1416,8 @@ fn line_view(
         choice: format!("line-{i}"),
         options,
         new,
+        name: format!("new-name-{i}"),
+        name_value: review.names.get(i).cloned().unwrap_or_default(),
         role_text,
         role: format!("role-{i}"),
         roles: IngredientRole::ALL
@@ -1934,26 +1948,48 @@ fn plan(
                 } else {
                     None
                 };
-                let name = new_name(line);
-                let key = i18n::search_key(&name);
-                // The name of a new starter that stands for a section is not this line's.
-                if starters.values().any(|part| {
-                    matches!(part, Some(Part::New(at))
-                        if i18n::search_key(&new_ingredients[*at].name) == key)
-                }) {
+                let name = review.names.get(index).map_or("", |name| name.trim());
+                let key = i18n::search_key(name);
+                let name_field = format!("new-name-{index}");
+                if name.is_empty() {
+                    errors.add(&name_field, t(state, "ingredient-error-name"));
+                    continue;
+                }
+                if name.chars().count() > MAX_NEW_NAME {
                     errors.add(
-                        &format!("line-{index}"),
-                        t(state, "import-error-duplicate-ingredient"),
+                        &name_field,
+                        t_with(
+                            state,
+                            "import-error-name-long",
+                            &[("max", MAX_NEW_NAME.to_string())],
+                        ),
                     );
                     continue;
                 }
-                let at = new_ingredients
+                if by_id
+                    .values()
+                    .any(|ingredient| i18n::search_key(&ingredient.name) == key)
+                {
+                    errors.add(&name_field, t(state, "import-error-duplicate-ingredient"));
+                    continue;
+                }
+                let at = match new_ingredients
                     .iter()
                     .position(|new| i18n::search_key(&new.name) == key)
-                    .unwrap_or_else(|| {
+                {
+                    Some(at) => {
+                        if new_ingredients[at].role != role
+                            || new_ingredients[at].hydration != hydration
+                        {
+                            errors.add(&name_field, t(state, "import-error-name-twice"));
+                            continue;
+                        }
+                        at
+                    }
+                    None => {
                         new_in.push(s);
                         new_ingredients.push(IngredientInput {
-                            name,
+                            name: name.to_owned(),
                             label_name: String::new(),
                             role,
                             hydration,
@@ -1961,8 +1997,9 @@ fn plan(
                             allergens: std::collections::BTreeSet::new(),
                         });
                         new_ingredients.len() - 1
-                    });
-                (Part::New(at), new_ingredients[at].role)
+                    }
+                };
+                (Part::New(at), role)
             } else if let Some(ingredient) = by_id.get(choice) {
                 (Part::Existing(ingredient.id), ingredient.role)
             } else {

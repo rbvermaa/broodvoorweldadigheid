@@ -244,15 +244,16 @@ document.addEventListener("click", (event) => {
   });
 });
 
-// The recipe import review (templates/staff/recipe_import_task.html): role and hydration
-// count only for a new ingredient; a chosen ingredient shows its own role.
+// The recipe import review (templates/staff/recipe_import_task.html): name, role and
+// hydration count only for a new ingredient; a chosen ingredient shows its own role.
 const importLine = (line) => {
   const choice = line.querySelector("[data-import-choice]");
   const role = line.querySelector("[data-import-role]");
   const fresh = choice.value === "new";
   line.querySelector("[data-import-role-text]").textContent = fresh ? "" : choice.selectedOptions[0]?.dataset.role ?? "";
   const hydration = line.querySelector("[data-import-hydration]");
-  for (const [field, shown] of [[role, fresh], [hydration, fresh && role.value === "starter"]]) {
+  const name = line.querySelector("[data-import-name]");
+  for (const [field, shown] of [[name, fresh], [role, fresh], [hydration, fresh && role.value === "starter"]]) {
     field.hidden = !shown;
     line.querySelector(`label[for="${field.id}"]`).hidden = !shown;
   }
