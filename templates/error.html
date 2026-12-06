@@ -1,7 +1,11 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% block title %}{{ layout.t(title)? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("sky", true) %}
 <h1>{{ layout.t(title)? }}</h1>
 <p>{{ layout.t(text)? }}</p>
 <p><a href="/">{{ layout.t("error-back-home")? }}</a></p>
+{% endcall %}
 {% endblock %}

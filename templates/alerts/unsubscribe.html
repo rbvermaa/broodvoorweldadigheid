@@ -1,11 +1,15 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% import "components/button.html" as b %}
 {% block title %}{{ layout.t("alerts-unsubscribe-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("sky", true) %}
 <h1>{{ layout.t("alerts-unsubscribe-title")? }}</h1>
+<form class="card" method="post" action="{{ action }}">
 <p>{{ layout.t("alerts-unsubscribe-text")? }}</p>
-<form method="post" action="{{ action }}">
 <input type="hidden" name="List-Unsubscribe" value="One-Click">
 {% call b::button(layout.t("alerts-unsubscribe-submit")?, kind = "submit") %}{% endcall %}
 </form>
+{% endcall %}
 {% endblock %}

@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as l %}
 {% block title %}{{ layout.t("order-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+{% call l::page("lilac", true) %}
 <h1>{{ layout.t("order-title")? }}</h1>
 {% include "shop/order_status.html" %}
+{% endcall %}
 {% endblock %}

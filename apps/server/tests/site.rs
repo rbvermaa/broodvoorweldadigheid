@@ -207,6 +207,21 @@ async fn faq_shows_the_seeded_questions(pool: PgPool) {
     );
     assert!(reply.body.contains("<strong>De Proef</strong>"));
     assert!(reply.body.contains("href=\"/contact\""));
+    assert!(
+        reply.body.contains(
+            "<div class=\"panel\" data-tone=\"sky\">
+<div class=\"wrap wrap-reading\">"
+        ),
+        "{}",
+        reply.body
+    );
+    assert_eq!(
+        reply
+            .body
+            .matches("<section class=\"card faq-item\" aria-labelledby=\"vraag-")
+            .count(),
+        reply.body.matches("<h2 id=\"vraag-").count()
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -300,7 +315,7 @@ async fn contact_page_has_the_form_and_a_hidden_trap(pool: PgPool) {
     assert!(
         reply
             .body
-            .contains("<form class=\"contact-form\" method=\"post\" action=\"/contact\">")
+            .contains("<form class=\"card contact-form\" method=\"post\" action=\"/contact\">")
     );
     assert!(
         reply

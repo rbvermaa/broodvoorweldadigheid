@@ -5409,10 +5409,19 @@ async fn the_public_donation_page_shows_totals_only_from_five_orders(pool: PgPoo
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
     let total = paid.order.total.cents() + 4 * more[0].total.cents();
     page.shows(&format!(
-        "{}: {}",
+        "<p class=\"giving\"><span>{}</span><strong class=\"giving-amount\">{}</strong><span>met 1 Bread Drop</span></p>",
         dutch("giften-total"),
         i18n::money(total)
     ));
+    page.shows("<main id=\"inhoud\" class=\"site-main site-main-bands\">");
+    page.shows("<div class=\"panel\" data-tone=\"sage\">");
+    page.shows(&format!(
+        "<article class=\"card charity\">
+<h3>Voedselbank</h3>
+<p class=\"charity-amount\">{}</p>",
+        i18n::money(total)
+    ));
+    assert_eq!(page.text.matches(&dutch("giften-drops-title")).count(), 1);
     page.shows("<svg class=\"chart-svg\"");
     page.shows(&format!("<li>Voedselbank: {}</li>", i18n::money(total)));
     page.shows(&dutch("giften-col-drop"));

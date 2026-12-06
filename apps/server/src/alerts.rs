@@ -176,7 +176,7 @@ fn message(
         state,
         status,
         &Message {
-            layout: Layout::new(state),
+            layout: Layout::new(state).with_drop_alerts(shown),
             title,
             text,
             kind,

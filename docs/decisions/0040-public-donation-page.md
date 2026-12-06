@@ -27,3 +27,7 @@ Limits:
   put the old value back for up to 30 seconds on that server. `/giften` reads the
   database itself.
 - Someone who knows 4 of the 5 amounts behind a total can work out the fifth.
+
+Changed 2026-12-06 (ADR 0064, slice 3): the totals per charity are cards (name, description,
+amount) instead of a table; the chart and the table per Bread Drop stay. The same amounts
+are shown or hidden as before.

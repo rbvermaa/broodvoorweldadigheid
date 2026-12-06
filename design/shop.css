@@ -186,6 +186,12 @@
   min-height: var(--size-target);
   margin: 0;
   color: var(--color-shop-ink);
+  text-decoration: none;
+  text-underline-offset: var(--space-2);
+}
+
+.shop-page .site-footer-links a:hover {
+  text-decoration: underline;
 }
 
 /* A page that sets class site-main-bands on main lays its panels edge to edge; each
@@ -930,7 +936,229 @@
   margin-top: 0;
 }
 
+/* A page in one band (layout.html page). Text, alerts and single forms keep the reading
+   width; cards with a table or a grid take the width of the page. */
+.shop .wrap-reading > *,
+.shop .wrap > :is(.alert, .empty-state),
+.shop .card-text {
+  max-width: var(--size-content);
+}
+
+.shop .card.form-stack {
+  gap: 0;
+}
+
+.shop .split .form-stack {
+  max-width: none;
+}
+
+.shop .card > form:not(:last-child),
+.shop .card > .button:not(:last-child) {
+  margin-bottom: var(--space-5);
+}
+
+.shop .card > h2,
+.shop .faq-item > h2 {
+  font-size: var(--font-size-2xl);
+}
+
+.shop .card .table-caption {
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.shop .card > .chart {
+  margin-bottom: 0;
+}
+
+.shop .link-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Checkout and the order page: what is ordered as lines with the total under a dotted
+   line, the drop's facts below it, and the pay button as wide as the card. */
+.shop .order-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.shop .order-summary > * {
+  margin: 0;
+}
+
+.shop .order-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .order-lines {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.shop .order-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.shop .order-line-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.shop .order-summary .cart-total {
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.shop .order-summary .drop-facts {
+  grid-template-columns: minmax(0, auto);
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: var(--border-thick) dotted var(--color-shop-line);
+}
+
+.shop .order-summary .drop-fact {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.shop .order-summary .drop-fact :is(dt, dd) {
+  grid-column: auto;
+}
+
+/* "Mijn bestellingen": one soft card per order. On a phone two lines (number and status,
+   then bakdatum and total); from md one line in shared columns. */
+.shop .order-rows {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  list-style: none;
+}
+
+.shop .order-row {
+  display: grid;
+  grid-template-columns: minmax(0, auto) max-content;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-shop-field);
+  background: var(--color-shop-card);
+  box-shadow: var(--shadow-shop-card);
+}
+
+.shop .order-row-number {
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .order-row-status,
+.shop .order-row-total {
+  justify-self: end;
+}
+
+.shop .order-row-total {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The donation page: the total as one dark green block, a card per charity. */
+.shop .giving {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: var(--size-tile-max);
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5);
+  border-radius: var(--radius-shop-card);
+  background: var(--color-shop-sage-ink);
+  color: var(--color-shop-paper);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .giving-amount {
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-shop-display);
+  line-height: var(--line-height-shop-heading);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop .charities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+
+.shop .charity {
+  display: flex;
+  flex: 1 1 var(--size-tile);
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: var(--size-tile-max);
+  margin: 0;
+}
+
+.shop .charity > * {
+  margin: 0;
+}
+
+.shop .charity-amount {
+  margin-top: auto;
+  padding-top: var(--space-2);
+  color: var(--color-shop-sage-ink);
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-shop-heading);
+}
+
 @media (min-width: 48rem) {
+  .shop .order-rows {
+    grid-template-columns: [number] max-content [date] auto [status] max-content [total] max-content [row-end];
+  }
+
+  .shop .order-row {
+    grid-column: number / row-end;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-6);
+  }
+
+  .shop .order-row > * {
+    grid-row: 1;
+  }
+
+  .shop .order-row-number {
+    grid-column: number;
+  }
+
+  .shop .order-row-date {
+    grid-column: date;
+  }
+
+  .shop .order-row-status {
+    grid-column: status;
+    justify-self: start;
+  }
+
+  .shop .order-row-total {
+    grid-column: total;
+  }
+
   :where(.shop) h1 {
     font-size: var(--font-size-shop-display);
   }
