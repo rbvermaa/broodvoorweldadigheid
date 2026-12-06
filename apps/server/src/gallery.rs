@@ -264,7 +264,7 @@ impl<'a> Gallery<'a> {
                         open: true,
                     }),
                     pickups: vec![DropPickup {
-                        when: t("gallery-pickup-morning")?,
+                        when: t("gallery-drop-pickup")?,
                         datetime: "2026-12-05T10:00+01:00".to_string(),
                         location: t("gallery-drop-place")?,
                         address: place.clone(),
@@ -294,13 +294,13 @@ impl<'a> Gallery<'a> {
                     status: None,
                     pickups: vec![
                         DropPickup {
-                            when: t("gallery-pickup-afternoon")?,
+                            when: t("gallery-drop-pickup-year")?,
                             datetime: "2027-01-09T14:00+01:00".to_string(),
                             location: long.clone(),
                             address: place.clone(),
                         },
                         DropPickup {
-                            when: t("gallery-pickup-morning")?,
+                            when: t("gallery-drop-pickup-next-day")?,
                             datetime: "2027-01-10T10:00+01:00".to_string(),
                             location: t("gallery-drop-place")?,
                             address: place.clone(),

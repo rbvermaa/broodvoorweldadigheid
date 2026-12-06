@@ -618,7 +618,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <dl class="drop-facts">
 <div class="drop-fact">
 <dt>Ophalen</dt>
-<dd><span><time datetime="2026-12-05T10:00+01:00">10:00–12:00</time> De Proef</span><span class="drop-fact-detail">Kerkweg, Frederiksoord</span></dd>
+<dd><span><time datetime="2026-12-05T10:00+01:00">za 5 dec 10:00–12:00</time> De Proef</span><span class="drop-fact-detail">Kerkweg, Frederiksoord</span></dd>
 </div>
 <div class="drop-fact">
 <dt>Bestellen tot</dt>
