@@ -241,6 +241,11 @@ import-line-read = Read
 import-line-warnings = Warnings
 import-line-section = Under “{ $section }”
 import-line-left-out = Left out: there is no amount to work with. Add it in the recipe afterwards.
+import-total = Total as read: { $grams } g
+import-total-uncounted = { $n ->
+    [one] 1 line without a weight is not counted.
+   *[other] { $n } lines without a weight are not counted.
+}
 import-method = Method
 import-notes = Notes
 import-create = Create draft recipe
@@ -256,6 +261,7 @@ import-warn-flour-rescaled = The flour added up to { $from }; it is scaled to ex
 import-warn-no-main-flour = This part has no flour: the percentages are of the starter’s flour, of the line printed as 100%, or shares of the weight.
 import-warn-dough-weight-unreadable = The dough weight could not be read.
 import-warn-dough-weight-ambiguous = The dough weight could mean thousands or decimals. Check it.
+import-warn-total-differs = The photo gives { $printed } g in total, but the lines add up to { $sum } g. The lines count. Check them against the photo.
 import-warn-amount-unreadable = The amount could not be read as a number.
 import-warn-ambiguous-number = The number could mean thousands or decimals. Check it.
 import-warn-not-a-weight = “{ $unit }” is not a weight. Add the grams in the recipe.
@@ -280,6 +286,7 @@ import-switch = Read with this instead
 recipe-source = Source
 recipe-source-import = { $date } · { $who } · { $model }
 recipe-source-photo = Photo { $n }: { $name }
+recipe-source-weight = View at the photo’s weight ({ $grams } g)
 import-no-model = No model is set up on this server. Read the photos with the Claude or Gemini app and paste the answer here.
 import-read-with = Read with
 import-read-with-hint = A model on the server reads by itself. With a chat app you copy a prompt, attach the photos there and paste the answer back.

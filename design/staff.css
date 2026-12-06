@@ -1701,7 +1701,7 @@
 .staff-shell .import-table-wrap {
   position: relative;
   max-width: 100%;
-  margin: 0 0 var(--space-4);
+  margin: 0;
   overflow-x: auto;
 }
 
@@ -1780,6 +1780,13 @@
 .staff-shell .import-table .import-num {
   text-align: right;
   white-space: nowrap;
+}
+
+/* Grams and percentage sit level with the ingredient choice, also when the name of a new
+   ingredient makes its cell taller. */
+.staff-shell .import-row :is(.import-grams, .import-pct) {
+  line-height: var(--size-control);
+  vertical-align: top;
 }
 
 .staff-shell .import-flag {
@@ -1884,6 +1891,10 @@
     grid-column: pct;
   }
 
+  .staff-shell .import-row :is(.import-grams, .import-pct) {
+    align-self: start;
+  }
+
   .staff-shell .import-role {
     grid-row: extra;
     grid-column: main;
@@ -1920,6 +1931,16 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
+}
+
+.staff-shell .import-part {
+  margin-bottom: var(--space-4);
+}
+
+.staff-shell .import-total {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .staff-shell .import-part + .import-part {

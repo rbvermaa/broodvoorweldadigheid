@@ -241,6 +241,11 @@ import-line-read = Gelezen
 import-line-warnings = Waarschuwingen
 import-line-section = Onder “{ $section }”
 import-line-left-out = Weggelaten: er is geen hoeveelheid om mee te rekenen. Voeg hem daarna toe in het recept.
+import-total = Totaal zoals gelezen: { $grams } g
+import-total-uncounted = { $n ->
+    [one] 1 regel zonder gewicht telt niet mee.
+   *[other] { $n } regels zonder gewicht tellen niet mee.
+}
 import-method = Werkwijze
 import-notes = Notities
 import-create = Conceptrecept maken
@@ -256,6 +261,7 @@ import-warn-flour-rescaled = De bloem kwam uit op { $from }; hij is geschaald na
 import-warn-no-main-flour = Dit deel heeft geen bloem: de percentages zijn van de bloem in de desem, van de regel die op 100% staat, of delen van het gewicht.
 import-warn-dough-weight-unreadable = Het deeggewicht was niet te lezen.
 import-warn-dough-weight-ambiguous = Het deeggewicht kan duizenden of decimalen zijn. Controleer het.
+import-warn-total-differs = De foto geeft { $printed } g in totaal, maar de regels zijn samen { $sum } g. De regels tellen. Vergelijk ze met de foto.
 import-warn-amount-unreadable = De hoeveelheid was niet als getal te lezen.
 import-warn-ambiguous-number = Het getal kan duizenden of decimalen zijn. Controleer het.
 import-warn-not-a-weight = “{ $unit }” is geen gewicht. Voeg de grammen toe in het recept.
@@ -280,6 +286,7 @@ import-switch = Hiermee lezen
 recipe-source = Bron
 recipe-source-import = { $date } · { $who } · { $model }
 recipe-source-photo = Foto { $n }: { $name }
+recipe-source-weight = Bekijk op het gewicht van de foto ({ $grams } g)
 import-no-model = Er is op deze server geen model ingesteld. Lees de foto's met de app van Claude of Gemini en plak het antwoord hier.
 import-read-with = Lezen met
 import-read-with-hint = Een model op de server leest zelf. Met een chat-app kopieer je een prompt, voeg je daar de foto's toe en plak je het antwoord terug.

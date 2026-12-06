@@ -152,6 +152,15 @@ fn english_with(id: &str, args: &[(&str, &str)]) -> String {
         .expect("message")
 }
 
+fn english_count(id: &str, n: i64) -> String {
+    let mut fluent = FluentArgs::new();
+    fluent.set("n", n);
+    Translator::english()
+        .expect("English texts")
+        .t(id, Some(&fluent))
+        .expect("message")
+}
+
 fn escaped(text: &str) -> String {
     text.replace('&', "&#38;")
         .replace('<', "&#60;")
@@ -694,6 +703,8 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
     review.shows_text(&english("import-warn-no-match"));
     review.shows_text(&english_with("import-warn-not-a-weight", &[("unit", "el")]));
     review.shows_text(&english("import-line-left-out"));
+    review.shows_text(&english_with("import-total", &[("grams", "850")]));
+    review.shows_text(&english_count("import-total-uncounted", 1));
     review.shows("1. Alles mengen\n2. Bakken op 230 graden");
     review.shows(&format!("href=\"{path}/photos/0\""));
 
@@ -723,7 +734,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
     let location = made.header(LOCATION.as_str()).to_owned();
     let id: i64 = location
         .strip_prefix("/staff/recipes/")
-        .and_then(|rest| rest.strip_suffix("?nieuw=1"))
+        .and_then(|rest| rest.strip_suffix("?nieuw=1&gewicht=850"))
         .expect("recipe page")
         .parse()
         .expect("id");
@@ -802,6 +813,13 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
         ],
     ));
     page.shows(&format!("href=\"{path}/photos/0\""));
+    page.shows(&format!("href=\"/staff/recipes/{id}?gewicht=850\""));
+    page.shows_text(&english_with("recipe-source-weight", &[("grams", "850")]));
+    assert_eq!(
+        scaled_grams(&pool, recipe_id, 850).await,
+        [400, 100, 350],
+        "at the photo's weight every line weighs what was read"
+    );
     baker
         .get(&path)
         .await
@@ -2551,4 +2569,246 @@ async fn the_same_new_name_on_two_lines_is_one_ingredient(pool: PgPool) {
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert_eq!(lines[0].0, "Meel");
     assert_eq!(lines[1].0, "Meel");
+}
+
+/// The grams of a recipe's own lines when its draft is scaled to `grams`.
+async fn scaled_grams(pool: &PgPool, recipe: RecipeId, grams: u64) -> Vec<u64> {
+    let mut conn = pool.acquire().await.expect("conn");
+    let versions = store::versions(&mut conn, recipe).await.expect("versions");
+    let formula = store::formula(&mut conn, versions[0].id)
+        .await
+        .expect("formula");
+    formula
+        .scale(grams)
+        .expect("lines")
+        .iter()
+        .map(|line| line.grams)
+        .collect()
+}
+
+async fn source_dough(pool: &PgPool, name: &str) -> Option<i32> {
+    sqlx::query_scalar("SELECT source_dough_g FROM recipe WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .expect("recipe")
+}
+
+/// The text of a section's total paragraph; empty when it has none.
+fn total_of(html: &str, s: usize) -> String {
+    let section = section_html(html, s);
+    section
+        .split_once("<p class=\"import-total\">")
+        .and_then(|(_, rest)| rest.split_once("</p>"))
+        .map(|(total, _)| total.replace("<strong>", "").replace("</strong>", ""))
+        .unwrap_or_default()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_printed_weight_that_does_not_fit_the_lines_is_flagged(pool: PgPool) {
+    let printed = |grams: &str| {
+        completion(&READ.replace(
+            "\"dough_weight_g\": null",
+            &format!("\"dough_weight_g\": \"{grams}\""),
+        ))
+    };
+    let model = fake_model(vec![(200, printed("900")), (200, printed("851"))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let warning = |printed: &str| {
+        english_with(
+            "import-warn-total-differs",
+            &[("printed", printed), ("sum", "850")],
+        )
+    };
+
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+    let review = baker.get(&path).await;
+    review.shows_text(&warning("900"));
+    review.shows_text(&english_with("import-total", &[("grams", "850")]));
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Fotobrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "flour"),
+                ("line-2", "new"),
+                ("role-2", "water"),
+            ],
+        )
+        .await;
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        made.header(LOCATION.as_str()),
+        format!("/staff/recipes/{}?nieuw=1&gewicht=850", recipe.get()),
+        "the lines count, not the printed weight"
+    );
+    assert_eq!(source_dough(&pool, "Fotobrood").await, Some(850));
+    let per_piece: Option<i32> = sqlx::query_scalar("SELECT dough_g_per_piece FROM recipe")
+        .fetch_one(&pool)
+        .await
+        .expect("recipe");
+    assert_eq!(per_piece, None, "a batch on a photo is not a piece");
+
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    wait_until_read(&pool, task).await;
+    let review = baker
+        .get(&format!("/staff/recipes/import/{}", task.get()))
+        .await;
+    review.shows_text(&english_with("import-total", &[("grams", "850")]));
+    review.lacks(&escaped(&warning("851")));
+}
+
+/// A recipe printed in percentages only, with a dough weight.
+const PERCENTAGES: &str = r#"{
+    "name": "Procentenbrood",
+    "kind": "brood",
+    "dough_weight_g": "1700",
+    "lines": [
+        {"text": "100% tarwebloem", "name": "tarwebloem", "amount": "100", "unit": "%", "role_hint": "flour", "section": null},
+        {"text": "70% water", "name": "water", "amount": "70", "unit": "%", "role_hint": "water", "section": null}
+    ],
+    "steps": [],
+    "notes": null
+}"#;
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_photo_in_percentages_has_no_total_and_no_weight_to_open_at(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(PERCENTAGES))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("recept.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let review = baker.get(&path).await;
+    assert_eq!(review.status, StatusCode::OK);
+    review.shows_text("100% tarwebloem");
+    review.lacks("import-total\"");
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &[
+                ("name", "Procentenbrood"),
+                ("kind", "dough"),
+                ("line-0", "new"),
+                ("role-0", "flour"),
+                ("line-1", "new"),
+                ("role-1", "water"),
+            ],
+        )
+        .await;
+    let recipe = made_recipe(&made);
+    assert_eq!(
+        made.header(LOCATION.as_str()),
+        format!("/staff/recipes/{}?nieuw=1", recipe.get())
+    );
+    assert_eq!(source_dough(&pool, "Procentenbrood").await, None);
+    let page = baker.get(&format!("/staff/recipes/{}", recipe.get())).await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows_text(&english("recipe-source"));
+    page.lacks("gewicht=1700");
+    page.lacks("photo’s weight");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_part_shows_its_total_and_its_recipe_keeps_it(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    let html = baker.get(&path).await.text();
+    let total = |grams: &str| english_with("import-total", &[("grams", grams)]);
+    assert_eq!(
+        total_of(&html, 0),
+        total("120"),
+        "also for a part proposed as a starter ingredient"
+    );
+    assert_eq!(total_of(&html, 1), total("900"), "with the schmear's line");
+    assert_eq!(total_of(&html, 2), total("108"));
+    assert_eq!(total_of(&html, 3), total("240"));
+    let desem = section_html(&html, 0);
+    let table = desem.find("<table").expect("table");
+    let hidden = desem[..table]
+        .rfind("<fieldset")
+        .map(|at| &desem[at..table])
+        .expect("fieldset");
+    assert!(hidden.contains(" hidden"), "{hidden}");
+    let after = &desem[desem.find("</table>").expect("table end")..];
+    assert!(
+        after.find("</fieldset>").expect("fieldset end")
+            < after.find("import-total").expect("total"),
+        "the total is outside the hidden lines"
+    );
+
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&section_fields(true)))
+        .await;
+    let main = made_recipe(&made);
+    assert_eq!(
+        made.header(LOCATION.as_str()),
+        format!("/staff/recipes/{}?nieuw=1&gewicht=900", main.get())
+    );
+    for (name, grams) in [
+        ("Kaneelbroodjes", 900),
+        ("Kaneelbroodjes – Desem", 120),
+        ("Kaneelbroodjes – Kaneelsuiker", 108),
+        ("Kaneelbroodjes – Kaneelboter", 240),
+    ] {
+        assert_eq!(source_dough(&pool, name).await, Some(grams), "{name}");
+    }
+    assert_eq!(
+        scaled_grams(&pool, main, 900).await,
+        [200, 200, 140, 120, 240]
+    );
+    let sugar: i64 = sqlx::query_scalar("SELECT id FROM recipe WHERE name = $1")
+        .bind("Kaneelbroodjes – Kaneelsuiker")
+        .fetch_one(&pool)
+        .await
+        .expect("sugar");
+    assert_eq!(
+        scaled_grams(&pool, RecipeId::new(sugar), 108).await,
+        [100, 8]
+    );
+    let page = baker.get(&format!("/staff/recipes/{sugar}")).await;
+    page.shows(&format!("href=\"/staff/recipes/{sugar}?gewicht=108\""));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_part_left_out_or_made_a_starter_is_not_a_recipe_with_a_weight(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+    let mut fields = starter_fields("new", "Volkoren desem", "100");
+    fields.retain(|(field, _)| field != "add-3");
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    let main = made_recipe(&made);
+    assert_eq!(
+        made.header(LOCATION.as_str()),
+        format!("/staff/recipes/{}?nieuw=1&gewicht=660", main.get()),
+        "without the schmear, with the starter as an ingredient"
+    );
+    assert_eq!(scaled_grams(&pool, main, 660).await, [200, 200, 140, 120]);
+    assert_eq!(
+        source_dough(&pool, "Kaneelbroodjes – Kaneelboter").await,
+        Some(240)
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM recipe WHERE source_dough_g IS NOT NULL"
+        )
+        .await,
+        3
+    );
 }

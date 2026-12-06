@@ -404,6 +404,51 @@ pub async fn set_dough_per_piece(
     .try_into()
 }
 
+/// The heaviest dough weight kept from an import, in grams; the same bound as a batch's.
+pub const MAX_SOURCE_DOUGH_G: u32 = 1_000_000;
+
+/// Keeps the dough weight at which the recipe weighs what its photos say (F20).
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::Invalid`] (`source_dough_g`) outside 1 to
+/// [`MAX_SOURCE_DOUGH_G`].
+pub async fn set_source_dough(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    grams: u32,
+) -> Result<(), Error> {
+    let grams = i32::try_from(grams)
+        .ok()
+        .filter(|_| (1..=MAX_SOURCE_DOUGH_G).contains(&grams))
+        .ok_or(Error::Invalid("source_dough_g"))?;
+    let updated = sqlx::query!(
+        "UPDATE recipe SET source_dough_g = $2 WHERE id = $1",
+        id.get(),
+        grams,
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+/// The dough weight kept by [`set_source_dough`]; `None` when there is none, or no such
+/// recipe.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn source_dough(conn: &mut PgConnection, id: RecipeId) -> Result<Option<u32>, Error> {
+    sqlx::query_scalar!("SELECT source_dough_g FROM recipe WHERE id = $1", id.get())
+        .fetch_optional(conn)
+        .await?
+        .flatten()
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| Error::Corrupt("recipe.source_dough_g".to_owned()))
+}
+
 /// The compound ingredient name of every recipe that shows as one (F17).
 ///
 /// # Errors

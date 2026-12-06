@@ -260,6 +260,46 @@ async fn a_recipe_keeps_its_dough_weight_per_piece(mut conn: PoolConnection<Post
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recipe_keeps_the_dough_weight_of_its_photos(mut conn: PoolConnection<Postgres>) {
+    let (id, _) = recipe(&mut conn, "Desembrood wit", RecipeKind::Dough).await;
+    assert_eq!(store::source_dough(&mut conn, id).await.unwrap(), None);
+
+    store::set_source_dough(&mut conn, id, 1_920).await.unwrap();
+    assert_eq!(
+        store::source_dough(&mut conn, id).await.unwrap(),
+        Some(1_920)
+    );
+    assert_eq!(
+        store::get(&mut conn, id).await.unwrap().dough_g_per_piece,
+        None,
+        "a batch on a photo is not a piece"
+    );
+
+    for wrong in [0, store::MAX_SOURCE_DOUGH_G + 1] {
+        let refused = store::set_source_dough(&mut conn, id, wrong).await;
+        assert!(
+            matches!(refused, Err(Error::Invalid("source_dough_g"))),
+            "{wrong}: {refused:?}"
+        );
+    }
+    assert_eq!(
+        store::source_dough(&mut conn, id).await.unwrap(),
+        Some(1_920)
+    );
+    let missing = RecipeId::new(999);
+    assert!(matches!(
+        store::set_source_dough(&mut conn, missing, 700).await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(store::source_dough(&mut conn, missing).await.unwrap(), None);
+    let refused = sqlx::query("UPDATE recipe SET source_dough_g = 0 WHERE id = $1")
+        .bind(id.get())
+        .execute(&mut *conn)
+        .await;
+    assert!(refused.is_err(), "the column refuses 0 g");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_draft_saves_lines_and_resolves_its_sub_recipes(mut conn: PoolConnection<Postgres>) {
     let k = kitchen(&mut conn).await;
     let (_, levain_v1) = levain(&mut conn, &k).await;

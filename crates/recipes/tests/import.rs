@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use recipes::import::{
     DraftProposal, Extract, ExtractLine, HYDRATION_TOLERANCE, LineWarning, Match, Proposal,
     Section, SectionHint, StarterProposal, Unit, Warning, propose, propose_recipes, section_kind,
-    starter_name,
+    starter_name, weight_as_read, weight_differs,
 };
 use recipes::{Formula, Ingredient, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind};
 
@@ -2920,4 +2920,226 @@ proptest! {
         prop_assert_eq!(dough.lines[0].grams_x1000, Some(1_000_000));
         prop_assert_eq!(dough.lines[1].grams_x1000, Some(650_000));
     }
+}
+
+#[test]
+fn a_part_adds_up_the_grams_of_its_lines() {
+    let total = propose(&tarwedesem(), &pantry()).total().unwrap();
+    assert_eq!(total.grams_x1000, 1_920_000);
+    assert_eq!(total.uncounted, 0);
+    assert_eq!(total.printed_differs, None);
+}
+
+#[test]
+fn lines_without_grams_are_not_in_the_total_and_are_counted() {
+    let mut read = tarwedesem();
+    read.lines
+        .push(line("1", Unit::Other, "kaneel", IngredientRole::Other));
+    read.lines
+        .push(line("2", Unit::El, "honing", IngredientRole::Other));
+    let total = propose(&read, &pantry()).total().unwrap();
+    assert_eq!(total.grams_x1000, 1_920_000);
+    assert_eq!(total.uncounted, 2);
+}
+
+#[test]
+fn a_part_without_any_grams_has_no_total() {
+    let mut flour = line("100", Unit::Pct, "tarwebloem", Flour);
+    flour.amount = None;
+    flour.pct = Some("100".to_owned());
+    let mut water = line("70", Unit::Pct, "water", Water);
+    water.amount = None;
+    water.pct = Some("70".to_owned());
+    let mut read = extract(vec![flour, water]);
+    read.dough_weight_g = Some("1700".to_owned());
+    let proposal = propose(&read, &pantry());
+    assert_eq!(proposal.printed_grams_x1000, Some(1_700_000));
+    assert_eq!(proposal.total(), None);
+    assert_eq!(propose(&extract(Vec::new()), &pantry()).total(), None);
+}
+
+#[test]
+fn a_printed_weight_is_only_compared_with_the_lines() {
+    let mut read = tarwedesem();
+    read.dough_weight_g = Some("1920".to_owned());
+    let same = propose(&read, &pantry());
+    assert_eq!(same.printed_grams_x1000, Some(1_920_000));
+    assert_eq!(same.total().unwrap().printed_differs, None);
+
+    read.dough_weight_g = Some("2000".to_owned());
+    let other = propose(&read, &pantry());
+    let total = other.total().unwrap();
+    assert_eq!(total.grams_x1000, 1_920_000, "the lines stay the truth");
+    assert_eq!(total.printed_differs, Some(2_000_000));
+    assert_eq!(
+        pcts(&other),
+        pcts(&same),
+        "the printed weight changes no percentage"
+    );
+
+    read.dough_weight_g = Some("veel".to_owned());
+    let unreadable = propose(&read, &pantry());
+    assert_eq!(unreadable.printed_grams_x1000, None);
+    assert_eq!(unreadable.total().unwrap().printed_differs, None);
+
+    read.dough_weight_g = None;
+    let none = propose(&read, &pantry());
+    assert_eq!(
+        none.printed_grams_x1000, None,
+        "a sum is not a printed weight"
+    );
+    assert_eq!(none.dough_grams_x1000, Some(1_920_000));
+}
+
+#[test]
+fn only_the_main_recipe_is_compared_with_the_printed_weight() {
+    let mut levain_flour = line("100", Unit::G, "tarwebloem", Flour);
+    levain_flour.section = Some("Levain".to_owned());
+    let mut levain_water = line("100", Unit::G, "water", Water);
+    levain_water.section = Some("Levain".to_owned());
+    let mut read = extract(vec![
+        levain_flour,
+        levain_water,
+        line("200", Unit::G, "levain", Starter),
+        line("1000", Unit::G, "tarwebloem", Flour),
+        line("700", Unit::G, "water", Water),
+    ]);
+    read.dough_weight_g = Some("2500".to_owned());
+    let proposal = propose_recipes(&read, &pantry());
+    let levain = proposal.total(0, |_| true).unwrap();
+    assert_eq!(levain.grams_x1000, 200_000);
+    assert_eq!(levain.printed_differs, None);
+    let dough = proposal.total(proposal.main, |_| true).unwrap();
+    assert_eq!(dough.grams_x1000, 1_900_000, "the levain counts as used");
+    assert_eq!(dough.printed_differs, Some(2_500_000));
+}
+
+#[test]
+fn a_printed_weight_differs_beyond_two_grams_and_one_percent() {
+    for (sum, printed, differs) in [
+        (100_000, 100_000, false),
+        (100_000, 102_000, false),
+        (100_000, 102_001, true),
+        (102_001, 100_000, true),
+        (98_000, 100_000, false),
+        (1_920_000, 1_939_000, false),
+        (1_920_000, 1_939_400, true),
+        (1_940_000, 1_920_000, true),
+        (1_939_200, 1_920_000, false),
+        (0, 2_000, false),
+        (0, u64::MAX, true),
+    ] {
+        assert_eq!(
+            weight_differs(sum, printed),
+            differs,
+            "{sum} against {printed}"
+        );
+    }
+}
+
+#[test]
+fn the_weight_as_read_is_the_sum_when_every_line_has_grams() {
+    let lines = [
+        (Some(1_000_000), pct(100_000)),
+        (Some(700_000), pct(70_000)),
+        (Some(200_000), pct(20_000)),
+        (Some(20_500), pct(2_050)),
+    ];
+    assert_eq!(weight_as_read(&lines), Some(1_921), "rounded half up");
+    assert_eq!(weight_as_read(&lines[..3]), Some(1_900));
+}
+
+#[test]
+fn a_line_without_grams_adds_its_share_to_the_weight_as_read() {
+    let lines = [
+        (Some(1_000_000), pct(100_000)),
+        (Some(700_000), pct(70_000)),
+        (None, pct(2_000)),
+    ];
+    assert_eq!(weight_as_read(&lines), Some(1_720));
+}
+
+#[test]
+fn there_is_no_weight_as_read_without_grams_or_outside_what_a_dough_holds() {
+    assert_eq!(weight_as_read(&[]), None);
+    assert_eq!(
+        weight_as_read(&[(None, pct(100_000)), (None, pct(70_000))]),
+        None
+    );
+    assert_eq!(weight_as_read(&[(Some(400), pct(100_000))]), None, "0 g");
+    assert_eq!(weight_as_read(&[(Some(500), pct(100_000))]), Some(1));
+    assert_eq!(
+        weight_as_read(&[(Some(1_000_000_000), pct(100_000))]),
+        Some(1_000_000)
+    );
+    assert_eq!(weight_as_read(&[(Some(1_000_000_500), pct(100_000))]), None);
+    assert_eq!(
+        weight_as_read(&[(Some(u64::MAX), pct(1)), (None, pct(u32::MAX))]),
+        None
+    );
+}
+
+proptest! {
+    #[test]
+    fn at_the_weight_as_read_every_line_weighs_what_was_read(
+        grams in prop::collection::vec(1u64..5_000, 1..8),
+    ) {
+        let flour = grams[0] * 1000;
+        let lines: Vec<(Option<u64>, Pct)> = grams
+            .iter()
+            .map(|g| (Some(g * 1000), pct(u32::try_from(g * 100_000_000 / flour).unwrap().max(1))))
+            .collect();
+        prop_assert_eq!(weight_as_read(&lines), Some(u32::try_from(grams.iter().sum::<u64>()).unwrap()));
+    }
+}
+
+#[test]
+fn a_printed_weight_may_leave_out_a_part_the_baker_can_leave_out() {
+    let mut filling = line("300", Unit::G, "suiker", Other);
+    filling.section = Some("Vulling".to_owned());
+    let sections = vec![
+        Section {
+            title: "Deeg".to_owned(),
+            hint: SectionHint::Dough,
+            text: None,
+        },
+        Section {
+            title: "Vulling".to_owned(),
+            hint: SectionHint::Filling,
+            text: None,
+        },
+    ];
+    let mut flour = line("1000", Unit::G, "tarwebloem", Flour);
+    flour.section = Some("Deeg".to_owned());
+    let mut water = line("700", Unit::G, "water", Water);
+    water.section = Some("Deeg".to_owned());
+    let mut read = extract(vec![flour, water, filling]);
+    read.sections = sections;
+    for (printed, differs) in [("1700", false), ("2000", false), ("1850", true)] {
+        read.dough_weight_g = Some(printed.to_owned());
+        let proposal = propose_recipes(&read, &pantry());
+        assert!(proposal.sections[1].add_to_main.is_some());
+        let total = proposal.total(proposal.main, |_| true).unwrap();
+        assert_eq!(total.grams_x1000, 2_000_000, "the filling's line counts");
+        assert_eq!(total.printed_differs.is_some(), differs, "{printed}");
+        assert_eq!(proposal.total(1, |_| true).unwrap().grams_x1000, 300_000);
+        assert_eq!(proposal.total(1, |_| true).unwrap().printed_differs, None);
+        let alone = proposal.total(proposal.main, |_| false).unwrap();
+        assert_eq!(alone.grams_x1000, 1_700_000, "left out of the main recipe");
+        assert_eq!(
+            alone.printed_differs.is_some(),
+            printed != "1700",
+            "{printed}"
+        );
+    }
+    assert_eq!(propose_recipes(&read, &pantry()).total(9, |_| true), None);
+
+    read.dough_weight_g = None;
+    read.lines[2] = line("2", Unit::El, "suiker", Other);
+    read.lines[2].section = Some("Vulling".to_owned());
+    let proposal = propose_recipes(&read, &pantry());
+    let total = proposal.total(proposal.main, |_| true).unwrap();
+    assert_eq!(total.grams_x1000, 1_700_000);
+    assert_eq!(total.uncounted, 0, "the filling's line is not on the photo");
+    assert_eq!(proposal.total(1, |_| true), None);
 }
