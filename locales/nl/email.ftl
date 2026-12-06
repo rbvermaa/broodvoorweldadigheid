@@ -78,6 +78,7 @@ email-drop-open-heading = Je kunt nu bestellen
 email-drop-open-intro = Je kunt nu bestellen voor de Bread Drop van { $date }. Op is op!
 email-drop-menu = Op het menu:
 email-drop-menu-item = { $name }, { $price }
+email-drop-menu-item-suggested = { $name }, kies zelf je prijs (wij stellen { $price } voor)
 email-drop-shop = Naar de webshop
 email-drop-reason = Je krijgt deze mail omdat je je hebt aangemeld voor Bread Drop-alerts.
 email-unsubscribe = Afmelden

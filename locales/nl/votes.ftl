@@ -3,6 +3,7 @@ votes-title = Broodstemming
 votes-intro = Welk brood moeten we bakken? Stem mee! Je krijgt een mail om je stem te bevestigen. Ben je ingelogd, dan telt je stem meteen.
 votes-empty-title = Er is nu geen stemming
 votes-empty-text = Kijk later nog eens, of meld je aan voor Bread Drop-alerts.
+votes-empty-text-off = Kijk later nog eens.
 votes-open-until = Stemmen kan tot { $at }.
 votes-closed-at = Gesloten op { $at }.
 votes-for-drop = Voor de Bread Drop van { $date }.

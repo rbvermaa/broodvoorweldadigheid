@@ -301,6 +301,7 @@ pub fn news(drop: &Announcement, kind: DropAlertKind, links: &Links) -> Option<D
             .map(|m| MenuLine {
                 name: m.name.clone(),
                 price: m.price_incl,
+                suggested: m.pay_what_you_want,
             })
             .collect(),
         shop_url: links.drop_page(drop.bake_day_id),

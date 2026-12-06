@@ -165,12 +165,13 @@ pub struct DropNews {
     pub shop_url: String,
 }
 
-/// A product on the menu with its price including BTW; for pay what you want the
-/// suggested price.
+/// A product on the menu with its price including BTW.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuLine {
     pub name: String,
     pub price: Money,
+    /// Pay what you want: `price` is only what the bakery suggests.
+    pub suggested: bool,
 }
 
 /// F9a: sent only to confirmed subscribers.
@@ -620,8 +621,13 @@ impl<'a> Composer<'a> {
             blocks.push(Block::Paragraph(self.t("email-drop-menu", &[])?));
             let mut items = Vec::new();
             for line in &alert.menu {
+                let id = if line.suggested {
+                    "email-drop-menu-item-suggested"
+                } else {
+                    "email-drop-menu-item"
+                };
                 items.push(self.t(
-                    "email-drop-menu-item",
+                    id,
                     &[
                         ("name", line.name.clone()),
                         ("price", self.i18n.money(line.price.cents())),

@@ -13,6 +13,7 @@ use crate::state::AppState;
 
 pub struct Mail {
     pub title: String,
+    pub heading_id: &'static str,
     pub subject_id: &'static str,
     pub text_id: &'static str,
     pub subject: String,
@@ -25,21 +26,27 @@ pub struct Card {
     pub missing: String,
 }
 
-/// The alerts that fit the drop as it stands: "menu published" for a draft with a menu
-/// time, "ordering open" for an open drop or a draft with an opening time. None for a
+/// The alerts that fit the drop as it stands: "menu published" for a draft whose menu
+/// goes online before ordering opens, "ordering open" for an open drop or a draft with
+/// an opening time. None for a
 /// production-only drop, after the deadline, or once ordering has closed.
 pub fn kinds(day: &BakeDay, now: Timestamp) -> Vec<DropAlertKind> {
     if !day.online_ordering || day.cutoff_at.is_some_and(|at| at <= now) {
         return Vec::new();
     }
     match day.status {
-        BakeDayStatus::Draft => [
-            (day.menu_publish_at, DropAlertKind::MenuPublished),
-            (day.opens_at, DropAlertKind::OrderingOpen),
-        ]
-        .into_iter()
-        .filter_map(|(at, kind)| at.map(|_| kind))
-        .collect(),
+        BakeDayStatus::Draft => {
+            let menu_first = day
+                .menu_publish_at
+                .is_some_and(|menu| day.opens_at.is_none_or(|opens| menu < opens));
+            [
+                (menu_first, DropAlertKind::MenuPublished),
+                (day.opens_at.is_some(), DropAlertKind::OrderingOpen),
+            ]
+            .into_iter()
+            .filter_map(|(fits, kind)| fits.then_some(kind))
+            .collect()
+        }
         BakeDayStatus::Open => vec![DropAlertKind::OrderingOpen],
         BakeDayStatus::Closed | BakeDayStatus::Cancelled | BakeDayStatus::Done => Vec::new(),
     }
@@ -70,15 +77,33 @@ pub async fn card(state: &AppState, conn: &mut PgConnection, day: &BakeDay) -> S
                 missing: t(state, "day-mail-no-slot"),
             }));
         };
-        let mail = composer.drop_mail(&news).map_err(|e| fail(state, &e))?;
-        let (title, subject_id, text_id) = match kind {
-            DropAlertKind::MenuPublished => {
-                ("day-mail-menu", "mail-menu-subject", "mail-menu-text")
+        let mail = match composer.drop_mail(&news) {
+            Ok(mail) => mail,
+            Err(error) => {
+                tracing::warn!(bake_day = day.id.get(), %error, "newsletter mail not composed");
+                return Ok(Some(Card {
+                    mails: Vec::new(),
+                    missing: t(state, "day-mail-failed"),
+                }));
             }
-            DropAlertKind::OrderingOpen => ("day-mail-open", "mail-open-subject", "mail-open-text"),
+        };
+        let (title, heading_id, subject_id, text_id) = match kind {
+            DropAlertKind::MenuPublished => (
+                "day-mail-menu",
+                "mail-menu",
+                "mail-menu-subject",
+                "mail-menu-text",
+            ),
+            DropAlertKind::OrderingOpen => (
+                "day-mail-open",
+                "mail-open",
+                "mail-open-subject",
+                "mail-open-text",
+            ),
         };
         mails.push(Mail {
             title: t(state, title),
+            heading_id,
             subject_id,
             text_id,
             subject: mail.subject,
@@ -133,6 +158,16 @@ mod tests {
             ..menu.clone()
         };
         assert_eq!(kinds(&both, now), [MenuPublished, OrderingOpen]);
+        let together = BakeDay {
+            opens_at: menu.menu_publish_at,
+            ..menu.clone()
+        };
+        assert_eq!(kinds(&together, now), [OrderingOpen]);
+        let opening = BakeDay {
+            menu_publish_at: None,
+            ..both.clone()
+        };
+        assert_eq!(kinds(&opening, now), [OrderingOpen]);
         let open = BakeDay {
             status: BakeDayStatus::Open,
             ..both.clone()

@@ -47,6 +47,7 @@ pub struct MenuItem {
     pub description: String,
     /// Including BTW; the suggested price of a pay-what-you-want product.
     pub price_incl: Money,
+    pub pay_what_you_want: bool,
     pub unit_weight_g: i32,
 }
 
@@ -175,7 +176,8 @@ async fn pickups(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<PublicPi
 
 async fn menu(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<MenuItem>, Error> {
     Ok(sqlx::query!(
-        "SELECT p.id, p.name_nl, p.description_nl, p.price_incl_cents, p.unit_weight_g
+        "SELECT p.id, p.name_nl, p.description_nl, p.price_incl_cents,
+            p.pay_what_you_want, p.unit_weight_g
         FROM bake_day_product r JOIN product p ON p.id = r.product_id
         WHERE r.bake_day_id = $1 AND p.active AND p.sold_online
         ORDER BY p.name_nl, p.id",
@@ -189,6 +191,7 @@ async fn menu(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<MenuItem>, 
         name: row.name_nl,
         description: row.description_nl,
         price_incl: Money::from_cents(row.price_incl_cents),
+        pay_what_you_want: row.pay_what_you_want,
         unit_weight_g: row.unit_weight_g,
     })
     .collect())

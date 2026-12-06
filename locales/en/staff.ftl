@@ -306,6 +306,7 @@ day-repeat = Repeat
 day-mail-title = Newsletter mail
 day-mail-intro = The shop isn’t sending Bread Drop alerts itself. Copy this mail into your newsletter.
 day-mail-no-slot = Add a pickup slot first: the mail names it.
+day-mail-failed = The mail could not be made. Check the shop’s web address in the server settings: it has to start with https.
 day-mail-menu = When the menu is online
 day-mail-open = When ordering opens
 day-mail-subject = Subject

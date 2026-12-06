@@ -45,6 +45,7 @@ fn drops() -> Vec<PublicDrop> {
                     name: "Desem wit".to_owned(),
                     description: String::new(),
                     price_incl: Money::from_cents(650),
+                    pay_what_you_want: false,
                     unit_weight_g: 800,
                 },
                 MenuItem {
@@ -52,6 +53,7 @@ fn drops() -> Vec<PublicDrop> {
                     name: "Spelt-rogge".to_owned(),
                     description: String::new(),
                     price_incl: Money::from_cents(650),
+                    pay_what_you_want: false,
                     unit_weight_g: 800,
                 },
             ]),

@@ -41,7 +41,8 @@
 <p>{{ card.missing }}</p>
 {%- endif %}
 {%- for mail in card.mails %}
-<h3>{{ mail.title }}</h3>
+<section aria-labelledby="{{ mail.heading_id }}">
+<h3 id="{{ mail.heading_id }}">{{ mail.title }}</h3>
 {% call f::field("text", mail.subject_id, layout.t("day-mail-subject")?, value = mail.subject, readonly = true) %}{% endcall %}
 {% call l::cluster() %}
 {% call b::button(layout.t("day-mail-copy-subject")?, variant = "secondary", copies = mail.subject_id) %}{% endcall %}
@@ -50,6 +51,7 @@
 {% call l::cluster() %}
 {% call b::button(layout.t("day-mail-copy-text")?, variant = "secondary", copies = mail.text_id) %}{% endcall %}
 {% endcall %}
+</section>
 {%- endfor %}
 {% endcall %}
 {%- endif %}

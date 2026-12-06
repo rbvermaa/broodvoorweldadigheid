@@ -5368,7 +5368,10 @@ async fn the_owner_switches_drop_alerts_off_and_sets_the_newsletter_link(pool: P
     page.shows(&dutch("alerts-off-title"));
     page.lacks("action=\"/meldingen\"");
     page.shows(&footer);
-    visitor.get("/stemmen").await.lacks("href=\"/meldingen\"");
+    let votes = visitor.get("/stemmen").await;
+    votes.lacks("href=\"/meldingen\"");
+    votes.lacks("Bread Drop-alerts");
+    votes.shows(&dutch("votes-empty-text-off"));
 
     owner
         .post(alerts, &[("drop_alerts", "ja")])
@@ -6977,7 +6980,7 @@ async fn the_bake_day_page_offers_the_alert_as_newsletter_mail_to_copy(pool: PgP
         ),
     ] {
         let mail = alert_mail(&pool, day, kind).await;
-        planned.shows(&format!("<h3>{}</h3>", english(heading)));
+        planned.shows(&format!(">{}</h3>", english(heading)));
         planned.shows(&format!(
             "id=\"{subject_id}\" name=\"{subject_id}\" value=\"{}\" readonly>",
             mail.subject
@@ -7050,5 +7053,42 @@ async fn the_newsletter_mail_waits_for_a_pickup_slot(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK, "{}", page.text);
     page.shows(&english("day-mail-title"));
     page.shows(&english("day-mail-no-slot"));
+    page.lacks("mail-menu-text");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bake_day_page_still_opens_when_the_newsletter_mail_cannot_be_made(pool: PgPool) {
+    let config = Config::from_lookup(|key| match key {
+        "DATABASE_URL" => Some("postgres://unused/db".to_string()),
+        "PUBLIC_URL" => Some("http://localhost:8080".to_string()),
+        _ => None,
+    })
+    .expect("config");
+    let clock = Arc::new(FakeClock::new(ts(NOW)));
+    let mollie = Arc::new(FakePaymentProvider::new());
+    let state = AppState::new(
+        pool.clone(),
+        Translator::dutch().expect("Dutch texts"),
+        config,
+    )
+    .with_clock(clock.clone())
+    .with_payments(mollie.clone());
+    let app = App {
+        router: server::router(state),
+        pool: pool.clone(),
+        clock,
+        mollie,
+    };
+    let day = saturday(&pool).await;
+    sqlx::query("UPDATE bake_day SET menu_publish_at = '2026-11-28T08:00:00Z' WHERE id = $1")
+        .bind(day.get())
+        .execute(&pool)
+        .await
+        .expect("time");
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page = baker.get(&format!("/staff/bake-days/{}", day.get())).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows(&english("day-mail-title"));
+    page.shows(&english("day-mail-failed"));
     page.lacks("mail-menu-text");
 }

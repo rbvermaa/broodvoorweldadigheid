@@ -306,6 +306,7 @@ day-repeat = Herhalen
 day-mail-title = Nieuwsbriefmail
 day-mail-intro = De shop stuurt zelf geen Bread Drop-alerts. Kopieer deze mail naar je nieuwsbrief.
 day-mail-no-slot = Voeg eerst een ophaalmoment toe: de mail noemt het.
+day-mail-failed = De mail kon niet worden gemaakt. Controleer het webadres van de shop in de serverinstellingen: het moet met https beginnen.
 day-mail-menu = Als het menu online staat
 day-mail-open = Als bestellen open gaat
 day-mail-subject = Onderwerp

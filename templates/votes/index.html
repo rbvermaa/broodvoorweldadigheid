@@ -5,11 +5,14 @@
 <h1>{{ layout.t("votes-title")? }}</h1>
 <p>{{ layout.t("votes-intro")? }}</p>
 {%- if polls.is_empty() %}
-{% call fb::empty_state(layout.t("votes-empty-title")?, layout.t("votes-empty-text")?) %}{% endcall %}
 {%- if layout.drop_alerts() %}
+{% call fb::empty_state(layout.t("votes-empty-title")?, layout.t("votes-empty-text")?) %}{% endcall %}
 <p><a href="/meldingen">{{ layout.t("alerts-title")? }}</a></p>
-{%- else if !layout.newsletter_url().is_empty() %}
+{%- else %}
+{% call fb::empty_state(layout.t("votes-empty-title")?, layout.t("votes-empty-text-off")?) %}{% endcall %}
+{%- if !layout.newsletter_url().is_empty() %}
 <p><a href="{{ layout.newsletter_url() }}" rel="noopener">{{ layout.t("alerts-newsletter-link")? }}</a></p>
+{%- endif %}
 {%- endif %}
 {%- else %}
 <ul>

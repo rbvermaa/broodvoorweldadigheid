@@ -94,10 +94,12 @@ fn drop_alert(kind: DropAlertKind) -> DropAlert {
                 MenuLine {
                     name: "Desem wit".to_owned(),
                     price: Money::from_cents(650),
+                    suggested: false,
                 },
                 MenuLine {
                     name: "Volkoren spelt".to_owned(),
                     price: Money::from_cents(725),
+                    suggested: true,
                 },
             ],
             shop_url: "https://broodvoorweldadigheid.nl/drops/2026-12-05".to_owned(),
