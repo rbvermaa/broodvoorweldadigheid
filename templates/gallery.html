@@ -14,21 +14,81 @@
 {% import "components/layout.html" as l %}
 {% import "components/staff.html" as s %}
 {% block title %}{{ layout.t("gallery-title")? }}{% endblock %}
+{% block body_attrs %} class="shop-page"{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ layout.asset("staff.css") }}">
 {% endblock %}
 {% block content %}
+{#- The shop samples sit in .shop; the back-office samples stay outside it (ADR 0064). #}
+<div class="shop">
 <h1>{{ layout.t("gallery-title")? }}</h1>
 <p>{{ layout.t("gallery-intro")? }}</p>
 
 <section class="gallery-section" aria-labelledby="gallery-brand">
 <h2 id="gallery-brand">{{ layout.t("gallery-brand")? }}</h2>
-{% call brand::logo("hero") %}{% endcall %}
+{% call brand::disc("hero") %}{% endcall %}
 <div class="gallery-row">
-{% call brand::logo() %}{% endcall %}
+{% call brand::disc() %}{% endcall %}
+{% call brand::disc("footer") %}{% endcall %}
 {% call brand::stamp(layout.t("gallery-stamp")?) %}{% endcall %}
 {% call b::button(layout.t("gallery-cart")?, variant = "stamp") %}{% endcall %}
 </div>
+{%- let nav_label = layout.t("gallery-nav")? %}
+<nav class="site-nav" aria-label="{{ nav_label }}">
+<a href="#gallery-brand" aria-current="page">{{ layout.t("site-nav-drops")? }}</a>
+<a href="#gallery-brand">{{ layout.t("site-nav-faq")? }}</a>
+<a class="site-nav-basket" href="#gallery-brand">{{ layout.icon("shopping-basket")? }}{{ layout.t("gallery-cart")? }}</a>
+</nav>
 {% call brand::rule() %}{% endcall %}
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-panels">
+<h2 id="gallery-panels">{{ layout.t("gallery-panels")? }}</h2>
+<p>{{ layout.t("gallery-panels-intro")? }}</p>
+{% call l::panel("peach", "gallery-panel-peach", layout.t("gallery-panel-peach")?, layout.t("gallery-panel-peach-title")?) %}
+{% call l::card() %}
+<p>{% call fb::pill(layout.t("gallery-pill-ok")?, "ok") %}{% endcall %}</p>
+<h3>{{ layout.t("gallery-card-title")? }}</h3>
+<p>{{ layout.t("gallery-product-short-desc")? }} <a href="#gallery-panels">{{ layout.t("gallery-secondary")? }}</a></p>
+{% call f::stepper("paneel-aantal", layout.t("gallery-amount")?, value = "2") %}{% endcall %}
+{% call b::button(layout.t("gallery-primary")?) %}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% call l::panel("sky", "gallery-panel-sky", layout.t("gallery-panel-sky")?, layout.t("gallery-panel-sky-title")?) %}
+<p>{{ layout.t("gallery-product-desc")? }}</p>
+{% endcall %}
+{% call l::panel("sage", "gallery-panel-sage", layout.t("gallery-panel-sage")?, layout.t("gallery-panel-sage-title")?) %}
+{% call l::card() %}
+<h3>{{ layout.t("gallery-charity-a")? }}</h3>
+<p>{{ layout.t("gallery-product-short-desc")? }}</p>
+{% endcall %}
+{% endcall %}
+{% call l::panel("lilac", "gallery-panel-lilac", layout.t("gallery-panel-lilac")?, layout.t("gallery-panel-lilac-title")?) %}
+{% call l::card() %}
+{% call pick::choice_pills("paneel-doel", layout.t("gallery-charity")?, charities) %}{% endcall %}
+{% call b::button(layout.t("gallery-secondary")?, variant = "secondary") %}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% call l::panel("butter", "gallery-panel-butter", layout.t("gallery-panel-butter")?, layout.t("gallery-panel-butter-title")?) %}
+<p>{{ layout.t("gallery-product-short-desc")? }}</p>
+{% endcall %}
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-pills">
+<h2 id="gallery-pills">{{ layout.t("gallery-pills")? }}</h2>
+<div class="gallery-row">
+{% call fb::pill(layout.t("gallery-pill-neutral")?) %}{% endcall %}
+{% call fb::pill(layout.t("gallery-pill-ok")?, "ok") %}{% endcall %}
+{% call fb::pill(layout.t("gallery-pill-warn")?, "warn") %}{% endcall %}
+{% call fb::pill(layout.t("gallery-pill-alert")?, "alert") %}{% endcall %}
+</div>
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-choices">
+<h2 id="gallery-choices">{{ layout.t("gallery-choices")? }}</h2>
+{% call f::stepper("stap-aantal", layout.t("gallery-amount")?, value = "1", max = "6") %}{% endcall %}
+{% call f::stepper("stap-fout", layout.t("gallery-amount")?, value = "9", max = "6", error = layout.t("gallery-amount-error")?) %}{% endcall %}
+{% call pick::choice_pills("keuze-doel", layout.t("gallery-charity")?, charities) %}{% endcall %}
+{% call pick::choice_pills("keuze-fout", layout.t("gallery-location")?, locations, error = layout.t("gallery-charity-error")?) %}{% endcall %}
 </section>
 
 <section class="gallery-section" aria-labelledby="gallery-buttons">
@@ -187,9 +247,12 @@
 {%- endfor %}
 </ul>
 </section>
+</div>
 <section class="gallery-section" aria-labelledby="gallery-staff">
+<div class="shop">
 <h2 id="gallery-staff">{{ layout.t("gallery-staff")? }}</h2>
 <p>{{ layout.t("gallery-staff-intro")? }}</p>
+</div>
 <div class="staff-shell" data-accent="terracotta">
 <h3>{{ layout.t("gallery-staff-nav")? }}</h3>
 <div class="gallery-row">
@@ -268,7 +331,9 @@
 {% call fb::saved() %}{% endcall %}
 </div>
 
+<div class="shop">
 <h3>{{ layout.t("gallery-staff-accents")? }}</h3>
+</div>
 <ul class="icon-list">
 {%- for accent in accents %}
 <li class="staff-shell" data-accent="{{ accent }}"><div class="gallery-row"><code>{{ accent }}</code>

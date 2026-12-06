@@ -24,3 +24,7 @@ error-server-title = Er ging iets mis
 error-server-text = Dat ligt aan ons. Probeer het over een paar minuten opnieuw.
 site-nav-login = Inloggen
 site-nav-orders = Mijn bestellingen
+site-nav-label = Hoofdmenu
+site-nav-drops = Bread Drops
+site-nav-faq = Vragen
+site-nav-contact = Contact

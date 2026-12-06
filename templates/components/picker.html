@@ -20,3 +20,19 @@
 </ul>
 </fieldset>
 {% endmacro %}
+
+{# options: components::SelectOption. A few short choices, such as time slots, as a row of
+   pills; the chosen one takes the colour of its section (ADR 0064). #}
+{% macro choice_pills(name, legend, options, error = "") %}
+<fieldset class="choice-pills{% if !error.is_empty() %} field-invalid{% endif %}"{% if !error.is_empty() %} aria-describedby="{{ name }}-error"{% endif %}>
+<legend class="field-label">{{ legend }}</legend>
+{%- if !error.is_empty() %}
+<p class="field-error" id="{{ name }}-error">{{ layout.icon("circle-alert")? }}<span class="visually-hidden">{{ layout.t("field-error-label")? }}</span> {{ error }}</p>
+{%- endif %}
+<div class="choice-pill-row">
+{%- for option in options %}
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="{{ name }}-{{ loop.index }}" name="{{ name }}" value="{{ option.value }}"{% if option.selected %} checked{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}><label class="choice-pill-label" for="{{ name }}-{{ loop.index }}">{{ option.label }}</label></span>
+{%- endfor %}
+</div>
+</fieldset>
+{% endmacro %}

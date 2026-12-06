@@ -13,36 +13,35 @@
 <link rel="stylesheet" href="{{ layout.asset("tokens.css") }}">
 <link rel="stylesheet" href="{{ layout.asset("app.css") }}">
 <link rel="stylesheet" href="{{ layout.asset("components.css") }}">
-{% block head %}{% endblock %}<script src="{{ layout.asset("htmx.min.js") }}" defer></script>
+{% block shop_style %}<link rel="stylesheet" href="{{ layout.asset("shop.css") }}">
+{% endblock %}{% block head %}{% endblock %}<script src="{{ layout.asset("htmx.min.js") }}" defer></script>
 <script src="{{ layout.asset("app.js") }}" defer></script>
 </head>
-<body>
+{#- The shop look (ADR 0064) applies inside .shop on a .shop-page body. The back office
+   empties both blocks and keeps its own look (ADR 0055). #}
+<body{% block body_attrs %} class="shop-page shop"{% endblock %}>
 <a class="skip-link" href="#inhoud">{{ layout.t("skip-to-content")? }}</a>
 {%- block body %}{#- Pages that open with the hero logo put it in this block instead, so it is not shown twice. #}
 {% block header %}
 <header class="site-header">
-<a class="site-brand" href="/">{% call brand::logo() %}{% endcall %}<span class="site-name">{{ layout.t("app-name")? }}</span></a>
-{%- block site_nav %}
-<nav>
-{%- if layout.signed_in() %}
-<a href="/mijn-bestellingen">{{ layout.t("site-nav-orders")? }}</a>
-{%- else %}
-<a href="/inloggen">{{ layout.t("site-nav-login")? }}</a>
-{%- endif %}
-</nav>
-{%- endblock %}
+<a class="site-brand" href="/">{% call brand::disc() %}{% endcall %}<span class="site-name">{{ layout.t("app-name")? }}</span></a>
+{% include "site_nav.html" %}
 </header>
 {% endblock %}
 <main id="inhoud" class="site-main">
 {% block content %}{% endblock %}
 </main>
+{% block footer -%}
 <footer class="site-footer">
-{% call brand::rule() %}{% endcall %}
-<p><span class="site-footer-name">{{ layout.t("app-name")? }}</span> {{ layout.t("tagline")? }}</p>
-<p><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener">{{ layout.icon("instagram")? }}<span>{{ layout.t("footer-instagram")? }}</span></a></p>
+{% call brand::disc("footer") %}{% endcall %}
+<p class="site-footer-tagline">{{ layout.t("tagline")? }}</p>
+<ul class="site-footer-links">
+<li><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener">{{ layout.icon("instagram")? }}<span>{{ layout.t("footer-instagram")? }}</span></a></li>
 {%- if layout.donations_link() %}
-<p><a href="/giften">{{ layout.t("giften-title")? }}</a></p>
+<li><a href="/giften">{{ layout.t("giften-title")? }}</a></li>
 {%- endif %}
+</ul>
 </footer>
+{%- endblock %}
 {% endblock %}</body>
 </html>

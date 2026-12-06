@@ -70,9 +70,36 @@ section-terracotta-text = "#7a3e1e"
 section-taupe-bg = "#dcd4c7"
 section-taupe-text = "#5a4a35"
 
+# The shop (ADR 0064, "Rond"): warm paper, dark warm ink, white cards. One pastel per
+# section with a darker tone for text on it: peach (Bread Drops), sky (how it works,
+# info), sage (charities), lilac (order and checkout), butter (highlights, the logo
+# disc), rose (errors). shop-edge is the edge of a field: 3:1 on every shop background
+# (WCAG 1.4.11). shop-ink-hover is a primary button under the pointer.
+shop-paper = "#fbf8f3"
+shop-card = "#ffffff"
+shop-ink = "#23201d"
+shop-ink-soft = "#5d5650"
+shop-ink-hover = "#3a342f"
+shop-line = "#e7dfd4"
+shop-edge = "#857a6e"
+shop-peach = "#fbdcc4"
+shop-peach-ink = "#7a3d17"
+shop-sky = "#d2e5ef"
+shop-sky-ink = "#2c5066"
+shop-sage = "#d9e7cf"
+shop-sage-ink = "#3b5a2e"
+shop-lilac = "#e5d9ef"
+shop-lilac-ink = "#553a6e"
+shop-butter = "#f7e8ad"
+shop-butter-ink = "#6a5108"
+shop-rose = "#f9dad5"
+shop-rose-ink = "#8a2a20"
+
 [font]
 heading = ["Oswald", "Arial Narrow", "Roboto Condensed", "sans-serif"]
 body = ["Inter", "system-ui", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
+shop-heading = ["Baloo", "Trebuchet MS", "Segoe UI", "sans-serif"]
+shop-body = ["Figtree", "Segoe UI", "system-ui", "sans-serif"]
 mono = ["SF Mono", "Menlo", "Consolas", "monospace"]
 
 [font-size]
@@ -86,6 +113,9 @@ xl = "1.25rem"
 2xl = "1.5rem"
 3xl = "2rem"
 4xl = "2.5rem"
+# The shop (ADR 0064): body text of 17px and the page title from md.
+shop-body = "1.0625rem"
+shop-display = "3.5rem"
 
 [font-weight]
 regular = 400
@@ -97,6 +127,7 @@ bold = 700
 [line-height]
 tight = "1.2"
 normal = "1.5"
+shop-heading = "1.1"
 
 # Uppercase Oswald needs a little air, like the logo's lettering.
 [letter-spacing]
@@ -106,6 +137,7 @@ label = "0.05em"
 tight = "-0.011em"
 tighter = "-0.02em"
 tightest = "-0.03em"
+shop-heading = "-0.01em"
 
 [space]
 0 = "0"
@@ -125,6 +157,9 @@ input = "0.375rem"
 md = "0.5rem"
 lg = "1rem"
 xl = "1.25rem"
+# The shop (ADR 0064): cards and panels, and fields.
+shop-card = "1.375rem"
+shop-field = "0.875rem"
 full = "9999px"
 
 # stamp: cards and panels. rule: the heavy line of the double rule.
@@ -155,6 +190,11 @@ logo-hero = "13.125rem"
 logo-header = "2.75rem"
 thumb = "5rem"
 digits = "4.25em"
+# The shop (ADR 0064): the pastel disc behind the logo in the header and the footer, and
+# the dot in a status pill.
+shop-disc = "3.25rem"
+shop-disc-lg = "5.25rem"
+shop-dot = "0.5rem"
 
 # ring: the logo's double ring (ink, paper, ink) around round and pill elements. It adds
 # 7px outside the element; leave at least --space-2 around it. Its colours must be
@@ -164,6 +204,7 @@ sm = "0 1px 2px rgb(0 0 0 / 0.08)"
 md = "0 4px 12px rgb(0 0 0 / 0.12)"
 lg = "0 12px 32px rgb(0 0 0 / 0.16)"
 ring = "0 0 0 2px #111111, 0 0 0 5px #ffffff, 0 0 0 7px #111111"
+shop-card = "0 6px 20px rgb(60 40 20 / 0.08)"
 
 # Mobile-first min-width breakpoints. CSS variables cannot be used inside @media, so these
 # document the values the stylesheets must use.
@@ -347,3 +388,287 @@ background = "section-terracotta-bg"
 [[pair]]
 foreground = "section-taupe-text"
 background = "section-taupe-bg"
+
+# The shop (ADR 0064). Ink on every surface and pastel; soft ink for muted text; each
+# pastel's tone on its pastel, on a card and on paper. shop-sky-ink is also the focus
+# ring, and shop-edge the edge of a field: both 3:1 (WCAG 1.4.11).
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-sage"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-sage"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-ink"
+background = "shop-rose"
+
+[[pair]]
+foreground = "shop-ink-soft"
+background = "shop-rose"
+
+[[pair]]
+foreground = "shop-peach-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-peach-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-peach-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-sage"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-lilac-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-lilac-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-lilac-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-butter-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-butter-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-butter-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-rose"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-card"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-paper"
+
+[[pair]]
+foreground = "shop-paper"
+background = "shop-ink"
+
+[[pair]]
+foreground = "shop-paper"
+background = "shop-ink-hover"
+
+[[pair]]
+foreground = "shop-paper"
+background = "shop-rose-ink"
+
+[[pair]]
+foreground = "shop-paper"
+background = "shop-sage-ink"
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-peach"
+large-text = true
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-sage"
+large-text = true
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-lilac"
+large-text = true
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-butter"
+large-text = true
+
+[[pair]]
+foreground = "shop-sky-ink"
+background = "shop-rose"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-card"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-paper"
+large-text = true
+
+# A field, an error text or the saved mark can sit straight on a panel of any tone.
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-line"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-peach"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-sky"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-sage"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-lilac"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-butter"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-rose"
+large-text = true
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-sage"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-rose"

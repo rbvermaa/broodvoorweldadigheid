@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-11-24
 Amended 2026-11-30: applies to the shop only; the back office follows ADR 0055.
+Amended 2026-12-06: the shop follows ADR 0064. This style stays for emails, labels and
+PDFs, for the staff sign-in pages, and as the base under `design/staff.css`.
 
 The owner chose direction **C · Stempel** from three mockups on 2026-11-24
 (https://claude.ai/artifact/NCp4nayMZRoTPFavyurW6i, phone artboard). Spec: "Design

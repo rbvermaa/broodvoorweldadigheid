@@ -1093,3 +1093,107 @@ fn scroll_containers_anchor_what_they_hide() {
     }
     assert!(containers >= 2, "found only {containers} scroll containers");
 }
+
+/// design/shop.css only styles the shop (ADR 0064): every selector starts at the shop's
+/// body class or inside `.shop`, so a back-office page that loaded it would look the same.
+#[test]
+fn shop_styles_stay_inside_the_shop() {
+    let css = std::fs::read_to_string(repo().join("design/shop.css")).expect("shop.css");
+    let mut selectors = 0;
+    for (selector, _) in css_rules(&css) {
+        if selector.is_empty() || selector.starts_with('@') {
+            continue;
+        }
+        let mut depth = 0;
+        let parts = selector.split(|c: char| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            c == ',' && depth == 0
+        });
+        for part in parts {
+            let part = part.trim();
+            selectors += 1;
+            assert!(
+                [".shop-page ", ".shop ", ":where(.shop) "]
+                    .iter()
+                    .any(|scope| part.starts_with(scope))
+                    || part == ".shop-page",
+                "design/shop.css: {part} is outside the shop"
+            );
+            assert!(
+                !part.contains("staff-"),
+                "design/shop.css: {part} styles the back office"
+            );
+        }
+    }
+    assert!(selectors > 50, "found only {selectors} selectors");
+}
+
+/// Only base.html links the shop style and sets the shop's body class. Every back-office
+/// page extends one of the two staff layouts, which empty both blocks (ADR 0064).
+#[test]
+fn the_back_office_stays_out_of_the_shop_style() {
+    let layouts = [
+        "templates/staff/layout.html",
+        "templates/staff/login_layout.html",
+    ];
+    for (name, source) in templates() {
+        let base = name.ends_with("templates/base.html");
+        assert_eq!(source.contains("asset(\"shop.css\")"), base, "{name}");
+        assert_eq!(source.contains("class=\"shop-page shop\""), base, "{name}");
+        if layouts.iter().any(|layout| name.ends_with(layout)) {
+            for block in [
+                "{% block shop_style %}{% endblock %}",
+                "{% block body_attrs %}{% endblock %}",
+            ] {
+                assert!(source.contains(block), "{name}: {block}");
+            }
+        } else if name.contains("templates/staff/") {
+            assert!(
+                !source.contains("{% extends \"base.html\" %}"),
+                "{name} must extend a staff layout"
+            );
+            for block in ["block shop_style", "block body_attrs"] {
+                assert!(!source.contains(block), "{name}: {block}");
+            }
+        }
+    }
+}
+
+/// Each section colour of the shop (ADR 0064) has its panel, eyebrow and chosen-pill rules.
+#[test]
+fn every_shop_tone_colours_its_panel() {
+    let css = std::fs::read_to_string(repo().join("design/shop.css")).expect("shop.css");
+    let rules = css_rules(&css);
+    let uses = |selector: &str, token: &str| {
+        let (_, declarations) = rules
+            .iter()
+            .find(|(s, _)| s == selector)
+            .unwrap_or_else(|| panic!("no rule for {selector}"));
+        assert!(
+            declarations.iter().any(|d| d.contains(token)),
+            "{selector} does not use {token}"
+        );
+    };
+    for tone in ["peach", "sky", "sage", "lilac", "butter"] {
+        let pastel = format!("var(--color-shop-{tone})");
+        let ink = format!("var(--color-shop-{tone}-ink)");
+        uses(&format!(".shop .panel[data-tone=\"{tone}\"]"), &pastel);
+        uses(&format!(".shop [data-tone=\"{tone}\"] .eyebrow"), &ink);
+        let pill = format!(
+            ".shop [data-tone=\"{tone}\"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label"
+        );
+        let pickup = format!(
+            ".shop [data-tone=\"{tone}\"] .pickup-input:checked:not(:disabled) + .pickup-option"
+        );
+        uses(&pill, &ink);
+        uses(&format!("{pill},\n{pickup}"), &pastel);
+        uses(
+            &format!(".shop [data-tone=\"{tone}\"] .stepper-button:hover"),
+            &pastel,
+        );
+    }
+}

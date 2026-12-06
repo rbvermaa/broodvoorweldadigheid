@@ -16,35 +16,44 @@ expression: without_asset_hashes(&gallery_html(&state))
 <link rel="stylesheet" href="/static/tokens.css?v=HASH">
 <link rel="stylesheet" href="/static/app.css?v=HASH">
 <link rel="stylesheet" href="/static/components.css?v=HASH">
+<link rel="stylesheet" href="/static/shop.css?v=HASH">
 <link rel="stylesheet" href="/static/staff.css?v=HASH">
 <script src="/static/htmx.min.js?v=HASH" defer></script>
 <script src="/static/app.js?v=HASH" defer></script>
 </head>
-<body>
+<body class="shop-page">
 <a class="skip-link" href="#inhoud">Naar de inhoud</a>
 
 <header class="site-header">
 <a class="site-brand" href="/">
-<img class="logo logo-header" src="/static/logo.png?v=HASH" alt="">
+<span class="logo-disc"><img class="logo" src="/static/logo.png?v=HASH" alt=""></span>
 <span class="site-name">Brood voor Weldadigheid</span></a>
-<nav>
+
+<nav class="site-nav" aria-label="Hoofdmenu">
+<a href="/drops">Bread Drops</a>
+<a href="/faq">Vragen</a>
+<a href="/contact">Contact</a>
 <a href="/inloggen">Inloggen</a>
 </nav>
 </header>
 
 <main id="inhoud" class="site-main">
 
+<div class="shop">
 <h1>Componenten</h1>
 <p>Elke component in elke toestand: normaal, uitgeschakeld, fout, leeg en met lange woorden.</p>
 
 <section class="gallery-section" aria-labelledby="gallery-brand">
 <h2 id="gallery-brand">Logo en stempel</h2>
 
-<img class="logo logo-hero" src="/static/logo.png?v=HASH" alt="Logo van Brood voor Weldadigheid: een opgeheven vuist met een stokbrood tussen twee korenaren">
+<span class="logo-disc logo-disc-hero"><img class="logo" src="/static/logo.png?v=HASH" alt="Logo van Brood voor Weldadigheid: een opgeheven vuist met een stokbrood tussen twee korenaren"></span>
 
 <div class="gallery-row">
 
-<img class="logo logo-header" src="/static/logo.png?v=HASH" alt="">
+<span class="logo-disc"><img class="logo" src="/static/logo.png?v=HASH" alt=""></span>
+
+
+<span class="logo-disc logo-disc-footer"><img class="logo" src="/static/logo.png?v=HASH" alt=""></span>
 
 
 <p class="stamp">Opbrengst naar het goede doel</p>
@@ -53,8 +62,177 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-stamp"><span class="button-label">Mandje (2)</span></button>
 
 </div>
+<nav class="site-nav" aria-label="Voorbeeld van het menu">
+<a href="#gallery-brand" aria-current="page">Bread Drops</a>
+<a href="#gallery-brand">Vragen</a>
+<a class="site-nav-basket" href="#gallery-brand"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m15 11-1 9" /><path d="m19 11-4-7" /><path d="M2 11h20" /><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" /><path d="M4.5 15.5h15" /><path d="m5 11 4-7" /><path d="m9 11 1 9" /></svg>Mandje (2)</a>
+</nav>
 
 <hr class="rule">
+
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-panels">
+<h2 id="gallery-panels">Secties in kleur</h2>
+<p>Elk deel van de winkel heeft één zachte kleur: perzik voor Bread Drops, blauw voor uitleg, groen voor goede doelen, lila voor je bestelling en geel voor wat opvalt.</p>
+
+<section class="panel" data-tone="peach" aria-labelledby="gallery-panel-peach">
+<p class="eyebrow">Eerstvolgende Bread Drop</p>
+<h2 id="gallery-panel-peach">Zaterdag 12 december</h2>
+
+
+<div class="card">
+
+<p>
+<span class="pill pill-ok"><span class="pill-dot" aria-hidden="true"></span>Betaald</span></p>
+<h3>Berekend</h3>
+<p>Licht en luchtig. <a href="#gallery-panels">Terug</a></p>
+
+<div class="field field-stepper">
+
+<label class="field-label" for="paneel-aantal">Aantal broden</label>
+
+
+
+<div class="stepper">
+<button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+<input class="stepper-value" type="number" inputmode="numeric" id="paneel-aantal" name="paneel-aantal" value="2" min="0">
+<button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
+</div>
+</div>
+
+
+<button type="button" class="button button-primary"><span class="button-label">Opslaan</span></button>
+
+
+</div>
+
+
+</section>
+
+
+<section class="panel" data-tone="sky" aria-labelledby="gallery-panel-sky">
+<p class="eyebrow">Zo werkt het</p>
+<h2 id="gallery-panel-sky">Jij bestelt, wij bakken</h2>
+
+<p>Langzaam gerezen, met een krokante korst.</p>
+
+</section>
+
+
+<section class="panel" data-tone="sage" aria-labelledby="gallery-panel-sage">
+<p class="eyebrow">Goede doelen</p>
+<h2 id="gallery-panel-sage">Hier bakken we voor</h2>
+
+
+<div class="card">
+
+<h3>Voedselbank Westerveld</h3>
+<p>Licht en luchtig.</p>
+
+</div>
+
+
+</section>
+
+
+<section class="panel" data-tone="lilac" aria-labelledby="gallery-panel-lilac">
+<p class="eyebrow">Je bestelling</p>
+<h2 id="gallery-panel-lilac">Bijna klaar</h2>
+
+
+<div class="card">
+
+
+<fieldset class="choice-pills">
+<legend class="field-label">Goed doel</legend>
+<div class="choice-pill-row">
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="paneel-doel-1" name="paneel-doel" value="voedselbank"><label class="choice-pill-label" for="paneel-doel-1">Voedselbank Westerveld</label></span>
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="paneel-doel-2" name="paneel-doel" value="kinderhulp" checked><label class="choice-pill-label" for="paneel-doel-2">Stichting Kinderhulp Frederiksoord</label></span>
+</div>
+</fieldset>
+
+
+<button type="button" class="button button-secondary"><span class="button-label">Terug</span></button>
+
+
+</div>
+
+
+</section>
+
+
+<section class="panel" data-tone="butter" aria-labelledby="gallery-panel-butter">
+<p class="eyebrow">Uitgelicht</p>
+<h2 id="gallery-panel-butter">Nieuw deze maand</h2>
+
+<p>Licht en luchtig.</p>
+
+</section>
+
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-pills">
+<h2 id="gallery-pills">Statuslabels</h2>
+<div class="gallery-row">
+
+<span class="pill"><span class="pill-dot" aria-hidden="true"></span>Concept</span>
+
+<span class="pill pill-ok"><span class="pill-dot" aria-hidden="true"></span>Betaald</span>
+
+<span class="pill pill-warn"><span class="pill-dot" aria-hidden="true"></span>Bijna op</span>
+
+<span class="pill pill-alert"><span class="pill-dot" aria-hidden="true"></span>Geblokkeerd</span>
+</div>
+</section>
+
+<section class="gallery-section" aria-labelledby="gallery-choices">
+<h2 id="gallery-choices">Aantal en keuze</h2>
+
+<div class="field field-stepper">
+
+<label class="field-label" for="stap-aantal">Aantal broden</label>
+
+
+
+<div class="stepper">
+<button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+<input class="stepper-value" type="number" inputmode="numeric" id="stap-aantal" name="stap-aantal" value="1" min="0" max="6">
+<button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
+</div>
+</div>
+
+
+<div class="field field-stepper field-invalid">
+
+<label class="field-label" for="stap-fout">Aantal broden</label>
+
+<p class="field-error" id="stap-fout-error"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg><span class="visually-hidden">Fout:</span> Kies minstens 1 brood.</p>
+
+<div class="stepper">
+<button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+<input class="stepper-value" type="number" inputmode="numeric" id="stap-fout" name="stap-fout" value="9" min="0" max="6" aria-describedby="stap-fout-error" aria-invalid="true">
+<button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Aantal broden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
+</div>
+</div>
+
+
+<fieldset class="choice-pills">
+<legend class="field-label">Goed doel</legend>
+<div class="choice-pill-row">
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="keuze-doel-1" name="keuze-doel" value="voedselbank"><label class="choice-pill-label" for="keuze-doel-1">Voedselbank Westerveld</label></span>
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="keuze-doel-2" name="keuze-doel" value="kinderhulp" checked><label class="choice-pill-label" for="keuze-doel-2">Stichting Kinderhulp Frederiksoord</label></span>
+</div>
+</fieldset>
+
+
+<fieldset class="choice-pills field-invalid" aria-describedby="keuze-fout-error">
+<legend class="field-label">Afhaallocatie</legend>
+<p class="field-error" id="keuze-fout-error"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg><span class="visually-hidden">Fout:</span> Kies een goed doel.</p>
+<div class="choice-pill-row">
+<span class="choice-pill"><input class="choice-pill-input visually-hidden" type="radio" id="keuze-fout-1" name="keuze-fout" value="kerkweg" aria-invalid="true"><label class="choice-pill-label" for="keuze-fout-1">Kerkweg, Frederiksoord</label></span>
+</div>
+</fieldset>
 
 </section>
 
@@ -381,7 +559,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <ul class="drop-rows">
 <li class="drop-row">
 <span class="drop-row-date"><a href="/gallery"><time datetime="2026-12-05">za 5 dec</time></a></span>
-<span class="drop-row-pickup"><time datetime="2026-12-05T10:00+01:00">10:00–12:00</time> De Proef</span><span class="drop-row-status drop-status drop-status-open">Open</span>
+<span class="drop-row-pickup"><time datetime="2026-12-05T10:00+01:00">10:00–12:00</time> De Proef</span><span class="drop-row-status drop-status drop-status-open"><span class="pill-dot" aria-hidden="true"></span>Open</span>
 <span class="drop-row-info">
 <span class="drop-row-order"><time datetime="2026-12-03T20:00+01:00">bestellen tot do 3 dec 20:00</time></span>
 <span class="drop-row-charity">voor Voedselbank Westerveld</span>
@@ -400,7 +578,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <section class="drop-feature" aria-labelledby="drop-feature-title">
 <h2 class="drop-feature-title" id="drop-feature-title">Bread Drop zaterdag 5 december 2026</h2>
 
-<p class="drop-status drop-status-open">Open</p>
+<p class="drop-status drop-status-open"><span class="pill-dot" aria-hidden="true"></span>Open</p>
 
 
 <dl class="drop-facts">
@@ -937,6 +1115,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /></svg><code>log-in</code></li>
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg><code>map-pin</code></li>
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M8 2h8" /><path d="M9 2v2.789a4 4 0 0 1-.672 2.219l-.656.984A4 4 0 0 0 7 10.212V20a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9.789a4 4 0 0 0-.672-2.219l-.656-.984A4 4 0 0 1 15 4.788V2" /><path d="M7 15a6.472 6.472 0 0 1 5 0 6.47 6.47 0 0 0 5 0" /></svg><code>milk</code></li>
+<li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg><code>minus</code></li>
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M2 6h4" /><path d="M2 10h4" /><path d="M2 14h4" /><path d="M2 18h4" /><rect width="16" height="20" x="4" y="2" rx="2" /><path d="M9.5 8h5" /><path d="M9.5 12H16" /><path d="M9.5 16H14" /></svg><code>notebook-text</code></li>
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M16.847 5.847 20 9a7.23 7.23 0 011.551 7.516C21.241 17.352 21 17.932 21 19v1a1 1 0 01-1 1h-1c-1.069 0-1.648.242-2.485.552A7.2 7.2 0 019.002 20l-3.155-3.153" /><path d="M18.21 5.43c-1.71.69-5.07 1.07-6.71 1.07.46 1.38.91 2.74.61 4.88a.88.88 0 01-.73.74c-1.78.28-3.54-.17-4.88-.62 0 1.64-.38 5-1.07 6.71-.21.52-.82.55-1.17.12A10 10 0 0118.33 4.26c.43.35.4.97-.12 1.17" /><path d="M4.93 4.93 3 3a.7.7 0 010-1" /></svg><code>nut</code></li>
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12" /><polyline points="3.29 7 12 12 20.71 7" /><path d="m7.5 4.27 9 5.15" /></svg><code>package</code></li>
@@ -963,9 +1142,12 @@ expression: without_asset_hashes(&gallery_html(&state))
 <li class="icon-item"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg><code>x</code></li>
 </ul>
 </section>
+</div>
 <section class="gallery-section" aria-labelledby="gallery-staff">
+<div class="shop">
 <h2 id="gallery-staff">Beheer</h2>
 <p>Zo zien de beheerpagina&#39;s eruit: Inter, dunne lijnen en per onderdeel één zachte kleur.</p>
+</div>
 <div class="staff-shell" data-accent="terracotta">
 <h3>Zijbalk</h3>
 <div class="gallery-row">
@@ -1221,7 +1403,9 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 </div>
 
+<div class="shop">
 <h3>Kleur per onderdeel</h3>
+</div>
 <ul class="icon-list">
 <li class="staff-shell" data-accent="none"><div class="gallery-row"><code>none</code>
 
@@ -1399,10 +1583,12 @@ expression: without_asset_hashes(&gallery_html(&state))
 </main>
 <footer class="site-footer">
 
-<hr class="rule">
+<span class="logo-disc logo-disc-footer"><img class="logo" src="/static/logo.png?v=HASH" alt=""></span>
 
-<p><span class="site-footer-name">Brood voor Weldadigheid</span> #payitforward</p>
-<p><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><line x1="17.5" y1="6.5" x2="17.51" y2="6.5" /></svg><span>Volg ons op Instagram</span></a></p>
+<p class="site-footer-tagline">#payitforward</p>
+<ul class="site-footer-links">
+<li><a class="site-footer-social" href="https://www.instagram.com/brood.voor.weldadigheid/" rel="me noopener"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><line x1="17.5" y1="6.5" x2="17.51" y2="6.5" /></svg><span>Volg ons op Instagram</span></a></li>
+</ul>
 </footer>
 </body>
 </html>

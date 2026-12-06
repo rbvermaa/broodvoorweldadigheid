@@ -74,6 +74,19 @@ async fn gallery_shows_every_component_and_state() {
         assert!(html.contains(&needle), "{needle} missing");
     }
     for needle in [
+        "<body class=\"shop-page\">",
+        "<div class=\"shop\">",
+        "<span class=\"logo-disc\">",
+        "<span class=\"logo-disc logo-disc-hero\">",
+        "class=\"site-nav-basket\"",
+        "<section class=\"panel\" data-tone=\"peach\"",
+        "<section class=\"panel\" data-tone=\"sky\"",
+        "<section class=\"panel\" data-tone=\"sage\"",
+        "<section class=\"panel\" data-tone=\"lilac\"",
+        "<section class=\"panel\" data-tone=\"butter\"",
+        "<span class=\"pill pill-warn\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>",
+        "class=\"stepper-button\" data-step=\"down\"",
+        "class=\"choice-pill-input visually-hidden\" type=\"radio\"",
         "class=\"button button-primary\"",
         "class=\"button button-secondary\"",
         "class=\"button button-danger\"",

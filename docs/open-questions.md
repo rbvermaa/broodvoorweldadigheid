@@ -202,3 +202,9 @@ Questions about the spec. The spec is only changed when the owner asks.
   `text` has no digit, so the baker checks it. Add that warning?
   **Done, 2026-12-01:** yes. A line with an amount but no digit in its text, or with words
   such as "snufje", "naar smaak", "pinch" or "to taste", gets `AmountNotMeasurable` (ADR 0061).
+- [ ] **The spec still describes style "Stempel" for the shop** ("Design system and UX",
+  brand). The owner chose style "Rond" for the shop on 2026-12-06 (ADR 0064): pastels,
+  round cards, Baloo 2 and Figtree. The back office, emails, labels and PDFs keep ink on
+  white with Oswald and Inter. Update that paragraph?
+- [ ] **Staff sign-in pages** (ADR 0064). They used the shop's frame and now keep the
+  Stempel look on their own. Give them the back-office look, or the new shop look?

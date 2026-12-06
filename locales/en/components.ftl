@@ -2,6 +2,8 @@
 field-required = required
 field-error-label = Error:
 field-currency = in euros
+stepper-less = One less
+stepper-more = One more
 select-placeholder = Choose…
 button-loading = Working…
 button-copied = Copied

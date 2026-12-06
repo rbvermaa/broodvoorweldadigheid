@@ -112,3 +112,20 @@ gallery-chip-seeds = Zaden
 gallery-chip-archive = Gearchiveerd
 gallery-card-title = Berekend
 gallery-card-text = Kostprijs per stuk € 1,12 · marge 68%
+
+# The shop look (ADR 0064): the menu, panels in the section colours, pills and choices.
+gallery-nav = Voorbeeld van het menu
+gallery-panels = Secties in kleur
+gallery-panels-intro = Elk deel van de winkel heeft één zachte kleur: perzik voor Bread Drops, blauw voor uitleg, groen voor goede doelen, lila voor je bestelling en geel voor wat opvalt.
+gallery-panel-peach = Eerstvolgende Bread Drop
+gallery-panel-peach-title = Zaterdag 12 december
+gallery-panel-sky = Zo werkt het
+gallery-panel-sky-title = Jij bestelt, wij bakken
+gallery-panel-sage = Goede doelen
+gallery-panel-sage-title = Hier bakken we voor
+gallery-panel-lilac = Je bestelling
+gallery-panel-lilac-title = Bijna klaar
+gallery-panel-butter = Uitgelicht
+gallery-panel-butter-title = Nieuw deze maand
+gallery-pills = Statuslabels
+gallery-choices = Aantal en keuze

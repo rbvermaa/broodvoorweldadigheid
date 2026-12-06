@@ -216,6 +216,27 @@ document.addEventListener("click", (event) => {
   event.target.closest("[data-toast-close]")?.closest(".toast")?.remove();
 });
 
+// A stepper's round buttons change the number between them
+// (templates/components/field.html).
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-step]");
+  const input = button?.closest(".stepper")?.querySelector("input");
+  if (!input || input.disabled || input.readOnly) {
+    return;
+  }
+  const before = input.value;
+  if (button.dataset.step === "down") {
+    input.stepDown();
+  } else {
+    input.stepUp();
+  }
+  if (input.value === before) {
+    return;
+  }
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
 // The staff rail toggle narrows the menu to icons. The server reads the cookie, so the
 // next page renders the same way without a flash (templates/staff/layout.html).
 document.addEventListener("click", (event) => {

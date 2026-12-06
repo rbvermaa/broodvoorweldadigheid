@@ -1,0 +1,846 @@
+/* The shop look "Rond" (ADR 0064), loaded by every page except the back office. Chrome
+   rules (page, header, footer) start with .shop-page, the class of the body; content rules
+   start with .shop, so the gallery can show back-office samples next to shop ones. The
+   back office has neither class and keeps ADR 0055. Tokens only, mobile first, no motion.
+
+   Base element rules use :where(.shop), so they replace the element rules of app.css and
+   still lose to any component class. */
+
+.shop-page {
+  background: var(--color-shop-paper);
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+}
+
+:where(.shop) h1,
+:where(.shop) h2,
+:where(.shop) h3 {
+  font-family: var(--font-shop-heading);
+  line-height: var(--line-height-shop-heading);
+  letter-spacing: var(--letter-spacing-shop-heading);
+  text-transform: none;
+  text-wrap: balance;
+}
+
+:where(.shop) h1 {
+  font-size: var(--font-size-4xl);
+}
+
+:where(.shop) h2 {
+  font-size: var(--font-size-3xl);
+}
+
+:where(.shop) h3 {
+  font-size: var(--font-size-xl);
+}
+
+:where(.shop) a {
+  color: var(--color-shop-ink);
+  text-underline-offset: var(--space-1);
+}
+
+.shop :focus-visible,
+.shop-page .skip-link:focus-visible,
+.shop-page :is(.site-header, .site-footer) :focus-visible {
+  outline: var(--border-rule) solid var(--color-shop-sky-ink);
+  outline-offset: var(--border-rule);
+}
+
+.shop-page .skip-link {
+  border-radius: var(--radius-full);
+  background: var(--color-shop-ink);
+  color: var(--color-shop-paper);
+}
+
+/* Header: the logo on a butter disc, the menu, and a filled pill for the basket. */
+.shop-page .site-header {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+.shop-page .site-brand {
+  color: var(--color-shop-ink);
+}
+
+.shop-page .site-name {
+  font-family: var(--font-shop-heading);
+  line-height: var(--line-height-shop-heading);
+  letter-spacing: var(--letter-spacing-shop-heading);
+  text-transform: none;
+}
+
+.shop-page .logo-disc,
+.shop .logo-disc {
+  display: block;
+  flex: none;
+  width: var(--size-shop-disc);
+  padding: var(--border-rule);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-butter);
+}
+
+/* The logo is black on white: multiply lets the pastel show through the white. */
+.shop-page .logo-disc .logo,
+.shop .logo {
+  mix-blend-mode: multiply;
+}
+
+.shop-page .logo-disc .logo,
+.shop .logo-disc .logo {
+  width: 100%;
+  margin: 0;
+}
+
+.shop-page .logo-disc-footer {
+  width: var(--size-shop-disc-lg);
+  padding: var(--space-1);
+  background: var(--color-shop-peach);
+}
+
+.shop-page .logo-disc-hero,
+.shop .logo-disc-hero {
+  width: var(--size-logo-hero);
+  max-width: 100%;
+  padding: var(--space-4);
+  background: var(--color-shop-peach);
+}
+
+.shop-page .site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+  margin-left: auto;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop-page .site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target);
+  color: var(--color-shop-ink);
+  text-decoration: none;
+  text-underline-offset: var(--space-2);
+}
+
+.shop-page .site-nav a:hover {
+  text-decoration: underline;
+}
+
+.shop-page .site-nav a[aria-current] {
+  text-decoration: underline;
+  text-decoration-color: var(--color-shop-peach-ink);
+  text-decoration-thickness: var(--border-rule);
+}
+
+.shop-page .site-nav .site-nav-basket {
+  gap: var(--space-2);
+  min-height: var(--size-target);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-ink);
+  color: var(--color-shop-paper);
+}
+
+.shop-page .site-nav .site-nav-basket:hover {
+  background: var(--color-shop-ink-hover);
+  text-decoration: none;
+}
+
+/* Footer: the logo on a peach disc, the hashtag, the links. */
+.shop-page .site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-6) var(--space-4) var(--space-7);
+  color: var(--color-shop-ink);
+  text-align: left;
+}
+
+.shop-page .site-footer-tagline {
+  margin: 0;
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-shop-heading);
+}
+
+.shop-page .site-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  margin: 0;
+  padding: 0;
+  font-weight: var(--font-weight-semibold);
+  list-style: none;
+}
+
+.shop-page .site-footer-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-target);
+  margin: 0;
+  color: var(--color-shop-ink);
+}
+
+/* A page that sets class site-main-bands on main lays its panels edge to edge; each
+   panel then holds a .wrap. */
+.shop-page .site-main-bands {
+  max-width: none;
+  padding: 0;
+}
+
+.shop-page .site-main-bands > .panel {
+  margin: 0;
+  padding: var(--space-7) 0;
+  border-radius: 0;
+}
+
+.shop .wrap {
+  max-width: var(--size-page);
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+/* Panels: one pastel per section, set with data-tone. The tone also colours the eyebrow,
+   the chosen pill or pickup moment and a stepper button under the pointer; the rules per
+   tone are at the end of the file. */
+.shop .panel {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5) var(--space-4);
+  border-radius: var(--radius-shop-card);
+  background: var(--color-shop-line);
+}
+
+.shop .panel > :last-child,
+.shop .panel > .wrap > :last-child,
+.shop .card > :last-child {
+  margin-bottom: 0;
+}
+
+.shop .eyebrow {
+  margin: 0 0 var(--space-2);
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.shop .card,
+.shop .product-tile,
+.shop .drop-feature,
+.shop .cart,
+.shop .dialog {
+  padding: var(--space-5);
+  border: 0;
+  border-radius: var(--radius-shop-card);
+  background: var(--color-shop-card);
+  color: var(--color-shop-ink);
+  box-shadow: var(--shadow-shop-card);
+}
+
+.shop .card {
+  margin: 0 0 var(--space-4);
+}
+
+/* Buttons: pills. Ink for the main action, a white pill for the others. */
+.shop .button {
+  border-color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0;
+  text-decoration: none;
+  text-transform: none;
+}
+
+.shop .button-primary {
+  background: var(--color-shop-ink);
+  color: var(--color-shop-paper);
+}
+
+.shop .button-primary:hover {
+  border-color: var(--color-shop-ink-hover);
+  background: var(--color-shop-ink-hover);
+}
+
+.shop .button-secondary {
+  border-color: var(--color-shop-line);
+  background: var(--color-shop-card);
+  color: var(--color-shop-ink);
+}
+
+.shop .button-secondary:hover {
+  border-color: var(--color-shop-edge);
+}
+
+.shop .button-danger {
+  border-color: var(--color-shop-rose-ink);
+  background: var(--color-shop-rose-ink);
+  color: var(--color-shop-paper);
+}
+
+.shop .button-stamp {
+  margin: 0;
+  border-color: var(--color-shop-butter);
+  background: var(--color-shop-butter);
+  color: var(--color-shop-butter-ink);
+  box-shadow: none;
+}
+
+.shop .button:disabled {
+  border-color: var(--color-shop-line);
+  background: var(--color-shop-line);
+  color: var(--color-shop-ink-soft);
+}
+
+/* Fields: round corners and an edge with 3:1 against the card (WCAG 1.4.11). */
+.shop .field-label {
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-info, .empty-state, .allergen-badge-may) {
+  color: var(--color-shop-ink-soft);
+}
+
+.shop .field-check .field-label,
+.shop .field-label .field-required {
+  font-weight: var(--font-weight-regular);
+}
+
+.shop .field-error,
+.shop .product-tile-sold-out .product-status {
+  color: var(--color-shop-rose-ink);
+}
+
+.shop .field-input {
+  border: var(--border-thick) solid var(--color-shop-edge);
+  border-radius: var(--radius-shop-field);
+  background: var(--color-shop-card);
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+}
+
+.shop .field-input:focus-visible {
+  border-color: var(--color-shop-sky-ink);
+}
+
+.shop .field-invalid .field-input {
+  border-color: var(--color-shop-rose-ink);
+}
+
+.shop .field-input:disabled {
+  border-color: var(--color-shop-line);
+  background: var(--color-shop-line);
+  color: var(--color-shop-ink-soft);
+}
+
+.shop .field-checkbox {
+  accent-color: var(--color-shop-ink);
+}
+
+/* Stepper (field.html): a number between two round buttons. */
+.shop .field-stepper {
+  align-items: flex-start;
+}
+
+.shop .stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--border-thin) solid var(--color-shop-edge);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-paper);
+}
+
+.shop .field-invalid .stepper {
+  border-color: var(--color-shop-rose-ink);
+}
+
+.shop .stepper-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-target);
+  height: var(--size-target);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-shop-card);
+  color: var(--color-shop-ink);
+  cursor: pointer;
+}
+
+.shop .stepper-button:hover {
+  background: var(--color-shop-peach);
+}
+
+.shop .stepper-value {
+  width: var(--space-7);
+  min-height: var(--size-target);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+
+.shop .stepper-value::-webkit-inner-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+/* Choice pills (picker.html): a short list of radio buttons as a row of pills. */
+.shop .choice-pills {
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  border: 0;
+}
+
+.shop .choice-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+.shop .choice-pill {
+  position: relative;
+  display: inline-flex;
+}
+
+.shop .choice-pill-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target);
+  padding: var(--space-1) var(--space-4);
+  border: var(--border-thick) solid var(--color-shop-edge);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-card);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.shop .field-invalid .choice-pill-label {
+  border-color: var(--color-shop-rose-ink);
+}
+
+.shop .choice-pill-input:checked + .choice-pill-label,
+.shop .pickup-input:checked + .pickup-option {
+  border: var(--border-thick) solid var(--color-shop-lilac-ink);
+  background: var(--color-shop-lilac);
+  box-shadow: none;
+}
+
+.shop .choice-pill-input:checked + .choice-pill-label {
+  color: var(--color-shop-lilac-ink);
+}
+
+.shop .choice-pill-input:focus-visible + .choice-pill-label,
+.shop .pickup-input:focus-visible + .pickup-option {
+  outline: var(--border-rule) solid var(--color-shop-sky-ink);
+  outline-offset: var(--border-rule);
+}
+
+.shop .choice-pill-input:disabled + .choice-pill-label,
+.shop .pickup-input:disabled + .pickup-option {
+  border: var(--border-thick) dashed var(--color-shop-edge);
+  background: var(--color-shop-line);
+  color: var(--color-shop-ink-soft);
+  cursor: not-allowed;
+}
+
+.shop .pickup-input:disabled + .pickup-option :is(.pickup-place, .pickup-note) {
+  color: var(--color-shop-ink-soft);
+}
+
+/* Pickup moments: the same choice as a card, since each has a day, a time and a place. */
+.shop .pickup-list {
+  gap: var(--space-3);
+  padding: 0;
+}
+
+.shop .pickup-option {
+  border: var(--border-thick) solid var(--color-shop-edge);
+  border-radius: var(--radius-shop-card);
+  background: var(--color-shop-card);
+}
+
+.shop .pickup-day {
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .field-invalid .pickup-option {
+  border-color: var(--color-shop-rose-ink);
+}
+
+/* Products, prices and allergens. */
+.shop .product-name,
+.shop .cart-title {
+  font-size: var(--font-size-xl);
+}
+
+.shop .price {
+  font-family: var(--font-shop-heading);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0;
+}
+
+.shop .allergen-badge {
+  border-color: var(--color-shop-line);
+  background: var(--color-shop-paper);
+}
+
+.shop .allergen-badge-may {
+  border-color: var(--color-shop-edge);
+}
+
+/* Status pills: a dot and a short text. */
+.shop .pill,
+.shop .drop-status,
+.shop .stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-shop-butter);
+  color: var(--color-shop-butter-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-normal);
+  letter-spacing: 0;
+  text-transform: none;
+  box-shadow: none;
+}
+
+.shop .pill {
+  background: var(--color-shop-line);
+  color: var(--color-shop-ink);
+}
+
+.shop .pill-ok,
+.shop .drop-status-open {
+  background: var(--color-shop-sage);
+  color: var(--color-shop-sage-ink);
+}
+
+.shop .pill-warn {
+  background: var(--color-shop-butter);
+  color: var(--color-shop-butter-ink);
+}
+
+.shop .pill-alert {
+  background: var(--color-shop-rose);
+  color: var(--color-shop-rose-ink);
+}
+
+.shop .pill-dot {
+  flex: none;
+  width: var(--size-shop-dot);
+  height: var(--size-shop-dot);
+  border-radius: var(--radius-full);
+  background: currentcolor;
+}
+
+/* Bread Drops: facts with small labels, and one soft card per drop in a list. */
+.shop .drop-fact dt {
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.shop .drop-rows {
+  display: grid;
+  row-gap: var(--space-3);
+  border-top: 0;
+}
+
+.shop .drop-row {
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-shop-field);
+  background: var(--color-shop-card);
+  box-shadow: var(--shadow-shop-card);
+}
+
+.shop .drop-row-date {
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .drop-row-status {
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.shop .cart-total {
+  max-width: none;
+  padding-top: var(--space-3);
+  border-top: var(--border-thick) dotted var(--color-shop-line);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Tables: light lines, quiet heads. */
+.shop .table-caption {
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .table th,
+.shop .table td {
+  border-bottom: var(--border-thin) solid var(--color-shop-line);
+}
+
+.shop .table th {
+  border-bottom: var(--border-thick) solid var(--color-shop-line);
+  background: transparent;
+  color: var(--color-shop-ink-soft);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.shop .table-row-saved td {
+  background: var(--color-shop-paper);
+}
+
+.shop .table-row-saved td:first-child {
+  box-shadow: inset var(--border-thick) 0 0 var(--color-shop-ink);
+}
+
+/* Alerts: a pastel per kind, no border. */
+.shop .alert {
+  border: 0;
+  border-radius: var(--radius-shop-field);
+  background: var(--color-shop-sky);
+  color: var(--color-shop-ink);
+}
+
+.shop .alert-info .icon {
+  color: var(--color-shop-sky-ink);
+}
+
+.shop .alert-success {
+  background: var(--color-shop-sage);
+}
+
+.shop .alert-success .icon {
+  color: var(--color-shop-sage-ink);
+}
+
+.shop .alert-warning {
+  background: var(--color-shop-butter);
+}
+
+.shop .alert-warning .icon {
+  color: var(--color-shop-butter-ink);
+}
+
+.shop .alert-error {
+  background: var(--color-shop-rose);
+}
+
+.shop .alert-error .icon {
+  color: var(--color-shop-rose-ink);
+}
+
+.shop .empty-state {
+  border: var(--border-thick) dashed var(--color-shop-edge);
+  border-radius: var(--radius-shop-card);
+}
+
+.shop .empty-state-title {
+  color: var(--color-shop-ink);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .saved {
+  color: var(--color-shop-sage-ink);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .dialog-title {
+  font-size: var(--font-size-2xl);
+}
+
+.shop .rule {
+  height: 0;
+  border: 0;
+  border-top: var(--border-thick) dotted var(--color-shop-line);
+}
+
+.shop .link-row a {
+  border-color: var(--color-shop-line);
+  background: var(--color-shop-card);
+  color: var(--color-shop-ink);
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .chart-bar {
+  fill: var(--color-shop-sage-ink);
+}
+
+.shop :is(.chart-label, .chart-value) {
+  fill: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+}
+
+.shop .chart-caption {
+  font-weight: var(--font-weight-semibold);
+}
+
+@media (min-width: 48rem) {
+  :where(.shop) h1 {
+    font-size: var(--font-size-shop-display);
+  }
+
+  .shop .hero-title {
+    font-size: var(--font-size-shop-display);
+  }
+
+  .shop .panel {
+    padding: var(--space-6);
+  }
+
+  .shop .card-grid > * {
+    padding: var(--space-5);
+    border: 0;
+    border-radius: var(--radius-shop-card);
+    background: var(--color-shop-card);
+    box-shadow: var(--shadow-shop-card);
+  }
+
+  .shop .drop-row-info {
+    color: var(--color-shop-ink);
+  }
+}
+
+.shop .panel[data-tone="peach"] {
+  background: var(--color-shop-peach);
+}
+
+.shop [data-tone="peach"] .eyebrow {
+  color: var(--color-shop-peach-ink);
+}
+
+.shop [data-tone="peach"] .stepper-button:hover {
+  background: var(--color-shop-peach);
+}
+
+.shop [data-tone="peach"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="peach"] .pickup-input:checked:not(:disabled) + .pickup-option {
+  border-color: var(--color-shop-peach-ink);
+  background: var(--color-shop-peach);
+}
+
+.shop [data-tone="peach"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
+  color: var(--color-shop-peach-ink);
+}
+
+.shop .panel[data-tone="sky"] {
+  background: var(--color-shop-sky);
+}
+
+.shop [data-tone="sky"] .eyebrow {
+  color: var(--color-shop-sky-ink);
+}
+
+.shop [data-tone="sky"] .stepper-button:hover {
+  background: var(--color-shop-sky);
+}
+
+.shop [data-tone="sky"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="sky"] .pickup-input:checked:not(:disabled) + .pickup-option {
+  border-color: var(--color-shop-sky-ink);
+  background: var(--color-shop-sky);
+}
+
+.shop [data-tone="sky"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
+  color: var(--color-shop-sky-ink);
+}
+
+.shop .panel[data-tone="sage"] {
+  background: var(--color-shop-sage);
+}
+
+.shop [data-tone="sage"] .eyebrow {
+  color: var(--color-shop-sage-ink);
+}
+
+.shop [data-tone="sage"] .stepper-button:hover {
+  background: var(--color-shop-sage);
+}
+
+.shop [data-tone="sage"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="sage"] .pickup-input:checked:not(:disabled) + .pickup-option {
+  border-color: var(--color-shop-sage-ink);
+  background: var(--color-shop-sage);
+}
+
+.shop [data-tone="sage"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
+  color: var(--color-shop-sage-ink);
+}
+
+.shop .panel[data-tone="lilac"] {
+  background: var(--color-shop-lilac);
+}
+
+.shop [data-tone="lilac"] .eyebrow {
+  color: var(--color-shop-lilac-ink);
+}
+
+.shop [data-tone="lilac"] .stepper-button:hover {
+  background: var(--color-shop-lilac);
+}
+
+.shop [data-tone="lilac"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="lilac"] .pickup-input:checked:not(:disabled) + .pickup-option {
+  border-color: var(--color-shop-lilac-ink);
+  background: var(--color-shop-lilac);
+}
+
+.shop [data-tone="lilac"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
+  color: var(--color-shop-lilac-ink);
+}
+
+.shop .panel[data-tone="butter"] {
+  background: var(--color-shop-butter);
+}
+
+.shop [data-tone="butter"] .eyebrow {
+  color: var(--color-shop-butter-ink);
+}
+
+.shop [data-tone="butter"] .stepper-button:hover {
+  background: var(--color-shop-butter);
+}
+
+.shop [data-tone="butter"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="butter"] .pickup-input:checked:not(:disabled) + .pickup-option {
+  border-color: var(--color-shop-butter-ink);
+  background: var(--color-shop-butter);
+}
+
+.shop [data-tone="butter"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
+  color: var(--color-shop-butter-ink);
+}

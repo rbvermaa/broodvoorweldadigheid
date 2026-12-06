@@ -14,6 +14,7 @@ pub const TOKENS_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"
 pub const FONTS_CSS: &str = include_str!("../../../design/fonts.css");
 pub const APP_CSS: &str = include_str!("../../../design/app.css");
 pub const COMPONENTS_CSS: &str = include_str!("../../../design/components.css");
+pub const SHOP_CSS: &str = include_str!("../../../design/shop.css");
 pub const STAFF_CSS: &str = include_str!("../../../design/staff.css");
 pub const APP_JS: &str = include_str!("../../../design/app.js");
 /// The logo and the icons cut from it, made by `make logo` from docs/media/image1.png.
@@ -26,7 +27,8 @@ pub const HTMX_JS: &str = include_str!(env!(
     "HTMX_JS",
     "HTMX_JS is not set; build inside `nix develop` or with `nix build`"
 ));
-/// `FONTS_DIR` holds the pinned Oswald and Inter woff2 files (nix/fonts.nix).
+/// `FONTS_DIR` holds the pinned woff2 files (nix/fonts.nix): Oswald and Inter for the back
+/// office, Baloo 2 and Figtree for the shop (ADR 0064).
 pub const OSWALD_WOFF2: &[u8] = include_bytes!(concat!(
     env!(
         "FONTS_DIR",
@@ -40,6 +42,21 @@ pub const INTER_WOFF2: &[u8] = include_bytes!(concat!(
         "FONTS_DIR is not set; build inside `nix develop` or with `nix build`"
     ),
     "/inter.woff2"
+));
+
+pub const BALOO2_WOFF2: &[u8] = include_bytes!(concat!(
+    env!(
+        "FONTS_DIR",
+        "FONTS_DIR is not set; build inside `nix develop` or with `nix build`"
+    ),
+    "/baloo2.woff2"
+));
+pub const FIGTREE_WOFF2: &[u8] = include_bytes!(concat!(
+    env!(
+        "FONTS_DIR",
+        "FONTS_DIR is not set; build inside `nix develop` or with `nix build`"
+    ),
+    "/figtree.woff2"
 ));
 
 const CSS: &str = "text/css; charset=utf-8";
@@ -81,13 +98,14 @@ impl Asset {
 }
 
 /// The icons, stylesheets and scripts `base.html` links, in order.
-pub const LINKED: [&str; 8] = [
+pub const LINKED: [&str; 9] = [
     "favicon.png",
     "apple-touch-icon.png",
     "fonts.css",
     "tokens.css",
     "app.css",
     "components.css",
+    "shop.css",
     "htmx.min.js",
     "app.js",
 ];
@@ -96,6 +114,8 @@ pub static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
     let fonts = [
         Asset::new("fonts/oswald.woff2", WOFF2, OSWALD_WOFF2),
         Asset::new("fonts/inter.woff2", WOFF2, INTER_WOFF2),
+        Asset::new("fonts/baloo2.woff2", WOFF2, BALOO2_WOFF2),
+        Asset::new("fonts/figtree.woff2", WOFF2, FIGTREE_WOFF2),
     ];
     let fonts_css = with_font_urls(FONTS_CSS, &fonts);
     let mut assets = vec![
@@ -103,6 +123,7 @@ pub static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
         Asset::new("tokens.css", CSS, TOKENS_CSS.as_bytes()),
         Asset::new("app.css", CSS, APP_CSS.as_bytes()),
         Asset::new("components.css", CSS, COMPONENTS_CSS.as_bytes()),
+        Asset::new("shop.css", CSS, SHOP_CSS.as_bytes()),
         Asset::new("staff.css", CSS, STAFF_CSS.as_bytes()),
         Asset::new("htmx.min.js", JS, HTMX_JS.as_bytes()),
         Asset::new("app.js", JS, APP_JS.as_bytes()),
@@ -194,6 +215,9 @@ mod tests {
         );
         assert!(TOKENS_CSS.contains("  --font-heading: \"Oswald\""));
         assert!(TOKENS_CSS.contains("  --font-body: \"Inter\""));
+        assert!(TOKENS_CSS.contains("  --font-shop-heading: \"Baloo\""));
+        assert!(TOKENS_CSS.contains("  --font-shop-body: \"Figtree\""));
+        assert!(TOKENS_CSS.contains("  --color-shop-paper: #fbf8f3;\n"));
     }
 
     #[test]
@@ -222,15 +246,22 @@ mod tests {
         let css = std::str::from_utf8(&find("fonts.css").expect("fonts.css").body)
             .expect("utf-8")
             .to_owned();
-        for name in ["fonts/oswald.woff2", "fonts/inter.woff2"] {
+        for name in [
+            "fonts/oswald.woff2",
+            "fonts/inter.woff2",
+            "fonts/baloo2.woff2",
+            "fonts/figtree.woff2",
+        ] {
             let font = find(name).expect(name);
             assert!(font.body.starts_with(b"wOF2"), "{name} is not woff2");
             assert_eq!(font.content_type, "font/woff2");
             assert!(css.contains(&format!("url(\"{}\")", font.url())), "{css}");
         }
-        assert_eq!(css.matches("url(\"").count(), 2, "{css}");
+        assert_eq!(css.matches("url(\"").count(), 4, "{css}");
         assert!(css.contains("font-family: \"Oswald\""), "{css}");
         assert!(css.contains("font-family: \"Inter\""), "{css}");
+        assert!(css.contains("font-family: \"Baloo\""), "{css}");
+        assert!(css.contains("font-family: \"Figtree\""), "{css}");
     }
 
     /// Width and height from the PNG header.

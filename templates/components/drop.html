@@ -1,7 +1,7 @@
 {# drop: components::Drop. A small pill, only for a status the customer can act on. #}
 {% macro drop_status(drop) %}
 {%- if let Some(status) = drop.status %}
-<p class="drop-status{% if status.open %} drop-status-open{% endif %}">{{ status.text }}</p>
+<p class="drop-status{% if status.open %} drop-status-open{% endif %}"><span class="pill-dot" aria-hidden="true"></span>{{ status.text }}</p>
 {%- endif %}
 {% endmacro %}
 
@@ -42,7 +42,7 @@
 {%- if let Some(pickup) = drop.pickups.first() %}<time datetime="{{ pickup.datetime }}">{{ pickup.when }}</time> {{ pickup.location }}{% endif %}
 {%- if drop.more_pickups() > 0 %} <span class="drop-row-more">{{ layout.t_count("drop-more-pickups", drop.more_pickups())? }}</span>{% endif -%}
 </span>
-{%- if let Some(status) = drop.status %}<span class="drop-row-status drop-status{% if status.open %} drop-status-open{% endif %}">{{ status.text }}</span>{% endif %}
+{%- if let Some(status) = drop.status %}<span class="drop-row-status drop-status{% if status.open %} drop-status-open{% endif %}"><span class="pill-dot" aria-hidden="true"></span>{{ status.text }}</span>{% endif %}
 <span class="drop-row-info">
 {%- if let Some(ordering) = drop.ordering %}
 <span class="drop-row-order"><time datetime="{{ ordering.datetime }}">{{ ordering.text }}</time></span>
