@@ -40,13 +40,10 @@
 {%- endif %}
 {% call l::band("sky", "zo-werkt-het", layout.t("home-steps-eyebrow")?, layout.t("home-steps-title")?) %}
 <ol class="steps" role="list">
-{%- for (title, text) in [("home-step-1-title", "home-step-1-text"), ("home-step-2-title", "home-step-2-text"), ("home-step-3-title", "")] %}
+{%- for title in ["home-step-1-title", "home-step-2-title", "home-step-3-title"] %}
 <li class="card step">
 <span class="step-number" aria-hidden="true">{{ loop.index }}</span>
 <h3 class="step-title">{{ layout.t(title)? }}</h3>
-{%- if !text.is_empty() %}
-<p class="step-text">{{ layout.t(text)? }}</p>
-{%- endif %}
 </li>
 {%- endfor %}
 </ol>

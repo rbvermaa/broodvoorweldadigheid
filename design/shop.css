@@ -304,7 +304,7 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-label, .step-text, .empty-state, .allergen-badge-may) {
+.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-label, .empty-state, .allergen-badge-may) {
   color: var(--color-shop-ink-soft);
 }
 
@@ -838,8 +838,7 @@
   line-height: var(--line-height-shop-heading);
 }
 
-.shop .step-title,
-.shop .step-text {
+.shop .step-title {
   margin: 0;
 }
 
