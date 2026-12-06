@@ -15,9 +15,11 @@ use crate::recipes::MAX_LINE_PCT;
 
 mod matching;
 mod sections;
+mod starter;
 
 use matching::Found;
 pub use sections::{Proposal, SectionProposal, propose_recipes, section_kind};
+pub use starter::{HYDRATION_TOLERANCE, StarterProposal, starter_name};
 
 const HUNDRED: u64 = Pct::HUNDRED.thousandths() as u64;
 
@@ -232,6 +234,11 @@ pub enum LineWarning {
     },
     /// A new starter without a hydration that was read.
     StarterNoHydration,
+    /// A new starter called "stiff" or "liquid" without a number: 50% or 100% is filled in
+    /// for the baker to check.
+    StarterHydrationAssumed { hydration: Pct },
+    /// The starter and its hydration come from the one starter section no line uses.
+    StarterFromSection { title: String },
     /// A hydration that is not a number from 0 to 500%.
     HydrationUnreadable,
     /// The existing starter has another hydration than the one read.
@@ -353,7 +360,36 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
     } else {
         line.role_hint
     };
-    let found = matching::find(&line.name, ingredients);
+    let hints = (read_role == IngredientRole::Starter).then(|| starter::hints(line));
+    let mut hydration_warnings = Vec::new();
+    let read_hydration = read_hydration(line, &mut hydration_warnings)
+        .or_else(|| hints.and_then(|hints| hints.read));
+    let wanted = read_hydration.or_else(|| hints.and_then(|hints| hints.assumed));
+    let mut found = matching::find(&line.name, ingredients);
+    // A similar name is not enough when the line says another type of starter.
+    if let (
+        Found::One {
+            ingredient,
+            similar: true,
+        },
+        Some(wanted),
+    ) = (&found, wanted)
+        && ingredient.role == IngredientRole::Starter
+        && ingredient.hydration.is_some_and(|stored| {
+            stored.thousandths().abs_diff(wanted.thousandths()) > starter::HYDRATION_TOLERANCE
+        })
+    {
+        found = Found::None;
+    }
+    if !matches!(found, Found::One { .. })
+        && let Some(hints) = hints.filter(|hints| hints.typed)
+        && let Some((ingredient, _)) = starter::existing(hints.kind, wanted, ingredients)
+    {
+        found = Found::One {
+            ingredient,
+            similar: true,
+        };
+    }
     let (matched, role, stored_hydration) = match found {
         Found::One {
             ingredient,
@@ -392,7 +428,13 @@ fn propose_line(line: &ExtractLine, ingredients: &[Ingredient]) -> (ProposedLine
         }
     };
     let hydration = if role == IngredientRole::Starter {
-        starter_hydration(line, stored_hydration, &mut warnings)
+        warnings.append(&mut hydration_warnings);
+        starter_hydration(
+            read_hydration,
+            hints.and_then(|hints| hints.assumed),
+            stored_hydration,
+            &mut warnings,
+        )
     } else {
         None
     };
@@ -438,12 +480,9 @@ fn propose_reference(line: &ExtractLine, to: usize) -> (ProposedLine, Option<Pct
     (proposed, read_pct)
 }
 
-fn starter_hydration(
-    line: &ExtractLine,
-    stored: Option<Option<Pct>>,
-    warnings: &mut Vec<LineWarning>,
-) -> Option<Pct> {
-    let read = line.hydration_pct.as_deref().and_then(|text| {
+/// The hydration read for a line, as a starter can have it.
+fn read_hydration(line: &ExtractLine, warnings: &mut Vec<LineWarning>) -> Option<Pct> {
+    line.hydration_pct.as_deref().and_then(|text| {
         let pct = parse(text)
             .and_then(|number| number.thousandths(1))
             .and_then(|thousandths| u32::try_from(thousandths).ok())
@@ -453,7 +492,17 @@ fn starter_hydration(
             warnings.push(LineWarning::HydrationUnreadable);
         }
         pct
-    });
+    })
+}
+
+/// A starter line's hydration: the existing ingredient's, or else the one read, or else
+/// the one `assumed` from a word such as "stiff", which is flagged.
+fn starter_hydration(
+    read: Option<Pct>,
+    assumed: Option<Pct>,
+    stored: Option<Option<Pct>>,
+    warnings: &mut Vec<LineWarning>,
+) -> Option<Pct> {
     match (stored, read) {
         (Some(Some(ingredient)), Some(read)) if read != ingredient => {
             warnings.push(LineWarning::HydrationDiffers { read, ingredient });
@@ -461,10 +510,16 @@ fn starter_hydration(
         }
         (Some(Some(ingredient)), _) => Some(ingredient),
         (_, Some(read)) => Some(read),
-        (_, None) => {
-            warnings.push(LineWarning::StarterNoHydration);
-            None
-        }
+        (_, None) => match assumed {
+            Some(hydration) => {
+                warnings.push(LineWarning::StarterHydrationAssumed { hydration });
+                Some(hydration)
+            }
+            None => {
+                warnings.push(LineWarning::StarterNoHydration);
+                None
+            }
+        },
     }
 }
 

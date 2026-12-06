@@ -1606,6 +1606,17 @@ async fn recipe_import_sections(ctx: &Ctx, driver: &WebDriver) -> Result<(), Err
     if !driver.find(By::Css("#add-3")).await?.is_selected().await? {
         return Err("the schmear is not added to the dough".into());
     }
+    // The starter of flour and water is proposed as one starter ingredient; each choice
+    // shows its own fields.
+    shown(driver, "#starter-name-0", true).await?;
+    shown(driver, "#name-0", false).await?;
+    choose(driver, "#as-0", "recipe").await?;
+    shown(driver, "#name-0", true).await?;
+    shown(driver, "#starter-name-0", false).await?;
+    choose(driver, "#as-0", "starter").await?;
+    shown(driver, "#name-0", false).await?;
+    let starter_name = format!("Volkoren desem {tag}");
+    fill(driver, "#starter-name-0", &starter_name).await?;
     click(driver, "form[action$=\"/create\"] button[type=submit]").await?;
     let main: i64 = wait_for("the main recipe", || async {
         let now = path(driver).await?;
@@ -1629,7 +1640,6 @@ async fn recipe_import_sections(ctx: &Ctx, driver: &WebDriver) -> Result<(), Err
     .await?;
     let main_name = format!("Kaneelbroodjes {tag}");
     let want = vec![
-        (main_name.clone(), format!("{main_name} – Desem")),
         (main_name.clone(), format!("{main_name} – Kaneelboter")),
         (
             format!("{main_name} – Kaneelboter"),
@@ -1638,6 +1648,19 @@ async fn recipe_import_sections(ctx: &Ctx, driver: &WebDriver) -> Result<(), Err
     ];
     if links != want {
         return Err(format!("sub-recipes {links:?}, want {want:?}").into());
+    }
+    let starter: Vec<(String, i32, i32)> = sqlx::query_as(
+        "SELECT i.role, i.starter_hydration_x1000, l.bakers_pct_x1000 FROM recipe_line l
+         JOIN ingredient i ON i.id = l.ingredient_id
+         JOIN recipe_version v ON v.id = l.recipe_version_id
+         WHERE v.recipe_id = $1 AND i.name = $2",
+    )
+    .bind(main)
+    .bind(&starter_name)
+    .fetch_all(&ctx.pool)
+    .await?;
+    if starter != [("starter".to_owned(), 100_000, 30_000)] {
+        return Err(format!("the starter line is {starter:?}").into());
     }
     let frozen: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM recipe_version v JOIN recipe r ON r.id = v.recipe_id

@@ -266,6 +266,26 @@ document.addEventListener("change", (event) => {
 // A reload can bring back the chosen values without a change event.
 window.addEventListener("pageshow", () => document.querySelectorAll("[data-import-line]").forEach(importLine));
 
+// A preferment on the import review is one starter ingredient or its own recipe: only the
+// fields of the choice made show and are sent.
+const importStarter = (box) => {
+  const as = `${box.dataset.importStarter}:${document.getElementById(box.dataset.importStarter).value}`;
+  document.querySelectorAll(`[data-import-as^="${box.dataset.importStarter}:"]`).forEach((part) => {
+    part.hidden = part.dataset.importAs !== as;
+    if (part.matches("fieldset")) {
+      part.disabled = part.hidden;
+    }
+  });
+  box.querySelector("[data-import-starter-new]").hidden = document.getElementById(box.dataset.importStarterChoice).value !== "new";
+};
+document.addEventListener("change", (event) => {
+  const box = event.target.closest?.("[data-import-starter]");
+  if (box) {
+    importStarter(box);
+  }
+});
+window.addEventListener("pageshow", () => document.querySelectorAll("[data-import-starter]").forEach(importStarter));
+
 // A live scale change swaps only the recipe lines (templates/components/recipe.html). The
 // other forms on the page post the dough weight too, so they keep showing it after a save.
 document.addEventListener("htmx:afterSettle", () => {

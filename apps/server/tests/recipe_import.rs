@@ -1716,3 +1716,643 @@ async fn nesting_too_deep_is_flagged_on_the_review(pool: PgPool) {
         "three levels below the filling are allowed"
     );
 }
+
+/// [`section_fields`] with the starter section (lines 0–1) as one starter ingredient: its
+/// own name, kind and lines are not sent, as `design/app.js` switches them off.
+fn starter_fields(choice: &str, name: &str, hydration: &str) -> Vec<(String, String)> {
+    let mut fields: Vec<(String, String)> = section_fields(true)
+        .into_iter()
+        .filter(|(field, _)| {
+            !["name-0", "kind-0", "line-0", "role-0", "line-1", "role-1"].contains(&field.as_str())
+        })
+        .collect();
+    for (field, value) in [
+        ("as-0", "starter"),
+        ("starter-0", choice),
+        ("starter-name-0", name),
+        ("starter-hydration-0", hydration),
+    ] {
+        fields.push((field.to_owned(), value.to_owned()));
+    }
+    fields
+}
+
+/// The ingredient lines of a recipe's draft: name, role, starter hydration, percentage.
+async fn ingredient_lines(
+    pool: &PgPool,
+    recipe: RecipeId,
+) -> Vec<(String, String, Option<i32>, i32)> {
+    sqlx::query_as(
+        "SELECT i.name, i.role, i.starter_hydration_x1000, l.bakers_pct_x1000 FROM recipe_line l
+        JOIN ingredient i ON i.id = l.ingredient_id
+        JOIN recipe_version v ON v.id = l.recipe_version_id
+        WHERE v.recipe_id = $1 ORDER BY l.position",
+    )
+    .bind(recipe.get())
+    .fetch_all(pool)
+    .await
+    .expect("lines")
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(pool)
+        .await
+        .expect("count")
+}
+
+async fn starter(pool: &PgPool, name: &str, hydration: u32) -> recipes::Ingredient {
+    let mut conn = pool.acquire().await.expect("conn");
+    ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: name.to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(Pct::from_thousandths(hydration)),
+            supplier_name: String::new(),
+            allergens: std::collections::BTreeSet::new(),
+        },
+    )
+    .await
+    .expect("starter")
+}
+
+async fn sections_review<'a>(baker: &Client<'a>, pool: &PgPool) -> String {
+    let task = uploaded(&baker.upload(&[("kaneel.png", PNG)]).await);
+    wait_until_read(pool, task).await;
+    format!("/staff/recipes/import/{}", task.get())
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sourdough_preferment_is_proposed_as_a_starter_ingredient(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    let page = baker.get(&path).await;
+    let html = page.text();
+    let desem = section_html(&html, 0);
+    assert!(desem.contains("<option value=\"starter\" selected>"));
+    assert!(desem.contains("<option value=\"recipe\">"));
+    let grain = english_with(
+        "import-starter-grain-whole",
+        &[(
+            "grain",
+            &english_with("import-starter-grain", &[("grain", "wheat")]),
+        )],
+    );
+    assert_eq!(grain, "whole wheat");
+    page.shows_text(&english_with(
+        "import-starter-computed",
+        &[("grain", &grain), ("hydration", "100%")],
+    ));
+    page.lacks(&escaped(&english("import-starter-seed")));
+    assert!(desem.contains("<option value=\"new\" selected>"));
+    assert!(tag_of(&html, "starter-name-0").contains("value=\"Whole wheat starter\""));
+    assert!(tag_of(&html, "starter-hydration-0").contains("value=\"100\""));
+    assert!(desem.contains("<fieldset class=\"import-as\" data-import-as=\"as-0:starter\">"));
+    assert_eq!(
+        desem
+            .matches("<fieldset class=\"import-as\" data-import-as=\"as-0:recipe\" hidden>")
+            .count(),
+        2,
+        "the recipe's name and kind, and its lines"
+    );
+    // The dough's line says both, and shows the choice made.
+    let dough = section_html(&html, 1);
+    assert!(dough.contains(&format!(
+        "<span data-import-as=\"as-0:recipe\" hidden>{}</span><span data-import-as=\"as-0:starter\">{}</span>",
+        escaped(&english_with("import-line-sub", &[("recipe", "Kaneelbroodjes – Desem")])),
+        escaped(&english_with("import-line-starter", &[("section", "DESEM")])),
+    )));
+    // The fillings have no such choice.
+    assert!(!html.contains("id=\"as-2\"") && !html.contains("id=\"as-1\""));
+    assert!(!section_html(&html, 3).contains("data-import-as"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn create_makes_a_sourdough_preferment_one_starter_ingredient(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &as_pairs(&starter_fields("new", " Volkoren desem ", "100")),
+        )
+        .await;
+    let main = made_recipe(&made);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM recipe").await,
+        3,
+        "no recipe for the starter"
+    );
+    let names: Vec<String> = sub_links(&pool, main)
+        .await
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["Kaneelbroodjes – Kaneelboter"]);
+    let lines = ingredient_lines(&pool, main).await;
+    assert_eq!(
+        lines[3],
+        (
+            "Volkoren desem".to_owned(),
+            "starter".to_owned(),
+            Some(100_000),
+            30_000
+        )
+    );
+    assert_eq!(
+        draft_pcts(&pool, main).await,
+        [
+            Pct::from_thousandths(50_000),
+            Pct::from_thousandths(50_000),
+            Pct::from_thousandths(35_000),
+            Pct::from_thousandths(30_000),
+            Pct::from_thousandths(60_000),
+        ],
+        "the dough is as read"
+    );
+    // The starter's own flour and water are not made into ingredients.
+    assert_eq!(count(&pool, "SELECT count(*) FROM ingredient").await, 7);
+    let approved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ingredient WHERE name = 'Volkoren desem' AND allergens <> '{}'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("allergens");
+    assert_eq!(approved, 0, "a new starter starts without allergens");
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM recipe_version WHERE frozen_at IS NOT NULL"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_existing_starter_of_the_same_type_is_chosen_for_the_preferment(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let stiff = starter(&pool, "Whole wheat stiff starter", 50_000).await;
+    let liquid = starter(&pool, "Volkoren tarwedesem", 102_000).await;
+    let rye = starter(&pool, "Roggedesem", 100_000).await;
+    let wheat = flour(&pool, "Emmerbloem").await;
+    let path = sections_review(&baker, &pool).await;
+
+    let page = baker.get(&path).await;
+    let html = page.text();
+    let desem = section_html(&html, 0);
+    assert!(desem.contains(&format!(
+        "<option value=\"{}\" selected>{}</option>",
+        liquid.id.get(),
+        escaped(&english_with(
+            "import-starter-existing",
+            &[("name", "Volkoren tarwedesem"), ("hydration", "102%")]
+        )),
+    )));
+    for other in [&stiff, &rye] {
+        assert!(desem.contains(&format!("<option value=\"{}\">", other.id.get())));
+    }
+    let choices = &desem[desem.find("id=\"starter-0\"").expect("the starter field")..];
+    let choices = &choices[..choices.find("</select>").expect("its end")];
+    assert!(
+        !choices.contains(&format!("value=\"{}\"", wheat.id.get())),
+        "only starters can be chosen"
+    );
+
+    // Something that is not a starter is refused.
+    let wrong = wheat.id.get().to_string();
+    for choice in [wrong.as_str(), "", "999999"] {
+        let refused = baker
+            .post(
+                &format!("{path}/create"),
+                &as_pairs(&starter_fields(choice, "", "")),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{choice}");
+        assert!(
+            section_html(&refused.text(), 0).contains(&escaped(&english("import-error-choose")))
+        );
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
+
+    let made = baker
+        .post(
+            &format!("{path}/create"),
+            &as_pairs(&starter_fields(&rye.id.get().to_string(), "", "")),
+        )
+        .await;
+    let main = made_recipe(&made);
+    let lines = ingredient_lines(&pool, main).await;
+    assert_eq!(lines[3].0, "Roggedesem", "the baker's choice counts");
+    assert_eq!(lines[3].3, 30_000);
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 3);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM ingredient WHERE role = 'starter'"
+        )
+        .await,
+        3
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_starter_needs_a_free_name_and_a_hydration(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    starter(&pool, "Stijve desem", 50_000).await;
+    let path = sections_review(&baker, &pool).await;
+
+    for (name, hydration, error, field) in [
+        ("", "100", "ingredient-error-name", "starter-name-0"),
+        ("  ", "100", "ingredient-error-name", "starter-name-0"),
+        (
+            "stijve DESEM",
+            "100",
+            "import-error-duplicate-ingredient",
+            "starter-name-0",
+        ),
+        (
+            "Volkoren desem",
+            "",
+            "import-error-hydration",
+            "starter-hydration-0",
+        ),
+        (
+            "Volkoren desem",
+            "501",
+            "import-error-hydration",
+            "starter-hydration-0",
+        ),
+        // The dough's new "tarwebloem" is planned before the starter of that name.
+        (
+            "Tarwebloem",
+            "100",
+            "import-error-duplicate-ingredient",
+            "starter-name-0",
+        ),
+    ] {
+        let refused = baker
+            .post(
+                &format!("{path}/create"),
+                &as_pairs(&starter_fields("new", name, hydration)),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        let html = refused.text();
+        assert!(
+            tag_of(&html, field).contains(&format!("aria-describedby=\"{field}-error\"")),
+            "{name} {hydration}"
+        );
+        assert!(
+            section_html(&html, 0).contains(&escaped(&english(error))),
+            "{name}"
+        );
+        // What was typed stays, and so does the choice; the recipe's own fields keep what
+        // was proposed for when the baker switches.
+        assert!(section_html(&html, 0).contains("<option value=\"starter\" selected>"));
+        assert!(tag_of(&html, "starter-hydration-0").contains(&format!("value=\"{hydration}\"")));
+        assert!(tag_of(&html, "name-0").contains("value=\"Kaneelbroodjes – Desem\""));
+    }
+    // Both mistakes show together.
+    let refused = baker
+        .post(
+            &format!("{path}/create"),
+            &as_pairs(&starter_fields("new", "", "veel")),
+        )
+        .await;
+    let html = refused.text();
+    assert!(html.contains("id=\"starter-name-0-error\""));
+    assert!(html.contains("id=\"starter-hydration-0-error\""));
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM ingredient").await, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_preferment_can_still_be_its_own_recipe(pool: PgPool) {
+    let model = fake_model(vec![(200, completion(SECTIONS))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    // "Own recipe" with a name missing: the choice stays, and the starter's fields keep
+    // what was proposed.
+    let mut fields = section_fields(true);
+    fields.push(("as-0".to_owned(), "recipe".to_owned()));
+    fields.retain(|(field, _)| field != "name-0");
+    let refused = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = refused.text();
+    let desem = section_html(&html, 0);
+    assert!(desem.contains("<option value=\"recipe\" selected>"));
+    assert!(
+        desem.contains("<fieldset class=\"import-as\" data-import-as=\"as-0:starter\" hidden>")
+    );
+    assert!(desem.contains("<fieldset class=\"import-as\" data-import-as=\"as-0:recipe\">"));
+    assert!(tag_of(&html, "starter-name-0").contains("value=\"Whole wheat starter\""));
+    assert!(section_html(&html, 1).contains("<span data-import-as=\"as-0:starter\" hidden>"));
+
+    fields.push(("name-0".to_owned(), "Kaneelbroodjes – Desem".to_owned()));
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    let main = made_recipe(&made);
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 4);
+    assert_eq!(sub_links(&pool, main).await.len(), 2);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM ingredient WHERE role = 'starter'"
+        )
+        .await,
+        0
+    );
+}
+
+/// A synthetic page with a yeasted poolish, a levain fed with a starter that no line
+/// names, and a dough with two starter lines of its own.
+const PREFERMENTS: &str = r#"{
+    "name": "Landbrood", "kind": null, "yield_text": null, "dough_weight_g": null,
+    "sections": [
+        {"title": "Poolish", "kind_hint": "starter", "text": null},
+        {"title": "Levain", "kind_hint": "starter", "text": null},
+        {"title": "Deeg", "kind_hint": "dough", "text": null}
+    ],
+    "lines": [
+        {"text": "100 g bloem", "name": "bloem", "amount": "100", "unit": "g", "pct": null, "role_hint": "flour", "section": "Poolish", "refers_to": null},
+        {"text": "100 g water", "name": "water", "amount": "100", "unit": "g", "pct": null, "role_hint": "water", "section": "Poolish", "refers_to": null},
+        {"text": "1 g gist", "name": "gist", "amount": "1", "unit": "g", "pct": null, "role_hint": "other", "section": "Poolish", "refers_to": null},
+        {"text": "100 g roggebloem", "name": "roggebloem", "amount": "100", "unit": "g", "pct": null, "role_hint": "flour", "section": "Levain", "refers_to": null},
+        {"text": "100 g water", "name": "water", "amount": "100", "unit": "g", "pct": null, "role_hint": "water", "section": "Levain", "refers_to": null},
+        {"text": "20 g starter", "name": "starter", "amount": "20", "unit": "g", "pct": null, "role_hint": "starter", "section": "Levain", "refers_to": null},
+        {"text": "1000 g bloem", "name": "bloem", "amount": "1000", "unit": "g", "pct": null, "role_hint": "flour", "section": "Deeg", "refers_to": null},
+        {"text": "200 g poolish (hierboven)", "name": "poolish", "amount": "200", "unit": "g", "pct": null, "role_hint": "other", "section": "Deeg", "refers_to": "Poolish"},
+        {"text": "150 g rijpe desem", "name": "rijpe desem", "amount": "150", "unit": "g", "pct": null, "role_hint": "starter", "section": "Deeg", "refers_to": null},
+        {"text": "50 g stijve desem", "name": "stijve desem", "amount": "50", "unit": "g", "pct": null, "role_hint": "starter", "section": "Deeg", "refers_to": null}
+    ],
+    "steps": [],
+    "notes": null
+}"#;
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_yeasted_preferment_stays_a_recipe_and_starter_lines_say_their_type(pool: PgPool) {
+    let model = fake_model(vec![
+        (200, completion(PREFERMENTS)),
+        (200, completion(PREFERMENTS)),
+    ])
+    .await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = sections_review(&baker, &pool).await;
+
+    let page = baker.get(&path).await;
+    let html = page.text();
+    assert!(
+        !html.contains("id=\"as-0\""),
+        "a poolish with yeast has no choice"
+    );
+    let levain = section_html(&html, 1);
+    assert!(levain.contains("<option value=\"starter\" selected>"));
+    page.shows_text(&english_with(
+        "import-starter-computed",
+        &[("grain", "rye"), ("hydration", "100%")],
+    ));
+    page.shows_text(&english("import-starter-seed"));
+    assert!(tag_of(&html, "starter-name-1").contains("value=\"Rye starter\""));
+    assert!(!tag_of(&html, "add-1").contains(" checked"));
+    page.shows_text(&english_with(
+        "import-warn-starter-from-section",
+        &[("section", "Levain")],
+    ));
+    page.shows_text(&english_with(
+        "import-warn-starter-hydration-assumed",
+        &[("hydration", "50%")],
+    ));
+    page.shows_text(&english_with("import-line-new", &[("name", "Rye starter")]));
+    assert!(tag_of(&html, "hydration-8").contains("value=\"100\""));
+    assert!(tag_of(&html, "hydration-9").contains("value=\"50\""));
+
+    // Lines in the form: the poolish 0–2, the levain 3–5, the dough 6–9 (7 uses the
+    // poolish) and 10, which would add the levain.
+    let mut fields: Vec<(String, String)> = [
+        ("name-0", "Landbrood – Poolish"),
+        ("kind-0", "preferment"),
+        ("name", "Landbrood"),
+        ("kind", "dough"),
+        ("as-1", "starter"),
+        ("starter-1", "new"),
+        ("starter-name-1", "Rye starter"),
+        ("starter-hydration-1", "100"),
+        ("hydration-8", "100"),
+        ("hydration-9", "50"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    for (i, role) in [
+        (0, "flour"),
+        (1, "water"),
+        (2, "other"),
+        (6, "flour"),
+        (8, "starter"),
+        (9, "starter"),
+    ] {
+        fields.push((format!("line-{i}"), "new".to_owned()));
+        fields.push((format!("role-{i}"), role.to_owned()));
+    }
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    let main = made_recipe(&made);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM recipe").await,
+        2,
+        "the dough and the poolish"
+    );
+    let names: Vec<String> = sub_links(&pool, main)
+        .await
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["Landbrood – Poolish"]);
+    let lines = ingredient_lines(&pool, main).await;
+    assert_eq!(
+        lines[1..],
+        [
+            (
+                "Rye starter".to_owned(),
+                "starter".to_owned(),
+                Some(100_000),
+                15_000
+            ),
+            (
+                "stijve desem".to_owned(),
+                "starter".to_owned(),
+                Some(50_000),
+                5_000
+            ),
+        ]
+    );
+
+    // Ticked, the levain is added at its whole weight as the same starter.
+    let task = uploaded(&baker.upload(&[("landbrood.png", PNG)]).await);
+    wait_until_read(&pool, task).await;
+    let path = format!("/staff/recipes/import/{}", task.get());
+    for (field, value) in [
+        ("name", "Landbrood twee"),
+        ("name-0", "Landbrood twee – Poolish"),
+    ] {
+        fields.retain(|(name, _)| name != field);
+        fields.push((field.to_owned(), value.to_owned()));
+    }
+    fields.push(("add-1".to_owned(), "ja".to_owned()));
+    let rye = recipes::ingredients::list(&mut pool.acquire().await.expect("conn"))
+        .await
+        .expect("ingredients")
+        .into_iter()
+        .find(|ingredient| ingredient.name == "Rye starter")
+        .expect("the starter made before");
+    for (field, value) in [
+        ("starter-1", rye.id.get().to_string()),
+        ("line-8", rye.id.get().to_string()),
+    ] {
+        fields.retain(|(name, _)| name != field);
+        fields.push((field.to_owned(), value));
+    }
+    for (i, name) in [
+        (0, "bloem"),
+        (1, "water"),
+        (2, "gist"),
+        (6, "bloem"),
+        (9, "stijve desem"),
+    ] {
+        let id = recipes::ingredients::list(&mut pool.acquire().await.expect("conn"))
+            .await
+            .expect("ingredients")
+            .into_iter()
+            .find(|ingredient| ingredient.name == name)
+            .expect(name)
+            .id
+            .get()
+            .to_string();
+        fields.retain(|(field, _)| *field != format!("line-{i}"));
+        fields.push((format!("line-{i}"), id));
+    }
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    let main = made_recipe(&made);
+    let lines = ingredient_lines(&pool, main).await;
+    assert_eq!(
+        lines[1..],
+        [
+            (
+                "Rye starter".to_owned(),
+                "starter".to_owned(),
+                Some(100_000),
+                15_000
+            ),
+            (
+                "stijve desem".to_owned(),
+                "starter".to_owned(),
+                Some(50_000),
+                5_000
+            ),
+            (
+                "Rye starter".to_owned(),
+                "starter".to_owned(),
+                Some(100_000),
+                22_000
+            ),
+        ]
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 4);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM ingredient WHERE role = 'starter'"
+        )
+        .await,
+        2
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_ingredient_is_not_a_level_of_nesting(pool: PgPool) {
+    // The nuts of [`DEEP`] as a levain of flour and water: one level too deep as a recipe.
+    // Each part is mostly the part it uses, so its lines stay percentages a draft can hold.
+    let other = |amount: &str| {
+        format!(r#""amount": "{amount}", "unit": "g", "pct": null, "role_hint": "other""#)
+    };
+    let deep = DEEP
+        .replace("NOTEN", "LEVAIN")
+        .replace(&other("50"), &other("200"))
+        .replace(
+            r#"{"text": "100 g walnoten", "name": "walnoten", "amount": "100", "unit": "g", "pct": null, "role_hint": "other", "section": "LEVAIN", "refers_to": null}"#,
+            r#"{"text": "50 g bloem", "name": "bloem", "amount": "50", "unit": "g", "pct": null, "role_hint": "flour", "section": "LEVAIN", "refers_to": null},
+        {"text": "50 g water", "name": "water", "amount": "50", "unit": "g", "pct": null, "role_hint": "water", "section": "LEVAIN", "refers_to": null}"#,
+        );
+    assert!(deep.contains("50 g water"));
+    let model = fake_model(vec![(200, completion(&deep))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let task = uploaded(&baker.upload(&[("taart.png", PNG)]).await);
+    let path = format!("/staff/recipes/import/{}", task.get());
+    wait_until_read(&pool, task).await;
+
+    let warning = escaped(&english("import-warn-too-deep"));
+    let page = baker.get(&path).await;
+    assert!(section_html(&page.text(), 4).contains("<option value=\"starter\" selected>"));
+    page.lacks(&warning);
+
+    let mut fields = deep_fields(true);
+    fields.retain(|(field, _)| !["name-4", "kind-4", "line-9", "role-9"].contains(&field.as_str()));
+    let own_recipe: Vec<(String, String)> = fields
+        .iter()
+        .cloned()
+        .chain(
+            [
+                ("as-4", "recipe"),
+                ("name-4", "Taart – Levain"),
+                ("kind-4", "preferment"),
+                ("line-9", "new"),
+                ("role-9", "flour"),
+                ("line-10", "new"),
+                ("role-10", "water"),
+            ]
+            .map(|(k, v)| (k.to_owned(), v.to_owned())),
+        )
+        .collect();
+    let refused = baker
+        .post(&format!("{path}/create"), &as_pairs(&own_recipe))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(section_html(&refused.text(), 0).contains(&warning));
+
+    for (field, value) in [
+        ("as-4", "starter"),
+        ("starter-4", "new"),
+        ("starter-name-4", "Liquid levain"),
+        ("starter-hydration-4", "100"),
+    ] {
+        fields.push((field.to_owned(), value.to_owned()));
+    }
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    made_recipe(&made);
+    assert_eq!(count(&pool, "SELECT count(*) FROM recipe").await, 4);
+}

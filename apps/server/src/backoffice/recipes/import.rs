@@ -20,7 +20,7 @@ use domain::{AiTaskId, IngredientId, RecipeId, RecipeVersionId};
 use recipes::flour::{self, Share};
 use recipes::import::{
     self as proposal, Extract, ExtractLine, LineWarning, Match, Proposal, ProposedLine, Section,
-    SectionHint, Unit, Warning,
+    SectionHint, StarterProposal, Unit, Warning,
 };
 use recipes::recipes::{self as store, AUDIT_ENTITY, AUDIT_IMPORTED, MAX_LINE_PCT, MAX_LINES};
 use recipes::{
@@ -53,6 +53,9 @@ const MAX_FILENAME_CHARS: usize = 255;
 /// What the file input offers; iOS then hands over HEIC photos as JPEG.
 pub const ACCEPT: &str = "image/jpeg,image/png,image/webp";
 const NEW: &str = "new";
+/// The values of a preferment's "use as" field: one starter ingredient, or its own recipe.
+const AS_STARTER: &str = "starter";
+const AS_RECIPE: &str = "recipe";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -776,6 +779,16 @@ fn line_warning(state: &AppState, warning: &LineWarning) -> String {
             ],
         ),
         LineWarning::StarterNoHydration => t(state, "import-warn-starter-no-hydration"),
+        LineWarning::StarterHydrationAssumed { hydration } => t_with(
+            state,
+            "import-warn-starter-hydration-assumed",
+            &[("hydration", pct_text(*hydration))],
+        ),
+        LineWarning::StarterFromSection { title } => t_with(
+            state,
+            "import-warn-starter-from-section",
+            &[("section", title.clone())],
+        ),
         LineWarning::HydrationUnreadable => t(state, "import-warn-hydration-unreadable"),
         LineWarning::HydrationDiffers { read, ingredient } => t_with(
             state,
@@ -858,6 +871,16 @@ fn can_add(proposal: &Proposal, s: usize) -> bool {
         .any(|line| line.matched == Match::Section(s) && usable(line).is_some())
 }
 
+/// Whether section `s` is made into one starter ingredient instead of a recipe: it can be,
+/// and the review says so.
+fn as_starter(proposal: &Proposal, review: &Review, s: usize) -> bool {
+    proposal
+        .sections
+        .get(s)
+        .is_some_and(|section| section.starter.is_some())
+        && review.sections.get(s).is_some_and(|r| r.starter.on)
+}
+
 /// Whether a line goes into its draft as the review stands: it has a usable percentage,
 /// and a section it links only optionally is ticked.
 fn kept(proposal: &Proposal, review: &Review, line: &ProposedLine) -> bool {
@@ -879,6 +902,7 @@ fn levels(proposal: &Proposal, review: &Review) -> Vec<usize> {
         for line in &proposal.sections[s].draft.lines {
             if let Match::Section(to) = line.matched
                 && kept(proposal, review, line)
+                && !as_starter(proposal, review, to)
             {
                 levels = levels.max(below(proposal, review, to, known).saturating_add(1));
             }
@@ -939,6 +963,19 @@ struct SectionReview {
     kind: String,
     /// "Add to the main recipe" is ticked.
     add: bool,
+    starter: StarterReview,
+}
+
+/// The choice for a preferment that can be one starter ingredient.
+#[derive(Default)]
+struct StarterReview {
+    /// "Starter ingredient", not "Own recipe".
+    on: bool,
+    /// An ingredient id or [`NEW`].
+    choice: String,
+    /// The name and hydration of a new starter.
+    name: String,
+    hydration: String,
 }
 
 /// The review form as posted, or as proposed before the first post.
@@ -975,6 +1012,17 @@ impl Review {
                     name: section.draft.name.clone(),
                     kind: section.kind.code().to_owned(),
                     add: section.add_to_main.unwrap_or(false) && can_add(proposal, s),
+                    starter: section.starter.as_ref().map_or_else(
+                        StarterReview::default,
+                        |starter| StarterReview {
+                            on: starter.default,
+                            choice: starter
+                                .existing
+                                .map_or_else(|| NEW.to_owned(), |(id, _)| id.get().to_string()),
+                            name: starter.name.clone(),
+                            hydration: bakers_pct_value(starter.hydration),
+                        },
+                    ),
                 })
                 .collect(),
             method: steps_text(&main.steps),
@@ -995,29 +1043,72 @@ impl Review {
         }
     }
 
+    /// The form as posted. A preferment that can be a starter ingredient posts only the
+    /// fields of the choice made (`design/app.js` switches the others off); the other
+    /// choice keeps what was proposed, so it is still filled in when the baker switches.
     fn posted(fields: &Fields, proposal: &Proposal) -> Self {
-        let lines = flat_lines(proposal).count();
-        let each = |prefix: &str| {
-            (0..lines)
-                .map(|i| fields.text(&format!("{prefix}-{i}")).to_owned())
+        let mut proposed = Self::proposed(proposal);
+        let section_of: Vec<usize> = flat_lines(proposal).map(|(s, _)| s).collect();
+        let on: Vec<bool> = proposal
+            .sections
+            .iter()
+            .enumerate()
+            .map(|(s, section)| {
+                section.starter.is_some() && fields.text(&format!("as-{s}")) == AS_STARTER
+            })
+            .collect();
+        let each = |prefix: &str, proposed: Vec<String>| {
+            proposed
+                .into_iter()
+                .enumerate()
+                .map(|(i, proposed)| {
+                    if on[section_of[i]] {
+                        proposed
+                    } else {
+                        fields.text(&format!("{prefix}-{i}")).to_owned()
+                    }
+                })
                 .collect()
         };
         Self {
-            sections: (0..proposal.sections.len())
-                .map(|s| {
+            choices: each("line", std::mem::take(&mut proposed.choices)),
+            roles: each("role", std::mem::take(&mut proposed.roles)),
+            hydrations: each("hydration", std::mem::take(&mut proposed.hydrations)),
+            sections: proposed
+                .sections
+                .into_iter()
+                .enumerate()
+                .map(|(s, proposed)| {
                     let field = |prefix| section_field(prefix, s, s == proposal.main);
-                    SectionReview {
-                        name: fields.text(&field("name")).to_owned(),
-                        kind: fields.text(&field("kind")).to_owned(),
-                        add: !fields.text(&format!("add-{s}")).is_empty(),
+                    let add = !fields.text(&format!("add-{s}")).is_empty();
+                    if on[s] {
+                        SectionReview {
+                            add,
+                            starter: StarterReview {
+                                on: true,
+                                choice: fields.text(&format!("starter-{s}")).to_owned(),
+                                name: fields.text(&format!("starter-name-{s}")).to_owned(),
+                                hydration: fields
+                                    .text(&format!("starter-hydration-{s}"))
+                                    .to_owned(),
+                            },
+                            ..proposed
+                        }
+                    } else {
+                        SectionReview {
+                            name: fields.text(&field("name")).to_owned(),
+                            kind: fields.text(&field("kind")).to_owned(),
+                            add,
+                            starter: StarterReview {
+                                on: false,
+                                ..proposed.starter
+                            },
+                        }
                     }
                 })
                 .collect(),
             method: fields.raw("method").to_owned(),
             notes: fields.raw("notes").trim().to_owned(),
-            choices: each("line"),
-            roles: each("role"),
-            hydrations: each("hydration"),
         }
     }
 }
@@ -1040,6 +1131,11 @@ struct LineView {
     left_out: String,
     /// The recipe a sub-recipe line uses, instead of an ingredient to choose.
     sub: String,
+    /// For a line that uses a preferment that can be a starter ingredient: that section's
+    /// "use as" field, what the line is as a starter, and whether that is the choice.
+    sub_as: String,
+    sub_starter: String,
+    sub_starter_on: bool,
     choice: String,
     options: Vec<ChoiceOption>,
     /// A new ingredient is chosen: its role and hydration fields show.
@@ -1073,15 +1169,131 @@ struct SectionView {
     used_in: String,
     warnings: Vec<String>,
     lines: Vec<LineView>,
+    starter: Option<StarterView>,
+}
+
+/// The choice for a preferment of flour and water: one starter ingredient or its own recipe.
+struct StarterView {
+    /// The "use as" field. The fields of each choice carry `data-import-as`.
+    mode: String,
+    modes: Vec<SelectOption>,
+    on: bool,
+    as_starter: String,
+    as_recipe: String,
+    /// The grain and hydration worked out from the section.
+    computed: String,
+    choice: String,
+    options: Vec<SelectOption>,
+    /// A new starter is chosen: its name and hydration fields show.
+    new: bool,
+    name: String,
+    name_value: String,
+    hydration: String,
+    hydration_value: String,
+}
+
+fn as_value(s: usize, choice: &str) -> String {
+    format!("as-{s}:{choice}")
+}
+
+fn starter_view(
+    state: &AppState,
+    s: usize,
+    starter: &StarterProposal,
+    ingredients: &[Ingredient],
+    review: &StarterReview,
+) -> StarterView {
+    let grain = starter.grain.map_or_else(
+        || t(state, "import-starter-grain-unknown"),
+        |grain| {
+            let grain = t_with(
+                state,
+                "import-starter-grain",
+                &[("grain", grain.to_owned())],
+            );
+            if starter.wholegrain {
+                t_with(state, "import-starter-grain-whole", &[("grain", grain)])
+            } else {
+                grain
+            }
+        },
+    );
+    let mut computed = t_with(
+        state,
+        "import-starter-computed",
+        &[("grain", grain), ("hydration", pct_text(starter.hydration))],
+    );
+    if starter.seed {
+        computed.push(' ');
+        computed.push_str(&t(state, "import-starter-seed"));
+    }
+    let mut options = vec![SelectOption {
+        value: NEW.to_owned(),
+        label: t(state, "import-starter-new"),
+        selected: review.choice == NEW,
+    }];
+    options.extend(
+        ingredients
+            .iter()
+            .filter(|ingredient| ingredient.role == IngredientRole::Starter)
+            .map(|ingredient| {
+                let value = ingredient.id.get().to_string();
+                SelectOption {
+                    selected: review.choice == value,
+                    value,
+                    label: match ingredient.hydration {
+                        Some(hydration) => t_with(
+                            state,
+                            "import-starter-existing",
+                            &[
+                                ("name", ingredient.name.clone()),
+                                ("hydration", pct_text(hydration)),
+                            ],
+                        ),
+                        None => ingredient.name.clone(),
+                    },
+                }
+            }),
+    );
+    StarterView {
+        mode: format!("as-{s}"),
+        modes: [
+            (AS_STARTER, "import-starter-as-starter"),
+            (AS_RECIPE, "import-starter-as-recipe"),
+        ]
+        .into_iter()
+        .map(|(value, label)| SelectOption {
+            value: value.to_owned(),
+            label: t(state, label),
+            selected: review.on == (value == AS_STARTER),
+        })
+        .collect(),
+        on: review.on,
+        as_starter: as_value(s, AS_STARTER),
+        as_recipe: as_value(s, AS_RECIPE),
+        computed,
+        choice: format!("starter-{s}"),
+        options,
+        new: review.choice == NEW,
+        name: format!("starter-name-{s}"),
+        name_value: review.name.clone(),
+        hydration: format!("starter-hydration-{s}"),
+        hydration_value: review.hydration.clone(),
+    }
 }
 
 fn line_view(
     state: &AppState,
     i: usize,
     line: &ProposedLine,
+    proposal: &Proposal,
     ingredients: &[Ingredient],
     review: &Review,
 ) -> LineView {
+    let starter_of = match line.matched {
+        Match::Section(to) if proposal.starter_for(line).is_some() => Some(to),
+        _ => None,
+    };
     let chosen = review.choices.get(i).map_or("", String::as_str);
     let sub = match line.matched {
         Match::Section(to) => t_with(
@@ -1153,6 +1365,15 @@ fn line_view(
             None => t(state, "import-line-left-out"),
         },
         sub,
+        sub_as: starter_of.map_or_else(String::new, |to| format!("as-{to}")),
+        sub_starter: starter_of.map_or_else(String::new, |to| {
+            t_with(
+                state,
+                "import-line-starter",
+                &[("section", proposal.sections[to].title.clone())],
+            )
+        }),
+        sub_starter_on: starter_of.is_some_and(|to| as_starter(proposal, review, to)),
         choice: format!("line-{i}"),
         options,
         new,
@@ -1197,7 +1418,7 @@ fn section_views(
                 .lines
                 .iter()
                 .enumerate()
-                .map(|(n, line)| line_view(state, first + n, line, ingredients, review))
+                .map(|(n, line)| line_view(state, first + n, line, proposal, ingredients, review))
                 .collect();
             first += section.draft.lines.len();
             let users: Vec<String> = section
@@ -1247,6 +1468,11 @@ fn section_views(
                 },
                 warnings,
                 lines,
+                starter: section.starter.as_ref().zip(review.sections.get(s)).map(
+                    |(starter, review)| {
+                        starter_view(state, s, starter, ingredients, &review.starter)
+                    },
+                ),
             }
         })
         .collect()
@@ -1523,6 +1749,7 @@ struct Planned {
     grams_x1000: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
 enum Part {
     Existing(IngredientId),
     /// An index into the new ingredients.
@@ -1576,8 +1803,15 @@ fn plan(
     let mut new_ingredients: Vec<IngredientInput> = Vec::new();
     let mut new_in: Vec<usize> = Vec::new();
     let mut recipes = Vec::with_capacity(proposal.sections.len());
+    // Per section made into a starter ingredient, once a line uses it: its ingredient, or
+    // `None` when the form has a mistake there.
+    let mut starters: HashMap<usize, Option<Part>> = HashMap::new();
     let mut i = 0;
     for (s, section) in proposal.sections.iter().enumerate() {
+        if as_starter(proposal, review, s) {
+            i += section.draft.lines.len();
+            continue;
+        }
         let main = s == proposal.main;
         let (name, kind) = review
             .sections
@@ -1613,6 +1847,30 @@ fn plan(
                 }
                 continue;
             };
+            if let Match::Section(to) = line.matched
+                && as_starter(proposal, review, to)
+            {
+                let part = *starters.entry(to).or_insert_with(|| {
+                    starter_part(
+                        state,
+                        (to, s),
+                        &review.sections[to].starter,
+                        &by_id,
+                        (&mut new_ingredients, &mut new_in),
+                        &mut errors,
+                    )
+                });
+                if let Some(part) = part {
+                    lines.push(Planned {
+                        part,
+                        pct,
+                        flour: false,
+                        proposed_flour: false,
+                        grams_x1000: line.grams_x1000,
+                    });
+                }
+                continue;
+            }
             if let Match::Section(to) = line.matched {
                 lines.push(Planned {
                     part: Part::Section(to),
@@ -1728,6 +1986,73 @@ fn plan(
         method: review.method.clone(),
         notes: review.notes.clone(),
     })
+}
+
+/// The starter ingredient the review chose for section `to`, first used by a line of
+/// section `user`: an existing starter, or a new one with the name and hydration typed.
+/// `None` with the mistake added to `errors`.
+fn starter_part(
+    state: &AppState,
+    (to, user): (usize, usize),
+    review: &StarterReview,
+    by_id: &HashMap<String, &Ingredient>,
+    (new_ingredients, new_in): (&mut Vec<IngredientInput>, &mut Vec<usize>),
+    errors: &mut Errors,
+) -> Option<Part> {
+    if review.choice != NEW {
+        return match by_id.get(review.choice.as_str()) {
+            Some(ingredient) if ingredient.role == IngredientRole::Starter => {
+                Some(Part::Existing(ingredient.id))
+            }
+            _ => {
+                errors.add(&format!("starter-{to}"), t(state, "import-error-choose"));
+                None
+            }
+        };
+    }
+    let name = review.name.trim();
+    let key = i18n::search_key(name);
+    let name_field = format!("starter-name-{to}");
+    if name.is_empty() {
+        errors.add(&name_field, t(state, "ingredient-error-name"));
+    } else if by_id
+        .values()
+        .any(|ingredient| i18n::search_key(&ingredient.name) == key)
+    {
+        errors.add(&name_field, t(state, "import-error-duplicate-ingredient"));
+    }
+    let hydration = parse_hydration(&review.hydration);
+    if hydration.is_none() {
+        errors.add(
+            &format!("starter-hydration-{to}"),
+            t(state, "import-error-hydration"),
+        );
+    }
+    if !errors.get(&name_field).is_empty() {
+        return None;
+    }
+    let hydration = hydration?;
+    if let Some(at) = new_ingredients
+        .iter()
+        .position(|new| i18n::search_key(&new.name) == key)
+    {
+        let same = new_ingredients[at].role == IngredientRole::Starter
+            && new_ingredients[at].hydration == Some(hydration);
+        if !same {
+            errors.add(&name_field, t(state, "import-error-duplicate-ingredient"));
+        }
+        return same.then_some(Part::New(at));
+    }
+    new_in.push(user);
+    new_ingredients.push(IngredientInput {
+        name: name.to_owned(),
+        label_name: String::new(),
+        role: IngredientRole::Starter,
+        hydration: Some(hydration),
+        supplier_name: String::new(),
+        allergens: std::collections::BTreeSet::new(),
+    });
+    Some(Part::New(new_ingredients.len() - 1))
 }
 
 /// `recipes` with every section after the sections its lines use. The proposal has no

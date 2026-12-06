@@ -191,6 +191,22 @@ pub(super) fn find<'a>(name: &str, ingredients: &'a [Ingredient]) -> Found<'a> {
     Found::None
 }
 
+/// The one grain a name says, spelled exactly, and whether it says wholegrain. No grain
+/// word is `Some(None)`; two grains, or a word that only looks like one, is `None`.
+pub(super) fn grain(name: &str) -> Option<(Option<&'static str>, bool)> {
+    let name = Name::new(name);
+    let whole = name.tokens.contains(WHOLE);
+    let mut grains = name.grains.iter();
+    match (grains.next(), grains.next()) {
+        (None, _) => Some((None, whole)),
+        (Some(only), None) => GRAINS
+            .iter()
+            .find(|grain| **grain == only.as_str())
+            .map(|grain| (Some(*grain), whole)),
+        (Some(_), Some(_)) => None,
+    }
+}
+
 /// Also true for any word one edit from a spelling of "whole", however short, so a typo
 /// never makes sifted flour a subset.
 fn wholegrain(name: &Name) -> bool {

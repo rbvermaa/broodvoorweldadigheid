@@ -1923,6 +1923,17 @@
   border-top: var(--border-thin) solid var(--color-border);
 }
 
+.staff-shell .import-starter {
+  margin: 0 0 var(--space-3);
+}
+
+.staff-shell .import-as {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .staff-shell .import-sub {
   font-style: italic;
 }

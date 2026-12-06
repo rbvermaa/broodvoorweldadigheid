@@ -319,3 +319,34 @@ import-line-sub = Deelrecept: { $recipe }
 import-section-main = Hoofdrecept
 import-section-add = Toevoegen aan het hoofdrecept
 import-section-used-in = Gebruikt in { $recipes }.
+import-warn-starter-hydration-assumed = Het recept geeft geen hydratatie voor deze desem. { $hydration } is ingevuld op basis van de naam. Controleer het.
+import-warn-starter-from-section = Overgenomen als de desem uit “{ $section }”, met graan en hydratatie. Controleer het.
+import-line-starter = Desem-ingrediënt uit “{ $section }”
+import-starter-as = Gebruik dit deel als
+import-starter-as-starter = Desem-ingrediënt
+import-starter-as-recipe = Eigen recept
+import-starter-computed = Berekend uit de bloem en het water hier: { $grain }, { $hydration } hydratatie.
+import-starter-seed = De desem waarmee het gevoed wordt telt niet mee.
+import-starter-grain = { $grain ->
+    [rye] rogge
+    [spelt] spelt
+    [emmer] emmer
+    [einkorn] eenkoorn
+    [khorasan] khorasan
+    [barley] gerst
+    [oat] haver
+    [buckwheat] boekweit
+    [rice] rijst
+    [maize] mais
+    [millet] gierst
+    [teff] teff
+    [durum] durum
+    [sorghum] sorghum
+   *[wheat] tarwe
+}
+import-starter-grain-whole = volkoren { $grain }
+import-starter-grain-unknown = graan niet duidelijk
+import-starter-ingredient = Desem
+import-starter-new = Nieuwe desem
+import-starter-existing = { $name } ({ $hydration })
+import-starter-name = Naam van de nieuwe desem

@@ -319,3 +319,34 @@ import-line-sub = Sub-recipe: { $recipe }
 import-section-main = Main recipe
 import-section-add = Add to the main recipe
 import-section-used-in = Used in { $recipes }.
+import-warn-starter-hydration-assumed = The recipe gives no hydration for this starter. { $hydration } is filled in from its name. Check it.
+import-warn-starter-from-section = Taken as the starter from “{ $section }”, with its grain and hydration. Check it.
+import-line-starter = Starter ingredient from “{ $section }”
+import-starter-as = Use this part as
+import-starter-as-starter = Starter ingredient
+import-starter-as-recipe = Own recipe
+import-starter-computed = Worked out from the flour and water here: { $grain }, { $hydration } hydration.
+import-starter-seed = The starter it is fed with is not counted.
+import-starter-grain = { $grain ->
+    [rye] rye
+    [spelt] spelt
+    [emmer] emmer
+    [einkorn] einkorn
+    [khorasan] khorasan
+    [barley] barley
+    [oat] oat
+    [buckwheat] buckwheat
+    [rice] rice
+    [maize] maize
+    [millet] millet
+    [teff] teff
+    [durum] durum
+    [sorghum] sorghum
+   *[wheat] wheat
+}
+import-starter-grain-whole = whole { $grain }
+import-starter-grain-unknown = grain not clear
+import-starter-ingredient = Starter
+import-starter-new = New starter
+import-starter-existing = { $name } ({ $hydration })
+import-starter-name = Name of the new starter

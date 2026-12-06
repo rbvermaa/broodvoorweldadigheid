@@ -171,3 +171,27 @@ Test on 2026-12-01 with Qwen3-VL-8B (Q4_K_M) through `read_recipe`:
 
 The local model does not read a dense two-column photo well enough for sections. The
 chat-app mode (Claude or Gemini) is the fallback for such pages.
+
+## Preferment as a starter ingredient
+
+Owner, 2026-12-06: a recipe often lists its levain as a part of its own. In the bakery that
+is one starter ingredient (role starter, with a hydration), not a sub-recipe. The import
+proposes it that way and names the right type: liquid levain (about 100%), stiff levain
+(about 50%), or a rye, wheat or spelt starter. `recipes::import::starter` works it out;
+the model still only reads.
+
+| Choice | Why |
+|---|---|
+| A section of kind preferment, other than the main recipe, whose lines are only flour, water and starters it is fed with is a sourdough preferment (`SectionProposal::starter`). Anything else in it (yeast, salt, milk, a line that uses another section) and it stays a recipe as before. Its flour and water must all have grams, or else all a percentage that was read | A levain is flour, water and a bit of starter. A yeasted poolish would lose its yeast as a starter ingredient |
+| Hydration is the section's water ÷ its flour, in grams (else the printed percentages), rounded half up to 0.1% (ADR 0053). Above 500% it is not a starter | Rust calculates; a starter stores its hydration in that step |
+| **The starter the section is fed with counts for neither hydration nor grain.** Its weight still counts in the section's whole weight | Its own hydration and grain are rarely printed, it is a small share, and fed the same way it ends up at the section's ratio. The baker sees the number and can change it; the review says the fed starter is not counted |
+| The grain is the canonical grain token (ADR "Matching") with the most flour by weight, the first listed on a tie; flour without a grain word is wheat, or the grain of the ingredient it matched. Wholegrain when more than half of the flour by weight is (`wholegrain`, the `whole` token). Two grains in one name, or a word that only looks like a grain, is "not clear" | The starter table has no grain column: the grain lives in the name |
+| An existing starter is chosen when it has the same grain and wholegrain flag in its name and its hydration is within 5 percentage points (`HYDRATION_TOLERANCE`, inclusive); the closest wins, the first on a tie. A starter name without a grain word is plain wheat. **Never across grains**, and a grain that is not clear fits nothing | The owner's 50% whole wheat stiff starter should be found for a 52% one, and a rye starter never for wheat |
+| Otherwise a new starter is proposed, named in English (`starter_name`, the back-office language): plain wheat is "Liquid levain" (90–110%), "Stiff levain" (40–60%) or "Levain 75%"; another grain or wholegrain is "Rye starter", "Whole wheat stiff starter" or "Spelt starter 80%". When that name is taken by a starter that does not fit, the hydration is added. The baker can change the name and the hydration on the review | The owner's words. Ingredient names are data, not interface text |
+| The lines that use the section stay as proposed (`Match::Section`); `StarterProposal::line` gives the same line as a starter ingredient, with the same grams and percentage. The section keeps its own lines and place in the proposal, so the form's line numbers do not depend on the choice | The dough's flour stays exactly 100% and its grams as read whichever way the baker chooses |
+| The review shows "Use this part as": "Starter ingredient" or "Own recipe", with the grain and hydration worked out. Starter ingredient is the default, except for a section titled poolish or biga. As a starter ingredient the section makes no recipe; an unused section is added to the main recipe at its whole weight only when "Add to the main recipe" is ticked, as before. `design/app.js` shows and sends only the fields of the choice made; the other choice keeps what was proposed. A starter ingredient is not a level of nesting | A person confirms. Today's behaviour is one choice away |
+| A starter line that names no section, has no hydration and no ingredient yet, next to the one sourdough preferment no line uses, takes that section's starter and says so (`StarterFromSection`), unless the line names another grain | "200 g ripe starter" under a printed levain most likely is that levain |
+| A starter line's own name counts too: grain words, "stiff"/"firm"/"vaste"/"stijve"/"madre" (50%), "liquid"/"vloeibare" (100%) and a percentage in the name ("levain 100%"). A similar name is not enough when the hydration differs by more than the tolerance; then, and when no name matched, the existing starter of that grain and hydration is chosen (`SimilarName`), or without any hydration the only starter of that grain. A new starter gets the hydration from its name. 50% and 100% from a word alone are shown as a warning (`StarterHydrationAssumed`); without any hint the hydration stays empty with the warning it always had | No silent guesses |
+
+Unchanged: nothing is frozen, new ingredients start without allergens, so labels stay
+blocked until someone approves them, and stored answers and pastes read as before.
