@@ -124,11 +124,7 @@ pub(crate) fn drop_view(
             let day = zone.date(pickup.starts_at);
             let range = zone.time_range(pickup.starts_at, pickup.ends_at)?;
             Ok(DropPickup {
-                when: if day == drop.date {
-                    range
-                } else {
-                    format!("{} {range}", short_date(t, day, today))
-                },
+                when: format!("{} {range}", short_date(t, day, today)),
                 datetime: datetime(&zone, pickup.starts_at),
                 location: pickup.location_name.clone(),
                 address: pickup.address.clone(),

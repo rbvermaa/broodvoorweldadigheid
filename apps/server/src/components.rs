@@ -367,7 +367,7 @@ pub struct DropStatus {
 }
 
 pub struct DropPickup {
-    /// `11:00–12:00`, or `zo 13 dec 10:00–10:30` on another day than the drop.
+    /// `za 12 dec 11:00–12:00`, with the year when it is not this year.
     pub when: String,
     pub datetime: String,
     pub location: String,

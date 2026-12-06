@@ -2318,7 +2318,10 @@ async fn the_home_page_shows_the_menu_of_the_open_drop_to_look_at(pool: PgPool) 
         .expect("card")..];
     let card = &card[..card.find("<div class=\"product-grid\">").expect("menu")];
     assert!(card.contains("<dl class=\"drop-facts\">"), "{card}");
-    assert!(card.contains(">11:00–12:00</time> De Proef"), "{card}");
+    assert!(
+        card.contains(">za 31 okt 11:00–12:00</time> De Proef"),
+        "{card}"
+    );
     assert!(card.contains(&dutch("drop-label-order-until")), "{card}");
     assert!(card.contains(&dutch("drop-status-open")), "{card}");
     assert!(

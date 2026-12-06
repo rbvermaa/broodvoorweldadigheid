@@ -18,6 +18,11 @@ home-steps-title = Jij bestelt, wij bakken
 home-step-1-title = Bestel voor de bestel-deadline
 home-step-2-title = Wij bakken je brood
 home-step-3-title = Haal je brood op
+# After the first pickup moment of the open Bread Drop, such as "za 12 dec 11:00–12:00".
+home-step-3-more = { $n ->
+    [one] en 1 ander moment
+   *[other] en { $n } andere momenten
+}
 error-back-home = Naar de startpagina
 error-back-today = Naar Vandaag
 error-forbidden-title = Dat lukte niet

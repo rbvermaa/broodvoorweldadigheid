@@ -76,6 +76,8 @@ pub(crate) struct Featured {
     pub drop: components::Drop,
     /// `None` until the menu is published.
     pub menu: Option<Vec<components::Product>>,
+    /// The pickup moments after the first one.
+    pub more_pickups: i64,
 }
 
 /// The home page's drops (F1a): the earliest open one to feature, and the others.
@@ -96,6 +98,7 @@ pub(crate) async fn for_home(
                     tracing::error!(%error, "home page without the menu");
                     None
                 }),
+            more_pickups: i64::try_from(drop.pickups.len().saturating_sub(1)).unwrap_or(i64::MAX),
             drop: drop_view(state, &drop, true)?,
         }),
         None => None,

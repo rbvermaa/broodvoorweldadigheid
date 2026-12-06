@@ -351,7 +351,7 @@ async fn the_drop_page_shows_its_facts_as_a_short_list(pool: PgPool) {
     let html = get(&shop, &format!("/drops/{}", charity_day.get())).await;
     assert!(html.contains("<dl class=\"drop-facts\""), "{html}");
     assert!(html.contains(&dutch("drop-label-pickup")), "{html}");
-    assert!(html.contains(">11:00–12:00</time>"), "{html}");
+    assert!(html.contains(">za 31 okt 11:00–12:00</time>"), "{html}");
     assert!(html.contains("De Proef"), "{html}");
     assert!(
         html.contains("Majoor van Swietenlaan 15, 8382 CE Frederiksoord"),
@@ -369,7 +369,7 @@ async fn the_drop_page_shows_its_facts_as_a_short_list(pool: PgPool) {
     assert!(!html.contains(&dutch("drop-label-charity")), "{html}");
     assert!(!html.contains("Normale verkoop"), "{html}");
     assert!(!html.contains("class=\"drop-status"), "{html}");
-    assert!(html.contains(">11:00–12:00</time>"), "{html}");
+    assert!(html.contains(">za 7 nov 11:00–12:00</time>"), "{html}");
     assert!(html.contains(">zo 8 nov 10:00–10:30</time>"), "{html}");
     assert!(html.contains("Dorpshuis"), "{html}");
 }
@@ -399,6 +399,12 @@ async fn the_home_page_features_the_open_drop_and_lists_the_rest(pool: PgPool) {
         "{feature}"
     );
     assert!(feature.contains("Voedselbank Westerveld"), "{feature}");
+    assert!(
+        feature.contains(
+            "<time datetime=\"2026-10-31T11:00+01:00\">za 31 okt 11:00–12:00</time> De Proef"
+        ),
+        "{feature}"
+    );
     let list = rows(&html);
     assert!(list.contains(&link(planned)), "{html}");
     assert!(!list.contains(&link(open_day)), "{list}");
@@ -414,6 +420,7 @@ async fn without_an_open_drop_the_home_page_only_lists(pool: PgPool) {
 
     let html = get(&shop, "/").await;
     assert_eq!(featured(&html), "", "{html}");
+    assert!(!html.contains("step-text"), "{html}");
     let list = rows(&html);
     assert!(list.contains(&link(first)), "{html}");
     assert!(list.contains(&link(second)), "{html}");
@@ -556,7 +563,14 @@ async fn the_home_page_has_the_menu_a_hero_and_a_panel_per_section(pool: PgPool)
     }
     assert_eq!(
         steps.matches("<p class=\"step-text\">").count(),
-        0,
+        1,
+        "{steps}"
+    );
+    assert!(
+        steps.contains(&format!(
+            "<h3 class=\"step-title\">{}</h3>\n<p class=\"step-text\"><time datetime=\"2026-10-31T11:00+01:00\">za 31 okt 11:00–12:00</time></p>",
+            dutch("home-step-3-title")
+        )),
         "{steps}"
     );
 }
@@ -653,4 +667,86 @@ async fn a_row_shows_the_day_of_the_first_pickup_moment(pool: PgPool) {
         "{row}"
     );
     assert!(!row.contains("za 31 okt"), "{row}");
+}
+
+/// The cards of "Zo werkt het" on the home page.
+fn steps(html: &str) -> &str {
+    part(
+        html,
+        "<section class=\"panel\" data-tone=\"sky\" aria-labelledby=\"zo-werkt-het\">",
+        "</section>",
+    )
+}
+
+fn dutch_count(id: &str, n: i64) -> String {
+    let mut fluent = FluentArgs::new();
+    fluent.set("n", n);
+    Translator::dutch().unwrap().t(id, Some(&fluent)).unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_more_pickup_moments_the_third_step_shows_the_first_and_counts_the_rest(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, day).await;
+    let dorpshuis = pickup::create_location(
+        &mut conn,
+        &PickupLocationInput {
+            name: "Dorpshuis".to_string(),
+            address: "Dorpsstraat 1, 8384 EA Wilhelminaoord".to_string(),
+            notes: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut add = async |starts_at: &str, ends_at: &str| {
+        days::add_slot(
+            &mut conn,
+            day,
+            dorpshuis.id,
+            &PickupSlotInput {
+                starts_at: ts(starts_at),
+                ends_at: ts(ends_at),
+                max_orders: None,
+            },
+        )
+        .await
+        .unwrap();
+    };
+    add("2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z").await;
+
+    let html = get(&shop, "/").await;
+    let feature = featured(&html);
+    assert!(
+        feature.contains(">za 31 okt 11:00–12:00</time> De Proef"),
+        "{feature}"
+    );
+    assert!(
+        feature.contains(">zo 1 nov 10:00–10:30</time> Dorpshuis"),
+        "{feature}"
+    );
+    let first = "<p class=\"step-text\"><time datetime=\"2026-10-31T11:00+01:00\">za 31 okt 11:00–12:00</time>";
+    assert!(
+        steps(&html).contains(&format!(
+            "{first} {}</p>",
+            dutch_count("home-step-3-more", 1)
+        )),
+        "{html}"
+    );
+    assert!(!steps(&html).contains("zo 1 nov"), "{html}");
+
+    add("2026-10-31T14:00:00Z", "2026-10-31T15:00:00Z").await;
+    let html = get(&shop, "/").await;
+    assert!(
+        steps(&html).contains(&format!(
+            "{first} {}</p>",
+            dutch_count("home-step-3-more", 2)
+        )),
+        "{html}"
+    );
+    assert_ne!(
+        dutch_count("home-step-3-more", 1),
+        dutch_count("home-step-3-more", 2)
+    );
 }

@@ -44,6 +44,13 @@
 <li class="card step">
 <span class="step-number" aria-hidden="true">{{ loop.index }}</span>
 <h3 class="step-title">{{ layout.t(title)? }}</h3>
+{%- if loop.last %}
+{%- if let Some(open) = featured %}
+{%- if let Some(pickup) = open.drop.pickups.first() %}
+<p class="step-text"><time datetime="{{ pickup.datetime }}">{{ pickup.when }}</time>{% if open.more_pickups > 0 %} {{ layout.t_count("home-step-3-more", open.more_pickups)? }}{% endif %}</p>
+{%- endif %}
+{%- endif %}
+{%- endif %}
 </li>
 {%- endfor %}
 </ol>
