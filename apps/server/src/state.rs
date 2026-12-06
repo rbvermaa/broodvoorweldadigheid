@@ -25,6 +25,7 @@ pub struct AppState {
     pub order_emails: Arc<OrderEmails>,
     pub payment_lookups: Arc<PaymentLookups>,
     pub public_donations: Arc<Switch>,
+    pub drop_alerts: Arc<crate::alerts::Settings>,
     /// The model that reads recipe photos (F20); `None` when AI is not set up.
     #[cfg(feature = "ai")]
     pub ai: Option<Arc<crate::ai_reader::Reader>>,
@@ -46,6 +47,7 @@ impl AppState {
             order_emails: Arc::new(order_emails),
             payment_lookups: Arc::new(PaymentLookups::default()),
             public_donations: Arc::new(Switch::default()),
+            drop_alerts: Arc::default(),
             payments: Arc::new(Unconfigured),
             clock: Arc::new(SystemClock),
             #[cfg(feature = "ai")]

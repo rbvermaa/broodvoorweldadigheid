@@ -223,6 +223,96 @@ pub async fn set_public_donations(conn: &mut PgConnection, on: bool) -> Result<(
     Ok(())
 }
 
+/// Whether the shop sends its own drop alerts and takes sign-ups for them (F9a,
+/// ADR 0065). On until the owner switches it off; switch it with `jobs::drop_alerts`.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn drop_alerts(conn: &mut PgConnection) -> Result<bool, Error> {
+    sqlx::query_scalar!("SELECT drop_alerts FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))
+}
+
+/// The sign-up page of the newsletter the owner runs outside this system (ADR 0065):
+/// `https://` and a host name, nothing a browser would not take as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewsletterUrl(String);
+
+impl NewsletterUrl {
+    pub const MAX_CHARS: usize = 300;
+
+    /// `Ok(None)` for a blank value: no link.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] for anything but an `https://` address with a host name.
+    pub fn parse(raw: &str) -> Result<Option<Self>, Error> {
+        let url = raw.trim();
+        if url.is_empty() {
+            return Ok(None);
+        }
+        let invalid = Error::Invalid("newsletter url");
+        let Some(rest) = url.strip_prefix("https://") else {
+            return Err(invalid);
+        };
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let (name, port) = host.split_once(':').unwrap_or((host, "0"));
+        let label_ok = |label: &str| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        let ok = url.len() <= Self::MAX_CHARS
+            && url
+                .chars()
+                .all(|c| c.is_ascii_graphic() && !"\"'<>\\^`{|}".contains(c))
+            && name.contains('.')
+            && name.split('.').all(label_ok)
+            && port.parse::<u16>().is_ok();
+        if ok {
+            Ok(Some(Self(url.to_owned())))
+        } else {
+            Err(invalid)
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The newsletter link the shop shows; `None` when the owner set none.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn newsletter_url(conn: &mut PgConnection) -> Result<Option<String>, Error> {
+    sqlx::query_scalar!("SELECT newsletter_url FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_newsletter_url(
+    conn: &mut PgConnection,
+    url: Option<&NewsletterUrl>,
+) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET newsletter_url = $1",
+        url.map(NewsletterUrl::as_str)
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
 /// The longest company address, in characters.
 pub const MAX_ADDRESS_CHARS: usize = 200;
 

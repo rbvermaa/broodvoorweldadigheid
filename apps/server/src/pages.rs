@@ -10,6 +10,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use i18n::{FluentArgs, Translator};
 use tower_sessions::Session;
 
+use crate::alerts::Shown;
 use crate::assets;
 use crate::customer_session::CUSTOMER_KEY;
 use crate::icons::Icon;
@@ -35,6 +36,7 @@ impl<T: Whole + ?Sized> Whole for &T {
 tokio::task_local! {
     static SIGNED_IN: bool;
     static DONATIONS_LINK: bool;
+    static DROP_ALERTS: Shown;
     static REQUEST_PATH: String;
     static STAFF_NAV_COMPACT: bool;
     static STAFF_ROLE: Cell<Option<Role>>;
@@ -76,9 +78,10 @@ pub async fn header_login(session: Session, request: Request, next: Next) -> Res
 }
 
 /// Tells the pages of this request whether the footer links to the public donation page
-/// (F11d). Reads the cached switch, so another server sees a change within
+/// (F11d), and what the owner set for drop alerts and the newsletter link (ADR 0065). Reads
+/// the cached settings, so another server sees a change within
 /// [`crate::public_donations::FRESH`].
-pub async fn footer_donations(
+pub async fn footer_links(
     axum::extract::State(state): axum::extract::State<AppState>,
     request: Request,
     next: Next,
@@ -91,7 +94,17 @@ pub async fn footer_donations(
             tracing::error!(%error, "cannot read the donation page switch");
             false
         });
-    DONATIONS_LINK.scope(on, next.run(request)).await
+    let alerts = state
+        .drop_alerts
+        .shown(&state.pool)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "cannot read the drop alert settings");
+            Shown::default()
+        });
+    DONATIONS_LINK
+        .scope(on, DROP_ALERTS.scope(alerts, next.run(request)))
+        .await
 }
 
 /// Whether `path` is in the back office, which is English (ADR 0060).
@@ -117,6 +130,7 @@ pub struct Layout<'a> {
     csrf_token: Option<String>,
     signed_in: bool,
     donations_link: bool,
+    drop_alerts: Shown,
     path: String,
     staff_nav_compact: bool,
     staff_role: Option<Role>,
@@ -130,6 +144,7 @@ impl<'a> Layout<'a> {
             csrf_token: None,
             signed_in: SIGNED_IN.try_with(|signed_in| *signed_in).unwrap_or(false),
             donations_link: DONATIONS_LINK.try_with(|on| *on).unwrap_or(false),
+            drop_alerts: DROP_ALERTS.try_with(Clone::clone).unwrap_or_default(),
             path: REQUEST_PATH.try_with(Clone::clone).unwrap_or_default(),
             staff_nav_compact: STAFF_NAV_COMPACT
                 .try_with(|compact| *compact)
@@ -257,6 +272,16 @@ impl<'a> Layout<'a> {
     /// Whether the footer links to the public donation page.
     pub fn donations_link(&self) -> bool {
         self.donations_link
+    }
+
+    /// Whether the shop takes sign-ups for its own drop alerts (ADR 0065).
+    pub fn drop_alerts(&self) -> bool {
+        self.drop_alerts.on
+    }
+
+    /// The link to the owner's newsletter; empty when none is set.
+    pub fn newsletter_url(&self) -> &str {
+        &self.drop_alerts.newsletter
     }
 }
 

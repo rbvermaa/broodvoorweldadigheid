@@ -7,4 +7,7 @@
 {%- if subscribe_link %}
 <p><a href="/meldingen">{{ layout.t("alerts-subscribe-again")? }}</a></p>
 {%- endif %}
+{%- if !newsletter.is_empty() %}
+<p><a href="{{ newsletter }}" rel="noopener">{{ layout.t("alerts-newsletter-link")? }}</a></p>
+{%- endif %}
 {% endblock %}

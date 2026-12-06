@@ -47,6 +47,8 @@ pub enum PrivacyError {
     Outbox(#[from] notify::OutboxError),
     #[error(transparent)]
     Polls(#[from] notify::polls::PollError),
+    #[error(transparent)]
+    Catalog(#[from] catalog::Error),
 }
 
 /// What [`erase`] did.
@@ -183,12 +185,17 @@ pub struct ConsentForm {
 
 /// Records the consent and signs the address up for drop alerts, or takes it off. The
 /// customer proved the address by signing in, so no confirmation email is needed.
+/// While the shop sends no alerts of its own (ADR 0065) nobody is signed up; taking an
+/// address off always works.
 async fn set_consent(
     state: &AppState,
     customer: CustomerId,
     consent: bool,
 ) -> Result<(), PrivacyError> {
     let mut tx = state.pool.begin().await?;
+    if consent && !catalog::company::drop_alerts(&mut tx).await? {
+        return Ok(());
+    }
     let email = privacy::set_marketing_consent(&mut tx, customer, consent).await?;
     if consent {
         notify::subscribers::subscribe_verified(&mut tx, state.clock.as_ref(), &email).await?;

@@ -593,3 +593,9 @@ search-count = { $n ->
     [one] 1 found
    *[other] { $n } found
 }
+settings-drop-alerts-title = Bread Drop alerts
+settings-drop-alerts-intro = The shop can email its subscribers when the menu of a Bread Drop is online and when ordering opens. Turn this off when you send that news with your own newsletter: the shop then sends no alerts and takes no sign-ups, and points people to the newsletter link. Subscribers stay on the list and can always unsubscribe. When you turn it on again, only Bread Drops whose menu goes online or whose ordering opens after that send an alert.
+settings-drop-alerts = Bread Drop alerts from the shop
+settings-newsletter-url = Newsletter sign-up link
+settings-newsletter-url-hint = Optional. The shop links to it in the footer. It starts with https://.
+settings-newsletter-url-error = Enter a link that starts with https://, or leave it empty.

@@ -54,6 +54,13 @@ pub async fn tick(
     i18n: &Translator,
     links: &Links,
 ) -> Result<AlertReport, Error> {
+    let mut report = AlertReport::default();
+    let on = sqlx::query_scalar!("SELECT drop_alerts FROM company")
+        .fetch_one(&mut *conn)
+        .await?;
+    if !on {
+        return Ok(report);
+    }
     let now = to_micros(clock.now());
     let due = sqlx::query!(
         r#"SELECT d.id, k.kind AS "kind!"
@@ -74,7 +81,6 @@ pub async fn tick(
     )
     .fetch_all(&mut *conn)
     .await?;
-    let mut report = AlertReport::default();
     if due.is_empty() {
         return Ok(report);
     }
@@ -100,6 +106,56 @@ pub async fn tick(
         }
     }
     Ok(report)
+}
+
+/// Switches the shop's own drop alerts on or off (ADR 0065); `false` when they already
+/// were as asked. Subscribers stay as they are either way.
+///
+/// Switching off withdraws the drop alerts still waiting in the outbox. Switching on
+/// marks every alert that is due at that moment as sent to nobody, so only drops whose
+/// menu goes online or whose ordering opens from then on alert.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn switch(conn: &mut PgConnection, clock: &dyn Clock, on: bool) -> Result<bool, Error> {
+    let now = to_micros(clock.now());
+    let mut tx = conn.begin().await?;
+    // FOR UPDATE: [`send`] holds the row FOR SHARE while it queues, so its emails are
+    // committed and seen below, or it starts after this and finds the switch changed.
+    let was = sqlx::query_scalar!("SELECT drop_alerts FROM company FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
+    if was == on {
+        return Ok(false);
+    }
+    sqlx::query!("UPDATE company SET drop_alerts = $1", on)
+        .execute(&mut *tx)
+        .await?;
+    if on {
+        sqlx::query!(
+            "INSERT INTO drop_alert_sent (bake_day_id, kind, recipients, sent_at)
+            SELECT d.id, k.kind, 0, timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            FROM bake_day d
+            CROSS JOIN (VALUES ('menu_published'), ('ordering_open')) AS k (kind)
+            WHERE d.online_ordering
+                AND (d.cutoff_at IS NULL
+                    OR d.cutoff_at > timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+                AND ((k.kind = 'menu_published' AND d.status = 'draft'
+                        AND d.menu_publish_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+                    OR (k.kind = 'ordering_open' AND (d.status = 'open' OR (d.status = 'draft'
+                        AND d.opens_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'))))
+            ON CONFLICT DO NOTHING",
+            now,
+        )
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query!("DELETE FROM email_outbox WHERE kind = 'drop_alert' AND status = 'pending'")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 enum Failure {
@@ -134,6 +190,14 @@ async fn send(
 ) -> Result<Option<u32>, Failure> {
     let now = to_micros(clock.now());
     let mut tx = conn.begin().await?;
+    // FOR SHARE, and before anything else is locked: [`switch`] waits for this
+    // transaction, or this one finds the alerts switched off.
+    let on = sqlx::query_scalar!("SELECT drop_alerts FROM company FOR SHARE")
+        .fetch_one(&mut *tx)
+        .await?;
+    if !on {
+        return Ok(None);
+    }
     // FOR SHARE: a staff edit or cancel holds the row FOR UPDATE; then this waits for the
     // next tick instead of alerting about a day that is changing.
     let still_due = sqlx::query_scalar!(

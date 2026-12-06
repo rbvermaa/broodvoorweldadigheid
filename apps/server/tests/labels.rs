@@ -724,7 +724,13 @@ async fn the_owner_sets_the_address_for_labels(pool: PgPool) {
     let owner = client(&app, "Eigenaar", Role::Owner).await;
     let address = "/staff/settings/veld/address";
     let page = owner.get("/staff/settings").await;
-    for name in ["public_donations", "address", "margin_threshold"] {
+    for name in [
+        "public_donations",
+        "address",
+        "margin_threshold",
+        "drop_alerts",
+        "newsletter_url",
+    ] {
         page.shows(&format!("<form class=\"autosave\" id=\"veld-{name}\""));
         page.shows(&format!("action=\"/staff/settings/veld/{name}\""));
     }
