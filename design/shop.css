@@ -137,7 +137,7 @@
 
 .shop-page .site-nav .site-nav-basket {
   gap: var(--space-2);
-  min-height: var(--size-control);
+  min-height: var(--size-target);
   padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   background: var(--color-shop-ink);
@@ -319,7 +319,6 @@
 }
 
 .shop .field-input {
-  padding: var(--space-2) var(--space-4);
   border: var(--border-thick) solid var(--color-shop-edge);
   border-radius: var(--radius-shop-field);
   background: var(--color-shop-card);
@@ -339,10 +338,6 @@
   border-color: var(--color-shop-line);
   background: var(--color-shop-line);
   color: var(--color-shop-ink-soft);
-}
-
-.shop .table .field-input {
-  padding: var(--space-1) var(--space-3);
 }
 
 .shop .field-checkbox {
@@ -752,13 +747,13 @@
   background: var(--color-shop-peach);
 }
 
-.shop [data-tone="peach"] .choice-pill-input:checked + .choice-pill-label,
-.shop [data-tone="peach"] .pickup-input:checked + .pickup-option {
+.shop [data-tone="peach"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="peach"] .pickup-input:checked:not(:disabled) + .pickup-option {
   border-color: var(--color-shop-peach-ink);
   background: var(--color-shop-peach);
 }
 
-.shop [data-tone="peach"] .choice-pill-input:checked + .choice-pill-label {
+.shop [data-tone="peach"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
   color: var(--color-shop-peach-ink);
 }
 
@@ -774,13 +769,13 @@
   background: var(--color-shop-sky);
 }
 
-.shop [data-tone="sky"] .choice-pill-input:checked + .choice-pill-label,
-.shop [data-tone="sky"] .pickup-input:checked + .pickup-option {
+.shop [data-tone="sky"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="sky"] .pickup-input:checked:not(:disabled) + .pickup-option {
   border-color: var(--color-shop-sky-ink);
   background: var(--color-shop-sky);
 }
 
-.shop [data-tone="sky"] .choice-pill-input:checked + .choice-pill-label {
+.shop [data-tone="sky"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
   color: var(--color-shop-sky-ink);
 }
 
@@ -796,13 +791,13 @@
   background: var(--color-shop-sage);
 }
 
-.shop [data-tone="sage"] .choice-pill-input:checked + .choice-pill-label,
-.shop [data-tone="sage"] .pickup-input:checked + .pickup-option {
+.shop [data-tone="sage"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="sage"] .pickup-input:checked:not(:disabled) + .pickup-option {
   border-color: var(--color-shop-sage-ink);
   background: var(--color-shop-sage);
 }
 
-.shop [data-tone="sage"] .choice-pill-input:checked + .choice-pill-label {
+.shop [data-tone="sage"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
   color: var(--color-shop-sage-ink);
 }
 
@@ -818,13 +813,13 @@
   background: var(--color-shop-lilac);
 }
 
-.shop [data-tone="lilac"] .choice-pill-input:checked + .choice-pill-label,
-.shop [data-tone="lilac"] .pickup-input:checked + .pickup-option {
+.shop [data-tone="lilac"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="lilac"] .pickup-input:checked:not(:disabled) + .pickup-option {
   border-color: var(--color-shop-lilac-ink);
   background: var(--color-shop-lilac);
 }
 
-.shop [data-tone="lilac"] .choice-pill-input:checked + .choice-pill-label {
+.shop [data-tone="lilac"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
   color: var(--color-shop-lilac-ink);
 }
 
@@ -840,12 +835,12 @@
   background: var(--color-shop-butter);
 }
 
-.shop [data-tone="butter"] .choice-pill-input:checked + .choice-pill-label,
-.shop [data-tone="butter"] .pickup-input:checked + .pickup-option {
+.shop [data-tone="butter"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label,
+.shop [data-tone="butter"] .pickup-input:checked:not(:disabled) + .pickup-option {
   border-color: var(--color-shop-butter-ink);
   background: var(--color-shop-butter);
 }
 
-.shop [data-tone="butter"] .choice-pill-input:checked + .choice-pill-label {
+.shop [data-tone="butter"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label {
   color: var(--color-shop-butter-ink);
 }

@@ -1183,11 +1183,17 @@ fn every_shop_tone_colours_its_panel() {
         let ink = format!("var(--color-shop-{tone}-ink)");
         uses(&format!(".shop .panel[data-tone=\"{tone}\"]"), &pastel);
         uses(&format!(".shop [data-tone=\"{tone}\"] .eyebrow"), &ink);
+        let pill = format!(
+            ".shop [data-tone=\"{tone}\"] .choice-pill-input:checked:not(:disabled) + .choice-pill-label"
+        );
+        let pickup = format!(
+            ".shop [data-tone=\"{tone}\"] .pickup-input:checked:not(:disabled) + .pickup-option"
+        );
+        uses(&pill, &ink);
+        uses(&format!("{pill},\n{pickup}"), &pastel);
         uses(
-            &format!(
-                ".shop [data-tone=\"{tone}\"] .choice-pill-input:checked + .choice-pill-label"
-            ),
-            &ink,
+            &format!(".shop [data-tone=\"{tone}\"] .stepper-button:hover"),
+            &pastel,
         );
     }
 }

@@ -221,13 +221,17 @@ document.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-step]");
   const input = button?.closest(".stepper")?.querySelector("input");
-  if (!input) {
+  if (!input || input.disabled || input.readOnly) {
     return;
   }
+  const before = input.value;
   if (button.dataset.step === "down") {
     input.stepDown();
   } else {
     input.stepUp();
+  }
+  if (input.value === before) {
+    return;
   }
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));

@@ -73,7 +73,7 @@ section-taupe-text = "#5a4a35"
 # The shop (ADR 0064, "Rond"): warm paper, dark warm ink, white cards. One pastel per
 # section with a darker tone for text on it: peach (Bread Drops), sky (how it works,
 # info), sage (charities), lilac (order and checkout), butter (highlights, the logo
-# disc), rose (errors). shop-edge is the edge of a field: 3:1 on card and paper
+# disc), rose (errors). shop-edge is the edge of a field: 3:1 on every shop background
 # (WCAG 1.4.11). shop-ink-hover is a primary button under the pointer.
 shop-paper = "#fbf8f3"
 shop-card = "#ffffff"
@@ -81,7 +81,7 @@ shop-ink = "#23201d"
 shop-ink-soft = "#5d5650"
 shop-ink-hover = "#3a342f"
 shop-line = "#e7dfd4"
-shop-edge = "#8c8277"
+shop-edge = "#857a6e"
 shop-peach = "#fbdcc4"
 shop-peach-ink = "#7a3d17"
 shop-sky = "#d2e5ef"
@@ -587,3 +587,88 @@ large-text = true
 foreground = "shop-edge"
 background = "shop-paper"
 large-text = true
+
+# A field, an error text or the saved mark can sit straight on a panel of any tone.
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-line"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-peach"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-sky"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-sage"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-lilac"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-butter"
+large-text = true
+
+[[pair]]
+foreground = "shop-edge"
+background = "shop-rose"
+large-text = true
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-sage"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-rose-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-line"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-peach"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-sky"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-lilac"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-butter"
+
+[[pair]]
+foreground = "shop-sage-ink"
+background = "shop-rose"
