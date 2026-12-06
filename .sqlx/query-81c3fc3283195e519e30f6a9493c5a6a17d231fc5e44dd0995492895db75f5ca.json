@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ai_task_id, hint, facts, no_hashtags FROM instagram_draft\n        WHERE bake_day_id = $1 ORDER BY ai_task_id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ai_task_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "instagram_draft",
+            "name": "ai_task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instagram_draft",
+            "name": "hint"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "facts",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instagram_draft",
+            "name": "facts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "no_hashtags",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "instagram_draft",
+            "name": "no_hashtags"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "81c3fc3283195e519e30f6a9493c5a6a17d231fc5e44dd0995492895db75f5ca"
+}

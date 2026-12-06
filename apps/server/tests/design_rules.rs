@@ -759,8 +759,17 @@ const NOT_STAFF: &[&str] = &[
     "crates/production/src/label_files.rs",
     "crates/production/src/tests.rs",
 ];
-/// Texts that staff code sends to customers, so they are only in Dutch.
-const DUTCH_FROM_STAFF: &[&str] = &["refund-description"];
+/// Texts that staff code sends to customers or writes for the public, such as the standard
+/// Instagram post (ADR 0066), so they are only in Dutch.
+const DUTCH_FROM_STAFF: &[&str] = &[
+    "refund-description",
+    "instagram-template-baked",
+    "instagram-template-baked-no-menu",
+    "instagram-template-charity",
+    "instagram-template-order",
+    "instagram-template-order-open",
+    "instagram-template-pickup",
+];
 
 fn staff_sources() -> Vec<(String, String)> {
     let mut files = Vec::new();

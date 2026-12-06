@@ -1,5 +1,6 @@
 {#- The fields of the settings page, each saving on its own (ADR 0056). They read
    `v`: backoffice::settings::FieldsView. #}
+{% import "components/button.html" as b %}
 {% import "components/field.html" as f %}
 {% import "components/staff.html" as st %}
 
@@ -42,6 +43,34 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro instagram_instructions() %}
+{% call st::autosave("instagram_instructions", v.action("instagram_instructions"), layout.t("settings-instagram-instructions")?, trigger = "keyup changed delay:600ms, change") %}
+{% call f::field("textarea", "instagram_instructions", layout.t("settings-instagram-instructions")?, value = v.instagram_instructions, hint = layout.t("settings-instagram-instructions-hint")?, error = v.errors.get("instagram_instructions"), rows = "8") %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro instagram_style() %}
+{% call st::autosave("instagram_style", v.action("instagram_style"), layout.t("settings-instagram-style")?, trigger = "keyup changed delay:600ms, change") %}
+{% call f::field("textarea", "instagram_style", layout.t("settings-instagram-style")?, value = v.instagram_style, hint = layout.t("settings-instagram-style-hint")?, error = v.errors.get("instagram_style"), rows = "14") %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro instagram_examples() %}
+{% call st::autosave("instagram_examples", v.action("instagram_examples"), layout.t("settings-instagram-examples")?, trigger = "keyup changed delay:600ms, change") %}
+{% call f::field("textarea", "instagram_examples", layout.t("settings-instagram-examples")?, value = v.instagram_examples, hint = layout.t("settings-instagram-examples-hint")?, error = v.errors.get("instagram_examples"), rows = "10") %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{# Stores an empty text, which is the built-in one again. A form of its own: it is not
+   the field. #}
+{% macro instagram_reset(name, label) %}
+<form method="post" action="{{ v.action(name) }}">
+{%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
+<input type="hidden" name="{{ name }}" value="">
+{% call b::button(label, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+</form>
+{% endmacro %}
+
 {# One field by its slug, for the answer to a save. #}
 {% macro field(which) %}
 {%- if which == "public_donations" %}{% call public_donations() %}{% endcall %}
@@ -50,5 +79,8 @@
 {%- else if which == "import_provider" %}{% call import_provider() %}{% endcall %}
 {%- else if which == "drop_alerts" %}{% call drop_alerts() %}{% endcall %}
 {%- else if which == "newsletter_url" %}{% call newsletter_url() %}{% endcall %}
+{%- else if which == "instagram_instructions" %}{% call instagram_instructions() %}{% endcall %}
+{%- else if which == "instagram_style" %}{% call instagram_style() %}{% endcall %}
+{%- else if which == "instagram_examples" %}{% call instagram_examples() %}{% endcall %}
 {%- endif %}
 {% endmacro %}

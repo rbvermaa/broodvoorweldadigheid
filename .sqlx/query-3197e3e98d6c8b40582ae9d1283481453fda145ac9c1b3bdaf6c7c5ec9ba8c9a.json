@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instagram_instructions, instagram_style, instagram_examples FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "instagram_instructions",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "instagram_instructions"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "instagram_style",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "instagram_style"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "instagram_examples",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "instagram_examples"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3197e3e98d6c8b40582ae9d1283481453fda145ac9c1b3bdaf6c7c5ec9ba8c9a"
+}

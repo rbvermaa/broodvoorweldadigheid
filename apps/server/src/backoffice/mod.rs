@@ -14,6 +14,7 @@ pub mod drop_mail;
 pub mod extras;
 pub mod form;
 pub mod ingredients;
+pub mod instagram;
 pub mod journal;
 pub mod kitchen;
 pub mod label_files;
@@ -61,6 +62,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     customers::routes,
     extras::routes,
     ingredients::routes,
+    instagram::routes,
     journal::routes,
     kitchen::routes,
     label_files::routes,

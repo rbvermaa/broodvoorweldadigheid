@@ -15,7 +15,7 @@ If this file and the spec disagree, stop and ask.
   limited to Mollie, the SMTP relay, the off-site backup, GitHub + Cachix (public code
   and build output only, never customer data or secrets), and optionally Claude, Gemini
   or a hosted OpenAI-compatible model (such as Hetzner's inference API) for reading recipe
-  photos (never customer data).
+  photos and for drafting social posts from public shop facts (never customer data).
 - **Everything builds with Nix.** Use `nix develop` for tools; never install tools globally.
   Images are built by `flake.nix`, never by a Dockerfile.
 - **Makefile is the entry point.** Every top-level build, test, image and compose command

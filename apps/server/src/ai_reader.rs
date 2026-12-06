@@ -1,14 +1,16 @@
-//! Reads recipe photos in the background (F20, ADR 0061). The upload stores the task and
-//! its photos; [`start`] claims it, asks the chosen provider and stores the answer or the
-//! failure. A task outlives the server only in the database: a server that stops while
-//! reading leaves it pending or running, and [`is_stale`] tells the page so. A task for a
-//! chat app waits for its pasted answer instead.
+//! Reads recipe photos (F20, ADR 0061) and drafts Instagram posts (ADR 0066) in the
+//! background. The upload stores the task and its photos; [`start`] claims it, asks the
+//! chosen provider and stores the answer or the failure. A task outlives the server only
+//! in the database: a server that stops while reading leaves it pending or running, and
+//! [`is_stale`] tells the page so. A task for a chat app waits for its pasted answer
+//! instead.
 
 use std::time::Duration;
 
 use ai::recipe::PastedSource;
+use ai::social::Prompt;
 use ai::tasks::{self, Status, Task};
-use ai::{AiProvider, Choice, Image, Providers};
+use ai::{AiProvider, Choice, Failure, Image, Provider, Providers, Reply};
 use domain::AiTaskId;
 use jiff::Timestamp;
 
@@ -111,38 +113,47 @@ pub fn start(state: AppState, id: AiTaskId, provider: AiProvider) {
     });
 }
 
-async fn run(state: &AppState, id: AiTaskId, provider: AiProvider) -> Result<(), tasks::Error> {
+/// Drafts the Instagram post of task `id` with `provider` in a background task (ADR 0066).
+pub fn start_post(state: AppState, id: AiTaskId, provider: AiProvider, prompt: Prompt) {
+    tokio::spawn(async move {
+        if let Err(error) = run_post(&state, id, provider, &prompt).await {
+            tracing::error!(%error, task = id.get(), "drafting an Instagram post failed");
+        }
+    });
+}
+
+/// Claims the task and gives the client to ask; `None` when another caller has the task,
+/// or when the provider is not set up and the task now says so.
+async fn claimed(
+    state: &AppState,
+    id: AiTaskId,
+    provider: AiProvider,
+) -> Result<Option<Provider>, tasks::Error> {
     let mut conn = state.pool.acquire().await?;
     match tasks::claim(&mut conn, state.clock.as_ref(), id).await {
         Ok(()) => {}
-        Err(tasks::Error::Status(_)) => return Ok(()),
+        Err(tasks::Error::Status(_)) => return Ok(None),
         Err(other) => return Err(other),
     }
     let client = state
         .ai
         .as_ref()
         .map(|reader| reader.providers.provider(provider));
-    let client = match client {
-        Some(Ok(Some(client))) => client,
-        Some(Err(error)) => {
-            let error = error.to_string();
-            return tasks::fail(&mut conn, state.clock.as_ref(), id, &error, &[]).await;
-        }
-        Some(Ok(None)) | None => {
-            let error = format!("{} is not set up", provider.slug());
-            return tasks::fail(&mut conn, state.clock.as_ref(), id, &error, &[]).await;
-        }
+    let error = match client {
+        Some(Ok(Some(client))) => return Ok(Some(client)),
+        Some(Err(error)) => error.to_string(),
+        Some(Ok(None)) | None => format!("{} is not set up", provider.slug()),
     };
-    let stored = tasks::images(&mut conn, id).await?;
-    drop(conn);
-    let images: Vec<Image<'_>> = stored
-        .iter()
-        .map(|image| Image {
-            mime: &image.mime,
-            bytes: &image.bytes,
-        })
-        .collect();
-    let read = ai::recipe::extract(&client, &images).await;
+    tasks::fail(&mut conn, state.clock.as_ref(), id, &error, &[]).await?;
+    Ok(None)
+}
+
+/// Stores the answer or the failure.
+async fn settle<T>(
+    state: &AppState,
+    id: AiTaskId,
+    read: Result<Reply<T>, Failure>,
+) -> Result<(), tasks::Error> {
     let mut conn = state.pool.acquire().await?;
     match read {
         Ok(reply) => {
@@ -167,4 +178,36 @@ async fn run(state: &AppState, id: AiTaskId, provider: AiProvider) -> Result<(),
             .await
         }
     }
+}
+
+async fn run(state: &AppState, id: AiTaskId, provider: AiProvider) -> Result<(), tasks::Error> {
+    let Some(client) = claimed(state, id, provider).await? else {
+        return Ok(());
+    };
+    let stored = {
+        let mut conn = state.pool.acquire().await?;
+        tasks::images(&mut conn, id).await?
+    };
+    let images: Vec<Image<'_>> = stored
+        .iter()
+        .map(|image| Image {
+            mime: &image.mime,
+            bytes: &image.bytes,
+        })
+        .collect();
+    let read = ai::recipe::extract(&client, &images).await;
+    settle(state, id, read).await
+}
+
+async fn run_post(
+    state: &AppState,
+    id: AiTaskId,
+    provider: AiProvider,
+    prompt: &Prompt,
+) -> Result<(), tasks::Error> {
+    let Some(client) = claimed(state, id, provider).await? else {
+        return Ok(());
+    };
+    let read = ai::social::draft(&client, prompt).await;
+    settle(state, id, read).await
 }

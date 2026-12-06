@@ -1,7 +1,8 @@
 //! Company settings for the owner: the switch for the public donation page (F11d) and the
 //! address printed on labels (F18, F18a), the margin that counts as healthy (F16a) and who
 //! reads recipe photos unless the baker picks another (F20), and the switch for the shop's own
-//! drop alerts with the link to the newsletter (F9a, ADR 0065).
+//! drop alerts with the link to the newsletter (F9a, ADR 0065), and the texts a model is
+//! asked with for an Instagram post (ADR 0066).
 //! Each field saves on its own (ADR 0056).
 
 use askama::Template;
@@ -11,7 +12,7 @@ use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
-use catalog::company::{self, MAX_ADDRESS_CHARS, MarginThreshold, NewsletterUrl};
+use catalog::company::{self, InstagramText, MAX_ADDRESS_CHARS, MarginThreshold, NewsletterUrl};
 use domain::AiProvider;
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -42,16 +43,20 @@ enum Field {
     ImportProvider,
     DropAlerts,
     NewsletterUrl,
+    Instagram(InstagramText),
 }
 
 impl Field {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 9] = [
         Self::PublicDonations,
         Self::Address,
         Self::Margin,
         Self::ImportProvider,
         Self::DropAlerts,
         Self::NewsletterUrl,
+        Self::Instagram(InstagramText::Instructions),
+        Self::Instagram(InstagramText::Style),
+        Self::Instagram(InstagramText::Examples),
     ];
 
     const fn slug(self) -> &'static str {
@@ -62,6 +67,9 @@ impl Field {
             Self::ImportProvider => "import_provider",
             Self::DropAlerts => "drop_alerts",
             Self::NewsletterUrl => "newsletter_url",
+            Self::Instagram(InstagramText::Instructions) => "instagram_instructions",
+            Self::Instagram(InstagramText::Style) => "instagram_style",
+            Self::Instagram(InstagramText::Examples) => "instagram_examples",
         }
     }
 
@@ -77,6 +85,9 @@ impl Field {
             Self::ImportProvider => "settings-import-provider",
             Self::DropAlerts => "settings-drop-alerts",
             Self::NewsletterUrl => "settings-newsletter-url",
+            Self::Instagram(InstagramText::Instructions) => "settings-instagram-instructions",
+            Self::Instagram(InstagramText::Style) => "settings-instagram-style",
+            Self::Instagram(InstagramText::Examples) => "settings-instagram-examples",
         }
     }
 }
@@ -91,6 +102,10 @@ pub struct FieldsView {
     pub import_provider: AiProvider,
     pub drop_alerts: bool,
     pub newsletter_url: String,
+    /// The built-in text where the owner wrote none.
+    pub instagram_instructions: String,
+    pub instagram_style: String,
+    pub instagram_examples: String,
     /// The providers set up on this server; the others show as not set up.
     set_up: Vec<AiProvider>,
     pub errors: Errors,
@@ -98,8 +113,14 @@ pub struct FieldsView {
 
 impl FieldsView {
     async fn stored(state: &AppState, conn: &mut PgConnection) -> Step<Self> {
+        let instagram = company::instagram_texts(conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
         Ok(Self {
             path: PATH,
+            instagram_instructions: instagram.instructions,
+            instagram_style: instagram.style,
+            instagram_examples: instagram.examples,
             public_donations: company::public_donations(conn)
                 .await
                 .map_err(|e| fail(state, &e))?,
@@ -353,6 +374,37 @@ async fn store(
                     typed.clone_into(&mut v.newsletter_url);
                 }
             }
+        }
+        Field::Instagram(which) => {
+            let typed = fields.raw(field.slug());
+            let length = typed.replace("\r\n", "\n").trim().chars().count();
+            if length > which.max_chars() {
+                v.errors.add(
+                    field.slug(),
+                    t_with(
+                        state,
+                        "settings-instagram-too-long",
+                        &[("max", which.max_chars().to_string())],
+                    ),
+                );
+            } else {
+                company::set_instagram_text(conn, which, typed)
+                    .await
+                    .map_err(|e| fail(state, &e))?;
+                tracing::info!(
+                    staff = staff.0.id.get(),
+                    text = field.slug(),
+                    "instagram text saved"
+                );
+            }
+            // As typed, also when empty: the built-in text shows on the next visit, not
+            // under the owner's hands.
+            let shown = match which {
+                InstagramText::Instructions => &mut v.instagram_instructions,
+                InstagramText::Style => &mut v.instagram_style,
+                InstagramText::Examples => &mut v.instagram_examples,
+            };
+            typed.clone_into(shown);
         }
     }
     Ok(())

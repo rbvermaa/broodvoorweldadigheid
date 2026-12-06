@@ -4,7 +4,7 @@ use domain::AiProvider;
 use reqwest::Url;
 
 use crate::claude::{CLAUDE_BASE_URL, CLAUDE_DEFAULT_MODEL, ClaudeClient, ClaudeConfig};
-use crate::client::{Client, Error, Failure, Image, Output, Reply};
+use crate::client::{Client, Error, Failure, Image, Output, Reply, Temperature};
 use crate::config::{AI, AI2, Config, ConfigError, api_key, timeout};
 use crate::secret::ApiKey;
 
@@ -177,7 +177,7 @@ fn gemini_client(config: &GeminiConfig) -> Result<Client, Error> {
     )
 }
 
-/// The model that reads a recipe import. Every provider gets the same prompt, schema,
+/// The model that reads a recipe import or drafts a post. Every provider gets the same prompt, schema,
 /// retry-once rule and [`Output::check`].
 #[derive(Debug, Clone)]
 pub enum Provider {
@@ -224,9 +224,26 @@ impl Provider {
         user: &str,
         images: &[Image<'_>],
     ) -> Result<Reply<T>, Failure> {
+        self.complete_at(system, user, images, Temperature::ZERO)
+            .await
+    }
+
+    /// [`Provider::complete`] at `temperature`. Claude takes none and gets none.
+    ///
+    /// # Errors
+    /// See [`Provider::complete`].
+    pub async fn complete_at<T: Output>(
+        &self,
+        system: &str,
+        user: &str,
+        images: &[Image<'_>],
+        temperature: Temperature,
+    ) -> Result<Reply<T>, Failure> {
         let mut reply = match self {
             Self::Local(client) | Self::Local2(client) | Self::Gemini(client) => {
-                client.complete::<T>(system, user, images).await
+                client
+                    .complete_at::<T>(system, user, images, temperature)
+                    .await
             }
             Self::Claude(client) => client.complete::<T>(system, user, images).await,
         }?;
