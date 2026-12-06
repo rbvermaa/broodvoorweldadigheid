@@ -189,7 +189,7 @@
 }
 
 /* A page that sets class site-main-bands on main lays its panels edge to edge; each
-   panel then holds a .wrap. */
+   panel then holds a .wrap, as wide as the header. */
 .shop-page .site-main-bands {
   max-width: none;
   padding: 0;
@@ -202,7 +202,7 @@
 }
 
 .shop .wrap {
-  max-width: var(--size-page);
+  max-width: var(--size-content);
   margin: 0 auto;
   padding: 0 var(--space-4);
 }
@@ -304,7 +304,7 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-info, .empty-state, .allergen-badge-may) {
+.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-label, .step-text, .empty-state, .allergen-badge-may) {
   color: var(--color-shop-ink-soft);
 }
 
@@ -584,7 +584,32 @@
 }
 
 .shop .drop-row-date {
+  flex: 1 1 0;
   font-weight: var(--font-weight-semibold);
+}
+
+.shop .drop-rows-head {
+  display: none;
+}
+
+.shop .drop-rows-head,
+.shop .drop-row-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.shop .drop-row-info {
+  color: var(--color-shop-ink);
+}
+
+.shop .drop-row-order {
+  white-space: normal;
+}
+
+.shop .drop-row-charity {
+  overflow-wrap: anywhere;
 }
 
 .shop .drop-row-status {
@@ -709,12 +734,204 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* Home: the hero (text, then the logo on a peach disc; side by side from md), the featured
+   drop as a card with three parts, and the steps of "Zo werkt het". */
+.shop .hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-6);
+  max-width: var(--size-content);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-7);
+  text-align: left;
+}
+
+.shop .hero-body {
+  min-width: 0;
+}
+
+.shop .hero-title {
+  margin: 0;
+  overflow-wrap: break-word;
+}
+
+.shop .hero p {
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.shop .hero-text {
+  max-width: var(--size-tile-max);
+  margin-top: var(--space-4);
+  margin-bottom: 0;
+  font-size: var(--font-size-lg);
+}
+
+.shop .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-5);
+  margin-bottom: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.shop .hero .logo-disc-hero {
+  align-self: center;
+}
+
+.shop .panel h2::first-letter {
+  text-transform: uppercase;
+}
+
+.shop .drop-feature {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+  max-width: none;
+  margin: 0 0 var(--space-6);
+}
+
+.shop .drop-feature-facts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.shop .wrap > .product-grid {
+  margin-bottom: var(--space-6);
+}
+
+.shop .steps {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop .step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.shop .step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-target);
+  height: var(--size-target);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-sky);
+  color: var(--color-shop-sky-ink);
+  font-family: var(--font-shop-heading);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-shop-heading);
+}
+
+.shop .step-title,
+.shop .step-text {
+  margin: 0;
+}
+
+/* The drop page: its facts on a card, and each product as a card with a photo slot on a
+   pastel, the texts, and price and amount on one row. */
+.shop .drop-header {
+  margin-bottom: var(--space-6);
+}
+
+.shop .drop-header > .card {
+  align-self: stretch;
+  max-width: var(--size-content);
+  margin: 0;
+}
+
+.shop .product-tile {
+  gap: 0;
+  padding: 0;
+}
+
+.shop .product-photo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--size-shop-photo);
+  border-radius: var(--radius-shop-card) var(--radius-shop-card) var(--radius-shop-field) var(--radius-shop-field);
+  background: var(--color-shop-butter);
+  color: var(--color-shop-butter-ink);
+}
+
+.shop .product-tile:nth-child(3n + 2) .product-photo {
+  background: var(--color-shop-lilac);
+  color: var(--color-shop-lilac-ink);
+}
+
+.shop .product-tile:nth-child(3n) .product-photo {
+  background: var(--color-shop-sky);
+  color: var(--color-shop-sky-ink);
+}
+
+.shop .product-tile-sold-out .product-photo {
+  background: var(--color-shop-line);
+  color: var(--color-shop-ink-soft);
+}
+
+.shop .product-photo .icon {
+  width: var(--size-icon-lg);
+  height: var(--size-icon-lg);
+}
+
+.shop .product-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+.shop .product-order {
+  gap: var(--space-3);
+}
+
+.shop .product-buy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.shop .product-body > .product-buy {
+  margin-top: auto;
+}
+
+.shop .product-buy .price {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target);
+}
+
+.shop .product-buy .field {
+  align-items: flex-end;
+  margin: 0;
+}
+
+.shop .product-buy .button {
+  margin-top: 0;
+}
+
 @media (min-width: 48rem) {
   :where(.shop) h1 {
-    font-size: var(--font-size-shop-display);
-  }
-
-  .shop .hero-title {
     font-size: var(--font-size-shop-display);
   }
 
@@ -730,8 +947,107 @@
     box-shadow: var(--shadow-shop-card);
   }
 
-  .shop .drop-row-info {
-    color: var(--color-shop-ink);
+  .shop .drop-rows {
+    grid-template-columns: [date] max-content [order] max-content [charity] auto [status] max-content [row-end];
+  }
+
+  .shop .drop-rows-head {
+    display: grid;
+    grid-column: date / row-end;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-5);
+    padding: 0 var(--space-4);
+    color: var(--color-shop-ink-soft);
+  }
+
+  .shop .drop-rows-head-date {
+    grid-column: date;
+  }
+
+  .shop .drop-rows-head-order {
+    grid-column: order;
+  }
+
+  .shop .drop-rows-head-charity {
+    grid-column: charity;
+  }
+
+  .shop .drop-row-label {
+    position: absolute;
+    width: var(--border-thin);
+    height: var(--border-thin);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shop .drop-row-order {
+    white-space: nowrap;
+  }
+
+  .shop .drop-row-status {
+    justify-self: end;
+  }
+
+  .shop .hero {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-7);
+    padding: var(--space-7) var(--space-4) var(--space-8);
+  }
+
+  .shop .hero-body {
+    flex: 1 1 0;
+  }
+
+  .shop .drop-feature {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-6);
+    padding: var(--space-5) var(--space-6);
+  }
+
+  .shop .drop-feature-facts {
+    flex: 1 1 0;
+  }
+
+  .shop .drop-feature-action {
+    flex: none;
+  }
+
+  .shop .steps {
+    display: flex;
+  }
+
+  .shop .step {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .shop .drop-split {
+    grid-template-columns: minmax(0, auto) var(--size-aside);
+    align-items: start;
+    gap: var(--space-5);
+  }
+}
+
+@media (min-width: 64rem) {
+  .shop .wrap,
+  .shop .hero {
+    max-width: var(--size-page);
+  }
+
+  .shop .hero-title {
+    font-size: var(--font-size-shop-display);
+  }
+
+  .shop .hero .logo-disc-hero {
+    width: var(--size-shop-hero-art);
+    padding: var(--space-5);
   }
 }
 

@@ -18,3 +18,8 @@ the drops too.
 | On a phone each row wraps in two short lines (date, pickup and pill; then order window and charity); from md the rows share columns through `subgrid` | Aligned columns on desktop, no sideways scroll on a phone. The table component scrolls sideways, so it does not fit here |
 | `.split` is a grid (`minmax(0, auto)` and the aside width) instead of flex | The owner saw the cart cut off at the right edge. We could not reproduce it in Firefox; a grid track cannot push the aside past the container |
 | Own icons go in `[own]` in `design/icons.toml`, checked like Lucide's shapes | Lucide dropped brand icons. The Instagram glyph is drawn inline, so nothing loads from Instagram or Meta |
+
+Changed 2026-12-06 (ADR 0064, slice 2): the row no longer shows the pickup time and place,
+and "bestel-deadline" is not repeated per row. A row is the date, the deadline and the
+charity's name, under headings from md and with small labels on a phone. The home page
+shows the open drop with its menu.

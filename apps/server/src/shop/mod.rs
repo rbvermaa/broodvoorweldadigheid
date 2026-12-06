@@ -23,11 +23,11 @@ use orders::Orders;
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
-use crate::components::{Drop, DropCharity, DropOrdering, DropPickup, DropStatus};
+use crate::components::{Drop, DropCharity, DropMoment, DropOrdering, DropPickup, DropStatus};
 use crate::pages;
 use crate::state::AppState;
 
-pub(crate) use drops::for_home;
+pub(crate) use drops::{Featured, for_home};
 pub use lookups::PaymentLookups;
 pub use webhook::settle;
 
@@ -135,28 +135,37 @@ pub(crate) fn drop_view(
             })
         })
         .collect::<Result<_, i18n::I18nError>>()?;
-    let ordering = match (drop.status, drop.opens_at, drop.cutoff_at) {
-        (PublicStatus::Planned | PublicStatus::MenuAnnounced, Some(opens), _) if opens > now => {
-            Some(("drop-label-order-from", "drop-order-from", opens))
-        }
-        (PublicStatus::Open, _, Some(cutoff)) => {
-            Some(("drop-label-order-until", "drop-order-until", cutoff))
-        }
-        (PublicStatus::Planned | PublicStatus::MenuAnnounced, _, Some(cutoff)) => {
-            Some(("drop-label-deadline", "drop-deadline", cutoff))
-        }
+    let planned = matches!(
+        drop.status,
+        PublicStatus::Planned | PublicStatus::MenuAnnounced
+    );
+    let opens_later = drop.opens_at.filter(|opens| planned && *opens > now);
+    let ordering = match (drop.status, opens_later, drop.cutoff_at) {
+        (_, Some(opens), _) => Some(("drop-label-order-from", opens)),
+        (PublicStatus::Open, _, Some(cutoff)) => Some(("drop-label-order-until", cutoff)),
+        (_, _, Some(cutoff)) if planned => Some(("drop-label-deadline", cutoff)),
         _ => None,
     };
-    let ordering = match ordering {
-        Some((label, text, at)) => {
-            let when = format!("{} {}", short_date(t, zone.date(at), today), zone.time(at));
+    let moment = |at: jiff::Timestamp| DropMoment {
+        when: format!("{} {}", short_date(t, zone.date(at), today), zone.time(at)),
+        datetime: datetime(&zone, at),
+    };
+    let opens = match opens_later {
+        Some(at) => {
             let mut args = FluentArgs::new();
-            args.set("when", when.clone());
+            args.set("when", moment(at).when);
+            t.t("drop-opens-from", Some(&args))?
+        }
+        None => String::new(),
+    };
+    let deadline = drop.cutoff_at.filter(|_| ordering.is_some()).map(moment);
+    let ordering = match ordering {
+        Some((label, at)) => {
+            let at = moment(at);
             Some(DropOrdering {
                 label: t.t(label, None)?,
-                text: t.t(text, Some(&args))?,
-                when,
-                datetime: datetime(&zone, at),
+                when: at.when,
+                datetime: at.datetime,
             })
         }
         None => None,
@@ -168,33 +177,37 @@ pub(crate) fn drop_view(
         }),
         None => None,
     };
-    let charity = match &drop.charity {
-        Some(charity) => {
-            let web = charity.url.starts_with("https://") || charity.url.starts_with("http://");
-            let mut args = FluentArgs::new();
-            args.set("charity", charity.name.clone());
-            Some(DropCharity {
-                name: charity.name.clone(),
-                list_text: t.t("drop-for-charity", Some(&args))?,
-                description: charity.description.clone(),
-                url: if web {
-                    charity.url.clone()
-                } else {
-                    String::new()
-                },
-            })
+    let charity = drop.charity.as_ref().map(|charity| {
+        let web = charity.url.starts_with("https://") || charity.url.starts_with("http://");
+        DropCharity {
+            name: charity.name.clone(),
+            description: charity.description.clone(),
+            url: if web {
+                charity.url.clone()
+            } else {
+                String::new()
+            },
         }
-        None => None,
-    };
+    });
+    let day = t.long_date(drop.date);
     let mut heading = FluentArgs::new();
-    heading.set("date", t.long_date(drop.date));
+    heading.set("date", day.clone());
+    let first_pickup = drop
+        .pickups
+        .iter()
+        .map(|pickup| zone.date(pickup.starts_at))
+        .min()
+        .unwrap_or(drop.date);
     Ok(Drop {
-        date: short_date(t, drop.date, today),
+        date: short_date(t, first_pickup, today),
         heading: t.t("drop-heading", Some(&heading))?,
-        datetime: drop.date.to_string(),
+        day,
+        datetime: first_pickup.to_string(),
         status,
         pickups,
         ordering,
+        deadline,
+        opens,
         charity,
         link: if link {
             drop_path(drop.bake_day_id)

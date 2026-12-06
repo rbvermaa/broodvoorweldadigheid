@@ -1,5 +1,6 @@
 {% import "components/button.html" as b %}
 {% import "components/field.html" as f %}
+{% import "components/feedback.html" as fb %}
 
 {% macro price(cents) %}
 <span class="price">{{ layout.money(cents) }}</span>
@@ -27,11 +28,15 @@
 {%- endif %}
 {% endmacro %}
 
-{% macro product_tile(product) %}
+{# A product as a card: a photo slot (a quiet placeholder until products have photos), the
+   texts and approved allergens, and price and amount on one row above the button.
+   `buy = false` leaves out the form and the button, for a menu that is only to look at. #}
+{% macro product_tile(product, buy = true) %}
 <article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}">
+<div class="product-photo" aria-hidden="true">{{ layout.icon("croissant")? }}</div>
+<div class="product-body">
 <h3 class="product-name">{{ product.name }}</h3>
 <p class="product-description">{{ product.description }}</p>
-{% call price(product.price_cents) %}{% endcall %}
 {%- if let Some(allergens) = product.allergens %}
 {% call allergen_list(allergens.contains()) %}{% endcall %}
 {% call allergen_list(allergens.may_contain(), true) %}{% endcall %}
@@ -42,27 +47,44 @@
 <p class="product-status">{{ layout.t("product-allergens-pending")? }}</p>
 {%- endif %}
 {%- if product.sold_out %}
-<p class="product-status">{{ layout.t("product-sold-out")? }}</p>
-{% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
+<p class="product-status">{% call fb::pill(layout.t("product-sold-out")?, "alert") %}{% endcall %}</p>
 {%- else %}
 {%- if let Some(n) = product.remaining %}
 <p class="product-status">{{ layout.t_count("product-remaining", n)? }}</p>
 {%- endif %}
+{%- endif %}
+{%- if !buy %}
+<div class="product-buy">
+{% call price(product.price_cents) %}{% endcall %}
+</div>
+{%- else if product.sold_out %}
+<div class="product-buy">
+{% call price(product.price_cents) %}{% endcall %}
+{% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
+</div>
+{%- else %}
 {%- if let Some(order) = product.order %}
 <form class="product-order" method="post" action="{{ order.action }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML">
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
 <input type="hidden" name="product" value="{{ order.product_id }}">
-{% call f::field("number", order.qty_name(), layout.t("product-qty")?, value = order.qty, error = order.error) %}{% endcall %}
 {%- if let Some(choice) = order.price %}
 {% call f::field("money", order.price_name(), layout.t("product-your-price")?, value = choice.value, hint = choice.hint) %}{% endcall %}
 {%- endif %}
+<div class="product-buy">
+{% call price(product.price_cents) %}{% endcall %}
+{% call f::stepper(order.qty_name(), layout.t("product-qty")?, value = order.qty, max = product.max_qty(), error = order.error, about = product.name) %}{% endcall %}
+</div>
 {% call b::button(layout.t("product-add")?, kind = "submit") %}{% endcall %}
 </form>
 {%- else %}
+<div class="product-buy">
+{% call price(product.price_cents) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
+</div>
 {%- endif %}
 {%- endif %}
+</div>
 </article>
 {% endmacro %}

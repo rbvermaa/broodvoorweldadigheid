@@ -3,7 +3,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use bakedays::calendar::public_drops;
+use bakedays::calendar::{PublicDrop, public_drops};
 use bakedays::capacity::Remaining;
 use bakedays::{PublicStatus, range};
 use catalog::Pricing;
@@ -50,38 +50,66 @@ pub(crate) enum ListError {
     Pool(#[from] sqlx::Error),
     #[error("cannot list drops: {0}")]
     Drops(#[from] bakedays::Error),
+    #[error("cannot load products: {0}")]
+    Products(#[from] catalog::Error),
     #[error("cannot show drops: {0}")]
     Text(#[from] i18n::I18nError),
 }
 
-/// The coming weeks' drops as the shop lists them (F1a), planned drops included.
-async fn coming(state: &AppState) -> Result<Vec<components::Drop>, ListError> {
+/// The coming weeks' drops (F1a), planned drops included.
+async fn coming(state: &AppState, conn: &mut PgConnection) -> Result<Vec<PublicDrop>, ListError> {
     let from = today(state);
     let to = from.checked_add(CALENDAR_WEEKS.weeks()).unwrap_or(from);
-    let mut conn = state.pool.acquire().await?;
     let clock = state.clock.as_ref();
-    let drops = public_drops(&mut conn, clock, from, to, &Orders::new(clock)).await?;
+    Ok(public_drops(conn, clock, from, to, &Orders::new(clock)).await?)
+}
+
+fn views(state: &AppState, drops: &[PublicDrop]) -> Result<Vec<components::Drop>, ListError> {
     Ok(drops
         .iter()
         .map(|drop| drop_view(state, drop, true))
         .collect::<Result<_, _>>()?)
 }
 
+/// The drop the home page features, with its menu to look at; ordering is on its own page.
+pub(crate) struct Featured {
+    pub drop: components::Drop,
+    /// `None` until the menu is published.
+    pub menu: Option<Vec<components::Product>>,
+}
+
 /// The home page's drops (F1a): the earliest open one to feature, and the others.
 pub(crate) async fn for_home(
     state: &AppState,
-) -> Result<(Option<components::Drop>, Vec<components::Drop>), ListError> {
-    let mut drops = coming(state).await?;
-    let featured = drops
+) -> Result<(Option<Featured>, Vec<components::Drop>), ListError> {
+    let mut conn = state.pool.acquire().await?;
+    let mut drops = coming(state, &mut conn).await?;
+    let open = drops
         .iter()
-        .position(|drop| drop.status.as_ref().is_some_and(|status| status.open))
+        .position(|drop| drop.status == PublicStatus::Open)
         .map(|index| drops.remove(index));
-    Ok((featured, drops))
+    let featured = match open {
+        Some(drop) => Some(Featured {
+            menu: menu_tiles(state, &mut conn, &drop, None)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "home page without the menu");
+                    None
+                }),
+            drop: drop_view(state, &drop, true)?,
+        }),
+        None => None,
+    };
+    Ok((featured, views(state, &drops)?))
 }
 
 /// The public drop calendar (F1a): the coming weeks, planned drops included.
 pub async fn calendar(State(state): State<AppState>) -> Response {
-    match coming(&state).await {
+    let drops = match state.pool.acquire().await {
+        Ok(mut conn) => coming(&state, &mut conn).await,
+        Err(err) => Err(err.into()),
+    };
+    match drops.and_then(|drops| views(&state, &drops)) {
         Ok(drops) => pages::render(
             &state,
             StatusCode::OK,
@@ -145,6 +173,77 @@ fn pwyw_hint(state: &AppState, pwyw: &domain::PayWhatYouWant) -> Result<String, 
     state.i18n.t("product-pwyw-hint", Some(&args))
 }
 
+/// What the customer already chose on a drop's page: where its forms post, and the cart.
+struct Ordering<'a> {
+    action: String,
+    cart: Option<&'a orders::Cart>,
+}
+
+/// The menu of `drop` as product cards, `None` until it is published. With `ordering`, a
+/// product that can be ordered gets its form; without, the cards are only to look at.
+async fn menu_tiles(
+    state: &AppState,
+    conn: &mut PgConnection,
+    drop: &PublicDrop,
+    ordering: Option<&Ordering<'_>>,
+) -> Result<Option<Vec<components::Product>>, ListError> {
+    let Some(menu) = &drop.menu else {
+        return Ok(None);
+    };
+    let shelf = cart::load_products(conn, cart::menu_ids(drop)).await?;
+    let clock = state.clock.as_ref();
+    let stock = range::availability(conn, drop.bake_day_id, &Orders::new(clock)).await?;
+    let orderable = drop.status == PublicStatus::Open;
+    let mut tiles = Vec::new();
+    for product in menu.iter().filter_map(|item| shelf.find(item.product_id)) {
+        let remaining = stock
+            .iter()
+            .find(|a| a.product_id == product.id)
+            .and_then(|a| match a.remaining {
+                Remaining::Pieces(n) => Some(i64::from(n)),
+                Remaining::Unlimited => None,
+            });
+        let allergens = ApprovedAllergens::from_catalog(product, &shelf.kitchen);
+        let order = match ordering {
+            Some(ordering) if orderable && allergens.is_some() => {
+                let in_cart = ordering
+                    .cart
+                    .and_then(|c| c.lines().find(|(id, _)| *id == product.id))
+                    .map(|(_, line)| line);
+                let price = match product.pricing {
+                    Pricing::Fixed(_) => None,
+                    Pricing::PayWhatYouWant(pwyw) => Some(PriceChoice {
+                        value: field_value(
+                            in_cart
+                                .and_then(|line| line.chosen_price)
+                                .unwrap_or(pwyw.suggested()),
+                        ),
+                        hint: pwyw_hint(state, &pwyw)?,
+                    }),
+                };
+                Some(ProductOrder {
+                    action: ordering.action.clone(),
+                    product_id: product.id.get(),
+                    qty: in_cart.map_or(1, |line| line.qty).to_string(),
+                    price,
+                    error: String::new(),
+                })
+            }
+            _ => None,
+        };
+        tiles.push(components::Product {
+            name: product.name_nl.clone(),
+            description: product.description_nl.clone(),
+            price_cents: product.pricing.price_incl().cents(),
+            allergens,
+            sold_out: remaining == Some(0),
+            remaining,
+            order,
+        });
+    }
+    Ok(Some(tiles))
+}
+
 pub(crate) async fn menu_page(
     state: &AppState,
     conn: &mut PgConnection,
@@ -163,77 +262,12 @@ pub(crate) async fn menu_page(
     };
     let orderable = drop.status == PublicStatus::Open;
     let menu_ids = cart::menu_ids(&drop);
-    let shelf = match cart::load_products(conn, menu_ids.iter().copied()).await {
-        Ok(shelf) => shelf,
-        Err(err) => return server_error(state, "cannot load products", &err),
-    };
-    let clock = state.clock.as_ref();
-    let stock = if drop.menu.is_some() {
-        match range::availability(conn, day, &Orders::new(clock)).await {
-            Ok(stock) => stock,
-            Err(err) => return server_error(state, "cannot read the stock", &err),
-        }
-    } else {
-        Vec::new()
-    };
     let cart = session_cart(session).await.filter(|c| c.bake_day() == day);
-    let action = format!("{}/mandje", drop_path(day));
-    let tiles: Result<Option<Vec<_>>, i18n::I18nError> = drop
-        .menu
-        .as_ref()
-        .map(|menu| {
-            menu.iter()
-                .filter_map(|item| shelf.find(item.product_id))
-                .map(|product| {
-                    let remaining =
-                        stock
-                            .iter()
-                            .find(|a| a.product_id == product.id)
-                            .and_then(|a| match a.remaining {
-                                Remaining::Pieces(n) => Some(i64::from(n)),
-                                Remaining::Unlimited => None,
-                            });
-                    let in_cart = cart
-                        .as_ref()
-                        .and_then(|c| c.lines().find(|(id, _)| *id == product.id))
-                        .map(|(_, line)| line);
-                    let allergens = ApprovedAllergens::from_catalog(product, &shelf.kitchen);
-                    let order = if orderable && allergens.is_some() {
-                        let price = match product.pricing {
-                            Pricing::Fixed(_) => None,
-                            Pricing::PayWhatYouWant(pwyw) => Some(PriceChoice {
-                                value: field_value(
-                                    in_cart
-                                        .and_then(|line| line.chosen_price)
-                                        .unwrap_or(pwyw.suggested()),
-                                ),
-                                hint: pwyw_hint(state, &pwyw)?,
-                            }),
-                        };
-                        Some(ProductOrder {
-                            action: action.clone(),
-                            product_id: product.id.get(),
-                            qty: in_cart.map_or(1, |line| line.qty).to_string(),
-                            price,
-                            error: String::new(),
-                        })
-                    } else {
-                        None
-                    };
-                    Ok(components::Product {
-                        name: product.name_nl.clone(),
-                        description: product.description_nl.clone(),
-                        price_cents: product.pricing.price_incl().cents(),
-                        allergens,
-                        sold_out: remaining == Some(0),
-                        remaining,
-                        order,
-                    })
-                })
-                .collect()
-        })
-        .transpose();
-    let tiles = match tiles {
+    let ordering = Ordering {
+        action: format!("{}/mandje", drop_path(day)),
+        cart: cart.as_ref(),
+    };
+    let tiles = match menu_tiles(state, conn, &drop, Some(&ordering)).await {
         Ok(tiles) => tiles,
         Err(err) => return server_error(state, "cannot show the menu", &err),
     };
@@ -249,7 +283,9 @@ pub(crate) async fn menu_page(
     };
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {
-            layout: Layout::new(state).with_csrf_token(token),
+            layout: Layout::new(state)
+                .with_csrf_token(token)
+                .with_basket("#mandje"),
             drop: view,
             menu: tiles,
             orderable,

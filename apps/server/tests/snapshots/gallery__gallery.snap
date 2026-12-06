@@ -420,11 +420,10 @@ expression: without_asset_hashes(&gallery_html(&state))
 <div class="product-grid">
 
 <article class="product-tile">
+<div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
+<div class="product-body">
 <h3 class="product-name">Zuurdesemvolkorenbrood met zonnebloempitten</h3>
 <p class="product-description">Langzaam gerezen, met een krokante korst.</p>
-
-<span class="price">€ 6,50</span>
-
 
 <p class="allergen-heading">Bevat</p>
 <ul class="allergen-list">
@@ -452,16 +451,6 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 <div class="field">
 
-<label class="field-label" for="aantal-1">Aantal</label>
-
-
-
-<input class="field-input field-input-number" type="number" inputmode="numeric" id="aantal-1" name="aantal-1" value="1">
-</div>
-
-
-<div class="field">
-
 <label class="field-label" for="prijs-1">Jouw prijs per stuk <span class="visually-hidden">in euro</span></label>
 
 <p class="field-hint" id="prijs-1-hint">Inclusief btw.</p>
@@ -469,19 +458,38 @@ expression: without_asset_hashes(&gallery_html(&state))
 <div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="prijs-1" name="prijs-1" value="6,50" aria-describedby="prijs-1-hint"></div>
 </div>
 
+<div class="product-buy">
+
+<span class="price">€ 6,50</span>
+
+
+<div class="field field-stepper">
+
+<label class="field-label" for="aantal-1">Aantal</label>
+
+
+
+<div class="stepper">
+<button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Zuurdesemvolkorenbrood met zonnebloempitten"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+<input class="stepper-value" type="number" inputmode="numeric" id="aantal-1" name="aantal-1" value="1" min="0" max="3">
+<button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Zuurdesemvolkorenbrood met zonnebloempitten"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
+</div>
+</div>
+
+</div>
 
 <button type="submit" class="button button-primary"><span class="button-label">In je mandje</span></button>
 
 </form>
+</div>
 </article>
 
 
 <article class="product-tile product-tile-sold-out">
+<div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
+<div class="product-body">
 <h3 class="product-name">Desem wit</h3>
 <p class="product-description">Licht en luchtig.</p>
-
-<span class="price">€ 4,50</span>
-
 
 <p class="allergen-heading">Bevat</p>
 <ul class="allergen-list">
@@ -495,19 +503,25 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 
 
-<p class="product-status">Uitverkocht</p>
+<p class="product-status">
+<span class="pill pill-alert"><span class="pill-dot" aria-hidden="true"></span>Uitverkocht</span></p>
+<div class="product-buy">
+
+<span class="price">€ 4,50</span>
+
 
 <button type="button" class="button button-primary" disabled><span class="button-label">In je mandje</span></button>
 
+</div>
+</div>
 </article>
 
 
 <article class="product-tile">
+<div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
+<div class="product-body">
 <h3 class="product-name">Desem wit</h3>
 <p class="product-description">Licht en luchtig.</p>
-
-<span class="price">€ 4,50</span>
-
 
 <p class="allergen-heading">Bevat</p>
 <ul class="allergen-list">
@@ -521,33 +535,48 @@ expression: without_asset_hashes(&gallery_html(&state))
 <form class="product-order" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML">
 <input type="hidden" name="_csrf" value="test-token">
 <input type="hidden" name="product" value="2">
+<div class="product-buy">
 
-<div class="field field-invalid">
+<span class="price">€ 4,50</span>
+
+
+<div class="field field-stepper field-invalid">
 
 <label class="field-label" for="aantal-2">Aantal</label>
 
 <p class="field-error" id="aantal-2-error"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg><span class="visually-hidden">Fout:</span> Kies minstens 1 brood.</p>
 
-<input class="field-input field-input-number" type="number" inputmode="numeric" id="aantal-2" name="aantal-2" value="0" aria-describedby="aantal-2-error" aria-invalid="true">
+<div class="stepper">
+<button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Desem wit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+<input class="stepper-value" type="number" inputmode="numeric" id="aantal-2" name="aantal-2" value="0" min="0" aria-describedby="aantal-2-error" aria-invalid="true">
+<button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Desem wit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
+</div>
 </div>
 
+</div>
 
 <button type="submit" class="button button-primary"><span class="button-label">In je mandje</span></button>
 
 </form>
+</div>
 </article>
 
 
 <article class="product-tile">
+<div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
+<div class="product-body">
 <h3 class="product-name">Desem wit</h3>
 <p class="product-description">Licht en luchtig.</p>
+<p class="product-status">Allergeneninformatie volgt. Je kunt dit product nog niet bestellen.</p>
+<div class="product-buy">
 
 <span class="price">€ 4,50</span>
 
-<p class="product-status">Allergeneninformatie volgt. Je kunt dit product nog niet bestellen.</p>
 
 <button type="button" class="button button-primary" disabled><span class="button-label">In je mandje</span></button>
 
+</div>
+</div>
 </article>
 
 </div>
@@ -557,26 +586,31 @@ expression: without_asset_hashes(&gallery_html(&state))
 <h2 id="gallery-drops">Bread Drops</h2>
 
 <ul class="drop-rows">
+<li class="drop-rows-head" aria-hidden="true"><span class="drop-rows-head-date">Ophalen</span><span class="drop-rows-head-order">Bestellen tot</span><span class="drop-rows-head-charity">Goed doel</span></li>
 <li class="drop-row">
-<span class="drop-row-date"><a href="/gallery"><time datetime="2026-12-05">za 5 dec</time></a></span>
-<span class="drop-row-pickup"><time datetime="2026-12-05T10:00+01:00">10:00–12:00</time> De Proef</span><span class="drop-row-status drop-status drop-status-open"><span class="pill-dot" aria-hidden="true"></span>Open</span>
+<span class="drop-row-date"><span class="visually-hidden">Ophalen</span> <a href="/gallery"><time datetime="2026-12-05">za 5 dec</time></a></span><span class="drop-row-status drop-status drop-status-open"><span class="pill-dot" aria-hidden="true"></span>Open</span>
 <span class="drop-row-info">
-<span class="drop-row-order"><time datetime="2026-12-03T20:00+01:00">bestellen tot do 3 dec 20:00</time></span>
-<span class="drop-row-charity">voor Voedselbank Westerveld</span>
+<span class="drop-row-order"><span class="drop-row-label">Bestellen tot</span> <time datetime="2026-12-03T20:00+01:00">do 3 dec 20:00</time></span>
+<span class="drop-row-charity"><span class="drop-row-label">Goed doel</span> Voedselbank Westerveld</span>
 </span>
 </li>
 <li class="drop-row">
-<span class="drop-row-date"><a href="/gallery"><time datetime="2027-01-09">za 9 jan 2027</time></a></span>
-<span class="drop-row-pickup"><time datetime="2027-01-09T14:00+01:00">14:00–16:00</time> Zuurdesemvolkorenbrood met zonnebloempitten <span class="drop-row-more">+1 ander moment</span></span>
+<span class="drop-row-date"><span class="visually-hidden">Ophalen</span> <a href="/gallery"><time datetime="2027-01-09">za 9 jan 2027</time></a></span>
 <span class="drop-row-info">
-<span class="drop-row-order"><time datetime="2027-01-04T09:00+01:00">bestellen vanaf ma 4 jan 09:00</time></span>
+<span class="drop-row-order"><span class="drop-row-label">Bestellen tot</span> <time datetime="2027-01-07T20:00+01:00">do 7 jan 2027 20:00</time> <span class="drop-row-more">vanaf ma 4 jan 09:00</span></span>
 </span>
 </li>
 </ul>
 
 
-<section class="drop-feature" aria-labelledby="drop-feature-title">
-<h2 class="drop-feature-title" id="drop-feature-title">Bread Drop zaterdag 5 december 2026</h2>
+<section class="panel" data-tone="peach" aria-labelledby="gallery-feature">
+<div class="wrap">
+<p class="eyebrow">Eerstvolgende Bread Drop</p>
+<h2 id="gallery-feature">zaterdag 5 december 2026</h2>
+
+
+<div class="card drop-feature">
+<div class="drop-feature-facts">
 
 <p class="drop-status drop-status-open"><span class="pill-dot" aria-hidden="true"></span>Open</p>
 
@@ -596,7 +630,12 @@ expression: without_asset_hashes(&gallery_html(&state))
 </div>
 </dl>
 
-<p><a class="button button-primary" href="/gallery">Bestellen</a></p>
+</div>
+<p class="drop-feature-action"><a class="button button-primary" href="/gallery">Bestellen</a></p>
+</div>
+
+
+</div>
 </section>
 
 </section>

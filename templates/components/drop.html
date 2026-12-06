@@ -31,24 +31,26 @@
 </dl>
 {% endmacro %}
 
-{# drops: [components::Drop]. One short row per drop; the date links to the drop's page.
-   The first pickup moment stands for the others, which the drop page lists. #}
+{# drops: [components::Drop]. One short row per drop: the date, which links to the drop's
+   page, the bestel-deadline and the charity; pickup time and place are on that page. From
+   md the rows share columns under one row of headings. That row is only for the eye: each
+   value carries its own label, shown on a phone and read out on every width. #}
 {% macro drop_rows(drops) %}
+{%- let pickup = layout.t("drop-label-pickup")? %}
+{%- let until = layout.t("drop-label-order-until")? %}
+{%- let charity_label = layout.t("drop-label-charity")? %}
 <ul class="drop-rows">
+<li class="drop-rows-head" aria-hidden="true"><span class="drop-rows-head-date">{{ pickup }}</span><span class="drop-rows-head-order">{{ until }}</span><span class="drop-rows-head-charity">{{ charity_label }}</span></li>
 {%- for drop in drops %}
 <li class="drop-row">
-<span class="drop-row-date"><a href="{{ drop.link }}"><time datetime="{{ drop.datetime }}">{{ drop.date }}</time></a></span>
-<span class="drop-row-pickup">
-{%- if let Some(pickup) = drop.pickups.first() %}<time datetime="{{ pickup.datetime }}">{{ pickup.when }}</time> {{ pickup.location }}{% endif %}
-{%- if drop.more_pickups() > 0 %} <span class="drop-row-more">{{ layout.t_count("drop-more-pickups", drop.more_pickups())? }}</span>{% endif -%}
-</span>
+<span class="drop-row-date"><span class="visually-hidden">{{ pickup }}</span> <a href="{{ drop.link }}"><time datetime="{{ drop.datetime }}">{{ drop.date }}</time></a></span>
 {%- if let Some(status) = drop.status %}<span class="drop-row-status drop-status{% if status.open %} drop-status-open{% endif %}"><span class="pill-dot" aria-hidden="true"></span>{{ status.text }}</span>{% endif %}
 <span class="drop-row-info">
-{%- if let Some(ordering) = drop.ordering %}
-<span class="drop-row-order"><time datetime="{{ ordering.datetime }}">{{ ordering.text }}</time></span>
+{%- if let Some(deadline) = drop.deadline %}
+<span class="drop-row-order"><span class="drop-row-label">{{ until }}</span> <time datetime="{{ deadline.datetime }}">{{ deadline.when }}</time>{% if !drop.opens.is_empty() %} <span class="drop-row-more">{{ drop.opens }}</span>{% endif %}</span>
 {%- endif %}
 {%- if let Some(charity) = drop.charity %}
-<span class="drop-row-charity">{{ charity.list_text }}</span>
+<span class="drop-row-charity"><span class="drop-row-label">{{ charity_label }}</span> {{ charity.name }}</span>
 {%- endif %}
 </span>
 </li>
@@ -56,12 +58,14 @@
 </ul>
 {% endmacro %}
 
-{# The open drop at the top of the home page, with a button to its page. #}
+{# The open drop on the home page as a card: its status and facts, and a button to its
+   page, where ordering happens. #}
 {% macro drop_feature(drop) %}
-<section class="drop-feature" aria-labelledby="drop-feature-title">
-<h2 class="drop-feature-title" id="drop-feature-title">{{ drop.heading }}</h2>
+<div class="card drop-feature">
+<div class="drop-feature-facts">
 {% call drop_status(drop) %}{% endcall %}
 {% call drop_facts(drop) %}{% endcall %}
-<p><a class="button button-primary" href="{{ drop.link }}">{{ layout.t("drop-order-button")? }}</a></p>
-</section>
+</div>
+<p class="drop-feature-action"><a class="button button-primary" href="{{ drop.link }}">{{ layout.t("drop-order-button")? }}</a></p>
+</div>
 {% endmacro %}

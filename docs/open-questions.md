@@ -208,3 +208,6 @@ Questions about the spec. The spec is only changed when the owner asks.
   white with Oswald and Inter. Update that paragraph?
 - [ ] **Staff sign-in pages** (ADR 0064). They used the shop's frame and now keep the
   Stempel look on their own. Give them the back-office look, or the new shop look?
+- [ ] **F1a still lists the pickup window and location for the public calendar** (ADR 0064,
+  slice 2). The owner took them out of the rows on 2026-12-06; they are on the drop page
+  and in the featured drop on home. F1a also does not mention the menu on home. Update F1a?

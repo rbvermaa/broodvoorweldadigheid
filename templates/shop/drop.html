@@ -5,15 +5,20 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/layout.html" as l %}
 {% block title %}{{ drop.heading }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
 {% block content %}
+<div class="panel" data-tone="peach">
+<div class="wrap">
 <p><a href="/drops">{{ layout.t("drop-back")? }}</a></p>
 <div class="drop-header">
 <h1>{{ drop.heading }}</h1>
 {% call dr::drop_status(drop) %}{% endcall %}
+{% call l::card() %}
 {% call dr::drop_facts(drop) %}{% endcall %}
+{% endcall %}
 </div>
 <h2>{{ layout.t("drop-menu")? }}</h2>
-{% call l::split() %}
+<div class="split drop-split">
 <div>
 {%- if let Some(products) = menu %}
 {%- if !orderable %}
@@ -29,5 +34,7 @@
 {%- endif %}
 </div>
 {% call c::cart_panel(cart) %}{% endcall %}
-{% endcall %}
+</div>
+</div>
+</div>
 {% endblock %}
