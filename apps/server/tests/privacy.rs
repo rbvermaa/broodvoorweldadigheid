@@ -198,6 +198,7 @@ async fn subscriber(pool: &PgPool, email: &str) -> Option<(bool, bool)> {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_orders_page_offers_download_consent_and_delete(pool: PgPool) {
+    drop_alerts_on(&pool).await;
     customer(&pool, KNOWN).await;
     let app = app(&pool).await;
     let (cookie, _) = customer_signed_in(&app, &pool, KNOWN).await;
@@ -269,6 +270,7 @@ async fn the_download_holds_the_customers_data_and_is_never_cached(pool: PgPool)
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn consent_signs_the_address_up_for_drop_alerts_and_off_again(pool: PgPool) {
+    drop_alerts_on(&pool).await;
     customer(&pool, KNOWN).await;
     let app = app(&pool).await;
     let (cookie, token) = customer_signed_in(&app, &pool, KNOWN).await;
@@ -764,4 +766,11 @@ async fn with_drop_alerts_switched_off_the_account_page_signs_nobody_up(pool: Pg
     .await;
     assert_eq!(off.status, StatusCode::SEE_OTHER);
     assert_eq!(subscriber(&pool, KNOWN).await, Some((true, true)));
+}
+
+async fn drop_alerts_on(pool: &PgPool) {
+    sqlx::query("UPDATE company SET drop_alerts = true")
+        .execute(pool)
+        .await
+        .unwrap();
 }

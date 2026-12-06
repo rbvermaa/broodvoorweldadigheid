@@ -5276,8 +5276,17 @@ async fn the_owner_switches_the_public_donation_page_on_and_off(pool: PgPool) {
     visitor.get("/faq").await.lacks("href=\"/giften\"");
 }
 
+async fn drop_alerts(pool: &PgPool, on: bool) {
+    sqlx::query("UPDATE company SET drop_alerts = $1")
+        .bind(on)
+        .execute(pool)
+        .await
+        .expect("switch");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_owner_switches_drop_alerts_off_and_sets_the_newsletter_link(pool: PgPool) {
+    drop_alerts(&pool, true).await;
     let app = app(pool.clone());
     let visitor = visitor(&app);
     let alerts = "/staff/settings/veld/drop_alerts";

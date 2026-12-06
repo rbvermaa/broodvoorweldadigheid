@@ -365,10 +365,10 @@ async fn recipe_import_reads_with_the_local_model_until_another_is_chosen(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn drop_alerts_are_on_and_no_newsletter_link_is_set_at_first(
+async fn drop_alerts_are_off_and_no_newsletter_link_is_set_at_first(
     mut conn: PoolConnection<Postgres>,
 ) {
-    assert!(company::drop_alerts(&mut conn).await.unwrap());
+    assert!(!company::drop_alerts(&mut conn).await.unwrap());
     assert_eq!(company::newsletter_url(&mut conn).await.unwrap(), None);
 }
 

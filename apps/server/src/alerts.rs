@@ -28,19 +28,10 @@ pub const SUBSCRIBE_BURST: u32 = 5;
 
 /// What the owner set for drop alerts (ADR 0065): whether the shop sends its own and takes
 /// sign-ups, and the link to the newsletter the owner runs elsewhere (empty: none).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
     pub on: bool,
     pub newsletter: String,
-}
-
-impl Default for Shown {
-    fn default() -> Self {
-        Self {
-            on: true,
-            newsletter: String::new(),
-        }
-    }
 }
 
 impl Shown {

@@ -13,7 +13,7 @@ goes from the shop to it. The CSP stays as it is.
 
 | Choice | Why |
 |---|---|
-| Two settings on `/staff/settings`, each saving on its own (ADR 0056): "Bread Drop alerts from the shop" (`company.drop_alerts`, default on) and "Newsletter sign-up link" (`company.newsletter_url`, empty by default) | On by default keeps the behaviour and the tests of ADR 0021; the owner switches it off |
+| Two settings on `/staff/settings`, each saving on its own (ADR 0056): "Bread Drop alerts from the shop" (`company.drop_alerts`, default on; off since the amendment below) and "Newsletter sign-up link" (`company.newsletter_url`, empty by default) | On by default keeps the behaviour and the tests of ADR 0021; the owner switches it off |
 | The link must be `https://` plus a host name with a dot, plain ASCII without spaces or quotes, at most 300 characters; empty means no link. `catalog::company::NewsletterUrl` checks it, and a database check refuses anything not starting with `https://` | It becomes an `href` on every shop page. No new crate for one field |
 | With a link set, the footer of every shop page shows "Nieuwsbrief" with `rel="noopener"`, whether alerts are on or off. With alerts on, the sign-up page stays as it is | The two can run side by side while the owner moves over |
 | Off: the alert step of the jobs tick queues nothing and writes no `drop_alert_sent` row | Nothing is recorded as sent that was not |
@@ -30,3 +30,10 @@ Consequences:
   They are not sent later.
 - A subscriber who confirms while alerts are off is told the news goes through the
   newsletter.
+
+Amended 2026-12-06 (owner): the alerts are **off until the owner switches them on**. The
+owner starts with the external newsletter, so a fresh install must not send or take
+sign-ups by itself. A second migration sets the column default to false and sets the
+existing row to false; there is no production data yet, so nobody's choice is overwritten.
+The first migration is left as it was. Tests that need the alerts switch them on first.
+While the server cannot read the setting it shows the shop as with alerts off.

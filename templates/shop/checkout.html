@@ -32,7 +32,9 @@
 {%- if let Some(donation) = donation %}
 {% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true) %}{% endcall %}
 {%- endif %}
+{%- if layout.drop_alerts() %}
 {% call f::checkbox("nieuwsbrief", layout.t("checkout-marketing")?, checked = form.marketing) %}{% endcall %}
+{%- endif %}
 <p>{{ layout.t("checkout-hold")? }}</p>
 {% call b::button(layout.t("checkout-pay")?, kind = "submit") %}{% endcall %}
 </form>

@@ -224,7 +224,7 @@ pub async fn set_public_donations(conn: &mut PgConnection, on: bool) -> Result<(
 }
 
 /// Whether the shop sends its own drop alerts and takes sign-ups for them (F9a,
-/// ADR 0065). On until the owner switches it off; switch it with `jobs::drop_alerts`.
+/// ADR 0065). Off until the owner switches it on; switch it with `jobs::drop_alerts`.
 ///
 /// # Errors
 /// [`Error::Db`] or [`Error::Corrupt`].
