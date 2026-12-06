@@ -553,11 +553,18 @@ async fn the_home_page_has_the_menu_a_hero_and_a_panel_per_section(pool: PgPool)
             )),
             "{steps}"
         );
+    }
+    for n in ["1", "2"] {
         assert!(
             steps.contains(&dutch(&format!("home-step-{n}-text"))),
             "{steps}"
         );
     }
+    assert_eq!(
+        steps.matches("<p class=\"step-text\">").count(),
+        2,
+        "{steps}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

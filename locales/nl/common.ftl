@@ -20,7 +20,6 @@ home-step-1-text = Kies je brood en een ophaalmoment en reken online af.
 home-step-2-title = Wij bakken je brood
 home-step-2-text = Vers, op de bakdatum van de Bread Drop.
 home-step-3-title = Haal je brood op
-home-step-3-text = Op het ophaalmoment en de plek die je koos.
 error-back-home = Naar de startpagina
 error-back-today = Naar Vandaag
 error-forbidden-title = Dat lukte niet
