@@ -2465,3 +2465,40 @@ async fn checkout_keeps_the_wish_for_drop_alerts_while_the_shop_sends_them(pool:
     );
     assert!(order.marketing_opt_in);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn switching_alerts_off_keeps_the_retry_of_a_held_order(pool: PgPool) {
+    let shop = shop(pool);
+    drop_alerts(&shop.pool, true).await;
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let path = format!("/drops/{}/bestellen", drop.day.get());
+    let fields = [
+        ("naam", "Test Klant"),
+        ("email", "klant@example.nl"),
+        ("telefoon", ""),
+        ("ophaalmoment", drop.slot.as_str()),
+    ];
+    let mut asking = fields.to_vec();
+    asking.push(("nieuwsbrief", "ja"));
+    shop.clock.set(ts("2026-10-29T18:59:30Z"));
+    shop.mollie.set_down(true);
+    let reply = browser.post(&path, &asking, false, true).await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    shop.mollie.set_down(false);
+
+    drop_alerts(&shop.pool, false).await;
+    shop.clock.set(ts("2026-10-29T19:00:30Z"));
+    let reply = browser.post(&path, &fields, false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(
+        order_statuses(&shop.pool).await,
+        vec![("pending_payment".to_owned(), None)],
+        "the held order is paid for, not replaced"
+    );
+    assert_eq!(shop.mollie.created().len(), 1);
+}
