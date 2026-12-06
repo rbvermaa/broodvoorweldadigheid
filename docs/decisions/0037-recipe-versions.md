@@ -139,4 +139,4 @@ page shows the current version without a click.
 |---|---|
 | The recipe page shows the version in use read-only: its table, scale field and method, the same partials as the version page. Without a version in use it shows the newest version and says none is in use | One look at the recipe gives the formula the bakery uses |
 | A draft shown there stays read-only, with the "Edit" link to its editor; a frozen one has "Edit new version". The version page and its URLs stay | The editor's line forms post back to the version's own URLs and re-render its page; embedding them would need a second set of htmx targets |
-| `gewicht`, `stuks`, `product`, `open` and `start` on the recipe page work as on the version page | Same scale code (`Scale::read`); the URL keeps the scale per viewer |
+| `gewicht`, `stuks`, `product`, `open` and `start` on the recipe page work as on the version page. Its scale and start requests carry `versie`, the version shown, and a version not in use says which one is | Same scale code (`Scale::read`); the URL keeps the scale per viewer. A partial update never mixes two versions when another tab changes the version in use |

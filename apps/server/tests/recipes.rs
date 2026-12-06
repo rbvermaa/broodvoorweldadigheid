@@ -3594,7 +3594,10 @@ async fn the_recipe_page_shows_the_version_in_use(pool: PgPool) {
     newest.shows("<td class=\"recipe-grams\">900</td>");
     newest.shows("<td class=\"recipe-grams\">1,770</td>");
     newest.shows(&format!("href=\"{v1}/edit?gewicht=1770\""));
-    newest.shows(&format!("hx-get=\"{page_path}\""));
+    newest.shows(&format!(
+        "hx-get=\"{page_path}?versie={}\"",
+        k.dough_v1.get()
+    ));
     newest.shows("Vouwen");
     newest.lacks("name=\"gram\"");
 
@@ -3633,6 +3636,47 @@ async fn the_recipe_page_shows_the_version_in_use(pool: PgPool) {
     in_use.lacks("<td class=\"recipe-grams\">30</td>");
     in_use.lacks(&format!("href=\"{v1}/edit"));
     in_use.shows(&english("recipe-versions"));
+
+    let pinned = baker
+        .htmx_get(&format!("{page_path}?versie={}&gewicht=1770", draft.get()))
+        .await;
+    pinned.shows(&english_with("recipe-version-number", &[("n", "2")]));
+    pinned.shows(&english_with("recipe-shown-other-in-use", &[("n", "1")]));
+    pinned.shows("<td class=\"recipe-grams\">30</td>");
+    pinned.shows(&format!("hx-get=\"{page_path}?versie={}\"", draft.get()));
+
+    let start = baker
+        .send(
+            Request::get(format!(
+                "{page_path}?versie={}&start=08%3A00",
+                k.dough_v1.get()
+            ))
+            .header(COOKIE, &baker.cookie)
+            .header("hx-request", "true")
+            .header("hx-target", "werkwijze")
+            .header(
+                "hx-current-url",
+                format!("http://localhost{page_path}?versie=99&gewicht=1770"),
+            )
+            .body(Body::empty())
+            .expect("request"),
+        )
+        .await;
+    assert_eq!(
+        start
+            .headers
+            .get("hx-replace-url")
+            .map(|v| v.to_str().expect("ascii")),
+        Some(
+            format!(
+                "{page_path}?gewicht=1770&versie={}&start=08%3A00",
+                k.dough_v1.get()
+            )
+            .as_str()
+        )
+    );
+    start.shows("08:00");
+    start.shows("Vouwen");
 
     let product: i64 = sqlx::query_scalar(
         "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,

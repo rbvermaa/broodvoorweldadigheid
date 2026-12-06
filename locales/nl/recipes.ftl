@@ -157,6 +157,7 @@ recipe-error-frozen = Deze versie staat vast en verandert niet meer. Bewerk een 
 recipe-edit-new-version = Nieuwe versie bewerken
 recipe-shown-in-use = Versie { $n }, in gebruik
 recipe-shown-not-in-use = Er is nog geen versie in gebruik. Dit is de nieuwste versie.
+recipe-shown-other-in-use = Versie { $n } is in gebruik, niet deze.
 recipe-done = Klaar met aanpassen
 recipe-details = Over deze versie
 recipe-error-stale = Het recept is intussen veranderd, bijvoorbeeld in een ander scherm. Kijk het na en probeer het opnieuw.

@@ -468,11 +468,12 @@ struct DetailPage<'a> {
     delete: InlineDelete,
 }
 
-/// The version in use, else the newest, read-only on the recipe's page.
+/// The version in use, else the newest, read-only on the recipe's page. Its scale and
+/// start requests carry `versie`, so they answer for the version the page shows.
 pub struct ShownVersion {
     pub heading: String,
     pub status: String,
-    /// Says no version is in use; empty when this one is.
+    /// Says this version is not in use; empty when it is.
     pub not_in_use: String,
     /// "Edit new version" for a frozen version; empty for a draft, whose table links to
     /// its editor.
@@ -490,16 +491,22 @@ async fn shown_version(
         .await
         .map_err(|e| fail(state, &e))?;
     drop(conn);
-    let in_use = versions
+    let current = versions
         .iter()
         .find(|v| recipe.current_version_id == Some(v.id));
-    let Some(version) = in_use.or_else(|| versions.first()).cloned() else {
+    let asked = fields
+        .text("versie")
+        .parse::<i64>()
+        .ok()
+        .and_then(|id| versions.iter().find(|v| v.id.get() == id));
+    let Some(version) = asked.or(current).or_else(|| versions.first()).cloned() else {
         return Ok(None);
     };
+    let in_use = recipe.current_version_id == Some(version.id);
     let path = recipe_path(recipe.id);
     let heading = t_with(
         state,
-        if in_use.is_some() {
+        if in_use {
             "recipe-shown-in-use"
         } else {
             "recipe-version-number"
@@ -507,10 +514,14 @@ async fn shown_version(
         &[("n", version.version.to_string())],
     );
     let status = info_text(state, &version);
-    let not_in_use = if in_use.is_some() {
-        String::new()
-    } else {
-        t(state, "recipe-shown-not-in-use")
+    let not_in_use = match current {
+        _ if in_use => String::new(),
+        Some(other) => t_with(
+            state,
+            "recipe-shown-other-in-use",
+            &[("n", other.version.to_string())],
+        ),
+        None => t(state, "recipe-shown-not-in-use"),
     };
     let new_version = if version.is_frozen() {
         format!("{path}/versions")
@@ -518,7 +529,8 @@ async fn shown_version(
         String::new()
     };
     let loaded = editor::load_for(state, recipe.clone(), version).await?;
-    let view = editor::read_only(state, &loaded, fields, &path, None).await?;
+    let page = format!("{path}?versie={}", loaded.version.id.get());
+    let view = editor::read_only(state, &loaded, fields, &page, None).await?;
     Ok(Some(ShownVersion {
         heading,
         status,

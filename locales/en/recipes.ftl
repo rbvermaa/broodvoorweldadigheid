@@ -157,6 +157,7 @@ recipe-error-frozen = This version is locked and no longer changes. Edit a new v
 recipe-edit-new-version = Edit new version
 recipe-shown-in-use = Version { $n }, in use
 recipe-shown-not-in-use = No version is in use yet. This is the newest version.
+recipe-shown-other-in-use = Version { $n } is in use, not this one.
 recipe-done = Done editing
 recipe-details = About this version
 recipe-error-stale = The recipe changed in the meantime, for example in another window. Check it and try again.
