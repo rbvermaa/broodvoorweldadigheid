@@ -57,6 +57,8 @@ pub(crate) struct OrderFact {
     pub drop_charity: Option<CharityId>,
     /// When the sale happened: paid, or created for an order on account.
     pub sold_at: Timestamp,
+    /// Ordered on account by a business customer, at an agreed price.
+    pub on_account: bool,
     pub lines: Vec<FactLine>,
     /// Refunded on payments the order accepted. Refunds of refused payments return money
     /// that never was a sale.
@@ -92,6 +94,10 @@ pub(crate) enum Selection {
     SoldBetween(Timestamp, Timestamp),
     /// On drops dated `from` through `to` that have a charity.
     CharityDrops { from: Date, to: Date },
+    /// On drops dated `from` through `to`, with or without a charity.
+    Drops { from: Date, to: Date },
+    /// On one drop.
+    Drop(BakeDayId),
 }
 
 /// Counted orders by id, with lines, refunds and fees.
@@ -99,20 +105,27 @@ pub(crate) async fn orders(
     conn: &mut PgConnection,
     selection: Selection,
 ) -> Result<Vec<OrderFact>, Error> {
-    let (sold_from, sold_to, drop_from, drop_to) = match selection {
+    let mut sold = (None, None);
+    let mut drops = (None, None);
+    let mut charity_only = false;
+    let mut drop = None;
+    match selection {
         Selection::SoldBetween(start, end) => {
-            (Some(to_micros(start)), Some(to_micros(end)), None, None)
+            sold = (Some(to_micros(start)), Some(to_micros(end)));
         }
-        Selection::CharityDrops { from, to } => (
-            None,
-            None,
-            Some(to_epoch_days(from)),
-            Some(to_epoch_days(to)),
-        ),
-    };
+        Selection::CharityDrops { from, to } => {
+            drops = (Some(to_epoch_days(from)), Some(to_epoch_days(to)));
+            charity_only = true;
+        }
+        Selection::Drops { from, to } => {
+            drops = (Some(to_epoch_days(from)), Some(to_epoch_days(to)));
+        }
+        Selection::Drop(id) => drop = Some(id.get()),
+    }
     let rows = sqlx::query!(
         r#"SELECT o.id, o.number_year, o.number_seq, o.bake_day_id,
             (bd.date - date 'epoch') AS "drop_day!", bd.charity_id,
+            (o.payment_mode = 'on_account') AS "on_account!",
             (extract(epoch FROM COALESCE(o.paid_at, o.created_at)) * 1000000)::bigint
                 AS "sold_at_us!"
         FROM "order" o JOIN bake_day bd ON bd.id = o.bake_day_id
@@ -121,14 +134,17 @@ pub(crate) async fn orders(
                 >= timestamptz 'epoch' + $2 * interval '1 microsecond')
             AND ($3::bigint IS NULL OR COALESCE(o.paid_at, o.created_at)
                 < timestamptz 'epoch' + $3 * interval '1 microsecond')
-            AND ($4::integer IS NULL OR (bd.charity_id IS NOT NULL
+            AND ($4::integer IS NULL OR ((bd.charity_id IS NOT NULL OR NOT $6)
                 AND bd.date BETWEEN date 'epoch' + $4 AND date 'epoch' + $5::integer))
+            AND ($7::bigint IS NULL OR o.bake_day_id = $7)
         ORDER BY o.id"#,
         &counted(),
-        sold_from,
-        sold_to,
-        drop_from,
-        drop_to,
+        sold.0,
+        sold.1,
+        drops.0,
+        drops.1,
+        charity_only,
+        drop,
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -152,6 +168,7 @@ pub(crate) async fn orders(
                 drop_date: from_epoch_days(row.drop_day)?,
                 drop_charity: row.charity_id.map(CharityId::new),
                 sold_at: from_micros(row.sold_at_us)?,
+                on_account: row.on_account,
                 lines: lines.remove(&row.id).unwrap_or_default(),
                 refunded,
                 fees,

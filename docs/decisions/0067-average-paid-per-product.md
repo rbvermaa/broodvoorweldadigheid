@@ -1,0 +1,27 @@
+# 0067 Average paid per product
+
+Status: proposed, 2026-12-07
+
+F11: the owner sees what customers paid per piece, per product, on a Bread Drop's page and
+in the report `/staff/reports/average-paid` (per product over a period, and per Bread Drop
+and product). The Bread Drop's page also shows the drop's money. The numbers come from
+`reports::average_paid`.
+
+| Choice | Why |
+|---|---|
+| The orders are the ones the sales report counts (`facts::orders`: paid, confirmed, picked up, refunded, or cancelled after payment) | One rule for what a sale is (ADR 0017, ADR 0028) |
+| **Average** = sum of qty × unit price ÷ sum of qty, per product, rounded half up to a cent with integers (`sales::average`) | Weighted by pieces; the same rounding as the pay-what-you-want table of the sales report |
+| **An order refunded in full is left out** of the averages, lowest and highest | Nobody paid for it. After a sick-day cancel a drop would otherwise show averages for bread that was never sold |
+| **A partly refunded order counts in full, at the prices on its lines** | A refund is an amount on the order, not on a line. The sales report splits it over the lines by estimate (ADR 0017); an estimate would move a product's average without anyone having chosen that price |
+| **Orders on account are left out** of the averages | A business pays an agreed price; it says nothing about what customers choose |
+| Fixed-price products are listed too, with an empty suggested price. The suggested price is the average over the pay-what-you-want lines only | The owner sees every product sold; a fixed price is not a suggestion |
+| The report's period selects **Bread Drops by bake date**, with or without a charity, as the donations report does. The sales report selects by the day an order was paid | The breakdown is per drop: selecting by payment day would cut a drop in two at the edge of a period, and the report would disagree with the drop's own page |
+| **The drop's money** on its page: sales including BTW of every counted order (orders on account included, also shown apart), refunds, sales after refunds, and the amount for charities. Refunds are taken off as the sales report does (`OrderFact::net_lines`: never more than the order). The amount for charities is the drop's row of the donations report (`donations::drops`) | The page shows the same numbers as the sales and donations reports; a test compares them |
+| The card shows for everyone who can open the Bread Drop's page; the links to the reports only for staff who can open reports | The permissions of the pages themselves do not change |
+
+Limits:
+
+- The pay-what-you-want table of the sales report still counts orders refunded in full
+  and orders on account, and selects by payment day. Its averages can differ from this
+  report for the same dates.
+- The CSV column names are Dutch, like the other report exports.

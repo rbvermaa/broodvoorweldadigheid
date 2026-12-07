@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod average_paid;
 mod common;
 mod contribution;
 mod donations;

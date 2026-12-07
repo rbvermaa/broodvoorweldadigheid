@@ -380,6 +380,7 @@ mod tests {
             drop_date: date(2026, 10, 31),
             drop_charity: Some(CharityId::new(drop)),
             sold_at: "2026-10-28T12:00:00Z".parse().unwrap(),
+            on_account: false,
             lines: vec![FactLine {
                 product_id: ProductId::new(1),
                 product_name: "Desem".into(),

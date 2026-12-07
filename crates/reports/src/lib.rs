@@ -3,6 +3,7 @@
 //! public donation totals (F11d). See ADR 0017 and 0040.
 #![forbid(unsafe_code)]
 
+pub mod average_paid;
 pub mod contribution;
 mod csv_out;
 pub mod donations;
