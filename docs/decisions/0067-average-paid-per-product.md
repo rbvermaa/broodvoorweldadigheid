@@ -17,7 +17,7 @@ and product). The Bread Drop's page also shows the drop's money. The numbers com
 | Fixed-price products are listed too, with an empty suggested price. The suggested price is the average over the pay-what-you-want lines only | The owner sees every product sold; a fixed price is not a suggestion |
 | The report's period selects **Bread Drops by bake date**, with or without a charity, as the donations report does. The sales report selects by the day an order was paid | The breakdown is per drop: selecting by payment day would cut a drop in two at the edge of a period, and the report would disagree with the drop's own page |
 | **The drop's money** on its page: sales including BTW of every counted order (orders on account included, also shown apart), refunds, sales after refunds, and the amount for charities. Refunds are taken off as the sales report does (`OrderFact::net_lines`: never more than the order). The amount for charities is the drop's row of the donations report (`donations::drops`) | The page shows the same numbers as the sales and donations reports; a test compares them |
-| The card shows for everyone who can open the Bread Drop's page; the links to the reports only for staff who can open reports | The permissions of the pages themselves do not change |
+| The card shows only for staff who may open the reports (`ViewReports`, the owner); for others its queries do not run | Reports are for the owner (F11), and the card shows the same money. The owner can widen it later |
 
 Limits:
 

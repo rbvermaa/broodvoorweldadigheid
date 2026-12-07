@@ -4452,9 +4452,36 @@ async fn a_bread_drop_shows_its_money_and_average_paid(pool: PgPool) {
     page.shows("href=\"/staff/reports/average-paid?van=2026-12-05&tot=2026-12-05\"");
     page.shows("href=\"/staff/reports/donations?van=2026-12-05&tot=2026-12-05\"");
 
-    let same = baker.get(&path).await;
-    same.shows(&english("day-paid-title"));
-    same.lacks("/staff/reports/");
+    let hidden = baker.get(&path).await;
+    assert_eq!(hidden.status, StatusCode::OK, "{}", hidden.text);
+    hidden.lacks(&english("day-paid-title"));
+    hidden.lacks("/staff/reports/");
+
+    let business: i64 = sqlx::query_scalar(
+        r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, channel, payment_mode, status, total_cents, created_at)
+        SELECT number_year, number_seq + 1000, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, 'manual', 'on_account', 'confirmed', 1950, created_at
+        FROM "order" WHERE id = $1 RETURNING id"#,
+    )
+    .bind(paid.order.id.get())
+    .fetch_one(&pool)
+    .await
+    .expect("order on account");
+    sqlx::query(
+        "INSERT INTO order_line (order_id, product_id, qty, unit_price_cents, vat_rate)
+        SELECT $2, product_id, 3, unit_price_cents, vat_rate FROM order_line WHERE order_id = $1",
+    )
+    .bind(paid.order.id.get())
+    .bind(business)
+    .execute(&pool)
+    .await
+    .expect("line on account");
+    let with_business = owner.get(&path).await;
+    with_business.shows(&english("day-paid-on-account"));
+    with_business.shows(&english_money(1950));
+    with_business.shows(&english_money(3250));
+    with_business.shows("Desembrood wit</td><td class=\"table-number\">2</td>");
 
     sqlx::query("UPDATE payment SET refunded_cents = amount_cents WHERE order_id = $1")
         .bind(paid.order.id.get())

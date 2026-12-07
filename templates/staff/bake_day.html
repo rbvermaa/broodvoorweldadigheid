@@ -42,16 +42,12 @@
 {% call tb::table(card.products) %}{% endcall %}
 <p class="field-hint">{{ layout.t("day-paid-note")? }}</p>
 {%- endif %}
-{%- if card.average_paid.is_some() || card.donations.is_some() %}
 {% call l::link_row(layout.t("day-paid-reports")?) %}
-{%- if let Some(href) = card.average_paid %}
-<a href="{{ href }}">{{ layout.t("reports-average-paid-title")? }}</a>
-{%- endif %}
+<a href="{{ card.average_paid }}">{{ layout.t("reports-average-paid-title")? }}</a>
 {%- if let Some(href) = card.donations %}
 <a href="{{ href }}">{{ layout.t("reports-donations-title")? }}</a>
 {%- endif %}
 {% endcall %}
-{%- endif %}
 {% endcall %}
 {%- endif %}
 {%- if let Some(card) = newsletter %}

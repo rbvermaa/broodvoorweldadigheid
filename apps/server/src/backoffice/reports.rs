@@ -468,18 +468,22 @@ pub struct PaidCard {
     pub totals: Table,
     /// Without rows when no order counts for the averages.
     pub products: Table,
-    /// Links to the reports, for staff who may open them.
-    pub average_paid: Option<String>,
+    pub average_paid: String,
+    /// For a drop with donations.
     pub donations: Option<String>,
 }
 
-/// `None` while the drop has no order that the sales report counts.
+/// `None` for staff who may not open the reports, and while the drop has no order that
+/// the sales report counts.
 pub async fn paid_card(
     state: &AppState,
     staff: &Staff,
     conn: &mut sqlx::PgConnection,
     day: &bakedays::BakeDay,
 ) -> Step<Option<PaidCard>> {
+    if !staff.0.role.can(Permission::ViewReports) {
+        return Ok(None);
+    }
     let summary = average_paid::for_drop(conn, day.id, day.date)
         .await
         .map_err(|e| report_error(state, &e))?;
@@ -511,7 +515,6 @@ pub async fn paid_card(
         ));
     }
     let query = format!("van={0}&tot={0}", day.date);
-    let reports = staff.0.role.can(Permission::ViewReports);
     Ok(Some(PaidCard {
         totals: Table {
             id: "betaald-totalen".to_owned(),
@@ -528,8 +531,10 @@ pub async fn paid_card(
             head: product_head(state),
             rows: summary.products.iter().map(product_cells).collect(),
         },
-        average_paid: reports.then(|| format!("{AVERAGE_PAID}?{query}")),
-        donations: (reports && sums.donations.is_some())
+        average_paid: format!("{AVERAGE_PAID}?{query}"),
+        donations: sums
+            .donations
+            .is_some()
             .then(|| format!("/staff/reports/donations?{query}")),
     }))
 }
