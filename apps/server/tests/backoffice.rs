@@ -4357,6 +4357,8 @@ async fn the_sales_report_shows_btw_per_month_and_exports_csv(pool: PgPool) {
     page.shows(&english_money(107));
     page.shows(&english_money(1193));
     page.shows("href=\"/staff/reports/sales.csv?van=2026-01-01&tot=2026-12-31&per=maand\"");
+    page.shows(&english("reports-pwyw-note"));
+    page.shows("href=\"/staff/reports/average-paid?van=2026-01-01&tot=2026-12-31\"");
 
     let days = owner
         .get("/staff/reports/sales?van=2026-11-01&tot=2026-11-30&per=dag")

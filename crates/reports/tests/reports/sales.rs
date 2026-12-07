@@ -1,6 +1,6 @@
 use domain::VatRate;
 use i18n::Translator;
-use reports::{Granularity, Period, sales};
+use reports::{Granularity, Period, average_paid, sales};
 use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
 use testkit::FakeClock;
@@ -91,7 +91,10 @@ async fn sales_per_rate_per_amsterdam_day_and_quarter(mut conn: PoolConnection<P
     assert_eq!(quarters.pay_what_you_want.len(), 1);
     assert_eq!(quarters.pay_what_you_want[0].average_paid().cents(), 900);
     assert_eq!(
-        quarters.pay_what_you_want[0].average_suggested().cents(),
+        quarters.pay_what_you_want[0]
+            .average_suggested()
+            .unwrap()
+            .cents(),
         600
     );
 
@@ -117,4 +120,69 @@ async fn sales_per_rate_per_amsterdam_day_and_quarter(mut conn: PoolConnection<P
         text.contains("01-10-2026;31-10-2026;21%;3,46;0,60;2,86\r\n"),
         "{text}"
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn pay_what_you_want_follows_the_average_paid_rules(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let october_drop = drop_on(&mut conn, &clock, "2026-10-24", None).await;
+    let november_drop = drop_on(&mut conn, &clock, "2026-11-07", None).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let loaf = product(&mut conn, &DONATION_LOAF).await;
+    sell(&mut conn, &october_drop, &[bread, loaf]).await;
+    sell(&mut conn, &november_drop, &[loaf]).await;
+
+    paid_order(&mut conn, &clock, &october_drop, &[(loaf, 2, Some(800))]).await;
+    paid_order(
+        &mut conn,
+        &clock,
+        &october_drop,
+        &[(loaf, 1, Some(301)), (bread, 1, None)],
+    )
+    .await;
+    let partly = paid_order(&mut conn, &clock, &october_drop, &[(loaf, 1, Some(1500))]).await;
+    refund(&mut conn, partly.id, 100).await;
+    let gone = paid_order(&mut conn, &clock, &october_drop, &[(loaf, 1, Some(300))]).await;
+    refund(&mut conn, gone.id, 300).await;
+    let business = customer(&mut conn, "zaak@example.org").await;
+    on_account_order(
+        &mut conn,
+        business,
+        &october_drop,
+        &[(loaf, 10, 400, 9)],
+        "2026-10-20T09:00:00Z",
+    )
+    .await;
+    // Paid in October for a Bread Drop in November.
+    paid_order(&mut conn, &clock, &november_drop, &[(loaf, 1, Some(1000))]).await;
+
+    let october = Period::new(date("2026-10-01"), date("2026-10-31")).unwrap();
+    let sold = sales::report(&mut conn, october, Granularity::Month)
+        .await
+        .unwrap();
+    assert_eq!(sold.pay_what_you_want.len(), 1);
+    let row = &sold.pay_what_you_want[0];
+    assert_eq!(row.product_name, "Donatiebrood");
+    assert_eq!(row.pieces, 5);
+    // (2 × 800 + 301 + 1500 + 1000) / 5 = 880.2
+    assert_eq!(row.average_paid().cents(), 880);
+    assert_eq!(row.average_suggested().unwrap().cents(), 600);
+
+    // Every order still counts for the sales: 1600 + 846 + 1400 + 0 + 4000 + 1000.
+    assert_eq!(sold.total.gross().unwrap().cents(), 8846);
+    assert_eq!(sold.total.rate(VatRate::Nine).vat().cents(), 731);
+    assert_eq!(sold.total.rate(VatRate::Nine).net().cents(), 8115);
+    assert_eq!(sold.total.rate(VatRate::TwentyOne).gross().cents(), 0);
+    assert!(sold.estimated_refunds.is_empty());
+
+    // By bake date the November drop falls outside October; by payment day it counts.
+    let per_drop = average_paid::report(&mut conn, october).await.unwrap();
+    assert_eq!(per_drop.products[1].pieces, 4);
+    let both = Period::new(date("2026-10-01"), date("2026-11-30")).unwrap();
+    let all = average_paid::report(&mut conn, both).await.unwrap();
+    assert_eq!(all.products[1], *row);
+
+    let t = Translator::dutch().unwrap();
+    let text = sales::pay_what_you_want_csv(&sold, &t).unwrap();
+    assert!(text.ends_with("Donatiebrood;5;8,80;6,00\r\n"), "{text}");
 }

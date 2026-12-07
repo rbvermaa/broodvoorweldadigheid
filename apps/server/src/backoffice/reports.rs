@@ -286,6 +286,7 @@ struct SalesPage<'a> {
     period: PeriodForm,
     csv: String,
     pwyw_csv: String,
+    average_paid: String,
     estimated: String,
     table: Table,
     pwyw: Table,
@@ -368,7 +369,7 @@ pub async fn sales_page(
                         Cell::text(p.product_name.clone()),
                         Cell::number(p.pieces.to_string()),
                         Cell::number(money(p.average_paid())),
-                        Cell::number(money(p.average_suggested())),
+                        Cell::number(p.average_suggested().map(money).unwrap_or_default()),
                     ]
                 })
                 .collect(),
@@ -395,6 +396,11 @@ pub async fn sales_page(
                 layout: Layout::new(&state),
                 csv: format!("/staff/reports/sales.csv?{query}"),
                 pwyw_csv: format!("/staff/reports/pay-what-you-want.csv?{query}"),
+                average_paid: format!(
+                    "{AVERAGE_PAID}?van={}&tot={}",
+                    chosen.period.from(),
+                    chosen.period.to()
+                ),
                 period: chosen.form,
                 estimated,
                 table,
