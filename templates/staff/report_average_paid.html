@@ -1,0 +1,22 @@
+{% extends "staff/layout.html" %}
+{% import "components/feedback.html" as fb %}
+{% import "components/table.html" as tb %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("reports-average-paid-title")? }}{% endblock %}
+{% block page %}
+<h1>{{ layout.t("reports-average-paid-title")? }}</h1>
+<p><a href="/staff/reports">{{ layout.t("reports-back")? }}</a></p>
+<p>{{ layout.t("reports-average-paid-intro")? }}</p>
+{% call s::period(period) %}{% endcall %}
+{% if products.rows.is_empty() %}
+{% call fb::empty_state(layout.t("reports-average-paid-title")?, layout.t("reports-empty")?) %}{% endcall %}
+{% else %}
+{% call tb::table(products) %}{% endcall %}
+{% endif %}
+<p><a href="{{ csv }}">{{ layout.t("reports-csv")? }}</a></p>
+<h2>{{ layout.t("reports-average-paid-drops")? }}</h2>
+{% if drops.rows.is_empty() %}<p>{{ layout.t("reports-empty")? }}</p>{% else %}
+{% call tb::table(drops) %}{% endcall %}
+{% endif %}
+<p><a href="{{ drops_csv }}">{{ layout.t("reports-csv")? }}</a></p>
+{% endblock %}

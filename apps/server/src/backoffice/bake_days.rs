@@ -590,6 +590,7 @@ struct DayPage<'a> {
     range: Vec<RangeRow>,
     actions: Vec<Action>,
     cancel_day: Option<String>,
+    paid: Option<super::reports::PaidCard>,
     newsletter: Option<super::drop_mail::Card>,
     instagram: Option<super::instagram::Card>,
 }
@@ -887,6 +888,7 @@ async fn render_day(
             .map_err(|e| fail(state, &e))?;
         choosable.push(archived);
     }
+    let paid = super::reports::paid_card(state, staff, &mut conn, day).await?;
     let newsletter = super::drop_mail::card(state, &mut conn, day).await?;
     let instagram = super::instagram::card(state, &mut conn, day).await?;
     drop(conn);
@@ -967,6 +969,7 @@ async fn render_day(
             actions: actions(state, day, &date),
             cancel_day: (!day.status.is_final() && staff.0.role.can(Permission::CloseBakeDay))
                 .then(|| super::sick_day::cancel_path(day.id)),
+            paid,
             newsletter,
             instagram,
             path,

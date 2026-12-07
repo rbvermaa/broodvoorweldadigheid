@@ -4311,6 +4311,9 @@ async fn only_the_owner_opens_the_reports(pool: PgPool) {
         "/staff/reports/sales",
         "/staff/reports/sales.csv",
         "/staff/reports/pay-what-you-want.csv",
+        "/staff/reports/average-paid",
+        "/staff/reports/average-paid.csv",
+        "/staff/reports/average-paid/drops.csv",
         "/staff/reports/donations",
         "/staff/reports/donations/drops.csv",
         "/staff/reports/donations/charities.csv",
@@ -4381,6 +4384,123 @@ async fn the_sales_report_shows_btw_per_month_and_exports_csv(pool: PgPool) {
         .get("/staff/reports/sales?van=2026-12-01&tot=2026-01-01")
         .await;
     backwards.shows(&english("reports-error-order"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_average_paid_report_shows_products_and_drops(pool: PgPool) {
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+
+    owner
+        .get("/staff/reports")
+        .await
+        .shows("href=\"/staff/reports/average-paid\"");
+    let page = owner.get("/staff/reports/average-paid").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows(&english("reports-average-paid-title"));
+    page.shows("value=\"2026-01-01\"");
+    page.shows("Desembrood wit");
+    page.shows(&english_money(650));
+    page.shows(&format!(
+        "<a href=\"/staff/bake-days/{}\">5 Dec 2026</a>",
+        paid.day.get()
+    ));
+    page.shows("href=\"/staff/reports/average-paid.csv?van=2026-01-01&tot=2026-12-31\"");
+    page.shows("href=\"/staff/reports/average-paid/drops.csv?van=2026-01-01&tot=2026-12-31\"");
+
+    let before = owner
+        .get("/staff/reports/average-paid?van=2026-01-01&tot=2026-12-04")
+        .await;
+    before.shows(&english("reports-empty"));
+    before.lacks("Desembrood wit");
+
+    let csv = owner.get("/staff/reports/average-paid.csv").await;
+    assert_eq!(csv.status, StatusCode::OK);
+    assert_eq!(csv.header("content-type"), "text/csv; charset=utf-8");
+    assert_eq!(
+        csv.header("content-disposition"),
+        "attachment; filename=\"gemiddeld-betaald-2026-01-01-2026-12-31.csv\""
+    );
+    csv.shows("Product;Aantal;Gemiddeld betaald");
+    csv.shows("Desembrood wit;2;6,50;;6,50;6,50");
+    let drops = owner.get("/staff/reports/average-paid/drops.csv").await;
+    assert_eq!(
+        drops.header("content-disposition"),
+        "attachment; filename=\"gemiddeld-betaald-per-drop-2026-01-01-2026-12-31.csv\""
+    );
+    drops.shows("05-12-2026;Desembrood wit;2;6,50;;6,50;6,50");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bread_drop_shows_its_money_and_average_paid(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/bake-days/{}", paid.day.get());
+
+    let page = owner.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows(&english("day-paid-title"));
+    page.shows(&english("day-paid-sales"));
+    page.shows(&english("day-paid-to-charities"));
+    page.shows(&english_money(1300));
+    page.shows("id=\"betaald-gemiddeld-caption\"");
+    page.shows(&english_money(650));
+    page.lacks(&english("day-paid-on-account"));
+    page.shows("href=\"/staff/reports/average-paid?van=2026-12-05&tot=2026-12-05\"");
+    page.shows("href=\"/staff/reports/donations?van=2026-12-05&tot=2026-12-05\"");
+
+    let hidden = baker.get(&path).await;
+    assert_eq!(hidden.status, StatusCode::OK, "{}", hidden.text);
+    hidden.lacks(&english("day-paid-title"));
+    hidden.lacks("/staff/reports/");
+
+    let business: i64 = sqlx::query_scalar(
+        r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, channel, payment_mode, status, total_cents, created_at)
+        SELECT number_year, number_seq + 1000, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, 'manual', 'on_account', 'confirmed', 1950, created_at
+        FROM "order" WHERE id = $1 RETURNING id"#,
+    )
+    .bind(paid.order.id.get())
+    .fetch_one(&pool)
+    .await
+    .expect("order on account");
+    sqlx::query(
+        "INSERT INTO order_line (order_id, product_id, qty, unit_price_cents, vat_rate)
+        SELECT $2, product_id, 3, unit_price_cents, vat_rate FROM order_line WHERE order_id = $1",
+    )
+    .bind(paid.order.id.get())
+    .bind(business)
+    .execute(&pool)
+    .await
+    .expect("line on account");
+    let with_business = owner.get(&path).await;
+    with_business.shows(&english("day-paid-on-account"));
+    with_business.shows(&english_money(1950));
+    with_business.shows(&english_money(3250));
+    with_business.shows("Desembrood wit</td><td class=\"table-number\">2</td>");
+
+    sqlx::query("UPDATE payment SET refunded_cents = amount_cents WHERE order_id = $1")
+        .bind(paid.order.id.get())
+        .execute(&pool)
+        .await
+        .expect("refund");
+    let refunded = owner.get(&path).await;
+    refunded.shows(&english("day-paid-refunds"));
+    refunded.lacks("id=\"betaald-gemiddeld-caption\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bread_drop_without_orders_has_no_money_card(pool: PgPool) {
+    let app = app(pool.clone());
+    let day = saturday_for(&pool, None).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let page = owner.get(&format!("/staff/bake-days/{}", day.get())).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.lacks(&english("day-paid-title"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -43,7 +43,7 @@ impl PayWhatYouWantRow {
     }
 }
 
-fn average(total: Money, pieces: u64) -> Money {
+pub(crate) fn average(total: Money, pieces: u64) -> Money {
     if pieces == 0 {
         return Money::ZERO;
     }
@@ -227,6 +227,7 @@ mod tests {
             drop_date: date(2026, 10, 31),
             drop_charity: None,
             sold_at: sold_at.parse::<Timestamp>().unwrap(),
+            on_account: false,
             lines,
             refunded: Money::from_cents(refunded),
             fees: Money::ZERO,
