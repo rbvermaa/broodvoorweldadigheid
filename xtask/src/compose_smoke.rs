@@ -177,6 +177,9 @@ impl Stack {
     pub fn compose(&self, args: &[&str]) -> Step {
         let mut all = vec![
             "compose".to_string(),
+            // Never the owner's deploy/.env: its relay or shop address must not reach this stack.
+            "--env-file".into(),
+            "/dev/null".into(),
             "--file".into(),
             self.compose_file.display().to_string(),
             "--project-name".into(),
@@ -568,6 +571,8 @@ mod tests {
     fn compose_prefix() -> Vec<String> {
         strings(&[
             "compose",
+            "--env-file",
+            "/dev/null",
             "--file",
             "/repo/deploy/compose.yaml",
             "--project-name",

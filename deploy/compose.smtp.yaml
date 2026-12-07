@@ -1,0 +1,20 @@
+# A relay with a login (docs/go-live.md, ADR 0068). `make` adds this file when
+# secrets/smtp-password exists. The password reaches the containers only as a file.
+x-login: &login
+  SMTP_USERNAME: ${BVW_SMTP_USERNAME:-}
+  SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+
+services:
+  server:
+    environment: *login
+    secrets:
+      - smtp_password
+
+  mail:
+    environment: *login
+    secrets:
+      - smtp_password
+
+secrets:
+  smtp_password:
+    file: ${BVW_SECRETS_DIR:-./secrets}/smtp-password

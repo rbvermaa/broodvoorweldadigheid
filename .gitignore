@@ -5,3 +5,4 @@ result-*
 deploy/secrets/
 .direnv/
 .pg/
+deploy/.env

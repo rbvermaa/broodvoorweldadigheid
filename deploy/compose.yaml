@@ -4,10 +4,20 @@
 # BVW_SUBNET (10.89.0.0/24), BVW_CADDY_IP (10.89.0.10, must be inside BVW_SUBNET),
 # BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`),
 # BVW_AI_BASE_URL and BVW_AI_MODEL (the model from `make ai-server`).
+# Email: BVW_SMTP_HOST, BVW_SMTP_PORT, BVW_SMTP_TLS, BVW_MAIL_FROM, BVW_CONTACT_EMAIL; a relay
+# with a login adds compose.smtp.yaml (docs/go-live.md). Compose also reads deploy/.env.
 # Staff sign in with a passkey or an email link (ADR 0063); BVW_BOOTSTRAP_OWNER_EMAIL names
 # the first owner (deploy/README.md).
 # compose.lan.yaml adds the Mac's LAN address for a phone (`make up LAN=1`).
 name: bvw
+
+# Mailpit catches every email on the local stack (ADR 0014, ADR 0022). A relay with a login
+# also needs compose.smtp.yaml (docs/go-live.md).
+x-mail: &mail
+  SMTP_HOST: ${BVW_SMTP_HOST:-mailpit}
+  SMTP_PORT: ${BVW_SMTP_PORT:-1025}
+  SMTP_TLS: ${BVW_SMTP_TLS:-none}
+  MAIL_FROM: ${BVW_MAIL_FROM:-Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>}
 
 services:
   postgres:
@@ -52,11 +62,7 @@ services:
       DEV_STAFF_LOGIN: "false"
       PUBLIC_URL: ${BVW_PUBLIC_URL:-https://localhost:${BVW_HTTPS_PORT:-8443}}
       MOLLIE_API_KEY_FILE: ${BVW_MOLLIE_API_KEY_FILE:-}
-      # Mailpit catches every email on the local stack (ADR 0014, ADR 0022).
-      SMTP_HOST: ${BVW_SMTP_HOST:-mailpit}
-      SMTP_PORT: ${BVW_SMTP_PORT:-1025}
-      SMTP_TLS: ${BVW_SMTP_TLS:-none}
-      MAIL_FROM: ${BVW_MAIL_FROM:-Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>}
+      <<: *mail
       BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
       # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
@@ -114,6 +120,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+
+  # `make mail-test TO=you@example.org`: one test email through the relay the server uses.
+  mail:
+    image: bvw-backup:${BVW_IMAGE_TAG:-dev}
+    profiles: [tools]
+    restart: "no"
+    environment: *mail
+    command: [mail, test]
+    networks: [internal]
 
   backup:
     image: bvw-backup:${BVW_IMAGE_TAG:-dev}

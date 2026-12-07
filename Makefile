@@ -16,6 +16,7 @@
 #   make restore-local SNAPSHOT=<run> CONFIRM=yes   put a backup run back into the running stack (default: latest)
 #   make staff-add NAME="Bas van 't Hof" ROLE=baker EMAIL=bas@example.org   let a person into the back office (stack must be up)
 #   make staff-list; make staff-email ID=1 EMAIL=bas@example.org   list the staff; set where sign-in links go
+#   make mail-test TO=you@example.org   send one test email through the relay the stack uses (docs/go-live.md)
 #   make smoke                  throwaway stack: health, backup and restore test
 #   make smoke SMOKE_ARGS=--keep-on-failure   leave a failed stack running to inspect it
 #   make images                 build every image for ARCH, docker load it, tag it BVW_IMAGE_TAG
@@ -91,9 +92,13 @@ export BVW_LAN_IP := $(LAN_IP)
 export BVW_BIND_ADDRESS := 0.0.0.0
 export BVW_PUBLIC_URL := https://$(LAN_IP):$(BVW_HTTPS_PORT)
 endif
-COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail
 # Compose resolves a relative BVW_SECRETS_DIR against deploy/.
 SECRETS_DIR := $(if $(BVW_SECRETS_DIR),$(if $(filter /%,$(BVW_SECRETS_DIR)),$(BVW_SECRETS_DIR),deploy/$(BVW_SECRETS_DIR)),deploy/secrets)
+# A relay with a login (docs/go-live.md): the password file switches the login on.
+ifneq ($(wildcard $(SECRETS_DIR)/smtp-password),)
+COMPOSE_FILES += --file deploy/compose.smtp.yaml
+endif
+COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail
 
 # Local backups (ADR 0050): a rustic repository in a host directory outside the checkout, so
 # `docker compose down -v` and `git clean` leave it alone.
@@ -252,7 +257,7 @@ backup-unschedule: ## Stop the hourly backups and remove the LaunchAgent
 
 # The values reach the cli as environment variables, never spliced into the command line,
 # so names like "Bas van 't Hof" survive.
-.PHONY: staff-list staff-email staff-passkey-reset
+.PHONY: staff-list staff-email staff-passkey-reset mail-test
 staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links)
 	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org"; exit 2; }
 	STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
@@ -268,6 +273,10 @@ staff-email: ## Set where a staff member's sign-in links go: ID (from staff-list
 staff-passkey-reset: ## Remove all passkeys of staff member ID (lost or stolen device); the owners get an email
 	@test -n "$$ID" || { echo "usage: make staff-passkey-reset ID=1"; exit 2; }
 	STAFF_ID="$$ID" $(COMPOSE) run --rm --no-deps -e STAFF_ID migrate staff passkey-reset
+
+mail-test: ## Send one test email through the relay the stack uses: TO=you@example.org (docs/go-live.md)
+	@test -n "$$TO" || { echo "usage: make mail-test TO=you@example.org"; exit 2; }
+	MAIL_TEST_TO="$$TO" $(COMPOSE) run --rm --no-deps -e MAIL_TEST_TO mail
 
 smoke: ## Compose smoke test against the loaded images (Gate 1); runs beside `make up`
 	$(NIX_DEV) cargo xtask compose-smoke --project $(SMOKE_PROJECT) --main-project $(COMPOSE_PROJECT) --tag $(BVW_IMAGE_TAG) --http-port $(SMOKE_HTTP_PORT) --https-port $(SMOKE_HTTPS_PORT) --subnet $(SMOKE_SUBNET) $(SMOKE_ARGS)
