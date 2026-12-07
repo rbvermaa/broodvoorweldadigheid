@@ -71,6 +71,8 @@ fn mail_test(port: u16, to: &str) -> cli::Command {
         "none",
         "--mail-from",
         "Brood voor Weldadigheid <no-reply@broodvoorweldadigheid.nl>",
+        "--bakery-contact-email",
+        "bakkerij@example.org",
     ])
     .expect("valid arguments")
     .command
@@ -101,6 +103,10 @@ async fn mail_test_sends_one_dutch_message_from_mail_from_through_the_relay() {
             "Message-ID: <mail-test-{}@broodvoorweldadigheid.nl>",
             now.as_nanosecond()
         )),
+        "{said}"
+    );
+    assert!(
+        said.contains("Reply-To: \"Brood voor Weldadigheid\" <bakkerij@example.org>"),
         "{said}"
     );
     assert!(!said.contains("List-Unsubscribe"), "{said}");

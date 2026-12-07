@@ -21,6 +21,12 @@ pub struct TestArgs {
     pub smtp_password_file: Option<String>,
     #[arg(long, env = "MAIL_FROM")]
     pub mail_from: Option<String>,
+    #[arg(
+        long,
+        env = "BAKERY_CONTACT_EMAIL",
+        help = "where replies to customer mails go"
+    )]
+    pub bakery_contact_email: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +55,7 @@ impl TestArgs {
                     "SMTP_USERNAME" => &self.smtp_username,
                     "SMTP_PASSWORD_FILE" => &self.smtp_password_file,
                     "MAIL_FROM" => &self.mail_from,
+                    "BAKERY_CONTACT_EMAIL" => &self.bakery_contact_email,
                     _ => &None,
                 }
                 .clone()
@@ -77,8 +84,12 @@ pub async fn test(args: &TestArgs, now: jiff::Timestamp) -> Result<String, Error
             relay: relay.clone(),
             error,
         })?;
+    let replies = match &config.reply_to {
+        Some(reply_to) => format!(", replies to {}", reply_to.email),
+        None => String::new(),
+    };
     Ok(format!(
-        "the relay {relay} took a test email from {} to {to}{}",
+        "the relay {relay} took a test email from {} to {to}{replies}{}",
         config.from.email,
         if config.username.is_some() {
             " (with a login)"

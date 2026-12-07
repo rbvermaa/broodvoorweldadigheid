@@ -18,6 +18,8 @@ x-mail: &mail
   SMTP_PORT: ${BVW_SMTP_PORT:-1025}
   SMTP_TLS: ${BVW_SMTP_TLS:-none}
   MAIL_FROM: ${BVW_MAIL_FROM:-Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>}
+  # Also the Reply-To of mails to customers (ADR 0068).
+  BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
 
 services:
   postgres:
@@ -63,7 +65,6 @@ services:
       PUBLIC_URL: ${BVW_PUBLIC_URL:-https://localhost:${BVW_HTTPS_PORT:-8443}}
       MOLLIE_API_KEY_FILE: ${BVW_MOLLIE_API_KEY_FILE:-}
       <<: *mail
-      BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
       BVW_BOOTSTRAP_OWNER_EMAIL: ${BVW_BOOTSTRAP_OWNER_EMAIL:-}
       # Recipe import (F20): the model from `make ai-server` on the Mac (ADR 0061). Docker
       # Desktop sends host.docker.internal to the Mac's 127.0.0.1. Set both BVW_AI_ variables

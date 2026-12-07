@@ -44,6 +44,16 @@ email_kinds! {
 }
 
 impl EmailKind {
+    /// Whether the email goes to a customer, subscriber or business customer, and not to
+    /// staff or the bakery itself.
+    #[must_use]
+    pub const fn is_for_customers(self) -> bool {
+        !matches!(
+            self,
+            Self::ContactMessage | Self::StaffLoginLink | Self::StaffPasskeyChanged
+        )
+    }
+
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
