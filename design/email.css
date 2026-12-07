@@ -185,8 +185,8 @@
 
 /* Emails to customers, in the shop's look (ADR 0069): templates/email/shop.html. The
    rules above stay for emails to staff. A cell that sets a background also sets its text
-   colour, so a client that darkens one darkens both. The mso- properties are read by
-   Outlook on Windows only. */
+   colour, so a client that darkens one darkens both. Space between blocks is padding on
+   a cell: Outlook on Windows drops the margin of a table. */
 .mail-body {
   margin: 0;
   padding: 0;
@@ -225,7 +225,6 @@
   line-height: var(--line-height-tight);
   letter-spacing: var(--letter-spacing-shop-heading);
   text-align: center;
-  mso-font-alt: Arial;
 }
 
 .mail-tagline {
@@ -234,18 +233,16 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-regular);
   letter-spacing: 0;
-  mso-font-alt: Arial;
 }
 
 .mail-main {
-  padding: var(--space-5);
+  padding: var(--space-5) var(--space-4);
   background-color: var(--color-shop-card);
   color: var(--color-shop-ink);
   font-family: var(--font-shop-body);
   font-size: var(--font-size-shop-body);
   line-height: var(--line-height-normal);
   text-align: left;
-  mso-font-alt: Arial;
 }
 
 .mail-heading {
@@ -256,7 +253,6 @@
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-shop-heading);
   letter-spacing: var(--letter-spacing-shop-heading);
-  mso-font-alt: Arial;
 }
 
 .mail-text {
@@ -267,9 +263,12 @@
   margin: 0;
 }
 
+.mail-block {
+  padding: 0 0 var(--space-4);
+}
+
 .mail-box {
   width: 100%;
-  margin: 0 0 var(--space-4);
   border-radius: var(--radius-shop-field);
   border-collapse: separate;
   border-spacing: 0;
@@ -283,45 +282,36 @@
   font-size: var(--font-size-shop-body);
   line-height: var(--line-height-normal);
   text-align: left;
-  mso-font-alt: Arial;
+}
+
+.mail-fact {
+  padding: var(--space-2) var(--space-4);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  line-height: var(--line-height-normal);
+  text-align: left;
 }
 
 .mail-fact-label {
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   color: var(--color-shop-ink-soft);
-  font-family: var(--font-shop-body);
-  font-size: var(--font-size-shop-body);
-  font-weight: var(--font-weight-regular);
-  line-height: var(--line-height-normal);
-  text-align: left;
-  vertical-align: top;
-  white-space: nowrap;
-  mso-font-alt: Arial;
+  font-size: var(--font-size-sm);
 }
 
 .mail-fact-value {
-  padding: var(--space-2) var(--space-4) var(--space-2) 0;
-  font-family: var(--font-shop-body);
-  font-size: var(--font-size-shop-body);
   font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-normal);
-  text-align: left;
-  vertical-align: top;
-  mso-font-alt: Arial;
 }
 
 .mail-table {
   width: 100%;
-  margin: 0 0 var(--space-4);
   border-collapse: collapse;
   color: var(--color-shop-ink);
   font-family: var(--font-shop-body);
-  font-size: var(--font-size-shop-body);
+  font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
-  mso-font-alt: Arial;
 }
 
 .mail-head {
+  font-family: var(--font-shop-body);
   padding: var(--space-2) var(--space-2) var(--space-2) 0;
   border-bottom: var(--border-thin) solid var(--color-shop-edge);
   color: var(--color-shop-ink-soft);
@@ -331,6 +321,7 @@
 }
 
 .mail-head-number {
+  font-family: var(--font-shop-body);
   padding: var(--space-2) 0 var(--space-2) var(--space-2);
   border-bottom: var(--border-thin) solid var(--color-shop-edge);
   color: var(--color-shop-ink-soft);
@@ -340,13 +331,17 @@
 }
 
 .mail-cell {
+  font-family: var(--font-shop-body);
   padding: var(--space-2) var(--space-2) var(--space-2) 0;
   border-bottom: var(--border-thin) solid var(--color-shop-line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mail-cell-number {
+  font-family: var(--font-shop-body);
   padding: var(--space-2) 0 var(--space-2) var(--space-2);
   border-bottom: var(--border-thin) solid var(--color-shop-line);
   text-align: right;
@@ -355,12 +350,12 @@
 }
 
 .mail-note {
-  display: block;
   color: var(--color-shop-ink-soft);
   font-size: var(--font-size-sm);
 }
 
 .mail-total {
+  font-family: var(--font-shop-body);
   padding: var(--space-3) 0 0;
   font-weight: var(--font-weight-bold);
   text-align: right;
@@ -368,6 +363,7 @@
 }
 
 .mail-vat {
+  font-family: var(--font-shop-body);
   padding: var(--space-1) 0 0;
   color: var(--color-shop-ink-soft);
   font-size: var(--font-size-sm);
@@ -385,7 +381,10 @@
 }
 
 .mail-action {
-  margin: var(--space-5) 0;
+  padding: var(--space-2) 0 var(--space-5);
+}
+
+.mail-button-table {
   border-collapse: separate;
   border-spacing: 0;
 }
@@ -408,7 +407,6 @@
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
   text-decoration: none;
-  mso-font-alt: Arial;
 }
 
 .mail-footer {
@@ -421,7 +419,6 @@
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
   text-align: center;
-  mso-font-alt: Arial;
 }
 
 .mail-footer-text {

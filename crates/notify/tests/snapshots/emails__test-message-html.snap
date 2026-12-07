@@ -16,14 +16,14 @@ expression: email.html
 <tr><td style="padding: 24px 12px;" align="center">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" style="max-width: 600px; border: 1px solid #e7dfd4; border-radius: 22px; border-collapse: separate; border-spacing: 0; background-color: #ffffff;" width="100%" cellpadding="0" cellspacing="0">
-<tr><td style="padding: 24px 24px 16px; border-radius: 22px 22px 0 0; background-color: #fbdcc4; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; text-align: center; mso-font-alt: Arial;" align="center">Brood voor Weldadigheid<br><span style="color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 400; letter-spacing: 0; mso-font-alt: Arial;">#payitforward</span></td></tr>
-<tr><td style="padding: 24px; background-color: #ffffff; color: #23201d; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 17px; line-height: 1.5; text-align: left; mso-font-alt: Arial;">
-<h1 style="margin: 0 0 16px; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; mso-font-alt: Arial;">Testmail</h1>
+<tr><td style="padding: 24px 24px 16px; border-radius: 22px 22px 0 0; background-color: #fbdcc4; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; text-align: center;" align="center">Brood voor Weldadigheid<br><span style="color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 400; letter-spacing: 0;">#payitforward</span></td></tr>
+<tr><td style="padding: 24px 16px; background-color: #ffffff; color: #23201d; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 17px; line-height: 1.5; text-align: left;">
+<h1 style="margin: 0 0 16px; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em;">Testmail</h1>
 <p style="margin: 0 0 16px;">Hoi,</p>
 <p style="margin: 0 0 16px;">Dit is een testmail. Lees je dit, dan werkt het versturen van e-mail vanuit de webshop.</p>
 <p style="margin: 0;">Groetjes van de bakker</p>
 </td></tr>
-<tr><td style="padding: 16px 24px; border-top: 1px solid #e7dfd4; border-radius: 0 0 22px 22px; background-color: #ffffff; color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; line-height: 1.5; text-align: center; mso-font-alt: Arial;" align="center">
+<tr><td style="padding: 16px 24px; border-top: 1px solid #e7dfd4; border-radius: 0 0 22px 22px; background-color: #ffffff; color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; line-height: 1.5; text-align: center;" align="center">
 <p style="margin: 4px 0;">Brood voor Weldadigheid</p>
 </td></tr>
 </table>

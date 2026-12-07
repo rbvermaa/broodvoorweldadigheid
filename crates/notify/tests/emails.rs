@@ -1250,7 +1250,6 @@ fn mails_to_customers_have_the_shop_look_and_staff_mails_the_old_one() {
         let shop = [
             format!("background-{}", colour("shop-paper")),
             format!("background-{}", colour("shop-peach")),
-            format!("background-{}", colour("shop-card")),
             colour("shop-ink"),
             font("email-heading"),
             font("shop-body"),

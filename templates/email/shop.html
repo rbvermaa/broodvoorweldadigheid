@@ -24,21 +24,31 @@
 {%- when Block::Paragraph(text) %}
 <p class="mail-text">{{ text }}</p>
 {%- when Block::Quote(lines) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
 <table role="presentation" class="mail-box" width="100%" cellpadding="0" cellspacing="0">
 <tr><td class="mail-quote">{% for line in lines %}{% if !loop.first %}<br>{% endif %}{{ line }}{% endfor %}</td></tr>
 </table>
+</td></tr>
+</table>
 {%- when Block::Facts(facts) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
 <table role="presentation" class="mail-box" width="100%" cellpadding="0" cellspacing="0">
 {%- for fact in facts %}
-<tr><th class="mail-fact-label" scope="row">{{ fact.label }}</th><td class="mail-fact-value">{{ fact.value }}</td></tr>
+<tr><td class="mail-fact"><span class="mail-fact-label">{{ fact.label }}</span><br><span class="mail-fact-value">{{ fact.value }}</span></td></tr>
 {%- endfor %}
 </table>
+</td></tr>
+</table>
 {%- when Block::Lines(lines) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
 <table class="mail-table" width="100%" cellpadding="0" cellspacing="0">
 <thead><tr><th class="mail-head" scope="col">{{ lines.product }}</th><th class="mail-head-number" scope="col">{{ lines.qty }}</th><th class="mail-head-number" scope="col">{{ lines.price }}</th><th class="mail-head-number" scope="col">{{ lines.amount }}</th></tr></thead>
 <tbody>
 {%- for row in lines.rows %}
-<tr><td class="mail-cell">{{ row.product }}{% if let Some(note) = row.note %}<span class="mail-note">{{ note }}</span>{% endif %}</td><td class="mail-cell-number">{{ row.qty }}</td><td class="mail-cell-number">{{ row.price }}</td><td class="mail-cell-number">{{ row.amount }}</td></tr>
+<tr><td class="mail-cell">{{ row.product }}{% if let Some(note) = row.note %}<br><span class="mail-note">{{ note }}</span>{% endif %}</td><td class="mail-cell-number">{{ row.qty }}</td><td class="mail-cell-number">{{ row.price }}</td><td class="mail-cell-number">{{ row.amount }}</td></tr>
 {%- endfor %}
 </tbody>
 <tfoot>
@@ -48,6 +58,8 @@
 {%- endfor %}
 </tfoot>
 </table>
+</td></tr>
+</table>
 {%- when Block::Items(items) %}
 <ul class="mail-items">
 {%- for item in items %}
@@ -55,8 +67,12 @@
 {%- endfor %}
 </ul>
 {%- when Block::Button(link) %}
-<table role="presentation" class="mail-action" cellpadding="0" cellspacing="0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-action">
+<table role="presentation" class="mail-button-table" cellpadding="0" cellspacing="0">
 <tr><td class="mail-button-cell" align="center"><a class="mail-button" href="{{ link.url }}">{{ link.label }}</a></td></tr>
+</table>
+</td></tr>
 </table>
 {%- endmatch %}
 {%- endfor %}
