@@ -1,6 +1,7 @@
-//! Report screens for the owner: sales per BTW rate (F11), donations with charts (F11c)
-//! and the bakery's contribution with drop costs (F11e), each with its CSV. The numbers
-//! come from the `reports` crate; this module only reads periods and lays them out.
+//! Report screens for the owner: sales per BTW rate and average paid per product (F11),
+//! donations with charts (F11c) and the bakery's contribution with drop costs (F11e), each
+//! with its CSV. The numbers come from the `reports` crate; this module only reads periods
+//! and lays them out.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ use catalog::charities;
 use domain::{BakeDayId, CharityId, Money, VatRate};
 use jiff::civil::Date;
 use reports::contribution::{self, Contribution, DropCostKind, NewDropCost};
-use reports::{Granularity, Period, donations, sales};
+use reports::{Granularity, Period, average_paid, donations, sales};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -38,6 +39,12 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/staff/reports/pay-what-you-want.csv",
             get(pay_what_you_want_csv),
+        )
+        .route(AVERAGE_PAID, get(average_paid_page))
+        .route("/staff/reports/average-paid.csv", get(average_paid_csv))
+        .route(
+            "/staff/reports/average-paid/drops.csv",
+            get(average_paid_drops_csv),
         )
         .route("/staff/reports/donations", get(donations_page))
         .route(
@@ -432,6 +439,210 @@ pub async fn pay_what_you_want_csv(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+const AVERAGE_PAID: &str = "/staff/reports/average-paid";
+
+fn product_head(state: &AppState) -> Vec<Cell> {
+    vec![
+        Cell::text(t(state, "report-col-product")),
+        Cell::number(t(state, "report-col-pieces")),
+        Cell::number(t(state, "report-col-average-paid")),
+        Cell::number(t(state, "report-col-average-suggested")),
+        Cell::number(t(state, "report-col-lowest-paid")),
+        Cell::number(t(state, "report-col-highest-paid")),
+    ]
+}
+
+fn product_cells(product: &average_paid::ProductPaid) -> Vec<Cell> {
+    vec![
+        Cell::text(product.product_name.clone()),
+        Cell::number(product.pieces.to_string()),
+        Cell::number(money(product.average_paid())),
+        Cell::number(product.average_suggested().map(money).unwrap_or_default()),
+        Cell::number(money(product.lowest)),
+        Cell::number(money(product.highest)),
+    ]
+}
+
+/// The card on a Bread Drop's page: its money and what customers paid per product.
+pub struct PaidCard {
+    pub totals: Table,
+    /// Without rows when no order counts for the averages.
+    pub products: Table,
+    /// Links to the reports, for staff who may open them.
+    pub average_paid: Option<String>,
+    pub donations: Option<String>,
+}
+
+/// `None` while the drop has no order that the sales report counts.
+pub async fn paid_card(
+    state: &AppState,
+    staff: &Staff,
+    conn: &mut sqlx::PgConnection,
+    day: &bakedays::BakeDay,
+) -> Step<Option<PaidCard>> {
+    let summary = average_paid::for_drop(conn, day.id, day.date)
+        .await
+        .map_err(|e| report_error(state, &e))?;
+    let sums = &summary.money;
+    if sums.orders == 0 {
+        return Ok(None);
+    }
+    let row =
+        |label: &str, amount: Money| vec![Cell::text(t(state, label)), Cell::number(money(amount))];
+    let mut rows = vec![
+        vec![
+            Cell::text(t(state, "day-paid-orders")),
+            Cell::number(sums.orders.to_string()),
+        ],
+        row("day-paid-sales", sums.sales),
+    ];
+    if sums.on_account != Money::ZERO {
+        rows.push(row("day-paid-on-account", sums.on_account));
+    }
+    rows.push(row("day-paid-refunds", sums.refunds));
+    rows.push(row(
+        "day-paid-net",
+        sums.net().map_err(|e| report_error(state, &e))?,
+    ));
+    if let Some(donated) = &sums.donations {
+        rows.push(row(
+            "day-paid-to-charities",
+            donated.net().map_err(|e| report_error(state, &e))?,
+        ));
+    }
+    let query = format!("van={0}&tot={0}", day.date);
+    let reports = staff.0.role.can(Permission::ViewReports);
+    Ok(Some(PaidCard {
+        totals: Table {
+            id: "betaald-totalen".to_owned(),
+            caption: t(state, "day-paid-totals"),
+            head: vec![
+                Cell::text(t(state, "reports-cost")),
+                Cell::number(t(state, "reports-amount")),
+            ],
+            rows,
+        },
+        products: Table {
+            id: "betaald-gemiddeld".to_owned(),
+            caption: t(state, "day-paid-average"),
+            head: product_head(state),
+            rows: summary.products.iter().map(product_cells).collect(),
+        },
+        average_paid: reports.then(|| format!("{AVERAGE_PAID}?{query}")),
+        donations: (reports && sums.donations.is_some())
+            .then(|| format!("/staff/reports/donations?{query}")),
+    }))
+}
+
+#[derive(Template)]
+#[template(path = "staff/report_average_paid.html")]
+struct AveragePaidPage<'a> {
+    layout: Layout<'a>,
+    period: PeriodForm,
+    csv: String,
+    drops_csv: String,
+    products: Table,
+    drops: Table,
+}
+
+async fn average_paid_report(
+    state: &AppState,
+    chosen: &Chosen,
+) -> Step<average_paid::AveragePaidReport> {
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    average_paid::report(&mut conn, chosen.period)
+        .await
+        .map_err(|e| report_error(state, &e))
+}
+
+pub async fn average_paid_page(
+    State(state): State<AppState>,
+    staff: Staff,
+    Query(query): Query<PeriodQuery>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ViewReports)?;
+        let chosen = choose(&state, &query, AVERAGE_PAID, false)?;
+        let report = average_paid_report(&state, &chosen).await?;
+        let mut drop_head = vec![Cell::text(t(&state, "report-col-drop-date"))];
+        drop_head.extend(product_head(&state));
+        let mut drop_rows = Vec::new();
+        for drop in &report.drops {
+            for product in &drop.products {
+                let mut row = vec![Cell {
+                    nowrap: true,
+                    ..Cell::link(
+                        state.staff_i18n.compact_date(drop.date),
+                        super::bake_days::day_path(drop.bake_day_id),
+                    )
+                }];
+                row.extend(product_cells(product));
+                drop_rows.push(row);
+            }
+        }
+        let query = chosen.query();
+        Ok(pages::render(
+            &state,
+            StatusCode::OK,
+            &AveragePaidPage {
+                layout: Layout::new(&state),
+                csv: format!("{AVERAGE_PAID}.csv?{query}"),
+                drops_csv: format!("{AVERAGE_PAID}/drops.csv?{query}"),
+                period: chosen.form,
+                products: Table {
+                    id: "gemiddeld-betaald".to_owned(),
+                    caption: t(&state, "reports-average-paid-products"),
+                    head: product_head(&state),
+                    rows: report.products.iter().map(product_cells).collect(),
+                },
+                drops: Table {
+                    id: "gemiddeld-betaald-drops".to_owned(),
+                    caption: t(&state, "reports-average-paid-drops"),
+                    head: drop_head,
+                    rows: drop_rows,
+                },
+            },
+        ))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+pub async fn average_paid_csv(
+    State(state): State<AppState>,
+    staff: Staff,
+    Query(query): Query<PeriodQuery>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ViewReports)?;
+        let chosen = choose(&state, &query, "", false)?;
+        let report = average_paid_report(&state, &chosen).await?;
+        let body = average_paid::csv(&report, &state.i18n).map_err(|e| report_error(&state, &e))?;
+        Ok(csv_response(
+            &csv_name("gemiddeld-betaald", &chosen.period),
+            body,
+        ))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+pub async fn average_paid_drops_csv(
+    State(state): State<AppState>,
+    staff: Staff,
+    Query(query): Query<PeriodQuery>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ViewReports)?;
+        let chosen = choose(&state, &query, "", false)?;
+        let report = average_paid_report(&state, &chosen).await?;
+        let body =
+            average_paid::drops_csv(&report, &state.i18n).map_err(|e| report_error(&state, &e))?;
+        Ok(csv_response(
+            &csv_name("gemiddeld-betaald-per-drop", &chosen.period),
+            body,
+        ))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
 #[derive(Template)]
 #[template(path = "staff/report_donations.html")]
 struct DonationsPage<'a> {

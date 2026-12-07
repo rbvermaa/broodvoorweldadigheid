@@ -4,6 +4,7 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
+{% import "components/table.html" as tb %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ heading }}{% endblock %}
 {% block page %}
@@ -33,6 +34,26 @@
 <a href="{{ path }}/ingredients">{{ layout.t("needs-title")? }}</a>
 <a href="{{ path }}/pickup-list">{{ layout.t("pickup-list-title")? }}</a>
 {% endcall %}
+{%- if let Some(card) = paid %}
+{% call l::card() %}
+<h2 id="betaald">{{ layout.t("day-paid-title")? }}</h2>
+{% call tb::table(card.totals) %}{% endcall %}
+{%- if !card.products.rows.is_empty() %}
+{% call tb::table(card.products) %}{% endcall %}
+<p class="field-hint">{{ layout.t("day-paid-note")? }}</p>
+{%- endif %}
+{%- if card.average_paid.is_some() || card.donations.is_some() %}
+{% call l::link_row(layout.t("day-paid-reports")?) %}
+{%- if let Some(href) = card.average_paid %}
+<a href="{{ href }}">{{ layout.t("reports-average-paid-title")? }}</a>
+{%- endif %}
+{%- if let Some(href) = card.donations %}
+<a href="{{ href }}">{{ layout.t("reports-donations-title")? }}</a>
+{%- endif %}
+{% endcall %}
+{%- endif %}
+{% endcall %}
+{%- endif %}
 {%- if let Some(card) = newsletter %}
 {% call l::card() %}
 <h2 id="nieuwsbrief-mail">{{ layout.t("day-mail-title")? }}</h2>
