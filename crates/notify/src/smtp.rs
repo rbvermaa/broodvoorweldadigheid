@@ -61,6 +61,8 @@ pub struct SmtpConfig {
     pub password: Option<Secret>,
     /// The From mailbox, such as `Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>`.
     pub from: Mailbox,
+    /// Where replies to mails for customers go: `BAKERY_CONTACT_EMAIL` under the From name.
+    pub reply_to: Option<Mailbox>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -83,6 +85,8 @@ pub enum SmtpConfigError {
     MissingFrom,
     #[error("MAIL_FROM {0:?} is not a mailbox like Naam <adres@domein.nl>")]
     InvalidFrom(String),
+    #[error("BAKERY_CONTACT_EMAIL {0:?} is not an email address")]
+    InvalidContact(String),
     #[error("cannot set up the SMTP transport: {0}")]
     Transport(String),
 }
@@ -98,7 +102,7 @@ impl SmtpConfig {
     }
 
     /// `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (starttls, tls or none), `SMTP_USERNAME`,
-    /// `SMTP_PASSWORD_FILE` and `MAIL_FROM`.
+    /// `SMTP_PASSWORD_FILE`, `MAIL_FROM` and the optional `BAKERY_CONTACT_EMAIL`.
     ///
     /// # Errors
     /// See [`SmtpConfig::from_env`].
@@ -145,6 +149,13 @@ impl SmtpConfig {
         let raw_from = set("MAIL_FROM").ok_or(SmtpConfigError::MissingFrom)?;
         let from =
             Mailbox::from_str(&raw_from).map_err(|_| SmtpConfigError::InvalidFrom(raw_from))?;
+        let reply_to = match set("BAKERY_CONTACT_EMAIL") {
+            None => None,
+            Some(raw) => match raw.parse() {
+                Ok(address) => Some(Mailbox::new(from.name.clone(), address)),
+                Err(_) => return Err(SmtpConfigError::InvalidContact(raw)),
+            },
+        };
         Ok(Self {
             host,
             port,
@@ -152,6 +163,7 @@ impl SmtpConfig {
             username,
             password,
             from,
+            reply_to,
         })
     }
 }
@@ -161,6 +173,7 @@ pub struct SmtpSender {
     config: SmtpConfig,
     transport: RwLock<AsyncSmtpTransport<Tokio1Executor>>,
     from: Mailbox,
+    reply_to: Option<Mailbox>,
     deadline: Duration,
 }
 
@@ -174,6 +187,7 @@ impl SmtpSender {
             config: config.clone(),
             transport: RwLock::new(transport(config)?),
             from: config.from.clone(),
+            reply_to: config.reply_to.clone(),
             deadline: SEND_DEADLINE,
         })
     }
@@ -246,7 +260,7 @@ fn transport(config: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, 
 impl EmailSender for SmtpSender {
     fn send<'a>(&'a self, email: &'a OutgoingEmail) -> SendFuture<'a> {
         Box::pin(async move {
-            let message = message(&self.from, email)?;
+            let message = message(&self.from, self.reply_to.as_ref(), email)?;
             let transport = self.transport();
             let mut unfinished = Unfinished(Some(self));
             let Ok(sent) = tokio::time::timeout(self.deadline, transport.send(message)).await
@@ -305,11 +319,16 @@ fn enhanced_status(reply: Option<&str>) -> Option<&str> {
 }
 
 /// The MIME message: multipart/alternative with the text part first, a Message-ID on the
-/// From domain and, on drop alerts, the RFC 8058 one-click unsubscribe headers.
+/// From domain and, on drop alerts, the RFC 8058 one-click unsubscribe headers. Replies go
+/// to the email's own reply address, or else to `reply_to` when the email is for a customer.
 ///
 /// # Errors
 /// [`SendError::Permanent`] when the recipient or the copy is not a valid address.
-pub fn message(from: &Mailbox, outgoing: &OutgoingEmail) -> Result<Message, SendError> {
+pub fn message(
+    from: &Mailbox,
+    reply_to: Option<&Mailbox>,
+    outgoing: &OutgoingEmail,
+) -> Result<Message, SendError> {
     let email = &outgoing.email;
     let to = Mailbox::from_str(&email.to)
         .map_err(|error| SendError::Permanent(format!("recipient: {error}")))?;
@@ -328,6 +347,8 @@ pub fn message(from: &Mailbox, outgoing: &OutgoingEmail) -> Result<Message, Send
         let reply_to = Mailbox::from_str(reply_to)
             .map_err(|error| SendError::Permanent(format!("reply-to: {error}")))?;
         builder = builder.reply_to(reply_to);
+    } else if let Some(reply_to) = reply_to.filter(|_| email.kind.is_for_customers()) {
+        builder = builder.reply_to(reply_to.clone());
     }
     let mut message = builder
         .multipart(MultiPart::alternative_plain_html(
@@ -437,11 +458,38 @@ mod tests {
         assert_eq!(config.tls, TlsMode::Starttls);
         assert_eq!(config.username, None);
         assert_eq!(config.password, None);
+        assert_eq!(config.reply_to, None);
         assert_eq!(
             config.from.email.to_string(),
             "bakker@broodvoorweldadigheid.nl"
         );
         assert!(builds(&config));
+    }
+
+    #[test]
+    fn the_contact_address_becomes_the_reply_address_under_the_from_name() {
+        let host = ("SMTP_HOST", "smtp.example.org");
+        let config = SmtpConfig::from_lookup(
+            lookup(&[host, ("BAKERY_CONTACT_EMAIL", "bakkerij@example.org"), FROM]),
+            no_files,
+        )
+        .expect("config");
+        assert_eq!(
+            config
+                .reply_to
+                .map(|mailbox| mailbox.to_string())
+                .as_deref(),
+            Some("Brood voor Weldadigheid <bakkerij@example.org>")
+        );
+        for bad in ["bakkerij", "Bakkerij <bakkerij@example.org>"] {
+            assert_eq!(
+                SmtpConfig::from_lookup(
+                    lookup(&[host, ("BAKERY_CONTACT_EMAIL", bad), FROM]),
+                    no_files
+                ),
+                Err(SmtpConfigError::InvalidContact(bad.to_owned()))
+            );
+        }
     }
 
     #[test]

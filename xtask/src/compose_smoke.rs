@@ -171,12 +171,21 @@ impl Stack {
                 "BVW_PUBLIC_URL",
                 format!("https://localhost:{}", self.options.https_port),
             ),
+            // Never a real relay from the environment: empty means the default, Mailpit.
+            ("BVW_SMTP_HOST", String::new()),
+            ("BVW_SMTP_PORT", String::new()),
+            ("BVW_SMTP_TLS", String::new()),
+            ("BVW_MAIL_FROM", String::new()),
+            ("BVW_CONTACT_EMAIL", String::new()),
         ]
     }
 
     pub fn compose(&self, args: &[&str]) -> Step {
         let mut all = vec![
             "compose".to_string(),
+            // Never the owner's deploy/.env.
+            "--env-file".into(),
+            "/dev/null".into(),
             "--file".into(),
             self.compose_file.display().to_string(),
             "--project-name".into(),
@@ -568,6 +577,8 @@ mod tests {
     fn compose_prefix() -> Vec<String> {
         strings(&[
             "compose",
+            "--env-file",
+            "/dev/null",
             "--file",
             "/repo/deploy/compose.yaml",
             "--project-name",
@@ -730,6 +741,11 @@ mod tests {
                 ("BVW_CADDY_IP", "10.89.7.10".to_string()),
                 ("BVW_BACKUP_DIR", "backup".to_string()),
                 ("BVW_PUBLIC_URL", "https://localhost:28443".to_string()),
+                ("BVW_SMTP_HOST", String::new()),
+                ("BVW_SMTP_PORT", String::new()),
+                ("BVW_SMTP_TLS", String::new()),
+                ("BVW_MAIL_FROM", String::new()),
+                ("BVW_CONTACT_EMAIL", String::new()),
             ]
         );
     }

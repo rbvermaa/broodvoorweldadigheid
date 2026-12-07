@@ -17,7 +17,7 @@ pub use compose::{
     DropAlertKind, DropMail, DropNews, Item, LoginLink, MenuLine, OnAccountConfirmation,
     OrderCancelled, OrderConfirmation, OrderLine, PasskeyChange, PasskeyChanged, Pickup,
     PickupMoved, PickupReminder, Recipient, SickDayCancelled, SubscriptionConfirmation,
-    VoteConfirmation, is_address,
+    VoteConfirmation, is_address, test_message,
 };
 pub use content::RenderError;
 pub use email::{Email, EmailKind, EmailSender, OutgoingEmail, SendError, SendFuture};

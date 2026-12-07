@@ -654,6 +654,27 @@ fn account_deleted() {
 }
 
 #[test]
+fn the_test_message_is_short_dutch_and_needs_no_company_details() {
+    let now = ts("2026-12-07T09:30:00Z");
+    let outgoing = notify::test_message(&i18n(), " owner@example.org ", now).expect("compose");
+    assert_eq!(outgoing.id, format!("mail-test-{}", now.as_nanosecond()));
+    assert_eq!(outgoing.date, now);
+    let email = &outgoing.email;
+    assert_eq!(email.kind, EmailKind::TestMessage);
+    assert_eq!(email.to, "owner@example.org");
+    assert_eq!(email.subject, "Testmail van Brood voor Weldadigheid");
+    assert_eq!(email.list_unsubscribe, None);
+    assert_eq!(email.reply_to, None);
+    assert!(!email.text.contains("KvK"), "{}", email.text);
+    snapshot("test-message", email);
+
+    assert!(matches!(
+        notify::test_message(&i18n(), "owner", now),
+        Err(ComposeError::Address)
+    ));
+}
+
+#[test]
 fn every_email_carries_the_company_details_and_no_class_attributes() {
     let i18n = i18n();
     let company = company();
@@ -788,6 +809,11 @@ fn bad_inputs_are_refused() {
 }
 
 fn mime(email: Email) -> String {
+    mime_with(None, email)
+}
+
+fn mime_with(reply_to: Option<&str>, email: Email) -> String {
+    let reply_to = reply_to.map(|address| address.parse().unwrap());
     let from = "Brood voor Weldadigheid <bakker@broodvoorweldadigheid.nl>"
         .parse()
         .unwrap();
@@ -797,7 +823,7 @@ fn mime(email: Email) -> String {
         email,
     };
     String::from_utf8(
-        notify::message(&from, &outgoing)
+        notify::message(&from, reply_to.as_ref(), &outgoing)
             .expect("message")
             .formatted(),
     )
@@ -843,6 +869,78 @@ fn order_emails_have_no_unsubscribe_headers() {
     assert!(raw.contains("<bakker@broodvoorweldadigheid.nl>\r\n"));
 }
 
+const REPLIES: &str = "Brood voor Weldadigheid <bakkerij@example.org>";
+
+#[test]
+fn mails_to_customers_ask_for_replies_at_the_bakery_address() {
+    let i18n = i18n();
+    let company = company();
+    let c = Composer::new(&i18n, &company);
+    let to_customers = [
+        c.order_confirmation(&confirmation(Donation::NormalSale)),
+        c.order_on_account(&on_account()),
+        c.order_cancelled(&OrderCancelled {
+            to: sanne(),
+            order_number: "2026-0042".to_owned(),
+            drop_date: DROP,
+            refund: None,
+        }),
+        c.account_deleted("klant@example.org"),
+        c.drop_alert(&drop_alert(DropAlertKind::OrderingOpen)),
+        c.login_link(&LoginLink {
+            to: "klant@example.org".to_owned(),
+            login_url: "https://broodvoorweldadigheid.nl/x".to_owned(),
+            valid_minutes: 30,
+        }),
+    ];
+    for email in to_customers {
+        let email = email.expect("compose");
+        assert_eq!(email.reply_to, None, "nothing of the bakery is stored");
+        let kind = email.kind;
+        let raw = mime_with(Some(REPLIES), email.clone());
+        assert!(
+            raw.contains("Reply-To: \"Brood voor Weldadigheid\" <bakkerij@example.org>\r\n"),
+            "{kind:?}: {raw}"
+        );
+        assert!(!mime(email).contains("Reply-To:"), "{kind:?}");
+    }
+    let test = notify::test_message(&i18n, "owner@example.org", ts("2026-12-07T09:30:00Z"))
+        .expect("compose");
+    assert!(mime_with(Some(REPLIES), test.email).contains("Reply-To: "));
+}
+
+#[test]
+fn staff_mails_have_no_reply_address_and_a_contact_message_keeps_its_sender() {
+    let i18n = i18n();
+    let company = company();
+    let c = Composer::new(&i18n, &company);
+    let english = Translator::english().expect("English texts");
+    let s = Composer::new(&english, &company);
+    let staff = [
+        s.staff_login_link(&LoginLink {
+            to: "bas@example.org".to_owned(),
+            login_url: "https://broodvoorweldadigheid.nl/x".to_owned(),
+            valid_minutes: 15,
+        }),
+        s.staff_passkey_changed(&PasskeyChanged {
+            to: "owner@example.org".to_owned(),
+            staff_name: "Bas".to_owned(),
+            passkey_name: "Phone".to_owned(),
+            change: PasskeyChange::Added,
+            at: "7 December 2026, 10:30".to_owned(),
+        }),
+    ];
+    for email in staff {
+        let raw = mime_with(Some(REPLIES), email.expect("compose"));
+        assert!(!raw.contains("Reply-To:"), "{raw}");
+    }
+    let message = c.contact_message(&contact()).expect("compose");
+    let sender = message.reply_to.clone().expect("the sender");
+    let raw = mime_with(Some(REPLIES), message);
+    assert!(raw.contains(&format!("Reply-To: {sender}\r\n")), "{raw}");
+    assert!(!raw.contains("bakkerij@example.org"), "{raw}");
+}
+
 #[test]
 fn a_bad_recipient_is_a_permanent_failure() {
     let mut email = compose(|c| c.order_confirmation(&confirmation(Donation::NormalSale)));
@@ -854,7 +952,7 @@ fn a_bad_recipient_is_a_permanent_failure() {
         email,
     };
     assert!(matches!(
-        notify::message(&from, &outgoing),
+        notify::message(&from, None, &outgoing),
         Err(SendError::Permanent(_))
     ));
 }

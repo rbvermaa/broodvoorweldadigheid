@@ -1,0 +1,17 @@
+---
+source: crates/notify/tests/emails.rs
+expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
+---
+To: owner@example.org
+Subject: Testmail van Brood voor Weldadigheid
+
+Testmail
+
+Hoi,
+
+Dit is een testmail. Lees je dit, dan werkt het versturen van e-mail vanuit de webshop.
+
+Groetjes van de bakker
+
+-- 
+Brood voor Weldadigheid

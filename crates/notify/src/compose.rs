@@ -12,6 +12,9 @@ use crate::content::{Block, Content, Fact, Lines, Link, RenderError, Row};
 use crate::email::{Email, EmailKind};
 
 mod staff;
+mod test;
+
+pub use test::test_message;
 
 /// The trade name, address and KvK number every email carries (Compliance).
 #[derive(Debug, Clone, PartialEq, Eq)]

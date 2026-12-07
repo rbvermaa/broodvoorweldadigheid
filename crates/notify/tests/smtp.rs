@@ -59,9 +59,14 @@ async fn fake_relay(rcpt_reply: &'static str) -> (u16, JoinHandle<String>) {
 }
 
 fn sender(port: u16) -> SmtpSender {
+    sender_with_replies_to(port, None)
+}
+
+fn sender_with_replies_to(port: u16, contact: Option<&str>) -> SmtpSender {
     let config = SmtpConfig::from_lookup(
         |key| {
             Some(match key {
+                "BAKERY_CONTACT_EMAIL" => contact?.to_owned(),
                 "SMTP_HOST" => "127.0.0.1".to_owned(),
                 "SMTP_PORT" => port.to_string(),
                 "SMTP_TLS" => "none".to_owned(),
@@ -120,6 +125,25 @@ async fn sends_over_smtp() {
         ),
         "{said}"
     );
+}
+
+#[tokio::test]
+async fn a_customer_mail_asks_for_replies_at_the_contact_address() {
+    let (port, server) = fake_relay("250 OK").await;
+    sender_with_replies_to(port, Some("bakkerij@example.org"))
+        .send(&outgoing())
+        .await
+        .expect("sent");
+    let said = server.await.unwrap();
+    assert!(
+        said.contains("Reply-To: \"Brood voor Weldadigheid\" <bakkerij@example.org>\n"),
+        "{said}"
+    );
+    assert!(!said.contains("RCPT TO:<bakkerij@example.org>"), "{said}");
+
+    let (port, server) = fake_relay("250 OK").await;
+    sender(port).send(&outgoing()).await.expect("sent");
+    assert!(!server.await.unwrap().contains("Reply-To:"));
 }
 
 #[tokio::test]

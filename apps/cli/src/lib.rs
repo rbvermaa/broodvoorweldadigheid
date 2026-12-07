@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod dev_secrets;
 pub mod entrypoint;
+pub mod mail;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -27,6 +28,8 @@ pub enum Command {
         about = "Container entrypoints: first-start setup, then exec the service"
     )]
     Entrypoint(entrypoint::Service),
+    #[command(subcommand, about = "Email through the SMTP relay")]
+    Mail(MailCommand),
     #[command(about = "Apply the database migrations, then exit")]
     Migrate {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
@@ -34,6 +37,15 @@ pub enum Command {
     },
     #[command(subcommand, about = "Staff who may log in to the back office (F13)")]
     Staff(StaffCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MailCommand {
+    #[command(
+        about = "Send one short test email through the relay in SMTP_* and MAIL_FROM, the \
+                 settings the server uses"
+    )]
+    Test(mail::TestArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -215,6 +227,8 @@ pub enum Error {
     #[error(transparent)]
     Passkey(#[from] auth::passkey::Error),
     #[error(transparent)]
+    Mail(#[from] mail::Error),
+    #[error(transparent)]
     Notice(#[from] notify::staff::NoticeError),
     #[error(transparent)]
     I18n(#[from] i18n::I18nError),
@@ -232,6 +246,7 @@ pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode,
             println!("migrations applied");
         }
         Command::Staff(command) => execute_staff(command, now).await?,
+        Command::Mail(MailCommand::Test(args)) => println!("{}", mail::test(&args, now).await?),
         Command::DevSecrets { dir } => {
             for path in dev_secrets::write(&dir, dev_secrets::random_password)? {
                 println!("wrote {}", path.display());
