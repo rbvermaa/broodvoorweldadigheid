@@ -11,8 +11,17 @@ use sqlx::PgConnection;
 use crate::csv_out::{self, Csv};
 use crate::donations::{self, DropDonations};
 use crate::facts::{self, FactLine, OrderFact, Selection};
-use crate::sales::average;
 use crate::{Error, Period};
+
+fn average(total: Money, pieces: u64) -> Money {
+    if pieces == 0 {
+        return Money::ZERO;
+    }
+    let total = i128::from(total.cents());
+    let pieces = i128::from(pieces);
+    let rounded = (2 * total.abs() + pieces) / (2 * pieces) * total.signum();
+    Money::from_cents(i64::try_from(rounded).unwrap_or(i64::MAX))
+}
 
 /// The lines of one product that customers paid for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -407,6 +416,8 @@ mod tests {
         )])
         .unwrap();
         assert_eq!(third[0].average_paid().cents(), 333);
+        assert_eq!(average(Money::from_cents(-5), 2).cents(), -3);
+        assert_eq!(average(Money::from_cents(5), 0), Money::ZERO);
     }
 
     #[test]

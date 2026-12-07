@@ -170,6 +170,10 @@ async fn pay_what_you_want_follows_the_average_paid_rules(mut conn: PoolConnecti
 
     // Every order still counts for the sales: 1600 + 846 + 1400 + 0 + 4000 + 1000.
     assert_eq!(sold.total.gross().unwrap().cents(), 8846);
+    assert_eq!(sold.total.rate(VatRate::Nine).vat().cents(), 731);
+    assert_eq!(sold.total.rate(VatRate::Nine).net().cents(), 8115);
+    assert_eq!(sold.total.rate(VatRate::TwentyOne).gross().cents(), 0);
+    assert!(sold.estimated_refunds.is_empty());
 
     // By bake date the November drop falls outside October; by payment day it counts.
     let per_drop = average_paid::report(&mut conn, october).await.unwrap();

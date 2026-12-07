@@ -10,7 +10,7 @@ and product). The Bread Drop's page also shows the drop's money. The numbers com
 | Choice | Why |
 |---|---|
 | The orders are the ones the sales report counts (`facts::orders`: paid, confirmed, picked up, refunded, or cancelled after payment) | One rule for what a sale is (ADR 0017, ADR 0028) |
-| **Average** = sum of qty × unit price ÷ sum of qty, per product, rounded half up to a cent with integers (`sales::average`) | Weighted by pieces; the pay-what-you-want table of the sales report uses the same rule |
+| **Average** = sum of qty × unit price ÷ sum of qty, per product, rounded half up to a cent with integers (`average_paid::average`) | Weighted by pieces; the pay-what-you-want table of the sales report uses the same rule |
 | **An order refunded in full is left out** of the averages, lowest and highest | Nobody paid for it. After a sick-day cancel a drop would otherwise show averages for bread that was never sold |
 | **A partly refunded order counts in full, at the prices on its lines** | A refund is an amount on the order, not on a line. The sales report splits it over the lines by estimate (ADR 0017); an estimate would move a product's average without anyone having chosen that price |
 | **Orders on account are left out** of the averages | A business pays an agreed price; it says nothing about what customers choose |
@@ -24,7 +24,8 @@ Limits:
 - The pay-what-you-want table of the sales report uses the same rules and the same code
   (`average_paid::pay_what_you_want`): orders on account and orders refunded in full are
   left out, a partly refunded order counts in full. It lists only products with a
-  pay-what-you-want line. It still selects orders by payment day, as the rest of the
+  pay-what-you-want line, by name; such a product's fixed-price lines count too, as
+  they do here. It still selects orders by payment day, as the rest of the
   sales report does, so for the same dates its averages differ from this report when an
   order is paid in one period for a Bread Drop in another. The page says so and links to
   this report.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::{Money, VatRate, VatTotals};
+use domain::{VatRate, VatTotals};
 use i18n::Translator;
 use orders::OrderNumber;
 use sqlx::PgConnection;
@@ -18,16 +18,6 @@ use crate::{Error, Granularity, Period};
 pub struct SalesRow {
     pub period: Period,
     pub totals: VatTotals,
-}
-
-pub(crate) fn average(total: Money, pieces: u64) -> Money {
-    if pieces == 0 {
-        return Money::ZERO;
-    }
-    let total = i128::from(total.cents());
-    let pieces = i128::from(pieces);
-    let rounded = (2 * total.abs() + pieces) / (2 * pieces) * total.signum();
-    Money::from_cents(i64::try_from(rounded).unwrap_or(i64::MAX))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,7 +164,7 @@ pub fn pay_what_you_want_csv(report: &SalesReport, t: &Translator) -> Result<Str
 mod tests {
     use super::*;
     use crate::facts::FactLine;
-    use domain::{BakeDayId, Line, OrderId, ProductId};
+    use domain::{BakeDayId, Line, Money, OrderId, ProductId};
     use jiff::Timestamp;
     use jiff::civil::date;
     use proptest::prelude::*;
@@ -334,8 +324,6 @@ mod tests {
         // 1901 / 3 = 633.67
         assert_eq!(row.average_paid().cents(), 634);
         assert_eq!(row.average_suggested().unwrap().cents(), 600);
-        assert_eq!(average(Money::from_cents(-5), 2).cents(), -3);
-        assert_eq!(average(Money::from_cents(5), 0), Money::ZERO);
     }
 
     #[test]
@@ -376,6 +364,37 @@ mod tests {
             all.extend(order.net_lines().unwrap().0);
         }
         assert_eq!(report.total, VatTotals::from_lines(&all).unwrap());
+    }
+
+    #[test]
+    fn pay_what_you_want_lists_products_by_name_with_their_fixed_price_lines() {
+        let named = |id, name: &str, price, suggested: Option<i64>| FactLine {
+            product_id: ProductId::new(id),
+            product_name: name.into(),
+            ..line(price, 1, VatRate::Nine, suggested)
+        };
+        let orders = [fact(
+            1,
+            "2026-10-10T10:00:00Z",
+            vec![
+                named(1, "Zuurdesem", 900, Some(700)),
+                named(1, "Zuurdesem", 500, None),
+                named(2, "Appelbrood", 800, Some(600)),
+                named(3, "Desem", 450, None),
+            ],
+            0,
+        )];
+        let report = build(&orders, year(), Granularity::Month).unwrap();
+        let names: Vec<_> = report
+            .pay_what_you_want
+            .iter()
+            .map(|p| p.product_name.as_str())
+            .collect();
+        assert_eq!(names, ["Appelbrood", "Zuurdesem"]);
+        let mixed = &report.pay_what_you_want[1];
+        assert_eq!(mixed.pieces, 2);
+        assert_eq!(mixed.average_paid().cents(), 700);
+        assert_eq!(mixed.average_suggested().unwrap().cents(), 700);
     }
 
     #[test]

@@ -18,6 +18,6 @@
 {% if pwyw.rows.is_empty() %}<p>{{ layout.t("reports-empty")? }}</p>{% else %}
 {% call tb::table(pwyw) %}{% endcall %}
 {% endif %}
-<p>{{ layout.t("reports-pwyw-note")? }} <a href="{{ average_paid }}">{{ layout.t("reports-pwyw-per-drop")? }}</a></p>
+<p>{{ layout.t("reports-pwyw-note")? }} <a href="{{ average_paid }}">{{ layout.t("reports-average-paid-title")? }}</a></p>
 <p><a href="{{ pwyw_csv }}">{{ layout.t("reports-csv")? }}</a></p>
 {% endblock %}
