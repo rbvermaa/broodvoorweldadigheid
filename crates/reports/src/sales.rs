@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use domain::{Money, ProductId, VatRate, VatTotals};
+use domain::{Money, VatRate, VatTotals};
 use i18n::Translator;
 use orders::OrderNumber;
 use sqlx::PgConnection;
 
+use crate::average_paid::{self, ProductPaid};
 use crate::csv_out::{self, Csv};
 use crate::facts::{self, OrderFact, Selection};
 use crate::{Error, Granularity, Period};
@@ -17,30 +18,6 @@ use crate::{Error, Granularity, Period};
 pub struct SalesRow {
     pub period: Period,
     pub totals: VatTotals,
-}
-
-/// Pay-what-you-want lines of one product.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PayWhatYouWantRow {
-    pub product_id: ProductId,
-    pub product_name: String,
-    pub pieces: u64,
-    pub paid: Money,
-    pub suggested: Money,
-}
-
-impl PayWhatYouWantRow {
-    /// Average price paid per piece, rounded half-up to whole cents.
-    #[must_use]
-    pub fn average_paid(&self) -> Money {
-        average(self.paid, self.pieces)
-    }
-
-    /// Average suggested price per piece, rounded half-up to whole cents.
-    #[must_use]
-    pub fn average_suggested(&self) -> Money {
-        average(self.suggested, self.pieces)
-    }
 }
 
 pub(crate) fn average(total: Money, pieces: u64) -> Money {
@@ -62,7 +39,9 @@ pub struct SalesReport {
     pub total: VatTotals,
     /// Orders with a partial refund over both rates, split by estimate (ADR 0017).
     pub estimated_refunds: Vec<OrderNumber>,
-    pub pay_what_you_want: Vec<PayWhatYouWantRow>,
+    /// Products with a pay-what-you-want line, by the rules of the average paid report
+    /// (ADR 0067): without orders on account and orders refunded in full.
+    pub pay_what_you_want: Vec<ProductPaid>,
 }
 
 /// Sales of orders sold in `period` (paid, or created when on account), in the bakery's
@@ -88,7 +67,7 @@ pub(crate) fn build(
     let mut buckets: BTreeMap<jiff::civil::Date, (Period, VatTotals)> = BTreeMap::new();
     let mut total = VatTotals::default();
     let mut estimated_refunds = Vec::new();
-    let mut pwyw: BTreeMap<ProductId, PayWhatYouWantRow> = BTreeMap::new();
+    let mut sold: Vec<&OrderFact> = Vec::new();
     for order in orders {
         let day = order.sold_on();
         if !period.contains(day) {
@@ -105,25 +84,7 @@ pub(crate) fn build(
             .or_insert((bucket, VatTotals::default()));
         entry.1 = entry.1.checked_add(&totals)?;
         total = total.checked_add(&totals)?;
-        for line in &order.lines {
-            let Some(suggested) = line.suggested_price else {
-                continue;
-            };
-            let row = pwyw
-                .entry(line.product_id)
-                .or_insert_with(|| PayWhatYouWantRow {
-                    product_id: line.product_id,
-                    product_name: line.product_name.clone(),
-                    pieces: 0,
-                    paid: Money::ZERO,
-                    suggested: Money::ZERO,
-                });
-            row.pieces += u64::from(line.qty);
-            row.paid = row.paid.checked_add(line.line().total()?)?;
-            row.suggested = row
-                .suggested
-                .checked_add(suggested.checked_mul(line.qty)?)?;
-        }
+        sold.push(order);
     }
     Ok(SalesReport {
         period,
@@ -134,7 +95,7 @@ pub(crate) fn build(
             .collect(),
         total,
         estimated_refunds,
-        pay_what_you_want: pwyw.into_values().collect(),
+        pay_what_you_want: average_paid::pay_what_you_want(sold)?,
     })
 }
 
@@ -201,7 +162,9 @@ pub fn pay_what_you_want_csv(report: &SalesReport, t: &Translator) -> Result<Str
             row.product_name.clone(),
             row.pieces.to_string(),
             csv_out::amount(row.average_paid()),
-            csv_out::amount(row.average_suggested()),
+            row.average_suggested()
+                .map(csv_out::amount)
+                .unwrap_or_default(),
         ])?;
     }
     out.finish()
@@ -211,7 +174,7 @@ pub fn pay_what_you_want_csv(report: &SalesReport, t: &Translator) -> Result<Str
 mod tests {
     use super::*;
     use crate::facts::FactLine;
-    use domain::{BakeDayId, Line, OrderId};
+    use domain::{BakeDayId, Line, OrderId, ProductId};
     use jiff::Timestamp;
     use jiff::civil::date;
     use proptest::prelude::*;
@@ -370,11 +333,73 @@ mod tests {
         assert_eq!(row.paid.cents(), 1901);
         // 1901 / 3 = 633.67
         assert_eq!(row.average_paid().cents(), 634);
-        assert_eq!(row.average_suggested().cents(), 600);
+        assert_eq!(row.average_suggested().unwrap().cents(), 600);
         assert_eq!(average(Money::from_cents(-5), 2).cents(), -3);
         assert_eq!(average(Money::from_cents(5), 0), Money::ZERO);
     }
 
+    #[test]
+    fn pay_what_you_want_leaves_out_full_refunds_and_orders_on_account() {
+        let pwyw = |id, price, qty, refunded| {
+            fact(
+                id,
+                "2026-10-10T10:00:00Z",
+                vec![line(price, qty, VatRate::Nine, Some(600))],
+                refunded,
+            )
+        };
+        let mut business = pwyw(4, 300, 10, 0);
+        business.on_account = true;
+        let orders = [
+            pwyw(1, 900, 1, 900),
+            pwyw(2, 1500, 1, 1600),
+            pwyw(3, 700, 2, 100),
+            business,
+            fact(
+                5,
+                "2026-10-10T10:00:00Z",
+                vec![line(450, 1, VatRate::Nine, None)],
+                0,
+            ),
+        ];
+        let report = build(&orders, year(), Granularity::Month).unwrap();
+        assert_eq!(report.pay_what_you_want.len(), 1);
+        let row = &report.pay_what_you_want[0];
+        assert_eq!(row.product_name, "Donatiebrood");
+        assert_eq!(row.pieces, 2);
+        assert_eq!(row.average_paid().cents(), 700);
+
+        // The sales keep every order: 1300 + 3000 on account + 450, after refunds.
+        assert_eq!(report.total.rate(VatRate::Nine).gross().cents(), 4750);
+        let mut all: Vec<Line> = Vec::new();
+        for order in &orders {
+            all.extend(order.net_lines().unwrap().0);
+        }
+        assert_eq!(report.total, VatTotals::from_lines(&all).unwrap());
+    }
+
+    #[test]
+    fn pay_what_you_want_counts_orders_sold_in_the_period_only() {
+        let october = Period::new(date(2026, 10, 1), date(2026, 10, 31)).unwrap();
+        let orders = [
+            fact(
+                1,
+                "2026-09-30T21:30:00Z",
+                vec![line(100, 1, VatRate::Nine, Some(600))],
+                0,
+            ),
+            fact(
+                2,
+                "2026-10-10T10:00:00Z",
+                vec![line(800, 1, VatRate::Nine, Some(600))],
+                0,
+            ),
+        ];
+        let report = build(&orders, october, Granularity::Month).unwrap();
+        assert_eq!(report.pay_what_you_want.len(), 1);
+        assert_eq!(report.pay_what_you_want[0].pieces, 1);
+        assert_eq!(report.pay_what_you_want[0].average_paid().cents(), 800);
+    }
     #[test]
     fn csv_has_dutch_headers_and_rows_per_rate() {
         let t = Translator::dutch().unwrap();
@@ -406,19 +431,22 @@ mod tests {
             1_i64..1_000,
             0_i64..(365 * 24),
             prop::collection::vec(
-                (0_i64..3_000, 1_u32..5, any::<bool>()).prop_map(|(p, q, nine)| {
-                    let rate = if nine {
-                        VatRate::Nine
-                    } else {
-                        VatRate::TwentyOne
-                    };
-                    line(p, q, rate, None)
-                }),
+                (0_i64..3_000, 1_u32..5, any::<bool>(), any::<bool>()).prop_map(
+                    |(p, q, nine, chosen)| {
+                        let rate = if nine {
+                            VatRate::Nine
+                        } else {
+                            VatRate::TwentyOne
+                        };
+                        line(p, q, rate, chosen.then_some(600))
+                    },
+                ),
                 1..4,
             ),
             0_i64..=100,
+            any::<bool>(),
         )
-            .prop_map(|(id, hours, lines, pct)| {
+            .prop_map(|(id, hours, lines, pct, on_account)| {
                 let gross: i64 = lines
                     .iter()
                     .map(|l| l.line().total().unwrap().cents())
@@ -427,6 +455,7 @@ mod tests {
                     + jiff::SignedDuration::from_hours(hours);
                 let mut f = fact(id, "2026-01-01T00:00:00Z", lines, gross * pct / 100);
                 f.sold_at = at;
+                f.on_account = on_account;
                 f
             })
     }

@@ -128,7 +128,9 @@ fn add_lines(
     Ok(())
 }
 
-pub(crate) fn per_product(orders: &[OrderFact]) -> Result<Vec<ProductPaid>, Error> {
+pub(crate) fn per_product<'a>(
+    orders: impl IntoIterator<Item = &'a OrderFact>,
+) -> Result<Vec<ProductPaid>, Error> {
     let mut products = BTreeMap::new();
     for order in orders {
         if chosen_prices(order)? {
@@ -136,6 +138,15 @@ pub(crate) fn per_product(orders: &[OrderFact]) -> Result<Vec<ProductPaid>, Erro
         }
     }
     Ok(sorted(products))
+}
+
+/// The products of `per_product` with at least one pay-what-you-want line.
+pub(crate) fn pay_what_you_want<'a>(
+    orders: impl IntoIterator<Item = &'a OrderFact>,
+) -> Result<Vec<ProductPaid>, Error> {
+    let mut products = per_product(orders)?;
+    products.retain(|product| product.suggested_pieces > 0);
+    Ok(products)
 }
 
 pub(crate) fn build(orders: &[OrderFact], period: Period) -> Result<AveragePaidReport, Error> {
