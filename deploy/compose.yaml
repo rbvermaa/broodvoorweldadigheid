@@ -5,7 +5,7 @@
 # BVW_PUBLIC_URL (https://localhost:$BVW_HTTPS_PORT), BVW_BACKUP_DIR (volume `backup`),
 # BVW_AI_BASE_URL and BVW_AI_MODEL (the model from `make ai-server`).
 # Email: BVW_SMTP_HOST, BVW_SMTP_PORT, BVW_SMTP_TLS, BVW_MAIL_FROM, BVW_CONTACT_EMAIL; a relay
-# with a login adds compose.smtp.yaml (docs/go-live.md). Compose also reads deploy/.env.
+# with a login adds compose.smtp.yaml (docs/go-live.md). These can live in deploy/.env.
 # Staff sign in with a passkey or an email link (ADR 0063); BVW_BOOTSTRAP_OWNER_EMAIL names
 # the first owner (deploy/README.md).
 # compose.lan.yaml adds the Mac's LAN address for a phone (`make up LAN=1`).

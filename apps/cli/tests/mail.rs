@@ -57,6 +57,11 @@ async fn fake_relay(rcpt_reply: &'static str) -> (u16, JoinHandle<String>) {
 const NOW: &str = "2026-12-07T09:30:00Z";
 
 fn mail_test(port: u16, to: &str) -> cli::Command {
+    mail_test_with(port, to, "bakkerij@example.org")
+}
+
+/// Every setting is given, so none comes from the environment the tests run in.
+fn mail_test_with(port: u16, to: &str, contact: &str) -> cli::Command {
     Cli::try_parse_from([
         "cli",
         "mail",
@@ -72,7 +77,11 @@ fn mail_test(port: u16, to: &str) -> cli::Command {
         "--mail-from",
         "Brood voor Weldadigheid <no-reply@broodvoorweldadigheid.nl>",
         "--bakery-contact-email",
-        "bakkerij@example.org",
+        contact,
+        "--smtp-username",
+        "",
+        "--smtp-password-file",
+        "",
     ])
     .expect("valid arguments")
     .command
@@ -113,6 +122,15 @@ async fn mail_test_sends_one_dutch_message_from_mail_from_through_the_relay() {
 }
 
 #[tokio::test]
+async fn mail_test_without_a_contact_address_sends_no_reply_to() {
+    let (port, relay) = fake_relay("250 OK").await;
+    let command = mail_test_with(port, "owner@example.org", "");
+    let code = execute(command, NOW.parse().unwrap()).await.expect("sent");
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(!relay.await.unwrap().contains("Reply-To:"));
+}
+
+#[tokio::test]
 async fn mail_test_reports_the_reply_of_the_relay() {
     let (port, relay) = fake_relay("550 5.7.1 sender not allowed").await;
     let error = execute(mail_test(port, "owner@example.org"), NOW.parse().unwrap())
@@ -140,17 +158,21 @@ async fn mail_test_refuses_a_bad_recipient_before_it_connects() {
 
 #[tokio::test]
 async fn mail_test_needs_the_smtp_settings() {
-    let command = Cli::try_parse_from(["cli", "mail", "test", "--to", "owner@example.org"]);
-    // SMTP_HOST may be set where the tests run; only check the unset case.
-    if std::env::var_os("SMTP_HOST").is_none() {
-        let error = execute(
-            command.expect("valid arguments").command,
-            NOW.parse().unwrap(),
-        )
+    let no_host = Cli::try_parse_from([
+        "cli",
+        "mail",
+        "test",
+        "--to",
+        "owner@example.org",
+        "--smtp-host",
+        "",
+    ])
+    .expect("valid arguments")
+    .command;
+    let error = execute(no_host, NOW.parse().unwrap())
         .await
         .expect_err("no relay");
-        assert_eq!(error.to_string(), "SMTP_HOST is not set");
-    }
+    assert_eq!(error.to_string(), "SMTP_HOST is not set");
 
     let half = Cli::try_parse_from([
         "cli",

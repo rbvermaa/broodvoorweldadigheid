@@ -33,7 +33,9 @@ Check them again after any DNS change:
 ### Point the stack at Lettermint
 
 - [ ] **to do** Put these lines in `deploy/.env` (Compose reads it; git ignores it).
-  Values exported in the shell win over the file.
+  Values exported in the shell win over the file. `make` itself does not read the file, so
+  `BVW_SECRETS_DIR`, `BVW_HTTP_PORT`, `BVW_HTTPS_PORT` and `BVW_IMAGE_TAG` do not belong in it:
+  set those in the shell or on the `make` command line.
 
       BVW_SMTP_HOST=smtp.lettermint.co
       BVW_SMTP_PORT=587
@@ -47,7 +49,7 @@ Check them again after any DNS change:
   `deploy/secrets/smtp-password` (one line). Keep it out of git; `deploy/secrets/` is
   ignored.
 
-      install -m 644 /dev/stdin deploy/secrets/smtp-password    # paste, Enter, Ctrl-D
+      (umask 022; cat > deploy/secrets/smtp-password)    # paste, Enter, Ctrl-D
 
   The file switches the login on: `make` then adds `deploy/compose.smtp.yaml`. The
   password reaches the server only as a file; it is never an environment variable, in the
@@ -56,7 +58,7 @@ Check them again after any DNS change:
 
       docker compose --file deploy/compose.yaml --project-name bvw logs server | grep "email via SMTP"
 
-  The line shows the host, the port, `login=true` and `reply_to=true`. If the server does
+  The line shows the host, the port, `login=true` and the reply address in `reply_to`. If the server does
   not start, its log says which setting is wrong.
 
 Going back to Mailpit: remove `deploy/secrets/smtp-password` and the `BVW_SMTP_*` lines,
@@ -69,7 +71,8 @@ Mailpit still starts with `make up`, but gets no mail once a relay is set. To st
 ### Send a test mail
 
 `make mail-test` sends one short Dutch message through the same code and settings as real
-mail. It prints what the relay answered.
+mail. It prints the relay, the From address, the recipient and whether a login was used.
+When the relay refuses, it prints the relay's reply.
 
 - [ ] **to do** `make mail-test TO=<a Gmail address>`
 - [ ] **to do** `make mail-test TO=<an Outlook address>`

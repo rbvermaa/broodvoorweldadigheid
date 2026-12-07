@@ -106,7 +106,7 @@ fn mail_sender() -> Result<Option<Arc<dyn EmailSender>>, SmtpConfigError> {
                 host = %config.host,
                 port = config.port,
                 login = config.username.is_some(),
-                reply_to = config.reply_to.is_some(),
+                reply_to = config.reply_to.as_ref().map(|mailbox| mailbox.email.to_string()),
                 "email via SMTP"
             );
             Ok(Some(Arc::new(SmtpSender::new(&config)?)))
