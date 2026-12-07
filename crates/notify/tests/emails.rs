@@ -654,6 +654,27 @@ fn account_deleted() {
 }
 
 #[test]
+fn the_test_message_is_short_dutch_and_needs_no_company_details() {
+    let now = ts("2026-12-07T09:30:00Z");
+    let outgoing = notify::test_message(&i18n(), " owner@example.org ", now).expect("compose");
+    assert_eq!(outgoing.id, format!("mail-test-{}", now.as_nanosecond()));
+    assert_eq!(outgoing.date, now);
+    let email = &outgoing.email;
+    assert_eq!(email.kind, EmailKind::TestMessage);
+    assert_eq!(email.to, "owner@example.org");
+    assert_eq!(email.subject, "Testmail van Brood voor Weldadigheid");
+    assert_eq!(email.list_unsubscribe, None);
+    assert_eq!(email.reply_to, None);
+    assert!(!email.text.contains("KvK"), "{}", email.text);
+    snapshot("test-message", email);
+
+    assert!(matches!(
+        notify::test_message(&i18n(), "owner", now),
+        Err(ComposeError::Address)
+    ));
+}
+
+#[test]
 fn every_email_carries_the_company_details_and_no_class_attributes() {
     let i18n = i18n();
     let company = company();

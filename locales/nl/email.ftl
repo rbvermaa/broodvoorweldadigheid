@@ -109,3 +109,7 @@ email-label-name = Naam
 email-label-email = E-mail
 email-contact-reply = Beantwoord deze mail om { $name } antwoord te geven.
 email-contact-signoff = Verstuurd via het contactformulier op de site
+
+email-test-subject = Testmail van { app-name }
+email-test-heading = Testmail
+email-test-text = Dit is een testmail. Lees je dit, dan werkt het versturen van e-mail vanuit de webshop.

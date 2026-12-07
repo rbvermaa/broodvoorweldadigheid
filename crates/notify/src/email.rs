@@ -39,6 +39,7 @@ email_kinds! {
     StaffLoginLink => "staff_login_link",
     StaffPasskeyChanged => "staff_passkey_changed",
     SubscriptionConfirmation => "subscription_confirmation",
+    TestMessage => "test_message",
     VoteConfirmation => "vote_confirmation",
 }
 
