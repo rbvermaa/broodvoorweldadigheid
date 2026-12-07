@@ -1,0 +1,92 @@
+{# The HTML part of emails to customers, in the shop's look (ADR 0069). notify::style turns
+   each class from design/email.css into a style attribute after rendering. The comments
+   for Outlook give the card its width there: Word ignores max-width. -#}
+<!doctype html>
+<html lang="{{ content.lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{ content.subject }}</title>
+</head>
+<body class="mail-body">
+<table role="presentation" class="mail-page" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td class="mail-page-cell" align="center">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" class="mail-card" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-brand" align="center">{{ content.brand }}<br><span class="mail-tagline">{{ content.tagline }}</span></td></tr>
+<tr><td class="mail-main">
+<h1 class="mail-heading">{{ content.heading }}</h1>
+<p class="mail-text">{{ content.greeting }}</p>
+{%- for block in content.blocks %}
+{%- match block %}
+{%- when Block::Paragraph(text) %}
+<p class="mail-text">{{ text }}</p>
+{%- when Block::Quote(lines) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
+<table role="presentation" class="mail-box" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-quote">{% for line in lines %}{% if !loop.first %}<br>{% endif %}{{ line }}{% endfor %}</td></tr>
+</table>
+</td></tr>
+</table>
+{%- when Block::Facts(facts) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
+<table role="presentation" class="mail-box" width="100%" cellpadding="0" cellspacing="0">
+{%- for fact in facts %}
+<tr><td class="mail-fact"><span class="mail-fact-label">{{ fact.label }}</span><br><span class="mail-fact-value">{{ fact.value }}</span></td></tr>
+{%- endfor %}
+</table>
+</td></tr>
+</table>
+{%- when Block::Lines(lines) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-block">
+<table class="mail-table" width="100%" cellpadding="0" cellspacing="0">
+<thead><tr><th class="mail-head" scope="col">{{ lines.product }}</th><th class="mail-head-number" scope="col">{{ lines.qty }}</th><th class="mail-head-number" scope="col">{{ lines.price }}</th><th class="mail-head-number" scope="col">{{ lines.amount }}</th></tr></thead>
+<tbody>
+{%- for row in lines.rows %}
+<tr><td class="mail-cell">{{ row.product }}{% if let Some(note) = row.note %}<br><span class="mail-note">{{ note }}</span>{% endif %}</td><td class="mail-cell-number">{{ row.qty }}</td><td class="mail-cell-number">{{ row.price }}</td><td class="mail-cell-number">{{ row.amount }}</td></tr>
+{%- endfor %}
+</tbody>
+<tfoot>
+<tr><td class="mail-total" colspan="4">{{ lines.total.label }}: {{ lines.total.value }}</td></tr>
+{%- for vat in lines.vat %}
+<tr><td class="mail-vat" colspan="4">{{ vat.label }}: {{ vat.value }}</td></tr>
+{%- endfor %}
+</tfoot>
+</table>
+</td></tr>
+</table>
+{%- when Block::Items(items) %}
+<ul class="mail-items">
+{%- for item in items %}
+<li class="mail-item">{{ item }}</li>
+{%- endfor %}
+</ul>
+{%- when Block::Button(link) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="mail-action">
+<table role="presentation" class="mail-button-table" cellpadding="0" cellspacing="0">
+<tr><td class="mail-button-cell" align="center"><a class="mail-button" href="{{ link.url }}">{{ link.label }}</a></td></tr>
+</table>
+</td></tr>
+</table>
+{%- endmatch %}
+{%- endfor %}
+<p class="mail-signoff">{{ content.signoff }}</p>
+</td></tr>
+<tr><td class="mail-footer" align="center">
+{%- if let Some(reason) = content.reason %}
+<p class="mail-footer-text">{{ reason }}{% if let Some(link) = content.unsubscribe %} <a class="mail-link" href="{{ link.url }}">{{ link.label }}</a>{% endif %}</p>
+{%- endif %}
+<p class="mail-footer-text">{{ content.company }}</p>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

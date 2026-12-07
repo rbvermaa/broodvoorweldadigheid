@@ -100,6 +100,10 @@ heading = ["Oswald", "Arial Narrow", "Roboto Condensed", "sans-serif"]
 body = ["Inter", "system-ui", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
 shop-heading = ["Baloo", "Trebuchet MS", "Segoe UI", "sans-serif"]
 shop-body = ["Figtree", "Segoe UI", "system-ui", "sans-serif"]
+# Headings in emails to customers (ADR 0069). No client loads our fonts, so the stack names
+# the font under its real name for a reader who has it, then the round system face of
+# Apple devices, then the shop's fallbacks.
+email-heading = ["Baloo 2", "Baloo", "ui-rounded", "Trebuchet MS", "Segoe UI", "sans-serif"]
 mono = ["SF Mono", "Menlo", "Consolas", "monospace"]
 
 [font-size]
@@ -198,6 +202,8 @@ shop-disc-lg = "5.25rem"
 shop-dot = "0.5rem"
 shop-hero-art = "20rem"
 shop-photo = "9rem"
+# The width of the card in an email to customers (ADR 0069): 600px.
+email = "37.5rem"
 
 # ring: the logo's double ring (ink, paper, ink) around round and pill elements. It adds
 # 7px outside the element; leave at least --space-2 around it. Its colours must be

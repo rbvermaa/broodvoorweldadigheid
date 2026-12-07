@@ -1207,3 +1207,81 @@ fn every_shop_tone_colours_its_panel() {
         );
     }
 }
+
+/// The shop look of emails (ADR 0069) uses only text and background colours that are a
+/// `[[pair]]`, which the build holds to WCAG AA. A rule that sets a background sets the
+/// text colour with it; any other text colour must pass on every background but the
+/// button's, which holds only its own link.
+#[test]
+fn email_text_colours_are_checked_pairs() {
+    const NO_TEXT: [&str; 2] = [".mail-page", ".mail-card"];
+    const BUTTON: [&str; 2] = [".mail-button-cell", ".mail-button"];
+    let source = std::fs::read_to_string(repo().join("design/tokens.toml")).expect("read");
+    let tokens: toml::Table = toml::from_str(&source).expect("tokens.toml");
+    let pairs: BTreeSet<(String, String)> = tokens["pair"]
+        .as_array()
+        .expect("[[pair]]")
+        .iter()
+        .map(|pair| {
+            let name = |key: &str| pair[key].as_str().expect("a colour name").to_owned();
+            (name("foreground"), name("background"))
+        })
+        .collect();
+    let css = std::fs::read_to_string(repo().join("design/email.css")).expect("email.css");
+    let colour = |declarations: &[String], property: &str| {
+        declarations.iter().find_map(|declaration| {
+            let (name, value) = declaration.split_once(':')?;
+            (name.trim() == property).then(|| {
+                value
+                    .trim()
+                    .strip_prefix("var(--color-")
+                    .and_then(|value| value.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("{declaration} is not one colour token"))
+                    .to_owned()
+            })
+        })
+    };
+    let rules: Vec<(String, Option<String>, Option<String>)> = css_rules(&css)
+        .into_iter()
+        .filter(|(selector, _)| selector.starts_with(".mail-"))
+        .map(|(selector, declarations)| {
+            assert!(
+                colour(&declarations, "background").is_none(),
+                "{selector}: use background-color"
+            );
+            let background = colour(&declarations, "background-color");
+            let text = colour(&declarations, "color");
+            (selector, background, text)
+        })
+        .collect();
+    let surfaces: BTreeSet<&String> = rules
+        .iter()
+        .filter(|(selector, ..)| !BUTTON.contains(&selector.as_str()))
+        .filter_map(|(_, background, _)| background.as_ref())
+        .collect();
+    assert!(surfaces.len() >= 3, "found only {surfaces:?}");
+    let mut checked = 0;
+    for (selector, background, text) in &rules {
+        let on: Vec<&String> = match (background, text) {
+            (Some(background), Some(_)) => vec![background],
+            (Some(_), None) => {
+                assert!(
+                    NO_TEXT.contains(&selector.as_str()),
+                    "{selector} sets a background without a text colour"
+                );
+                continue;
+            }
+            (None, Some(_)) => surfaces.iter().copied().collect(),
+            (None, None) => continue,
+        };
+        let text = text.as_ref().expect("a text colour");
+        for background in on {
+            assert!(
+                pairs.contains(&(text.clone(), background.clone())),
+                "{selector}: {text} on {background} is not a [[pair]]"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 20, "checked only {checked} combinations");
+}

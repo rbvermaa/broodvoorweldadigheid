@@ -6,7 +6,16 @@ use askama::Template;
 
 use crate::style::{self, StyleError};
 
+/// Which layout an email gets: the shop's for customers, the back office's for staff and
+/// the bakery itself (ADR 0069).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    Shop,
+    Staff,
+}
+
 pub(crate) struct Content {
+    pub look: Look,
     /// `<html lang>` of the translator that wrote the texts.
     pub lang: &'static str,
     pub subject: String,
@@ -62,8 +71,14 @@ pub(crate) struct Row {
 }
 
 #[derive(Template)]
-#[template(path = "email/layout.html")]
-struct Html<'a> {
+#[template(path = "email/shop.html")]
+struct ShopHtml<'a> {
+    content: &'a Content,
+}
+
+#[derive(Template)]
+#[template(path = "email/staff.html")]
+struct StaffHtml<'a> {
     content: &'a Content,
 }
 
@@ -77,7 +92,10 @@ pub enum RenderError {
 
 impl Content {
     pub fn html(&self) -> Result<String, RenderError> {
-        let html = Html { content: self }.render()?;
+        let html = match self.look {
+            Look::Shop => ShopHtml { content: self }.render()?,
+            Look::Staff => StaffHtml { content: self }.render()?,
+        };
         Ok(style::inline(&html)?)
     }
 

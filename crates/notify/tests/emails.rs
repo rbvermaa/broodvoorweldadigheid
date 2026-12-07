@@ -1057,3 +1057,299 @@ fn addresses_are_checked_without_composing() {
         "the SMTP layer refuses domain literals in Reply-To"
     );
 }
+
+const STATUS_URL: &str =
+    "https://broodvoorweldadigheid.nl/bestelling/0b5e7c2a-1111-4222-8333-944455556666";
+
+/// One email of every kind with the links its reader must be able to follow.
+fn one_of_every_kind() -> Vec<(Email, Vec<&'static str>)> {
+    let i18n = i18n();
+    let company = company();
+    let c = Composer::new(&i18n, &company);
+    let english = Translator::english().expect("English texts");
+    let s = Composer::new(&english, &company);
+    let test = notify::test_message(&i18n, "owner@example.org", ts("2026-12-07T09:30:00Z"))
+        .map(|outgoing| outgoing.email);
+    vec![
+        (c.account_deleted("klant@example.org"), vec![]),
+        (c.contact_message(&contact()), vec![]),
+        (
+            c.donation_moved(&DonationMoved {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                amount: Money::from_cents(3275),
+                charity: "Hospice Steenwijk".to_owned(),
+                drop_date: date(2027, 3, 13),
+                status_url: STATUS_URL.to_owned(),
+            }),
+            vec![STATUS_URL],
+        ),
+        (
+            c.drop_alert(&drop_alert(DropAlertKind::MenuPublished)),
+            vec![
+                "https://broodvoorweldadigheid.nl/drops/2026-12-05",
+                "https://broodvoorweldadigheid.nl/drop-alerts/afmelden/tok3n",
+            ],
+        ),
+        (
+            c.drop_alert(&drop_alert(DropAlertKind::OrderingOpen)),
+            vec![
+                "https://broodvoorweldadigheid.nl/drops/2026-12-05",
+                "https://broodvoorweldadigheid.nl/drop-alerts/afmelden/tok3n",
+            ],
+        ),
+        (
+            c.login_link(&LoginLink {
+                to: "klant@example.org".to_owned(),
+                login_url: "https://broodvoorweldadigheid.nl/inloggen/tok3n".to_owned(),
+                valid_minutes: 30,
+            }),
+            vec!["https://broodvoorweldadigheid.nl/inloggen/tok3n"],
+        ),
+        (
+            c.order_cancelled(&OrderCancelled {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                drop_date: DROP,
+                refund: Some(Money::from_cents(3275)),
+            }),
+            vec![],
+        ),
+        (
+            c.order_confirmation(&confirmation(Donation::Charity {
+                name: "Voedselbank Westerkwartier".to_owned(),
+            })),
+            vec![STATUS_URL],
+        ),
+        (
+            c.order_confirmation(&confirmation(Donation::Saved {
+                choose_url: "https://broodvoorweldadigheid.nl/kies/tok3n".to_owned(),
+                choose_by: date(2026, 12, 19),
+            })),
+            vec![STATUS_URL, "https://broodvoorweldadigheid.nl/kies/tok3n"],
+        ),
+        (c.order_on_account(&on_account()), vec![]),
+        (
+            c.pickup_moved(&PickupMoved {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                pickup: pickup(),
+            }),
+            vec![],
+        ),
+        (
+            c.pickup_reminder(&PickupReminder {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                pickup: pickup(),
+                items: vec![Item {
+                    qty: 2,
+                    product: "Desem wit".to_owned(),
+                }],
+            }),
+            vec![],
+        ),
+        (
+            c.sick_day_cancelled(&SickDayCancelled {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                drop_date: DROP,
+                message: "Ik ben ziek.".to_owned(),
+                refund: None,
+            }),
+            vec![],
+        ),
+        (
+            s.staff_login_link(&LoginLink {
+                to: "bas@example.org".to_owned(),
+                login_url: "https://broodvoorweldadigheid.nl/staff/login/link/tok3n".to_owned(),
+                valid_minutes: 15,
+            }),
+            vec!["https://broodvoorweldadigheid.nl/staff/login/link/tok3n"],
+        ),
+        (
+            s.staff_passkey_changed(&PasskeyChanged {
+                to: "eigenaar@example.org".to_owned(),
+                staff_name: "Bas".to_owned(),
+                passkey_name: "Work phone".to_owned(),
+                change: PasskeyChange::Added,
+                at: "Tuesday 1 December 2026, 09:00".to_owned(),
+            }),
+            vec![],
+        ),
+        (
+            c.subscription_confirmation(&SubscriptionConfirmation {
+                to: "abonnee@example.org".to_owned(),
+                confirm_url: "https://broodvoorweldadigheid.nl/drop-alerts/bevestig/tok3n"
+                    .to_owned(),
+            }),
+            vec!["https://broodvoorweldadigheid.nl/drop-alerts/bevestig/tok3n"],
+        ),
+        (test, vec![]),
+        (
+            c.vote_confirmation(&VoteConfirmation {
+                to: "stemmer@example.org".to_owned(),
+                poll: "Welk brood bakken we in december?".to_owned(),
+                choice: "Spelt-walnoot".to_owned(),
+                confirm_url: "https://broodvoorweldadigheid.nl/stemmen/bevestig/tok3n".to_owned(),
+            }),
+            vec!["https://broodvoorweldadigheid.nl/stemmen/bevestig/tok3n"],
+        ),
+    ]
+    .into_iter()
+    .map(|(email, links)| (email.expect("compose"), links))
+    .collect()
+}
+
+fn count(haystack: &str, needle: &str) -> usize {
+    haystack.matches(needle).count()
+}
+
+#[test]
+fn every_kind_keeps_its_links_in_both_parts() {
+    let emails = one_of_every_kind();
+    for kind in EmailKind::ALL {
+        assert!(
+            emails.iter().any(|(email, _)| email.kind == kind),
+            "{kind:?}"
+        );
+    }
+    for (email, links) in emails {
+        let kind = email.kind;
+        for link in &links {
+            assert_eq!(
+                count(&email.html, &format!(" href=\"{link}\"")),
+                1,
+                "{kind:?}: {link}"
+            );
+            assert!(email.text.contains(link), "{kind:?}: {link}");
+        }
+        assert_eq!(count(&email.html, " href=\""), links.len(), "{kind:?}");
+        assert_eq!(count(&email.text, "https://"), links.len(), "{kind:?}");
+        let alert = kind == EmailKind::DropAlert;
+        assert_eq!(email.list_unsubscribe.is_some(), alert, "{kind:?}");
+        assert_eq!(mime(email).contains("List-Unsubscribe"), alert, "{kind:?}");
+    }
+}
+
+/// ADR 0069: customers get the shop's colours and fonts, taken from the shop tokens;
+/// staff and the bakery keep the back-office look.
+#[test]
+fn mails_to_customers_have_the_shop_look_and_staff_mails_the_old_one() {
+    let tokens = notify::style::token_values().expect("tokens");
+    let colour = |name: &str| format!("color: {};", tokens[&format!("--color-{name}")]);
+    let font = |name: &str| {
+        format!(
+            "font-family: {};",
+            tokens[&format!("--font-{name}")].replace('"', "'")
+        )
+    };
+    for (email, _) in one_of_every_kind() {
+        let kind = email.kind;
+        let html = &email.html;
+        let shop = [
+            format!("background-{}", colour("shop-paper")),
+            format!("background-{}", colour("shop-peach")),
+            colour("shop-ink"),
+            font("email-heading"),
+            font("shop-body"),
+            "max-width: 600px;".to_owned(),
+            "<table role=\"presentation\" width=\"600\"".to_owned(),
+        ];
+        let staff = [
+            format!("solid {};", tokens["--color-border"]),
+            font("heading"),
+            font("body"),
+            "text-transform: uppercase;".to_owned(),
+        ];
+        let (present, absent) = if kind.is_for_customers() {
+            (&shop[..], &staff[..])
+        } else {
+            (&staff[..], &shop[..])
+        };
+        for style in present {
+            assert!(html.contains(style.as_str()), "{kind:?} lacks {style}");
+        }
+        for style in absent {
+            assert!(!html.contains(style.as_str()), "{kind:?} has {style}");
+        }
+        for remote in [
+            "<img", "<link", "<script", "<style", "url(", "@import", "http://",
+        ] {
+            assert!(!html.contains(remote), "{kind:?} has {remote}");
+        }
+        assert!(!html.contains(" class=\""), "{kind:?}");
+        assert!(html.contains("<meta name=\"color-scheme\" content=\"light\">"));
+    }
+}
+
+#[test]
+fn the_bread_drop_row_is_left_out_when_the_pickup_is_on_the_bake_date() {
+    let i18n = i18n();
+    let company = company();
+    let c = Composer::new(&i18n, &company);
+    let same_day = [
+        c.order_confirmation(&confirmation(Donation::NormalSale)),
+        c.order_on_account(&on_account()),
+    ];
+    for email in same_day {
+        let email = email.expect("compose");
+        assert!(!email.text.contains("Bread Drop: "), "{}", email.text);
+        assert!(!email.html.contains(">Bread Drop<"), "{}", email.html);
+        for part in [&email.text, &email.html] {
+            assert_eq!(count(part, "zaterdag 5 december 2026"), 1, "{part}");
+            assert!(part.contains("zaterdag 5 december 2026, 11:00–12:00"));
+        }
+    }
+
+    let sunday = Pickup {
+        starts: ts("2026-12-06T10:00:00Z"),
+        ends: ts("2026-12-06T11:00:00Z"),
+        ..pickup()
+    };
+    let other_day = [
+        c.order_confirmation(&OrderConfirmation {
+            pickup: sunday.clone(),
+            ..confirmation(Donation::NormalSale)
+        }),
+        c.order_on_account(&OnAccountConfirmation {
+            pickup: sunday,
+            ..on_account()
+        }),
+    ];
+    for email in other_day {
+        let email = email.expect("compose");
+        assert!(
+            email.text.contains(
+                "Bread Drop: zaterdag 5 december 2026\nOphaalmoment: zondag 6 december 2026, 11:00–12:00\n"
+            ),
+            "{}",
+            email.text
+        );
+        assert!(email.html.contains(">Bread Drop<"), "{}", email.html);
+        assert!(email.html.contains("zaterdag 5 december 2026<"));
+        assert!(email.html.contains("zondag 6 december 2026, 11:00–12:00"));
+    }
+}
+
+/// The pickup's date is compared in Amsterdam: 23:30 UTC on Friday is Saturday there.
+#[test]
+fn the_pickup_date_is_the_amsterdam_date() {
+    let late = OrderConfirmation {
+        pickup: Pickup {
+            starts: ts("2026-12-04T23:30:00Z"),
+            ends: ts("2026-12-05T00:30:00Z"),
+            ..pickup()
+        },
+        ..confirmation(Donation::NormalSale)
+    };
+    let email = compose(|c| c.order_confirmation(&late));
+    assert!(!email.text.contains("Bread Drop: "), "{}", email.text);
+    assert!(
+        email
+            .text
+            .contains("Ophaalmoment: zaterdag 5 december 2026, 00:30–01:30"),
+        "{}",
+        email.text
+    );
+}
