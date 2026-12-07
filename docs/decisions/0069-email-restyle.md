@@ -36,3 +36,11 @@ Open:
   mail to check. Look first at a 320px phone, at dark mode and at Outlook on Windows.
 - A logo in emails needs a version of the PNG with a transparent or peach background and
   the public URL in `notify`.
+
+## The Bread Drop row (2026-12-07)
+
+| Choice | Why |
+|---|---|
+| The order confirmation and the order on account leave out the row "Bread Drop" when the ophaalmoment is on the bakdatum, in the HTML and in the text. When the two dates differ, both rows stay | Owner, 2026-12-07: the same date twice, one under the other. Staff can move a moment to another day, and then the bakdatum is news |
+| The dates are compared in Amsterdam time | The ophaalmoment is shown in that time |
+| The reminder, the moved pickup and the drop alert are unchanged | They never had a Bread Drop row. The two cancel mails name the bakdatum in a sentence and show no ophaalmoment |

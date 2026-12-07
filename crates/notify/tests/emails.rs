@@ -1282,3 +1282,74 @@ fn mails_to_customers_have_the_shop_look_and_staff_mails_the_old_one() {
         assert!(html.contains("<meta name=\"color-scheme\" content=\"light\">"));
     }
 }
+
+#[test]
+fn the_bread_drop_row_is_left_out_when_the_pickup_is_on_the_bake_date() {
+    let i18n = i18n();
+    let company = company();
+    let c = Composer::new(&i18n, &company);
+    let same_day = [
+        c.order_confirmation(&confirmation(Donation::NormalSale)),
+        c.order_on_account(&on_account()),
+    ];
+    for email in same_day {
+        let email = email.expect("compose");
+        assert!(!email.text.contains("Bread Drop: "), "{}", email.text);
+        assert!(!email.html.contains(">Bread Drop<"), "{}", email.html);
+        for part in [&email.text, &email.html] {
+            assert_eq!(count(part, "zaterdag 5 december 2026"), 1, "{part}");
+            assert!(part.contains("zaterdag 5 december 2026, 11:00–12:00"));
+        }
+    }
+
+    let sunday = Pickup {
+        starts: ts("2026-12-06T10:00:00Z"),
+        ends: ts("2026-12-06T11:00:00Z"),
+        ..pickup()
+    };
+    let other_day = [
+        c.order_confirmation(&OrderConfirmation {
+            pickup: sunday.clone(),
+            ..confirmation(Donation::NormalSale)
+        }),
+        c.order_on_account(&OnAccountConfirmation {
+            pickup: sunday,
+            ..on_account()
+        }),
+    ];
+    for email in other_day {
+        let email = email.expect("compose");
+        assert!(
+            email.text.contains(
+                "Bread Drop: zaterdag 5 december 2026\nOphaalmoment: zondag 6 december 2026, 11:00–12:00\n"
+            ),
+            "{}",
+            email.text
+        );
+        assert!(email.html.contains(">Bread Drop<"), "{}", email.html);
+        assert!(email.html.contains("zaterdag 5 december 2026<"));
+        assert!(email.html.contains("zondag 6 december 2026, 11:00–12:00"));
+    }
+}
+
+/// The pickup's date is compared in Amsterdam: 23:30 UTC on Friday is Saturday there.
+#[test]
+fn the_pickup_date_is_the_amsterdam_date() {
+    let late = OrderConfirmation {
+        pickup: Pickup {
+            starts: ts("2026-12-04T23:30:00Z"),
+            ends: ts("2026-12-05T00:30:00Z"),
+            ..pickup()
+        },
+        ..confirmation(Donation::NormalSale)
+    };
+    let email = compose(|c| c.order_confirmation(&late));
+    assert!(!email.text.contains("Bread Drop: "), "{}", email.text);
+    assert!(
+        email
+            .text
+            .contains("Ophaalmoment: zaterdag 5 december 2026, 00:30–01:30"),
+        "{}",
+        email.text
+    );
+}

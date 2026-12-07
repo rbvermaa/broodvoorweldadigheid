@@ -336,12 +336,7 @@ impl<'a> Composer<'a> {
         let number = order.order_number.as_str();
         let mut blocks = vec![
             Block::Paragraph(self.t("email-order-confirmation-intro", &[])?),
-            Block::Facts(vec![
-                self.fact("email-label-order", number.to_owned())?,
-                self.fact("email-label-drop", self.i18n.long_date(order.drop_date))?,
-                self.fact("email-label-pickup", self.moment(&order.pickup)?)?,
-                self.fact("email-label-location", self.place(&order.pickup)?)?,
-            ]),
+            Block::Facts(self.order_facts(number, order.drop_date, &order.pickup)?),
             Block::Lines(self.lines(&order.lines)?),
         ];
         match &order.donation {
@@ -393,12 +388,7 @@ impl<'a> Composer<'a> {
         let number = order.order_number.as_str();
         let blocks = vec![
             Block::Paragraph(self.t("email-on-account-intro", &[])?),
-            Block::Facts(vec![
-                self.fact("email-label-order", number.to_owned())?,
-                self.fact("email-label-drop", self.i18n.long_date(order.drop_date))?,
-                self.fact("email-label-pickup", self.moment(&order.pickup)?)?,
-                self.fact("email-label-location", self.place(&order.pickup)?)?,
-            ]),
+            Block::Facts(self.order_facts(number, order.drop_date, &order.pickup)?),
             Block::Lines(self.lines(&order.lines)?),
             Block::Paragraph(self.t("email-on-account-invoice", &[])?),
             Block::Paragraph(self.t("email-questions", &[])?),
@@ -900,6 +890,22 @@ impl<'a> Composer<'a> {
             label: self.t(label, &[])?,
             value,
         })
+    }
+
+    /// The Bread Drop row is left out when the ophaalmoment names the same date.
+    fn order_facts(
+        &self,
+        number: &str,
+        drop_date: Date,
+        pickup: &Pickup,
+    ) -> Result<Vec<Fact>, I18nError> {
+        let mut facts = vec![self.fact("email-label-order", number.to_owned())?];
+        if self.zone.date(pickup.starts) != drop_date {
+            facts.push(self.fact("email-label-drop", self.i18n.long_date(drop_date))?);
+        }
+        facts.push(self.fact("email-label-pickup", self.moment(pickup)?)?);
+        facts.push(self.fact("email-label-location", self.place(pickup)?)?);
+        Ok(facts)
     }
 
     fn greeting(&self, name: Option<&str>) -> Result<String, I18nError> {
