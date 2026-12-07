@@ -156,6 +156,7 @@ Recipe import reads photos with a vision model that runs on the Mac, not in Dock
 
     make ai-server    # llama.cpp with Metal on 127.0.0.1:8081; Ctrl-C stops it
     make ai-check     # reads a synthetic recipe and prints the JSON
+    make ai-ui        # opens the chat page llama.cpp serves on the same port
 
 The first start downloads the model, about 6 GB, into `~/.cache/huggingface`; later starts
 take a few seconds. The server in the stack finds the model at

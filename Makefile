@@ -7,6 +7,7 @@
 #   make migrations-lock        record new migrations; a db test refuses edited or unlisted ones
 #   make ai-server              run the recipe-import model on 127.0.0.1:8081 (first start downloads ~6 GB)
 #   make ai-check               send a synthetic recipe image to it and print the JSON
+#   make ai-ui                  open the chat page of make ai-server in the browser
 #   make logo                   remake design/logo.png, favicon.png and apple-touch-icon.png
 #   make up / make down         run the Compose stack in deploy/ (needs deploy/secrets, see deploy/README.md)
 #   make up LAN=1               also at https://<Mac LAN address>:8443 for a phone on the wifi (LAN_IP=... overrides en0)
@@ -115,7 +116,7 @@ STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
 	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
 	backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
-	backup-unschedule ai-server ai-check
+	backup-unschedule ai-server ai-check ai-ui
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -303,6 +304,11 @@ LLAMA_SERVER := nix shell --inputs-from . nixpkgs\#llama-cpp --command llama-ser
 ai-server: ## Run the recipe-import model on AI_HOST:AI_PORT (127.0.0.1:8081); the first start downloads it
 	$(LLAMA_SERVER) --hf-repo $(AI_HF_REPO) --alias $(AI_MODEL) --host $(AI_HOST) --port $(AI_PORT) \
 		--ctx-size 32768 --parallel 1
+
+AI_UI_URL := http://$(if $(filter 0.0.0.0,$(AI_HOST)),127.0.0.1,$(AI_HOST)):$(AI_PORT)/
+ai-ui: ## Open the chat page that make ai-server serves (llama.cpp's own web UI)
+	@echo "$(AI_UI_URL)  (needs make ai-server running)"
+	@if command -v open >/dev/null 2>&1; then open "$(AI_UI_URL)"; fi
 
 ai-check: export AI_CHECK_IMAGE = $(IMAGE)
 ai-check: export AI_BASE_URL = http://$(if $(filter 0.0.0.0,$(AI_HOST)),127.0.0.1,$(AI_HOST)):$(AI_PORT)
