@@ -137,7 +137,12 @@ Staff, their passkeys and their sign-in links are in the database, so they come 
 it. Runs from before Kanidm was removed (ADR 0063) also hold a `kanidm` part; restoring
 skips it.
 
-The server sends email through Mailpit (`SMTP_HOST=mailpit`). Order emails need the
+The server sends email through Mailpit (`SMTP_HOST=mailpit`). `make mail-test TO=you@example.org`
+sends one test email the same way. A real relay with a login, the `BVW_SMTP_*` variables
+and the go-live checks are in [docs/go-live.md](../docs/go-live.md). Replies from customers go to
+`BVW_CONTACT_EMAIL` (ADR 0068). `BVW_*` values can live in `deploy/.env`.
+
+Order emails need the
 company's address and KvK number, which have no form yet; until they are set, payments
 go through without an email and the server logs why. For the local stack:
 
