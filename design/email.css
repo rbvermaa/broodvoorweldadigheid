@@ -1,6 +1,6 @@
-/* Email layout for templates/email/. Never linked from a page: crates/notify turns these
+/* Email layouts for templates/email/. Never linked from a page: crates/notify turns these
    rules into style attributes when it renders an email (ADR 0014). Single-class selectors
-   only. */
+   only. The email-* rules are the back-office look, for emails to staff. */
 .email-body {
   margin: 0;
   padding: 0;
@@ -180,5 +180,255 @@
 
 .email-link {
   color: var(--color-text);
+  text-decoration: underline;
+}
+
+/* Emails to customers, in the shop's look (ADR 0069): templates/email/shop.html. The
+   rules above stay for emails to staff. A cell that sets a background also sets its text
+   colour, so a client that darkens one darkens both. The mso- properties are read by
+   Outlook on Windows only. */
+.mail-body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-shop-paper);
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  line-height: var(--line-height-normal);
+}
+
+.mail-page {
+  background-color: var(--color-shop-paper);
+}
+
+.mail-page-cell {
+  padding: var(--space-5) var(--space-3);
+}
+
+.mail-card {
+  max-width: var(--size-email);
+  border: var(--border-thin) solid var(--color-shop-line);
+  border-radius: var(--radius-shop-card);
+  border-collapse: separate;
+  border-spacing: 0;
+  background-color: var(--color-shop-card);
+}
+
+.mail-brand {
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  border-radius: var(--radius-shop-card) var(--radius-shop-card) 0 0;
+  background-color: var(--color-shop-peach);
+  color: var(--color-shop-ink);
+  font-family: var(--font-email-heading);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-shop-heading);
+  text-align: center;
+  mso-font-alt: Arial;
+}
+
+.mail-tagline {
+  color: var(--color-shop-ink-soft);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
+  mso-font-alt: Arial;
+}
+
+.mail-main {
+  padding: var(--space-5);
+  background-color: var(--color-shop-card);
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  line-height: var(--line-height-normal);
+  text-align: left;
+  mso-font-alt: Arial;
+}
+
+.mail-heading {
+  margin: 0 0 var(--space-4);
+  color: var(--color-shop-ink);
+  font-family: var(--font-email-heading);
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-shop-heading);
+  letter-spacing: var(--letter-spacing-shop-heading);
+  mso-font-alt: Arial;
+}
+
+.mail-text {
+  margin: 0 0 var(--space-4);
+}
+
+.mail-signoff {
+  margin: 0;
+}
+
+.mail-box {
+  width: 100%;
+  margin: 0 0 var(--space-4);
+  border-radius: var(--radius-shop-field);
+  border-collapse: separate;
+  border-spacing: 0;
+  background-color: var(--color-shop-paper);
+  color: var(--color-shop-ink);
+}
+
+.mail-quote {
+  padding: var(--space-3) var(--space-4);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  line-height: var(--line-height-normal);
+  text-align: left;
+  mso-font-alt: Arial;
+}
+
+.mail-fact-label {
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  color: var(--color-shop-ink-soft);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-normal);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+  mso-font-alt: Arial;
+}
+
+.mail-fact-value {
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-normal);
+  text-align: left;
+  vertical-align: top;
+  mso-font-alt: Arial;
+}
+
+.mail-table {
+  width: 100%;
+  margin: 0 0 var(--space-4);
+  border-collapse: collapse;
+  color: var(--color-shop-ink);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  line-height: var(--line-height-normal);
+  mso-font-alt: Arial;
+}
+
+.mail-head {
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border-bottom: var(--border-thin) solid var(--color-shop-edge);
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+}
+
+.mail-head-number {
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
+  border-bottom: var(--border-thin) solid var(--color-shop-edge);
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: right;
+}
+
+.mail-cell {
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border-bottom: var(--border-thin) solid var(--color-shop-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mail-cell-number {
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
+  border-bottom: var(--border-thin) solid var(--color-shop-line);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.mail-note {
+  display: block;
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+}
+
+.mail-total {
+  padding: var(--space-3) 0 0;
+  font-weight: var(--font-weight-bold);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mail-vat {
+  padding: var(--space-1) 0 0;
+  color: var(--color-shop-ink-soft);
+  font-size: var(--font-size-sm);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mail-items {
+  margin: 0 0 var(--space-4);
+  padding: 0 0 0 var(--space-5);
+}
+
+.mail-item {
+  margin: 0 0 var(--space-1);
+}
+
+.mail-action {
+  margin: var(--space-5) 0;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.mail-button-cell {
+  border-radius: var(--radius-full);
+  background-color: var(--color-shop-ink);
+  color: var(--color-shop-paper);
+  mso-padding-alt: var(--space-3) var(--space-5);
+}
+
+.mail-button {
+  display: inline-block;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-full);
+  background-color: var(--color-shop-ink);
+  color: var(--color-shop-paper);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-shop-body);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  text-decoration: none;
+  mso-font-alt: Arial;
+}
+
+.mail-footer {
+  padding: var(--space-4) var(--space-5);
+  border-top: var(--border-thin) solid var(--color-shop-line);
+  border-radius: 0 0 var(--radius-shop-card) var(--radius-shop-card);
+  background-color: var(--color-shop-card);
+  color: var(--color-shop-ink-soft);
+  font-family: var(--font-shop-body);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  text-align: center;
+  mso-font-alt: Arial;
+}
+
+.mail-footer-text {
+  margin: var(--space-1) 0;
+}
+
+.mail-link {
+  color: var(--color-shop-ink-soft);
   text-decoration: underline;
 }

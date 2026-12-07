@@ -8,7 +8,7 @@ use i18n::{Amsterdam, FluentArgs, I18nError, Translator};
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use crate::content::{Block, Content, Fact, Lines, Link, RenderError, Row};
+use crate::content::{Block, Content, Fact, Lines, Link, Look, RenderError, Row};
 use crate::email::{Email, EmailKind};
 
 mod staff;
@@ -575,7 +575,12 @@ impl<'a> Composer<'a> {
     /// # Errors
     /// See [`Composer::order_confirmation`].
     pub fn drop_mail(&self, news: &DropNews) -> Result<DropMail, ComposeError> {
-        let content = self.content(self.drop_news(news)?, String::new(), "email-signoff")?;
+        let content = self.content(
+            Look::Shop,
+            self.drop_news(news)?,
+            String::new(),
+            "email-signoff",
+        )?;
         Ok(DropMail {
             text: content.body_text(),
             subject: content.subject,
@@ -834,7 +839,12 @@ impl<'a> Composer<'a> {
         signoff: &str,
     ) -> Result<Email, ComposeError> {
         let to = address(to)?;
-        let content = self.content(parts, company, signoff)?;
+        let look = if kind.is_for_customers() {
+            Look::Shop
+        } else {
+            Look::Staff
+        };
+        let content = self.content(look, parts, company, signoff)?;
         Ok(Email {
             kind,
             to,
@@ -847,12 +857,19 @@ impl<'a> Composer<'a> {
         })
     }
 
-    fn content(&self, parts: Parts, company: String, signoff: &str) -> Result<Content, I18nError> {
+    fn content(
+        &self,
+        look: Look,
+        parts: Parts,
+        company: String,
+        signoff: &str,
+    ) -> Result<Content, I18nError> {
         let reason = match parts.unsubscribe {
             Some(_) => Some(self.t("email-drop-reason", &[])?),
             None => None,
         };
         Ok(Content {
+            look,
             lang: self.i18n.locale().html_lang(),
             subject: parts.subject,
             brand: self.t("app-name", &[])?,
