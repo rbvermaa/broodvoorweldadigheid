@@ -40,6 +40,15 @@
 <a class="chip" href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ text }}</a>
 {%- endmacro %}
 
+{# disclosure: what the caller block holds, folded away under one summary row; `open`
+   shows it unfolded. Works without JavaScript. #}
+{% macro disclosure(summary, open = false) %}
+<details class="disclosure"{% if open %} open{% endif %}>
+<summary class="disclosure-summary">{{ summary }}</summary>
+{{ caller() }}
+</details>
+{% endmacro %}
+
 {# Page patterns (ADR 0056). #}
 
 {# page_header: the title of a list page and one line about it. #}

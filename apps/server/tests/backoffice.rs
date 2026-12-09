@@ -4368,7 +4368,7 @@ async fn picked_up_orders_look_done_and_sort_after_the_open_ones(pool: PgPool) {
         "<span class=\"pill\">{}</span>",
         english("pickup-list-status-paid")
     ));
-    before.shows("class=\"pickup-actions\"");
+    before.shows("hx-disabled-elt=\"find button[type=submit]\"");
 
     let n = c.anna.id.get();
     let ticked = counter
@@ -6107,7 +6107,147 @@ async fn bake_day_page_is_titled_bread_drop_and_its_date(pool: PgPool) {
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let page = owner.get(&format!("/staff/bake-days/{}", day.get())).await;
     page.shows("<title>Bread Drop Saturday 5 December 2026 ·");
-    page.shows("<h1>Bread Drop Saturday 5 December 2026</h1>");
+    page.shows("<h1 id=\"detail-titel\">Bread Drop Saturday 5 December 2026</h1>");
+}
+
+/// Every form action and htmx request target on `page`, with its attribute.
+fn form_targets(page: &Reply) -> std::collections::BTreeSet<String> {
+    let mut targets = std::collections::BTreeSet::new();
+    for attribute in [" action=\"", " hx-post=\"", " hx-get=\""] {
+        for (at, _) in page.text.match_indices(attribute) {
+            let rest = &page.text[at + attribute.len()..];
+            let end = rest.find('"').expect("closing quote");
+            targets.insert(format!("{}{}", attribute.trim(), &rest[..end]));
+        }
+    }
+    targets
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bread_drop_page_puts_the_range_first_and_the_promotion_last(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/bake-days/{}", paid.day.get());
+    let h2 = |id: &str| format!(">{}</h2>", english(id));
+
+    let page = owner.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows("<a class=\"detail-back\" href=\"/staff/bake-days\">");
+    page.shows("<h1 id=\"detail-titel\">Bread Drop Saturday 5 December 2026</h1>");
+    page.shows(&format!(
+        "<span class=\"pill pill-ok\">{}</span>",
+        english("day-status-open")
+    ));
+    page.shows(&format!(
+        "<a href=\"{path}/orders\">{}</a>",
+        english_count("day-orders-link", 1)
+    ));
+    let mut markers = vec![
+        "class=\"detail-header\"".to_owned(),
+        english("day-close"),
+        format!("href=\"{path}/orders\""),
+        "<h2 id=\"aanbod-titel\">".to_owned(),
+        h2("day-schedule"),
+        h2("day-slots"),
+        h2("day-charity"),
+        "<h2 id=\"betaald\">".to_owned(),
+        "<details class=\"disclosure\">".to_owned(),
+        "<h2 id=\"nieuwsbrief-mail\">".to_owned(),
+    ];
+    if cfg!(feature = "ai") {
+        markers.push("<h2 id=\"instagram\">".to_owned());
+    }
+    markers.push("</details>".to_owned());
+    markers.push(h2("day-copy-title"));
+    let order: Vec<usize> = markers.iter().map(|m| position(&page, m)).collect();
+    assert!(order.is_sorted(), "{order:?}");
+
+    let mine = baker.get(&path).await;
+    assert_eq!(mine.status, StatusCode::OK, "{}", mine.text);
+    mine.lacks("<h2 id=\"betaald\">");
+    mine.shows("<h2 id=\"nieuwsbrief-mail\">");
+    mine.shows(&format!("href=\"{path}/orders\""));
+    drop_alerts(&pool, true).await;
+    let alerting = baker.get(&path).await;
+    alerting.lacks("<h2 id=\"nieuwsbrief-mail\">");
+    if cfg!(feature = "ai") {
+        mine.shows("<h2 id=\"instagram\">");
+        alerting.shows("<details class=\"disclosure\">");
+        alerting.shows("<h2 id=\"instagram\">");
+    } else {
+        alerting.lacks("<details class=\"disclosure\"");
+    }
+
+    sqlx::query(
+        r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, channel, payment_mode, status, total_cents, created_at)
+        SELECT number_year, number_seq + 1000, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, 'manual', 'on_account', 'confirmed', 650, created_at
+        FROM "order" WHERE id = $1"#,
+    )
+    .bind(paid.order.id.get())
+    .execute(&pool)
+    .await
+    .expect("order on account");
+    owner.get(&path).await.shows(&format!(
+        "<a href=\"{path}/orders\">{}</a>",
+        english_count("day-orders-link", 2)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bread_drop_page_keeps_every_form_and_link(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let path = format!("/staff/bake-days/{}", paid.day.get());
+    let page = owner.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    let targets = form_targets(&page);
+    for link in [
+        "extras",
+        "batches",
+        "production",
+        "ingredients",
+        "pickup-list",
+    ] {
+        page.shows(&format!("href=\"{path}/{link}\""));
+    }
+    page.shows(&format!(
+        "href=\"/staff/bake-days/{}/cancel",
+        paid.day.get()
+    ));
+    page.shows("href=\"/staff/reports/average-paid?van=2026-12-05&tot=2026-12-05\"");
+    page.shows("href=\"/staff/reports/donations?van=2026-12-05&tot=2026-12-05\"");
+    let mut expected: std::collections::BTreeSet<String> =
+        ["action=\"/staff/zoeken", "hx-get=\"/staff/zoeken"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    for (attribute, suffix) in [
+        ("action", "charity"),
+        ("action", "close"),
+        ("action", "copy"),
+        ("action", "range"),
+        ("action", "range/1"),
+        ("action", "range/1/remove"),
+        ("action", "repeat"),
+        ("action", "schedule"),
+        ("action", "slots"),
+        ("action", "slots/1"),
+        ("action", "slots/2"),
+        ("action", "slots/2/remove"),
+        ("hx-post", "close"),
+        ("hx-post", "range/1"),
+        ("hx-post", "range/1/remove"),
+        ("hx-post", "slots/1"),
+        ("hx-post", "slots/2/remove"),
+    ] {
+        expected.insert(format!("{attribute}=\"{path}/{suffix}"));
+    }
+    assert_eq!(targets, expected);
 }
 
 fn added(name: &str) -> String {
@@ -7804,6 +7944,7 @@ mod instagram {
             "id=\"instagram-latest\" hx-get=\"{path}\" hx-trigger=\"every 2s\" \
              hx-select=\"#instagram-latest\""
         ));
+        waiting.shows("<details class=\"disclosure\" open>");
 
         baker
             .post(&format!("{path}/instagram"), &[])
@@ -7814,6 +7955,7 @@ mod instagram {
         app.clock.advance(jiff::SignedDuration::from_hours(1));
         let stale = sign_in(&app, &staff(&pool, "Bakker Bea", Role::Baker).await).await;
         let lost = stale.get(&path).await;
+        lost.shows("<details class=\"disclosure\" open>");
         lost.shows(&english("instagram-failed"));
         lost.shows(&english("instagram-interrupted"));
         lost.lacks("hx-trigger=\"every 2s\"");
