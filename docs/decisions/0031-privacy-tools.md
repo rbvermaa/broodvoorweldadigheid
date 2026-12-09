@@ -26,12 +26,21 @@ F12 and the GDPR (AVG) row of the spec's Compliance table. Logic in `orders::pri
 
 Follow-ups:
 
-- Unconfirmed subscribers and old unsubscribe tokens (ADR 0021) are not cleaned up yet.
+- Old unsubscribe tokens (ADR 0021), and the address of someone who unsubscribed, are not
+  cleaned up yet.
 - The processing register and the processor agreements (spec, Compliance) are paperwork
   outside the system.
-- Orders that were never paid (hold expired) are kept and blanked like paid ones. They
-  are not business records and could be deleted, but they hold order numbers and audit
-  entries; deleting them needs its own rules.
 - A paid order not collected in its pickup window no longer blocks erasing. A late pickup
   at the counter then shows "verwijderd" as the name.
 - The JSON keys are English and the export has no Dutch explanation next to it.
+
+## Amendment 2026-12-09: unpaid orders, unconfirmed sign-ups and the privacy page
+
+| Choice | Why |
+|---|---|
+| The retention periods live in `domain::retention`: unpaid orders 30 days, unconfirmed sign-ups and votes 7 days (also the life of their confirmation links), outbox emails 90 days, vote addresses 30 days after the poll closed, business records 7 years. `notify` points its old constants at them | One place, which the job and the privacy page both read, so the page cannot state a period the code does not keep |
+| An online order that was never paid (cancelled, no `paid_at`, no paid or authorised payment, no refund due, no donation, not invoiced), whose hold ran out 30 days ago, is blanked like an erase: name `-`, no phone, no marketing wish, a new status token, an audit entry `unpaid_blanked` by `system:retention`. At most 200 per tick | The row is not deleted: its number, lines, payment attempts and audit entries point at it, and a payment that still completes must find it to be refunded. Order numbers are not invoice numbers (invoices are made by hand, F11a), so gaps would be allowed, but blanking needs no new rules for any of these |
+| A customer whose every order is such an order is erased with `orders::privacy::erase` (actor `system:retention`, no account-deleted email), unless signed in, subscribed to drop alerts, with marketing consent, or a business customer. Checked again under the customer row lock. At most 50 per tick, one transaction each | Otherwise their email address would stay for ever. The outbox is left to its own 90 days, so a sign-up confirmation sent in the same minute is not lost |
+| A guest's remembered last order no longer fills in the checkout once that order is blanked | It would show `-` as the name |
+| Drop-alert sign-ups never confirmed are deleted once their confirmation link ran out, or at once when it was withdrawn | The follow-up of ADR 0021 |
+| `/privacy` states, in Dutch, what is collected per form, who receives it (Mollie, the email relay), the cookie, the periods above and what the customer can do. The footer of every shop page and the checkout, contact, alert and vote forms link to it. The trade name, address and KvK number come from the company settings and show only once filled in | Visitors must be told (GDPR art. 13). The session cookie is functional only and set only from the first cart, checkout or login (ADR 0073), so there is nothing to ask consent for and no cookie banner |
