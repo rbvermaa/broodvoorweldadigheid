@@ -1,14 +1,15 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use domain::{
-    Clock, Money, NewPayment, OrderId, PaymentId, PaymentProvider, ProviderPaymentId, RefundId,
-    StaffUserId,
+    Clock, CreatedRefund, FeeCursor, FeePage, Money, NewPayment, OrderId, PaymentId,
+    PaymentProvider, ProviderFuture, ProviderPaymentId, RefundId, RefundRequest, StaffUserId,
 };
 use orders::audit;
 use orders::{
-    CancelReason, Error, Order, OrderStatus, PaidOutcome, PaymentReceived, RefundReason,
-    RefundState, cancel_day, cancel_paid, day_preview, issue, mark_paid, of_order, open_of_day,
-    refund_due_payment, to_do,
+    CancelReason, Error, Order, OrderStatus, PaidOutcome, PaymentReceived, RESUME_AFTER,
+    RefundReason, RefundState, cancel_day, cancel_paid, day_preview, issue, mark_paid, of_order,
+    open_of_day, refund_due_payment, resumable, resume, to_do,
 };
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, PgPool, Postgres};
@@ -775,4 +776,196 @@ async fn two_presses_at_once_ask_for_one_refund(pool: PgPool) {
     send(&mut conn, &mollie, &clock, a.id).await;
     send(&mut conn, &mollie, &clock, b.id).await;
     assert_eq!(mollie.refunds(&second), [Money::from_cents(450)]);
+}
+
+/// The fake provider, holding every refund call until released, so a test can act while a
+/// send is in progress.
+struct Held {
+    inner: Arc<FakePaymentProvider>,
+    entered: AtomicBool,
+    released: AtomicBool,
+}
+
+impl Held {
+    fn new(inner: Arc<FakePaymentProvider>) -> Self {
+        Self {
+            inner,
+            entered: AtomicBool::new(false),
+            released: AtomicBool::new(false),
+        }
+    }
+
+    async fn wait_until_entered(&self) {
+        while !self.entered.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    fn release(&self) {
+        self.released.store(true, Ordering::SeqCst);
+    }
+}
+
+impl PaymentProvider for Held {
+    fn create_payment<'a>(
+        &'a self,
+        request: &'a NewPayment,
+    ) -> ProviderFuture<'a, domain::CreatedPayment> {
+        self.inner.create_payment(request)
+    }
+
+    fn get_payment<'a>(
+        &'a self,
+        id: &'a ProviderPaymentId,
+    ) -> ProviderFuture<'a, domain::PaymentSnapshot> {
+        self.inner.get_payment(id)
+    }
+
+    fn refund<'a>(&'a self, request: &'a RefundRequest) -> ProviderFuture<'a, CreatedRefund> {
+        Box::pin(async move {
+            self.entered.store(true, Ordering::SeqCst);
+            while !self.released.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            self.inner.refund(request).await
+        })
+    }
+
+    fn list_payment_fees<'a>(
+        &'a self,
+        cursor: Option<&'a FeeCursor>,
+    ) -> ProviderFuture<'a, FeePage> {
+        self.inner.list_payment_fees(cursor)
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_tick_leaves_a_refund_a_request_is_sending_alone(pool: PgPool) {
+    let clock = Arc::new(wednesday());
+    let mollie = Arc::new(FakePaymentProvider::new());
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let (order, payment) = paid(&mut conn, &clock, &shop, bread, &mollie, 1).await;
+    let refund = cancel_paid(&mut conn, clock.as_ref(), order.id, BAS)
+        .await
+        .unwrap()
+        .refunds[0]
+        .id;
+    clock.advance(RESUME_AFTER);
+    let held = Arc::new(Held::new(Arc::clone(&mollie)));
+    let live = tokio::spawn({
+        let (pool, held, clock) = (pool.clone(), Arc::clone(&held), Arc::clone(&clock));
+        async move {
+            let mut conn = pool.acquire().await.unwrap();
+            issue(
+                &mut conn,
+                held.as_ref(),
+                clock.as_ref(),
+                refund,
+                "Terugbetaling",
+            )
+            .await
+            .unwrap()
+        }
+    });
+    held.wait_until_entered().await;
+
+    let listed = resumable(&mut conn, clock.now(), 10).await.unwrap();
+    assert_eq!(listed.len(), 1, "still requested while the call runs");
+    let skipped = resume(
+        &mut conn,
+        mollie.as_ref(),
+        clock.as_ref(),
+        refund,
+        "Terugbetaling",
+        &(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(skipped, None);
+    assert!(mollie.refunds(&payment).is_empty());
+
+    held.release();
+    let done = live.await.unwrap();
+    assert_eq!(done.state, RefundState::Done);
+    assert_eq!(done.attempts, 1);
+    let after = resume(
+        &mut conn,
+        mollie.as_ref(),
+        clock.as_ref(),
+        refund,
+        "Terugbetaling",
+        &(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after, None);
+    assert!(
+        resumable(&mut conn, clock.now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(mollie.refunds(&payment), [Money::from_cents(450)]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_press_while_the_tick_sends_waits_and_refunds_once(pool: PgPool) {
+    let clock = Arc::new(wednesday());
+    let mollie = Arc::new(FakePaymentProvider::new());
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let (order, payment) = paid(&mut conn, &clock, &shop, bread, &mollie, 1).await;
+    let refund = cancel_paid(&mut conn, clock.as_ref(), order.id, BAS)
+        .await
+        .unwrap()
+        .refunds[0]
+        .id;
+    clock.advance(RESUME_AFTER);
+    let held = Arc::new(Held::new(Arc::clone(&mollie)));
+    let tick = tokio::spawn({
+        let (pool, held, clock) = (pool.clone(), Arc::clone(&held), Arc::clone(&clock));
+        async move {
+            let mut conn = pool.acquire().await.unwrap();
+            resume(
+                &mut conn,
+                held.as_ref(),
+                clock.as_ref(),
+                refund,
+                "Terugbetaling",
+                &(),
+            )
+            .await
+            .unwrap()
+        }
+    });
+    held.wait_until_entered().await;
+    let press = tokio::spawn({
+        let (pool, mollie, clock) = (pool.clone(), Arc::clone(&mollie), Arc::clone(&clock));
+        async move {
+            let mut conn = pool.acquire().await.unwrap();
+            issue(
+                &mut conn,
+                mollie.as_ref(),
+                clock.as_ref(),
+                refund,
+                "Terugbetaling",
+            )
+            .await
+            .unwrap()
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!press.is_finished(), "the press waits for the row lock");
+
+    held.release();
+    let sent = tick.await.unwrap().unwrap();
+    let pressed = press.await.unwrap();
+    assert_eq!(sent.state, RefundState::Done);
+    assert_eq!(pressed, sent);
+    assert_eq!(mollie.refunds(&payment), [Money::from_cents(450)]);
 }

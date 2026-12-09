@@ -229,7 +229,11 @@ fn saturday(date: &str, charity: Option<CharityId>) -> NewBakeDay {
     }
 }
 
-async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDay) -> Drop {
+/// When drops of [`open_drop`] open: [`on_range`] opens such a drop once it has
+/// something to order; drops with another opening time stay planned.
+const OPEN_DROP_OPENS: &str = "2026-10-01T00:00:00Z";
+
+async fn open_drop(conn: &mut PgConnection, input: &NewBakeDay) -> Drop {
     let day = days::create(conn, input).await.unwrap();
     days::update_schedule(
         conn,
@@ -237,15 +241,12 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
         &Schedule {
             online_ordering: day.online_ordering,
             menu_publish_at: None,
-            opens_at: Some(ts("2026-10-01T00:00:00Z")),
+            opens_at: Some(ts(OPEN_DROP_OPENS)),
             cutoff_at: day.cutoff_at,
         },
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     Drop {
         day: day.id,
@@ -296,6 +297,18 @@ async fn on_range(conn: &mut PgConnection, day: BakeDayId, product: ProductId, m
     )
     .await
     .unwrap();
+    let draft = days::get(conn, day).await.unwrap();
+    if draft.status == bakedays::BakeDayStatus::Draft
+        && let Some(opens_at) = draft.opens_at.filter(|at| *at == ts(OPEN_DROP_OPENS))
+        && bakedays::ready::readiness(conn, day, opens_at)
+            .await
+            .unwrap()
+            .ready()
+    {
+        days::open(conn, &FakeClock::new(opens_at), day, Actor::System("test"))
+            .await
+            .unwrap();
+    }
 }
 
 async fn company_details(conn: &mut PgConnection) {
@@ -350,8 +363,8 @@ struct Bakery {
 async fn bakery(shop: &Shop) -> Bakery {
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let last = open_drop(&mut conn, &shop.clock, &saturday("2026-10-31", None)).await;
-    let next = open_drop(&mut conn, &shop.clock, &saturday("2026-11-07", None)).await;
+    let last = open_drop(&mut conn, &saturday("2026-10-31", None)).await;
+    let next = open_drop(&mut conn, &saturday("2026-11-07", None)).await;
     let landbrood = product(&mut conn, "Landbrood", 600, Some((400, 1500))).await;
     let rozijnen = product(&mut conn, "Rozijnenbrood", 450, None).await;
     on_range(&mut conn, last.day, landbrood, None).await;
@@ -914,8 +927,8 @@ async fn the_charity_choice_of_last_time_is_the_default(pool: PgPool) {
     .await
     .unwrap();
     let charity = Some(CharityId::new(voedselbank));
-    let last = open_drop(&mut conn, &shop.clock, &saturday("2026-10-31", charity)).await;
-    let next = open_drop(&mut conn, &shop.clock, &saturday("2026-11-07", charity)).await;
+    let last = open_drop(&mut conn, &saturday("2026-10-31", charity)).await;
+    let next = open_drop(&mut conn, &saturday("2026-11-07", charity)).await;
     let bread = product(&mut conn, "Landbrood", 600, None).await;
     on_range(&mut conn, last.day, bread, None).await;
     on_range(&mut conn, next.day, bread, None).await;

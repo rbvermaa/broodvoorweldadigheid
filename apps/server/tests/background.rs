@@ -26,6 +26,7 @@ fn mail(sender: Option<Arc<FakeEmailSender>>) -> jobs::Mail {
         i18n: Arc::clone(&i18n),
         links: Links::new("https://shop.example.org"),
         orders: Arc::new(OrderEmails::new(i18n, "https://shop.example.org")),
+        payments: Arc::new(testkit::FakePaymentProvider::new()),
     }
 }
 

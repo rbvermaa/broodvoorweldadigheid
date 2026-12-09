@@ -305,6 +305,7 @@ async fn a_day_that_opens_with_its_menu_gets_only_the_ordering_alert(pool: PgPoo
             Arc::new(i18n()),
             "https://shop.example.org",
         )),
+        payments: Arc::new(testkit::FakePaymentProvider::new()),
     };
     // The confirmation emails of setup() go out on the first tick too.
     clock.set(ts("2026-10-26T08:00:00Z"));

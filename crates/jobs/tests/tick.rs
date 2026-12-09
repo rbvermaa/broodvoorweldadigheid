@@ -290,6 +290,7 @@ async fn two_servers_work_the_queue_and_open_the_day_once(pool: PgPool) {
                     Arc::new(i18n::Translator::dutch().unwrap()),
                     "https://shop.example.org",
                 )),
+                payments: Arc::new(testkit::FakePaymentProvider::new()),
             },
             name.to_owned(),
             async {

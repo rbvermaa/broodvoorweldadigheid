@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,\n            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,\n            r.last_error, r.requested_by, p.refund_reason,\n            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS \"requested_at_us!\"\n        FROM refund r\n        JOIN payment p ON p.id = r.payment_id\n        JOIN \"order\" o ON o.id = p.order_id\n        WHERE p.order_id = $1 ORDER BY r.id",
+  "query": "SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,\n            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,\n            r.last_error, r.requested_by, p.refund_reason,\n            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS \"requested_at_us!\",\n            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us\n        FROM refund r\n        JOIN payment p ON p.id = r.payment_id\n        JOIN \"order\" o ON o.id = p.order_id\n        WHERE o.bake_day_id = $1 AND r.status <> 'done' AND NOT p.refund_due ORDER BY r.id",
   "describe": {
     "columns": [
       {
@@ -151,6 +151,12 @@
         "name": "requested_at_us!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "retry_at_us",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -172,8 +178,9 @@
       true,
       false,
       true,
+      null,
       null
     ]
   },
-  "hash": "109722f137397d78feaa55af4bb49a179dc3b3f23a6ed7adbd1ebacd6d32777c"
+  "hash": "62c4ec128cfcf72d33bf2fbaa9a23e7c09aefc5d5a4331c1fc4d27175e9d45da"
 }

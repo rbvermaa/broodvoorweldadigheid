@@ -135,9 +135,9 @@ Open:
 - Only the fake provider shows the refund flow; Mollie's real answers to a refund of a
   payment partly refunded in the dashboard are not checked. Such a refund fails and stays
   on Today with Mollie's error.
-- The email to the customer is queued after `issue` commits, outside its transaction, and
-  only by the call that moved the refund to done: a server stop between the two loses it,
-  and nothing resends it. A replay or a later press never mails again, also after the
-  outbox forgot its dedupe key.
+- The email to the customer is queued in the transaction that moves the refund to done
+  (ADR 0028, 2026-12-09), so a server stop cannot lose it. An email that cannot be built
+  there (company details missing) is only logged; the refund stays done. A replay or a later press never
+  mails again, also after the outbox forgot its dedupe key.
 - A refund due payment that Mollie reports partly refunded (`refunded_cents`, which nothing
   writes yet) gets no button; the rest is refunded in the dashboard.
