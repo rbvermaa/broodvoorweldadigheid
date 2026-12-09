@@ -819,3 +819,23 @@ async fn the_shop_menu_marks_the_current_page(pool: PgPool) {
         );
     }
 }
+
+#[tokio::test]
+async fn security_txt_points_at_private_reporting_without_an_email_address() {
+    let now: jiff::Timestamp = "2026-12-09T10:00:00Z".parse().expect("timestamp");
+    let app = server::router(
+        state(unused_pool()).with_clock(std::sync::Arc::new(testkit::FakeClock::new(now))),
+    );
+    let reply = get_path(&app, "/.well-known/security.txt").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(header(&reply, CONTENT_TYPE), "text/plain; charset=utf-8");
+    assert_eq!(
+        reply.body,
+        "Contact: https://github.com/rbvermaa/broodvoorweldadigheid/security/advisories/new\n\
+         Expires: 2027-12-09T10:00:00Z\n\
+         Policy: https://github.com/rbvermaa/broodvoorweldadigheid/blob/main/SECURITY.md\n\
+         Preferred-Languages: nl, en\n"
+    );
+    assert!(!reply.body.contains('@'));
+    assert_eq!(header(&reply, X_CONTENT_TYPE_OPTIONS), "nosniff");
+}

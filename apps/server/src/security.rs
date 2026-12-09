@@ -1,8 +1,12 @@
+use axum::extract::State;
 use axum::http::header::{
-    CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderName, HeaderValue, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
+use jiff::{SignedDuration, Timestamp};
+
+use crate::AppState;
 
 /// No inline scripts or styles: that also enforces the "no inline styles" rule from
 /// "Design system and UX" in the browser. The checkout form redirects to Mollie's hosted
@@ -46,4 +50,27 @@ pub async fn headers(uri: Uri, mut response: Response) -> Response {
         headers.insert(X_ROBOTS_TAG, HeaderValue::from_static("noindex"));
     }
     response
+}
+
+const REPO: &str = "https://github.com/rbvermaa/broodvoorweldadigheid";
+/// RFC 9116 asks for less than a year.
+const SECURITY_TXT_VALID: SignedDuration = SignedDuration::from_hours(365 * 24);
+
+/// `/.well-known/security.txt` (RFC 9116): reports go to GitHub's private vulnerability
+/// reporting, so it names no email address.
+pub async fn security_txt(State(state): State<AppState>) -> impl IntoResponse {
+    let expires = state
+        .clock
+        .now()
+        .checked_add(SECURITY_TXT_VALID)
+        .unwrap_or(Timestamp::MAX);
+    (
+        [(CONTENT_TYPE, "text/plain; charset=utf-8")],
+        format!(
+            "Contact: {REPO}/security/advisories/new\n\
+             Expires: {expires}\n\
+             Policy: {REPO}/blob/main/SECURITY.md\n\
+             Preferred-Languages: nl, en\n"
+        ),
+    )
 }
