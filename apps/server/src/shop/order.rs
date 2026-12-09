@@ -117,7 +117,9 @@ async fn situation(
             match orders::payability(conn, order, state.clock.now()).await? {
                 Err(Unpayable::HoldExpired) => Shown::Expired,
                 Err(Unpayable::DayFinal) => Shown::Cancelled,
-                Err(Unpayable::Settling | Unpayable::NotPending) => Shown::Waiting,
+                Err(Unpayable::Settling | Unpayable::JustStarted | Unpayable::NotPending) => {
+                    Shown::Waiting
+                }
                 next => {
                     retry = if next.is_ok() {
                         Retry::Offered
@@ -227,7 +229,9 @@ pub async fn page(
 }
 
 /// "Betaal opnieuw" (F5, ADR 0074): a new payment for an order that still waits for
-/// payment within its hold, and on to Mollie. Whoever has the status link may press it,
+/// payment within its hold, and on to Mollie. It first asks Mollie about the order's open
+/// payments: one the customer is paying right now (pending at Mollie, which sends no
+/// webhook for that) blocks a new one. Whoever has the status link may press it,
 /// as they may see the page; the checkout rate limit applies. An order that cannot be
 /// paid again goes back to its page, which says why.
 pub async fn pay_again(
@@ -239,17 +243,29 @@ pub async fn pay_again(
         Ok(csrf) => csrf,
         Err(err) => return server_error(&state, "cannot read the session", &err),
     };
-    let order = {
+    let (order, outstanding) = {
         let mut conn = match state.pool.acquire().await {
             Ok(conn) => conn,
             Err(err) => return server_error(&state, "no database connection", &err),
         };
-        match orders::order::by_status_token(&mut conn, &token).await {
+        let order = match orders::order::by_status_token(&mut conn, &token).await {
             Ok(order) => order,
             Err(orders::Error::NotFound) => return pages::error(&state, StatusCode::NOT_FOUND),
             Err(err) => return server_error(&state, "cannot load the order", &err),
+        };
+        match situation(&mut conn, &state, &order).await {
+            Ok(situation) => (order, situation.outstanding),
+            Err(err) => return server_error(&state, "cannot load the payment", &err),
         }
     };
+    for reference in outstanding {
+        let Ok(id) = ProviderPaymentId::new(reference) else {
+            continue;
+        };
+        if let Err(err) = super::settle(&state, &id).await {
+            tracing::warn!(error = %err, "cannot ask Mollie about the payment");
+        }
+    }
     match start_payment(&state, &order).await {
         Ok(Started::Pay(checkout_url)) => Redirect::to(&checkout_url).into_response(),
         Ok(Started::Unpayable) => Redirect::to(&format!("/bestelling/{token}")).into_response(),
@@ -402,7 +418,7 @@ fn status_view(
     let offered =
         situation.retry == Retry::Offered && matches!(shown, Shown::Waiting | Shown::Failed);
     Ok(StatusView {
-        poll: if shown == Shown::Waiting {
+        poll: if matches!(shown, Shown::Waiting | Shown::Failed) {
             format!("/bestelling/{}", answer.token)
         } else {
             String::new()
@@ -422,9 +438,7 @@ fn status_view(
         } else {
             String::new()
         },
-        again: if matches!(shown, Shown::Expired | Shown::Refund)
-            || (shown == Shown::Failed && situation.retry == Retry::Exhausted)
-        {
+        again: if matches!(shown, Shown::Expired | Shown::Refund) {
             drop_path(order.bake_day_id)
         } else {
             String::new()

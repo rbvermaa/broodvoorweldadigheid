@@ -1,8 +1,9 @@
 use domain::{Money, OrderId, PaymentStatus};
 use jiff::SignedDuration;
 use orders::{
-    Error, HOLD, MAX_PAYMENTS, OrderStatus, PaidOutcome, PaymentReceived, RefundReason, Unpayable,
-    mark_paid, next_payment, payment_started, payments_of, record_payment_status, refunds_due,
+    Error, HOLD, MAX_PAYMENTS, OPEN_GRACE, OrderStatus, PaidOutcome, PaymentReceived, RefundReason,
+    Unpayable, mark_paid, next_payment, payment_started, payments_of, record_payment_status,
+    refunds_due,
 };
 use sqlx::PgConnection;
 use sqlx::Postgres;
@@ -99,12 +100,17 @@ async fn a_failed_payment_is_followed_by_a_second_with_its_own_key_and_the_same_
     assert_eq!(after.status, OrderStatus::PendingPayment);
 
     assert_eq!(
+        refused(next_payment(&mut conn, &clock, order.id).await),
+        Unpayable::JustStarted
+    );
+    clock.advance(OPEN_GRACE);
+    assert_eq!(
         next_payment(&mut conn, &clock, order.id)
             .await
             .unwrap()
             .attempt,
         3,
-        "an open payment does not block another try"
+        "an open payment blocks another try only while the customer may still be paying it"
     );
 }
 

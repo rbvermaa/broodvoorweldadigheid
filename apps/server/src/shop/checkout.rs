@@ -9,7 +9,7 @@ use bakedays::calendar::PublicDrop;
 use bakedays::{BakeDayStatus, PublicStatus, days};
 use domain::{
     BakeDayId, CharityId, CustomerId, IdempotencyKey, NewPayment, OrderId, PaymentMethod,
-    PickupSlotId,
+    PaymentStatus, PickupSlotId,
 };
 use i18n::{Amsterdam, FluentArgs};
 use orders::donations::{self, DonationChoice};
@@ -652,11 +652,26 @@ pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Sta
     )
     .await
     .map_err(|err| err.to_string())?;
-    // An earlier payment may have completed while Mollie created this one.
+    // An earlier payment may have been paid or started settling, or the hold may have run
+    // out, while Mollie created this one.
     let current = orders::order::get(&mut conn, order.id)
         .await
         .map_err(|err| err.to_string())?;
-    if current.status != OrderStatus::PendingPayment {
+    let settling = orders::payments_of(&mut conn, order.id)
+        .await
+        .map_err(|err| err.to_string())?
+        .iter()
+        .any(|p| {
+            matches!(
+                p.status,
+                PaymentStatus::Pending | PaymentStatus::Authorized | PaymentStatus::Paid
+            )
+        });
+    let now = state.clock.now();
+    if current.status != OrderStatus::PendingPayment
+        || current.hold_expires_at.is_none_or(|hold| now >= hold)
+        || settling
+    {
         return Ok(Started::Unpayable);
     }
     Ok(Started::Pay(created.checkout_url))

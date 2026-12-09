@@ -670,6 +670,8 @@ pub struct PaymentState {
     pub reference: String,
     pub status: PaymentStatus,
     pub refund_reason: Option<RefundReason>,
+    /// When it was started or first reported; for a paid one, when the money came in.
+    pub received_at: Timestamp,
 }
 
 /// Every payment of `order`, in the order they were started.
@@ -681,8 +683,9 @@ pub async fn payments_of(
     order: OrderId,
 ) -> Result<Vec<PaymentState>, Error> {
     sqlx::query!(
-        "SELECT provider_payment_id, status, refund_reason FROM payment WHERE order_id = $1
-        ORDER BY id",
+        r#"SELECT provider_payment_id, status, refund_reason,
+            (extract(epoch FROM received_at) * 1000000)::bigint AS "received_at_us!"
+        FROM payment WHERE order_id = $1 ORDER BY id"#,
         order.get(),
     )
     .fetch_all(conn)
@@ -697,6 +700,7 @@ pub async fn payments_of(
                 .as_deref()
                 .map(RefundReason::parse)
                 .transpose()?,
+            received_at: from_micros(row.received_at_us)?,
         })
     })
     .collect()

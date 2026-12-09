@@ -34,7 +34,7 @@ pub use details::{
 pub use error::Error;
 pub use holds::{cancel_pending, release_expired_holds};
 pub use order::{CancelReason, Channel, Order, OrderLine, OrderNumber, OrderStatus, PaymentMode};
-pub use pay_again::{MAX_PAYMENTS, NextPayment, Unpayable, next_payment, payability};
+pub use pay_again::{MAX_PAYMENTS, NextPayment, OPEN_GRACE, Unpayable, next_payment, payability};
 pub use payment::{
     DonationAllocation, PaidOutcome, Payment, PaymentReceived, PaymentState, RefundReason,
     allocations, latest_payment_status, mark_paid, payment_order, payment_started, payments_of,

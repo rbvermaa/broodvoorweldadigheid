@@ -15,7 +15,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use bakedays::{NewBakeDay, Schedule, days};
 use domain::PaymentProvider;
 use domain::{
-    BakeDayId, CharityId, Money, OrderId, PickupLocationId, ProductId, ProviderPaymentId,
+    BakeDayId, CharityId, Money, OrderId, PaymentStatus, PickupLocationId, ProductId,
+    ProviderPaymentId,
 };
 use i18n::{FluentArgs, Translator};
 use jiff::{SignedDuration, Timestamp};
@@ -853,18 +854,10 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
         "{}",
         waiting.body
     );
+    assert!(waiting.body.contains(&dutch("order-status-waiting")));
     assert!(
-        waiting
-            .body
-            .contains(&dutch_with("order-status-open", &[("time", "13:15")])),
-        "{}",
-        waiting.body
-    );
-    assert!(
-        waiting
-            .body
-            .contains(&format!("action=\"/bestelling/{token}/betalen\"")),
-        "an open payment can be paid again: {}",
+        !waiting.body.contains("/betalen"),
+        "no second payment while the customer may still be paying: {}",
         waiting.body
     );
     for expected in [
@@ -1157,6 +1150,14 @@ async fn a_failed_payment_is_paid_again_from_the_status_page(pool: PgPool) {
         order.hold_expires_at,
         "paying again does not extend the hold"
     );
+    let paying = browser.htmx_get(&page).await;
+    assert!(
+        paying.body.contains(&dutch("order-status-waiting")),
+        "{}",
+        paying.body
+    );
+    assert!(!paying.body.contains(&pay_again_form(&page)));
+    shop.clock.advance(orders::OPEN_GRACE);
     let open = browser.htmx_get(&page).await;
     assert!(
         open.body
@@ -1164,6 +1165,7 @@ async fn a_failed_payment_is_paid_again_from_the_status_page(pool: PgPool) {
         "{}",
         open.body
     );
+    assert!(open.body.contains(&pay_again_form(&page)));
 
     shop.mollie.pay(&fake(2));
     report(&shop, 2).await;
@@ -1198,6 +1200,7 @@ async fn a_failed_payment_is_paid_again_from_the_status_page(pool: PgPool) {
 async fn a_closed_payment_tab_is_paid_again_and_the_first_paying_late_goes_back(pool: PgPool) {
     let shop = shop(pool);
     let (browser, _, order, page) = ordered_one(&shop).await;
+    shop.clock.advance(orders::OPEN_GRACE);
     let open = browser.get(&page).await;
     assert!(
         open.body
@@ -1310,14 +1313,19 @@ async fn an_order_starts_at_most_four_payments(pool: PgPool) {
     }
     let last = browser.get(&page).await;
     assert!(
-        last.body.contains(&dutch("order-status-failed-limit")),
+        last.body.contains(&dutch_with(
+            "order-status-failed-limit",
+            &[("time", "13:15")]
+        )),
         "{}",
         last.body
     );
     assert!(!last.body.contains(&pay_again_form(&page)));
     assert!(
-        last.body
-            .contains(&format!("href=\"/drops/{}\"", drop.day.get()))
+        !last
+            .body
+            .contains(&format!("href=\"/drops/{}\"", drop.day.get())),
+        "the bread is still held, so no new order yet"
     );
     let reply = pay_again(&browser, &page).await;
     assert_eq!(reply.header(LOCATION), page);
@@ -1352,19 +1360,6 @@ async fn paying_again_while_mollie_is_down_keeps_the_order_and_says_so(pool: PgP
         reply.header(LOCATION),
         "https://checkout.fake-mollie.test/tr_fake2"
     );
-}
-
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn paying_again_shares_the_checkout_rate_limit_and_needs_a_known_link(pool: PgPool) {
-    let shop = shop(pool);
-    let (browser, _) = Browser::open(&shop, "/drops").await;
-    let path = "/bestelling/0b5e7c2a-1111-4222-8333-944455556666/betalen";
-    for _ in 0..server::shop::CHECKOUT_BURST {
-        let reply = browser.post(path, &[], false, true).await;
-        assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    }
-    let reply = browser.post(path, &[], false, true).await;
-    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -2253,7 +2248,7 @@ async fn the_status_page_asks_mollie_at_most_once_per_ten_seconds(pool: PgPool) 
             .get(&page)
             .await
             .body
-            .contains(&dutch_with("order-status-open", &[("time", "13:15")]))
+            .contains(&dutch("order-status-waiting"))
     );
     shop.mollie
         .pay(&ProviderPaymentId::new("tr_fake1").unwrap());
@@ -2263,7 +2258,7 @@ async fn the_status_page_asks_mollie_at_most_once_per_ten_seconds(pool: PgPool) 
             .get(&page)
             .await
             .body
-            .contains(&dutch_with("order-status-open", &[("time", "13:15")])),
+            .contains(&dutch("order-status-waiting")),
         "no second lookup within ten seconds"
     );
     shop.clock.advance(SignedDuration::from_secs(1));
@@ -3733,4 +3728,107 @@ async fn signing_in_forgets_the_guest_details_and_no_checkout_is_cached(pool: Pg
         "the guest's details went with the sign-in, also when the login ends without a sign-out: {}",
         page.body
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn paying_again_first_asks_mollie_about_the_open_payment(pool: PgPool) {
+    let shop = shop(pool);
+    let (browser, _, _, page) = ordered_one(&shop).await;
+    shop.clock.advance(orders::OPEN_GRACE);
+    shop.mollie.set_status(&fake(1), PaymentStatus::Pending);
+    shop.mollie.take_notifications();
+    let reply = pay_again(&browser, &page).await;
+    assert_eq!(
+        reply.header(LOCATION),
+        page,
+        "Mollie sends no webhook for pending"
+    );
+    assert_eq!(shop.mollie.created().len(), 1);
+    let waiting = browser.htmx_get(&page).await;
+    assert!(waiting.body.contains(&dutch("order-status-waiting")));
+    assert!(!waiting.body.contains(&pay_again_form(&page)));
+
+    shop.mollie.pay(&fake(1));
+    shop.mollie.take_notifications();
+    let reply = pay_again(&browser, &page).await;
+    assert_eq!(reply.header(LOCATION), page);
+    assert_eq!(only_order(&shop.pool).await.status, OrderStatus::Paid);
+    assert_eq!(shop.mollie.created().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_payment_created_after_the_hold_ran_out_is_not_handed_out(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let clock = Arc::new(FakeClock::new(ts("2026-10-28T12:00:00Z")));
+    let drop = open_drop(&mut conn, &clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    std::mem::drop(conn);
+    let mollie = Arc::new(SlowMollie {
+        inner: FakePaymentProvider::new(),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let config = Config::from_lookup(|key| match key {
+        "DATABASE_URL" => Some("postgres://unused/db".to_string()),
+        "PUBLIC_URL" => Some(PUBLIC_URL.to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let state = AppState::new(pool.clone(), Translator::dutch().unwrap(), config)
+        .with_clock(clock.clone())
+        .with_payments(mollie.clone());
+    let shop = Shop {
+        app: server::router(state),
+        pool,
+        clock,
+        mollie: Arc::new(FakePaymentProvider::new()),
+    };
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let (checkout, ()) = tokio::join!(browser.checkout(drop.day, &drop.slot), async {
+        mollie.entered.notified().await;
+        mollie.release.notify_one();
+    });
+    assert_eq!(checkout.status, StatusCode::SEE_OTHER, "{}", checkout.body);
+    let page = format!(
+        "/bestelling/{}",
+        token_of(&shop.pool, only_order(&shop.pool).await.id).await
+    );
+    mollie.inner.fail(&fake(1));
+    report(&shop, 1).await;
+
+    let (reply, ()) = tokio::join!(pay_again(&browser, &page), async {
+        mollie.entered.notified().await;
+        shop.clock.advance(orders::HOLD);
+        mollie.release.notify_one();
+    });
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        reply.header(LOCATION),
+        page,
+        "not sent to pay after the hold"
+    );
+    assert_eq!(mollie.inner.created().len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn checkout_and_paying_again_share_one_rate_limit(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let (browser, _) = Browser::open(&shop, "/drops").await;
+    let checkout = format!("/drops/{}/bestellen", drop.day.get());
+    let path = "/bestelling/0b5e7c2a-1111-4222-8333-944455556666/betalen";
+    for _ in 0..2 {
+        let reply = browser.post(&checkout, &[], false, false).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    }
+    for _ in 2..server::shop::CHECKOUT_BURST {
+        let reply = browser.post(path, &[], false, true).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    }
+    let reply = browser.post(path, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
 }

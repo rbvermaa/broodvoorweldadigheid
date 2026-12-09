@@ -2,7 +2,7 @@
 
 use bakedays::days;
 use domain::{Clock, OrderId, PaymentStatus};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
@@ -11,6 +11,11 @@ use crate::payment::{PaymentState, payments_of};
 
 /// Most payments one order can start: the first and three more (ADR 0074).
 pub const MAX_PAYMENTS: usize = 4;
+
+/// How long a newly started payment that is still open counts as the customer paying it
+/// right now: iDEAL stays open while they are in their bank app, and Mollie sends no
+/// webhook until it ends (ADR 0074).
+pub const OPEN_GRACE: SignedDuration = SignedDuration::from_mins(2);
 
 /// Why an order cannot start another payment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +28,8 @@ pub enum Unpayable {
     DayFinal,
     /// A payment is being processed (pending or authorized) and decides.
     Settling,
+    /// The latest payment is open and was started less than [`OPEN_GRACE`] ago.
+    JustStarted,
     /// It has started [`MAX_PAYMENTS`] payments.
     TooManyPayments,
 }
@@ -72,6 +79,15 @@ fn judge(
         )
     }) {
         return Err(Unpayable::Settling);
+    }
+    if payments.last().is_some_and(|latest| {
+        latest.status == PaymentStatus::Open
+            && latest
+                .received_at
+                .checked_add(OPEN_GRACE)
+                .is_ok_and(|grace| now < grace)
+    }) {
+        return Err(Unpayable::JustStarted);
     }
     if payments.len() >= MAX_PAYMENTS {
         return Err(Unpayable::TooManyPayments);
@@ -163,6 +179,7 @@ mod tests {
             reference: "tr_1".to_owned(),
             status,
             refund_reason: None,
+            received_at: ts("2026-10-28T12:00:00Z"),
         }
     }
 
@@ -200,6 +217,18 @@ mod tests {
         ] {
             assert!(judge(&pending, false, &[payment(status)], within).is_ok());
         }
+        let mut fresh = payment(PaymentStatus::Open);
+        fresh.received_at = ts("2026-10-28T12:12:00Z");
+        assert_eq!(
+            judge(
+                &pending,
+                false,
+                &[fresh.clone()],
+                ts("2026-10-28T12:13:59Z")
+            ),
+            Err(Unpayable::JustStarted)
+        );
+        assert!(judge(&pending, false, &[fresh], ts("2026-10-28T12:14:00Z")).is_ok());
         let four = [
             payment(PaymentStatus::Failed),
             payment(PaymentStatus::Canceled),
