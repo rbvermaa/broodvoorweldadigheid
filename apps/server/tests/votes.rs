@@ -243,6 +243,10 @@ async fn the_poll_page_offers_the_candidates_and_refuses_votes_from_elsewhere(po
     assert!(page.body.contains(&format!("value=\"{}\"", options[0])));
     assert!(page.body.contains("Roggebrood"));
     assert!(page.body.contains(&dutch("votes-wish-hint")));
+    assert!(page.body.contains(&format!(
+        "<a href=\"/privacy\">{}</a>",
+        dutch("privacy-page-link")
+    )));
     assert!(page.cookie.is_none(), "showing the poll starts no session");
     assert!(
         page.body

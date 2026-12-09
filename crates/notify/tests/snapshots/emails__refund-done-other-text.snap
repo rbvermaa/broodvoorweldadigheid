@@ -1,0 +1,21 @@
+---
+source: crates/notify/tests/emails.rs
+expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
+---
+To: sanne@example.org
+Subject: Je geld voor bestelling 2026-0042 is teruggestort
+
+We hebben je geld teruggestort
+
+Hoi Sanne,
+
+We konden je betaling van € 12,50 voor bestelling 2026-0042 niet gebruiken. Daarom hebben we dat hele bedrag teruggestort.
+
+Het kan een paar werkdagen duren voor het op je rekening staat.
+
+Vragen? Beantwoord deze mail, dan helpen we je verder.
+
+Groetjes van de bakker
+
+-- 
+Brood voor Weldadigheid · Majoor van Swietenlaan 15, 8382 CE Frederiksoord · KvK 12345678

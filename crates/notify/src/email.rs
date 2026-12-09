@@ -35,9 +35,11 @@ email_kinds! {
     OrderConfirmation => "order_confirmation",
     PickupMoved => "pickup_moved",
     PickupReminder => "pickup_reminder",
+    RefundDone => "refund_done",
     SickDayCancelled => "sick_day_cancelled",
     StaffLoginLink => "staff_login_link",
     StaffPasskeyChanged => "staff_passkey_changed",
+    StaffRefundDue => "staff_refund_due",
     SubscriptionConfirmation => "subscription_confirmation",
     TestMessage => "test_message",
     VoteConfirmation => "vote_confirmation",
@@ -50,7 +52,10 @@ impl EmailKind {
     pub const fn is_for_customers(self) -> bool {
         !matches!(
             self,
-            Self::ContactMessage | Self::StaffLoginLink | Self::StaffPasskeyChanged
+            Self::ContactMessage
+                | Self::StaffLoginLink
+                | Self::StaffPasskeyChanged
+                | Self::StaffRefundDue
         )
     }
 

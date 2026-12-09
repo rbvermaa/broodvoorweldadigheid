@@ -246,3 +246,4 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
 | Add a `rua` address to DMARC? | No reports |
 | An outbox page in the back office? | The database query above |
 | Serve `www.broodvoorweldadigheid.nl` too (redirect to the bare domain)? | Not served: the address does not answer |
+| Approve the privacy page (`/privacy`, `privacy-page-*` in `locales/nl/site.ftl`)? It is a draft. Fill in the company address and KvK number on `/staff/settings`: the page shows them only once filled in. Once the live host and the off-site backup are chosen, name them on the page if either is a hosted service | The draft goes live, without address and KvK number |

@@ -1,4 +1,5 @@
-//! Public site pages: the FAQ (F4e) and the contact form (F4f, ADR 0018).
+//! Public site pages: the FAQ (F4e), the contact form (F4f, ADR 0018) and the privacy
+//! statement (F12, ADR 0031).
 
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ pub const NAME_MAX: usize = 100;
 pub const MESSAGE_MAX: usize = 5000;
 const EMAIL_MAX: usize = 254;
 
-/// `/faq` and `/contact`. Only sending the contact form is rate limited.
+/// `/faq`, `/contact` and `/privacy`. Only sending the contact form is rate limited.
 pub fn routes(state: &AppState) -> Router<AppState> {
     let send = rate_limit::apply(
         Router::new().route("/contact", post(send)),
@@ -39,8 +40,11 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/faq", get(faq))
         .route("/contact", get(contact))
+        .route(PRIVACY_PATH, get(privacy))
         .merge(send)
 }
+
+pub const PRIVACY_PATH: &str = "/privacy";
 
 struct Entry {
     id: i64,
@@ -304,4 +308,107 @@ fn form_page(
 fn session_error(state: &AppState, error: &tower_sessions::session::Error) -> Response {
     tracing::error!(%error, "cannot use the session");
     pages::error(state, StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+struct Section {
+    heading: String,
+    body: Vec<Block>,
+}
+
+#[derive(Template)]
+#[template(path = "privacy.html")]
+struct PrivacyPage<'a> {
+    layout: Layout<'a>,
+    intro: Vec<Block>,
+    company: Vec<String>,
+    who: Vec<Block>,
+    sections: Vec<Section>,
+}
+
+/// The numbers the privacy statement names, from the constants the code uses.
+#[must_use]
+fn privacy_args() -> FluentArgs<'static> {
+    use domain::retention::{
+        BUSINESS_RECORDS_YEARS, SENT_EMAIL, UNCONFIRMED, UNPAID_ORDER, VOTE_ADDRESS, days,
+    };
+    let mut args = FluentArgs::new();
+    args.set("years", BUSINESS_RECORDS_YEARS);
+    args.set("unpaid_days", days(UNPAID_ORDER));
+    args.set("unconfirmed_days", days(UNCONFIRMED));
+    args.set("email_days", days(SENT_EMAIL));
+    args.set("vote_days", days(VOTE_ADDRESS));
+    args.set("hold_minutes", orders::HOLD.as_mins());
+    args.set("session_days", crate::session::IDLE_DAYS);
+    args
+}
+
+const PRIVACY_SECTIONS: [(&str, &str); 6] = [
+    ("privacy-page-collect-title", "privacy-page-collect"),
+    ("privacy-page-basis-title", "privacy-page-basis"),
+    ("privacy-page-share-title", "privacy-page-share"),
+    ("privacy-page-cookies-title", "privacy-page-cookies"),
+    ("privacy-page-keep-title", "privacy-page-keep"),
+    ("privacy-page-rights-title", "privacy-page-rights"),
+];
+
+async fn privacy(State(state): State<AppState>) -> Response {
+    let contact = match state.pool.acquire().await {
+        Ok(mut conn) => catalog::company::contact(&mut conn).await,
+        Err(error) => Err(catalog::Error::Db(error)),
+    };
+    let contact = match contact {
+        Ok(contact) => contact,
+        Err(error) => {
+            tracing::error!(%error, "cannot load the company details");
+            return pages::error(&state, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    match privacy_page(&state, &contact) {
+        Ok(page) => pages::render(&state, StatusCode::OK, &page),
+        Err(error) => {
+            tracing::error!(%error, "missing privacy text");
+            pages::error(&state, StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+fn privacy_page<'a>(
+    state: &'a AppState,
+    contact: &catalog::company::CompanyContact,
+) -> Result<PrivacyPage<'a>, i18n::I18nError> {
+    let args = privacy_args();
+    let markdown = |id: &str, args: Option<&FluentArgs>| {
+        state
+            .i18n
+            .t(id, args)
+            .map(|text| catalog::markdown::parse(&text))
+    };
+    let mut company = Vec::new();
+    for (id, value) in [
+        ("privacy-page-company-name", Some(&contact.name)),
+        ("privacy-page-company-address", contact.address.as_ref()),
+        ("privacy-page-company-kvk", contact.kvk.as_ref()),
+    ] {
+        if let Some(value) = value {
+            let mut line = FluentArgs::new();
+            line.set("value", value.as_str());
+            company.push(state.i18n.t(id, Some(&line))?);
+        }
+    }
+    let sections = PRIVACY_SECTIONS
+        .iter()
+        .map(|(title, body)| {
+            Ok(Section {
+                heading: state.i18n.t(title, None)?,
+                body: markdown(body, Some(&args))?,
+            })
+        })
+        .collect::<Result<_, i18n::I18nError>>()?;
+    Ok(PrivacyPage {
+        layout: Layout::new(state),
+        intro: markdown("privacy-page-intro", None)?,
+        company,
+        who: markdown("privacy-page-who", None)?,
+        sections,
+    })
 }

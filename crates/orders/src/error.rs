@@ -45,6 +45,10 @@ pub enum Error {
     NotOnAccount,
     #[error("the payment is recorded for another order")]
     PaymentOfOtherOrder,
+    #[error("the payment is not due for a refund")]
+    NotRefundDue,
+    #[error("the provider reports part of the payment refunded already")]
+    PartlyRefunded,
     #[error("amount out of range")]
     Money(#[from] MoneyError),
     #[error(transparent)]

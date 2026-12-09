@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.order_id, o.number_year, o.number_seq, p.amount_cents,\n            p.refund_reason AS \"refund_reason!\",\n            (extract(epoch FROM p.received_at) * 1000000)::bigint AS \"received_at_us!\"\n        FROM payment p JOIN \"order\" o ON o.id = p.order_id\n        WHERE p.refund_due AND p.status = 'paid' AND p.refunded_cents < p.amount_cents\n            AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = p.id)\n        ORDER BY p.received_at, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number_year",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_year"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "number_seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "amount_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "refund_reason!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "refund_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "received_at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "5fbb874d7239b90b1d1fc998bad33d3dc47c1ee06dd07bc3dfe0a932ca08e237"
+}

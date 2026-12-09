@@ -111,3 +111,33 @@ Smaller choices in the same change:
   cents and is checked again at checkout, so a tampered session cart gains nothing.
 - Staff orders are `pending_payment` with a hold like web orders until payment links or
   on-account orders arrive (F5, F11a).
+
+## Refunding a payment that has to go back (added 2026-12-09)
+
+A customer who pays twice, or whose payment arrives after the hold or for a cancelled
+order, has a payment marked refund due. Until now staff refunded it by hand in Mollie's
+dashboard, and nobody was told. ADR 0074 (pay again) makes a double payment a little more
+likely.
+
+| Choice | Why |
+|---|---|
+| The refund table takes a refund due payment, but only one refund of its whole amount (`refunded_before_cents` 0). Its trigger refuses a part, a second row, or more than was paid | ADR 0028 refused these payments because reports subtract every refund row from sales and donations. They still do that only for accepted payments (`facts::payments` skips refund due ones), so a refund of a surplus payment never touches a sale or a donation. Partial refunds of a surplus are out of scope |
+| `orders::refund_due_payment` locks the payment row, returns the refund that already exists, or adds a `requested` one with a `refund_requested` audit entry by the staff member. The server then sends it with the existing `issue`: row lock, `refund-<id>-<attempt>` idempotency key, and a read of the payment at Mollie first, so a refund made in the dashboard is found instead of paid twice | A second press, a retry and a webhook replay all meet the same row; a done row is never sent again |
+| On the order page a refund due payment shows why it goes back and a "Refund €12.50" button with the confirm dialog, for `Refund` (owner, baker). After it the payment shows refunded, or failed with Mollie's error and the existing retry button | Same pattern as cancel with refund (ADR 0028) |
+| Cancelling the order or the sick-day cancel never refund a refund due payment, and their totals and retries leave such refunds out | Each path refunds only what it owns |
+| Today gets a "Refunds to do" card for `Refund`: refund due payments without a refund, and refunds that failed or are still `requested` ten minutes after they were asked for (`orders::UNSENT_AFTER`), with order, amount, why, state and how long it waits. It counts towards "things need attention" and is absent when the list is empty | Failed refunds were invisible outside the order page. A refund just asked for is on its way, so it is not listed |
+| Marking a payment refund due queues one English email to `BAKERY_CONTACT_EMAIL` (dedupe key `refund-due-staff:<payment>`) in a savepoint of the webhook's transaction, with the order number, amount, reason and a link to the order. Without a contact address it is logged and skipped | The owner runs the shop alone and must hear about money that is not theirs. A failed email never blocks recording the payment |
+| When a refund of a refund due payment is done, the customer gets one Dutch email (dedupe key `refund-done:<refund>`) saying the double, or unused, amount was paid back, and that it can take a few working days. Nothing new is sent at the moment of marking | No promise of a time before a person pressed the button. A payment for a cancelled order still gets the existing cancellation email with "We storten … terug" (ADR 0028) |
+| The order status page of a paid order says "Het dubbele bedrag hebben we teruggestort." once every payment it took twice has a done refund, and "betalen we terug" before | Same words as the email, and no promise once it is done |
+
+Open:
+
+- Only the fake provider shows the refund flow; Mollie's real answers to a refund of a
+  payment partly refunded in the dashboard are not checked. Such a refund fails and stays
+  on Today with Mollie's error.
+- The email to the customer is queued after `issue` commits, outside its transaction, and
+  only by the call that moved the refund to done: a server stop between the two loses it,
+  and nothing resends it. A replay or a later press never mails again, also after the
+  outbox forgot its dedupe key.
+- A refund due payment that Mollie reports partly refunded (`refunded_cents`, which nothing
+  writes yet) gets no button; the rest is refunded in the dashboard.

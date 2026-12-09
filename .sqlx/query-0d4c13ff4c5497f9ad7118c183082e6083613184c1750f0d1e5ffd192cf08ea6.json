@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.customer_name AS name, c.email, o.customer_phone AS phone\n        FROM \"order\" o JOIN customer c ON c.id = o.customer_id\n        WHERE o.id = $1 AND c.erased_at IS NULL",
+  "query": "SELECT o.customer_name AS name, c.email, o.customer_phone AS phone\n        FROM \"order\" o JOIN customer c ON c.id = o.customer_id\n        WHERE o.id = $1 AND c.erased_at IS NULL AND o.customer_name <> $2",
   "describe": {
     "columns": [
       {
@@ -39,7 +39,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -48,5 +49,5 @@
       true
     ]
   },
-  "hash": "c761b712ef9458c2b443baaf4902bf76ca57c9ba1a5543ae11beb8965fd78753"
+  "hash": "0d4c13ff4c5497f9ad7118c183082e6083613184c1750f0d1e5ffd192cf08ea6"
 }

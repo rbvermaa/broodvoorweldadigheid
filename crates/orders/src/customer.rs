@@ -93,7 +93,7 @@ pub async fn contact_of_customer(
 }
 
 /// The name and phone typed for `order`, with its customer's email. `None` for an
-/// unknown order or an erased customer (F12).
+/// unknown order, an erased customer or a blanked unpaid order (F12).
 ///
 /// # Errors
 /// A database error.
@@ -105,8 +105,9 @@ pub async fn contact_of_order(
         Contact,
         r#"SELECT o.customer_name AS name, c.email, o.customer_phone AS phone
         FROM "order" o JOIN customer c ON c.id = o.customer_id
-        WHERE o.id = $1 AND c.erased_at IS NULL"#,
+        WHERE o.id = $1 AND c.erased_at IS NULL AND o.customer_name <> $2"#,
         order.get(),
+        crate::privacy::ERASED_NAME,
     )
     .fetch_optional(conn)
     .await?)

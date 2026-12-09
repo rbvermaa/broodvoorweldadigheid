@@ -20,7 +20,8 @@ Follow-ups:
 - Refunds stay `done` once Mollie accepts them. Mollie's refund webhook and a refund that
   fails later at the bank are not read yet.
 - Payments refused with `refund_due` (for example a payment that completes after the day
-  is cancelled) are still listed by `refunds_due` and not refunded automatically.
+  is cancelled) are not refunded automatically; staff refund them from the order page
+  (ADR 0012, 2026-12-09).
 - A `requested` refund whose call never happened (server stopped after the commit) waits
   for the retry button; no job picks it up yet.
 - Changing quantities and partial refunds.

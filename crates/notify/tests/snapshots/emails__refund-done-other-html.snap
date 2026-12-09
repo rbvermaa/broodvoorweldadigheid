@@ -1,0 +1,36 @@
+---
+source: crates/notify/tests/emails.rs
+expression: email.html
+---
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Je geld voor bestelling 2026-0042 is teruggestort</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #fbf8f3; color: #23201d; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 17px; line-height: 1.5;">
+<table role="presentation" style="background-color: #fbf8f3;" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="padding: 24px 12px;" align="center">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" style="max-width: 600px; border: 1px solid #e7dfd4; border-radius: 22px; border-collapse: separate; border-spacing: 0; background-color: #ffffff;" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="padding: 24px 24px 16px; border-radius: 22px 22px 0 0; background-color: #fbdcc4; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; text-align: center;" align="center">Brood voor Weldadigheid<br><span style="color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 400; letter-spacing: 0;">#payitforward</span></td></tr>
+<tr><td style="padding: 24px 16px; background-color: #ffffff; color: #23201d; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 17px; line-height: 1.5; text-align: left;">
+<h1 style="margin: 0 0 16px; color: #23201d; font-family: 'Baloo 2', 'Baloo', ui-rounded, 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em;">We hebben je geld teruggestort</h1>
+<p style="margin: 0 0 16px;">Hoi Sanne,</p>
+<p style="margin: 0 0 16px;">We konden je betaling van € 12,50 voor bestelling 2026-0042 niet gebruiken. Daarom hebben we dat hele bedrag teruggestort.</p>
+<p style="margin: 0 0 16px;">Het kan een paar werkdagen duren voor het op je rekening staat.</p>
+<p style="margin: 0 0 16px;">Vragen? Beantwoord deze mail, dan helpen we je verder.</p>
+<p style="margin: 0;">Groetjes van de bakker</p>
+</td></tr>
+<tr><td style="padding: 16px 24px; border-top: 1px solid #e7dfd4; border-radius: 0 0 22px 22px; background-color: #ffffff; color: #5d5650; font-family: 'Figtree', 'Segoe UI', system-ui, sans-serif; font-size: 14px; line-height: 1.5; text-align: center;" align="center">
+<p style="margin: 4px 0;">Brood voor Weldadigheid · Majoor van Swietenlaan 15, 8382 CE Frederiksoord · KvK 12345678</p>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

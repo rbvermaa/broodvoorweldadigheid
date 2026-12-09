@@ -17,7 +17,7 @@ Roles, sign-in and how routes check a permission: ADR 0010.
 | Polls | Bread votes: create, change, see results and wishes (F9b, ADR 0039). | ✓ | ✓ | |
 | Privacy | Exporting and erasing a customer's data on their request (F12, ADR 0031). | ✓ | | |
 | Production | Production list, recipes, batches, labels, logboek. | ✓ | ✓ | |
-| Refund | Cancelling a paid order with its refund, retrying a refund (F6, ADR 0028). | ✓ | ✓ | |
+| Refund | Cancelling a paid order with its refund, retrying a refund, refunding a payment the order could not take (F6, ADR 0012, ADR 0028). | ✓ | ✓ | |
 | Settings | Company settings, such as switching the public donation page on (F11d, ADR 0040). | ✓ | | |
 | ViewOrders | Order list and order details. | ✓ | ✓ | ✓ |
 | ViewReports | Sales, donation and contribution reports (F11c, F11e). | ✓ | | |

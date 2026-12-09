@@ -11,7 +11,8 @@
 {%- let compact = layout.staff_nav_compact() %}
 <div class="staff-shell staff-app" data-accent="{{ layout.staff_accent() }}">
 <nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" id="staff-rail" aria-labelledby="staff-nav-title">
-<a class="staff-rail-brand" href="/staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
+{%- let app_name = layout.t("app-name")? %}
+<a class="staff-rail-brand" href="/staff" title="{{ app_name }}">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ app_name }}</span></a>
 {%- let search_title = layout.t("quick-search-open-title")? %}
 <a class="staff-nav-link staff-rail-search" href="/staff/zoeken" title="{{ search_title }}" aria-keyshortcuts="Meta+K Control+K" data-search-open>{{ layout.icon("search")? }}<span class="staff-rail-label">{{ layout.t("quick-search-open")? }}</span></a>
 <h2 class="visually-hidden" id="staff-nav-title">{{ layout.t("staff-nav-label")? }}</h2>
@@ -26,6 +27,15 @@
 <main id="inhoud" class="staff-main">
 {% block page %}{% endblock %}
 </main>
+{%- let bar_label = layout.t("staff-bar-label")? %}
+<nav class="staff-bar" aria-label="{{ bar_label }}">
+<ul class="staff-bar-list">
+{% for entry in layout.staff_bar() -%}
+<li><a class="staff-bar-link" href="{{ entry.path }}"{% let current = layout.nav_current(entry.path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}><span class="staff-bar-icon">{{ layout.icon(entry.icon)? }}</span>{{ layout.t(entry.label)? }}</a></li>
+{% endfor -%}
+<li><a class="staff-bar-link" href="/staff/menu"{% let more = layout.more_current() %}{% if !more.is_empty() %} aria-current="{{ more }}"{% endif %}><span class="staff-bar-icon">{{ layout.icon("menu")? }}</span>{{ layout.t("staff-more")? }}</a></li>
+</ul>
+</nav>
 {% call st::toasts() %}{% endcall %}
 {% include "staff/quick_search_dialog.html" %}
 </div>

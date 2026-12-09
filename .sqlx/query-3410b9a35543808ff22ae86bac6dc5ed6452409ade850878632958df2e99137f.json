@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,\n            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,\n            r.last_error, r.requested_by,\n            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS \"requested_at_us!\"\n        FROM refund r\n        JOIN payment p ON p.id = r.payment_id\n        JOIN \"order\" o ON o.id = p.order_id\n        WHERE o.bake_day_id = $1 AND r.status <> 'done' ORDER BY r.id",
+  "query": "SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,\n            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,\n            r.last_error, r.requested_by, p.refund_reason,\n            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS \"requested_at_us!\"\n        FROM refund r\n        JOIN payment p ON p.id = r.payment_id\n        JOIN \"order\" o ON o.id = p.order_id\n        WHERE o.bake_day_id = $1 AND r.status <> 'done' AND NOT p.refund_due ORDER BY r.id",
   "describe": {
     "columns": [
       {
@@ -137,6 +137,17 @@
       },
       {
         "ordinal": 12,
+        "name": "refund_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "refund_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "requested_at_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -160,8 +171,9 @@
       false,
       true,
       false,
+      true,
       null
     ]
   },
-  "hash": "5c7d2086b8d533c8d9be529233c58c0c75267f774af40cb1e489f68b275c1ca2"
+  "hash": "3410b9a35543808ff22ae86bac6dc5ed6452409ade850878632958df2e99137f"
 }
