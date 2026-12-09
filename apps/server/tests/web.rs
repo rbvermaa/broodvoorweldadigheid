@@ -288,6 +288,32 @@ async fn every_response_has_the_security_headers() {
             "strict-origin-when-cross-origin",
             "{path}"
         );
+        let permissions = header(&reply, "permissions-policy");
+        for feature in ["camera=()", "microphone=()", "geolocation=()", "payment=()"] {
+            assert!(permissions.contains(feature), "{path}: {permissions}");
+        }
+        for allowed in ["publickey-credentials", "clipboard"] {
+            assert!(!permissions.contains(allowed), "{path}: {permissions}");
+        }
+        assert_eq!(
+            header(&reply, "cross-origin-opener-policy"),
+            "same-origin",
+            "{path}"
+        );
+        assert!(reply.headers.get("x-robots-tag").is_none(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn staff_pages_are_not_indexed() {
+    let app = server::router(state(unused_pool()));
+    for path in ["/staff", "/staff/", "/staff/login", "/staff/nope"] {
+        let reply = get_path(&app, path).await;
+        assert_eq!(header(&reply, "x-robots-tag"), "noindex", "{path}");
+    }
+    for path in ["/staffing", "/static/app.css"] {
+        let reply = get_path(&app, path).await;
+        assert!(reply.headers.get("x-robots-tag").is_none(), "{path}");
     }
 }
 
