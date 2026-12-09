@@ -375,6 +375,14 @@ fn ingredient_needs_as_csv() {
 }
 
 #[test]
+fn an_ingredient_name_cannot_start_a_formula_in_the_csv() {
+    let mut needs = ingredient_needs();
+    needs.ingredients[0].ingredient.name = "=Tarwebloem".to_owned();
+    let csv = crate::ingredient_needs_csv(&needs, &dutch()).unwrap();
+    assert!(csv.contains("\r\n'=Tarwebloem;6957\r\n"), "{csv}");
+}
+
+#[test]
 fn needs_with_only_products_without_recipe_list_them_instead_of_nothing() {
     let mut needs = ingredient_needs();
     needs.ingredients.clear();

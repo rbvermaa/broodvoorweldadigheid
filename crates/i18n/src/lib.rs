@@ -11,7 +11,9 @@ mod search;
 mod translator;
 
 pub use fluent_bundle::{FluentArgs, FluentValue};
-pub use format::{Amsterdam, Locale, decimal, money, numeric_date, time, time_range};
+pub use format::{
+    Amsterdam, Locale, decimal, money, numeric_date, spreadsheet_text, time, time_range,
+};
 pub use search::search_key;
 pub use translator::{Translator, resource_files};
 

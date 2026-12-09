@@ -1,6 +1,6 @@
 //! CSV rows of the label text for the Niimbot app's data import (ADR 0047).
 
-use i18n::{Translator, numeric_date};
+use i18n::{Translator, numeric_date, spreadsheet_text};
 
 use crate::data::{allergen_names, business, net_weight, storage};
 use crate::{Error, Ingredient, Kind, Label};
@@ -76,17 +76,17 @@ pub fn csv(rows: &[CsvRow<'_>], t: &Translator) -> Result<String, Error> {
         };
         writer
             .write_record([
-                row.file.to_owned(),
-                kind,
-                label.product.clone(),
-                ingredients(&label.ingredients),
-                allergen_names(label, t)?.join(", "),
-                net_weight(label, t)?,
+                spreadsheet_text(row.file),
+                spreadsheet_text(&kind),
+                spreadsheet_text(&label.product),
+                spreadsheet_text(&ingredients(&label.ingredients)),
+                spreadsheet_text(&allergen_names(label, t)?.join(", ")),
+                spreadsheet_text(&net_weight(label, t)?),
                 numeric_date(label.best_before),
                 frozen_on,
-                storage(label, t)?,
-                label.batch_code.clone(),
-                business(label, t)?,
+                spreadsheet_text(&storage(label, t)?),
+                spreadsheet_text(&label.batch_code),
+                spreadsheet_text(&business(label, t)?),
                 row.copies.to_string(),
             ])
             .map_err(csv_error)?;

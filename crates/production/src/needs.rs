@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bakedays::BakeDay;
 use domain::{BakeDayId, Clock, ProductId, RecipeVersionId};
-use i18n::{FluentArgs, Translator};
+use i18n::{FluentArgs, Translator, spreadsheet_text};
 use recipes::{DoughGrams, Formula, Need, ProductRecipe};
 use sqlx::PgConnection;
 
@@ -374,7 +374,10 @@ pub fn ingredient_needs_csv(needs: &IngredientNeeds, t: &Translator) -> Result<S
         .map_err(csv_error)?;
     for need in &needs.ingredients {
         writer
-            .write_record([need.ingredient.name.clone(), need.grams.to_string()])
+            .write_record([
+                spreadsheet_text(&need.ingredient.name),
+                need.grams.to_string(),
+            ])
             .map_err(csv_error)?;
     }
     for missing in &needs.missing {
@@ -383,7 +386,10 @@ pub fn ingredient_needs_csv(needs: &IngredientNeeds, t: &Translator) -> Result<S
         args.set("pieces", missing.pieces.to_string());
         args.set("reason", t.t(missing.reason.message_id(), None)?);
         writer
-            .write_record([t.t("needs-csv-missing", Some(&args))?, String::new()])
+            .write_record([
+                spreadsheet_text(&t.t("needs-csv-missing", Some(&args))?),
+                String::new(),
+            ])
             .map_err(csv_error)?;
     }
     let bytes = writer.into_inner().map_err(|e| Error::Csv(e.to_string()))?;

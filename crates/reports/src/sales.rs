@@ -149,7 +149,7 @@ pub fn pay_what_you_want_csv(report: &SalesReport, t: &Translator) -> Result<Str
     )?;
     for row in &report.pay_what_you_want {
         out.row(&[
-            row.product_name.clone(),
+            csv_out::text(&row.product_name),
             row.pieces.to_string(),
             csv_out::amount(row.average_paid()),
             row.average_suggested()
@@ -443,6 +443,11 @@ mod tests {
         );
         let pwyw = pay_what_you_want_csv(&report, &t).unwrap();
         assert!(pwyw.ends_with("Donatiebrood;2;4,50;4,00\r\n"));
+
+        let mut report = report;
+        report.pay_what_you_want[0].product_name = "=Donatiebrood".to_owned();
+        let pwyw = pay_what_you_want_csv(&report, &t).unwrap();
+        assert!(pwyw.ends_with("'=Donatiebrood;2;4,50;4,00\r\n"));
     }
 
     fn arb_order() -> impl Strategy<Value = OrderFact> {
