@@ -15,15 +15,30 @@ Second slice of F6 and the first of F2, in `orders::refunds` and the back office
 | An invoiced on-account order is left as it is on a cancelled day; the page lists it before and after the cancel, and its customer gets the sick-day email too. Retrying the open refunds of the day asks for confirmation first | Invoiced orders cannot change (ADR 0017); the correction is a credit by hand, but the customer must still hear the day is off |
 | Moving an order to another pickup slot, or cancelling it, deletes its unsent `pickup-reminder:<order>` email. The reminder job queues a new one with the new time and place when it is due | One place builds the reminder; a cancelled order never gets one |
 
+## Refunds left unsent and temporary errors (added 2026-12-09)
+
+Until now the refunds were sent only by the request that asked for them, after its commit.
+A restart or deploy in the middle of a sick-day cancel left the rest `requested` for good:
+the customers who paid got no money back, and only the Today card showed it.
+
+| Choice | Why |
+|---|---|
+| The every-minute tick sends every refund still `requested` two minutes after its last change (`orders::RESUME_AFTER`), and every failed refund whose retry is due, at most 20 per tick, after the outbox is drained. It goes through the same send path as the button (`orders::resume`, then the code of `issue`): read the payment at Mollie first, then send with key `refund-<id>-<attempt>` | The tick already runs on every server and survives restarts, and it also finds refunds left before this change. A job on the apalis queue cannot be added in the transaction of the cancel: apalis pushes on its own connection |
+| The tick locks the row `FOR UPDATE SKIP LOCKED` and checks again under the lock that it is still due. A request sending the refund holds that lock during its Mollie call, so the tick skips it; a press while the tick sends waits on the lock and then finds the refund done | One refund at Mollie whoever comes first, without the tick waiting on a slow call |
+| A temporary provider error (`PaymentError::is_temporary`: unavailable, including network errors and 5xx, rate limited, or still processing) sets `refund.retry_at`: 1, 5, 15 and 60 minutes after attempts 1 to 4. After the fifth attempt, or after any other error or a refund Mollie failed, `retry_at` stays empty and only a person retries | Mollie being down for a while sorts itself out; a refusal does not change by asking again |
+| Today lists a failed refund only when no retry is due, or the retry is more than ten minutes late | A refund the tick will retry needs nobody yet, but a tick that stopped working still shows |
+| The "refund done" email of a refund due payment is queued in the transaction that marks the refund done, in a savepoint (`orders::AfterRefund`, `jobs::order_emails::RefundDoneEmail`), by the button and the tick alike. The cancellation and sick-day emails stay where they were: in the cancel's own transaction | Exactly one email whoever sends the refund, also when the server stops right after; an email that cannot be built never undoes a refund Mollie accepted |
+| Reports do not change: a resumed refund is the same row, counted from the moment it was asked for | The charity never gets money that goes back, whenever it goes back |
+
 Follow-ups:
 
+- A server without Mollie credentials fails an open refund on its first tick (not
+  configured is not temporary); it then waits on Today like any refused refund.
 - Refunds stay `done` once Mollie accepts them. Mollie's refund webhook and a refund that
   fails later at the bank are not read yet.
 - Payments refused with `refund_due` (for example a payment that completes after the day
   is cancelled) are not refunded automatically; staff refund them from the order page
   (ADR 0012, 2026-12-09).
-- A `requested` refund whose call never happened (server stopped after the commit) waits
-  for the retry button; no job picks it up yet.
 - Changing quantities and partial refunds.
 - A pickup reminder that was already sent before a move is not sent again with the new
   time.
