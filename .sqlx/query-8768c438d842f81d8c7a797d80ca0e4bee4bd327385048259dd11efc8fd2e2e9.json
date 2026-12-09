@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM order_hold_client c USING \"order\" o\n        WHERE o.id = c.order_id AND o.customer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8768c438d842f81d8c7a797d80ca0e4bee4bd327385048259dd11efc8fd2e2e9"
+}

@@ -2637,13 +2637,24 @@ async fn the_webhook_asks_mollie_only_about_payments_we_started(pool: PgPool) {
 async fn the_webhook_is_rate_limited_per_client(pool: PgPool) {
     let shop = shop(pool);
     assert_eq!(server::shop::WEBHOOK_BURST, 120);
+    // Malformed bodies never reach the database, so the burst is over well within the
+    // second it takes the limiter to give one call back.
     for n in 0..server::shop::WEBHOOK_BURST {
-        let reply = webhook(&shop, &format!("id=tr_madeup{n}")).await;
-        assert_eq!(reply.status, StatusCode::OK, "call {n}");
+        let reply = webhook(&shop, "id=").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "call {n}");
     }
     let reply = webhook(&shop, "id=tr_madeup").await;
     assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(reply.headers.contains_key("retry-after"));
+    let mut other = Request::post("/webhooks/mollie")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("id=tr_madeup"))
+        .unwrap();
+    other.extensions_mut().insert(ConnectInfo(
+        "192.0.2.11:5000".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = shop.app.clone().oneshot(other).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "another address");
     assert_eq!(shop.mollie.lookups(), 0);
 }
 

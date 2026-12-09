@@ -1,8 +1,11 @@
 use std::net::IpAddr;
 
+use domain::Clock as _;
 use domain::{OrderId, StaffUserId};
 use jiff::SignedDuration;
+use orders::audit::Actor;
 use orders::limits::{MAX_HOLDS_PER_CLIENT, MAX_HOLDS_PER_EMAIL, SHOP_MAX_QTY};
+use orders::privacy::{self, Erase};
 use orders::{
     CancelReason, CartError, CustomerInput, Error, HOLD, Order, OrderStatus, OrderedBy,
     PaymentReceived, cancel_pending, checkout, checkout_in_shop, checkout_on_account, mark_paid,
@@ -13,7 +16,7 @@ use sqlx::{PgConnection, PgPool, Postgres};
 use testkit::FakeClock;
 
 use crate::common::{
-    BREAD, OpenDay, cart, guest, on_range, open_day, product, saturday, wednesday,
+    BREAD, COOKIES, OpenDay, cart, guest, on_range, open_day, product, saturday, wednesday,
 };
 
 fn ip(n: u8) -> IpAddr {
@@ -266,6 +269,40 @@ async fn the_client_address_is_kept_only_while_the_hold_runs(mut conn: PoolConne
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_client_address_is_in_the_export_and_goes_when_the_customer_is_erased(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = wednesday();
+    let shop = bread_shop(&mut conn, &clock).await;
+    let held = order(&mut conn, &clock, &shop, "a@example.org", ip(7))
+        .await
+        .unwrap();
+    order(&mut conn, &clock, &shop, "b@example.org", ip(8))
+        .await
+        .unwrap();
+    let data = privacy::export(&mut conn, held.customer_id).await.unwrap();
+    assert_eq!(data.orders[0].client_address.as_deref(), Some("192.0.2.7"));
+
+    cancel_pending(&mut conn, &clock, held.id, CancelReason::Customer)
+        .await
+        .unwrap();
+    let erased = privacy::erase(
+        &mut conn,
+        held.customer_id,
+        Actor::Customer(held.customer_id),
+        clock.now(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(erased, Erase::Erased { .. }), "{erased:?}");
+    let left: Vec<String> = sqlx::query_scalar("SELECT client FROM order_hold_client")
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(left, ["192.0.2.8"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn replacing_an_unpaid_order_does_not_count_it(mut conn: PoolConnection<Postgres>) {
     let clock = wednesday();
     let shop = bread_shop(&mut conn, &clock).await;
@@ -352,40 +389,59 @@ async fn staff_orders_keep_the_old_limits(mut conn: PoolConnection<Postgres>) {
     );
 }
 
+/// The two checkouts share no bake day, product or pickup slot, so only the customer row
+/// and the order number keep them apart.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn two_checkouts_at_once_cannot_both_take_the_last_allowed_hold(pool: PgPool) {
     let clock = wednesday();
     let mut conn = pool.acquire().await.unwrap();
-    let shop = bread_shop(&mut conn, &clock).await;
-    order(&mut conn, &clock, &shop, "klant@example.org", ip(1))
+    let this_week = bread_shop(&mut conn, &clock).await;
+    let mut later = saturday();
+    later.date = "2026-11-07".parse().unwrap();
+    let next_week = open_day(&mut conn, &clock, &later).await;
+    let cookies = product(&mut conn, &COOKIES).await;
+    on_range(&mut conn, &next_week, cookies, None).await;
+    let next_week = (next_week, cookies);
+    assert_ne!(this_week.0.slot, next_week.0.slot);
+    order(&mut conn, &clock, &this_week, "klant@example.org", ip(1))
         .await
         .unwrap();
     for n in 1..=3 {
         let email = format!("buur{n}@example.org");
-        order(&mut conn, &clock, &shop, &email, ip(9))
+        order(&mut conn, &clock, &this_week, &email, ip(9))
             .await
             .unwrap();
     }
 
     let mut one = pool.acquire().await.unwrap();
     let mut two = pool.acquire().await.unwrap();
-    let (a, b) = tokio::join!(
-        order(&mut one, &clock, &shop, "klant@example.org", ip(2)),
-        order(&mut two, &clock, &shop, "klant@example.org", ip(3)),
-    );
-    let refused = [&a, &b]
-        .iter()
-        .filter(|r| matches!(r, Err(Error::TooManyHolds)))
-        .count();
-    assert_eq!((refused, a.is_ok() ^ b.is_ok()), (1, true), "{a:?} {b:?}");
+    for _ in 0..2 {
+        let (a, b) = tokio::join!(
+            order(&mut one, &clock, &this_week, "klant@example.org", ip(2)),
+            order(&mut two, &clock, &next_week, "klant@example.org", ip(3)),
+        );
+        let refused = [&a, &b]
+            .iter()
+            .filter(|r| matches!(r, Err(Error::TooManyHolds)))
+            .count();
+        assert_eq!((refused, a.is_ok() ^ b.is_ok()), (1, true), "{a:?} {b:?}");
+        let placed = a.or(b).unwrap();
+        cancel_pending(&mut conn, &clock, placed.id, CancelReason::Customer)
+            .await
+            .unwrap();
 
-    let (a, b) = tokio::join!(
-        order(&mut one, &clock, &shop, "buur4@example.org", ip(9)),
-        order(&mut two, &clock, &shop, "buur5@example.org", ip(9)),
-    );
-    let refused = [&a, &b]
-        .iter()
-        .filter(|r| matches!(r, Err(Error::TooManyHolds)))
-        .count();
-    assert_eq!((refused, a.is_ok() ^ b.is_ok()), (1, true), "{a:?} {b:?}");
+        let (a, b) = tokio::join!(
+            order(&mut one, &clock, &this_week, "buur4@example.org", ip(9)),
+            order(&mut two, &clock, &next_week, "buur5@example.org", ip(9)),
+        );
+        let refused = [&a, &b]
+            .iter()
+            .filter(|r| matches!(r, Err(Error::TooManyHolds)))
+            .count();
+        assert_eq!((refused, a.is_ok() ^ b.is_ok()), (1, true), "{a:?} {b:?}");
+        let placed = a.or(b).unwrap();
+        cancel_pending(&mut conn, &clock, placed.id, CancelReason::Customer)
+            .await
+            .unwrap();
+    }
 }

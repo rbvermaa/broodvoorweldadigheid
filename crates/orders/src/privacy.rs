@@ -65,6 +65,8 @@ pub struct OrderRecord {
     pub total_cents: i64,
     pub created_at: String,
     pub paid_at: Option<String>,
+    /// Where a shop order was placed from, kept only while its hold runs.
+    pub client_address: Option<String>,
     pub lines: Vec<LineRecord>,
     pub payments: Vec<PaymentRecord>,
     pub donations: Vec<DonationRecord>,
@@ -224,7 +226,8 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
         r#"SELECT o.id, o.number_year, o.number_seq, d.date::text AS "bake_day!", o.status,
             o.customer_name, o.customer_phone, o.marketing_opt_in, o.total_cents,
             (extract(epoch FROM o.created_at) * 1000000)::bigint AS "created_us!",
-            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us
+            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us,
+            (SELECT c.client FROM order_hold_client c WHERE c.order_id = o.id) AS client_address
         FROM "order" o JOIN bake_day d ON d.id = o.bake_day_id
         WHERE o.customer_id = $1
         ORDER BY o.created_at, o.id"#,
@@ -247,6 +250,7 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
             total_cents: row.total_cents,
             created_at: time(row.created_us)?,
             paid_at: maybe_time(row.paid_us)?,
+            client_address: row.client_address,
             lines: lines
                 .iter()
                 .filter(|l| l.order_id == row.id)
@@ -461,6 +465,13 @@ pub async fn erase(
         SET choose_token_hash = sha256(convert_to(gen_random_uuid()::text, 'UTF8'))
         FROM "order" o
         WHERE o.id = a.order_id AND o.customer_id = $1 AND a.status = 'saved'"#,
+        id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"DELETE FROM order_hold_client c USING "order" o
+        WHERE o.id = c.order_id AND o.customer_id = $1"#,
         id,
     )
     .execute(&mut *tx)
