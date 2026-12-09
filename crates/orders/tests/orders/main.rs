@@ -8,6 +8,7 @@ mod holds;
 mod limits;
 mod manage;
 mod on_account;
+mod order_again;
 mod pay_again;
 mod payment;
 mod pickup;

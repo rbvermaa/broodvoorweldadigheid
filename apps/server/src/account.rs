@@ -1,6 +1,7 @@
 //! Customer login by email magic link and the customer's order overview (spec, Security;
 //! ADR 0029). The base for F4d, F11a and F12.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use askama::Template;
@@ -11,13 +12,17 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
+use bakedays::PublicStatus;
+use bakedays::calendar::PublicDrop;
+use domain::{CustomerId, OrderId, ProductId};
 use i18n::FluentArgs;
 use notify::{Composer, LoginLink};
 use orders::OrderStatus;
 use serde::Deserialize;
+use sqlx::PgConnection;
 use tower_sessions::Session;
 
-use crate::components::{OrderRow, Tone};
+use crate::components::{AgainLink, OrderRow, Tone};
 use crate::csrf;
 use crate::customer_session;
 use crate::donation;
@@ -349,6 +354,13 @@ async fn my_orders(
         Ok(list) => list,
         Err(error) => return server_error(&state, &error),
     };
+    let again = match again_links(&state, &mut conn, me.id).await {
+        Ok(again) => again,
+        Err(error) => {
+            tracing::error!(%error, "Mijn bestellingen without Bestel opnieuw");
+            HashMap::new()
+        }
+    };
     let saved =
         match orders::donations::saved_of_customer(&mut conn, me.id, state.clock.now()).await {
             Ok(saved) => saved,
@@ -366,7 +378,7 @@ async fn my_orders(
         Err(error) => return server_error(&state, &error),
     };
     std::mem::drop(conn);
-    let page = orders_page(&state, &me.email, &list);
+    let page = orders_page(&state, &me.email, &list, again);
     match page {
         Ok((signed_in_as, orders)) => no_store(pages::render(
             &state,
@@ -389,6 +401,7 @@ fn orders_page(
     state: &AppState,
     email: &str,
     list: &[orders::order::CustomerOrder],
+    mut again: HashMap<OrderId, Vec<AgainLink>>,
 ) -> Result<(String, Vec<OrderRow>), i18n::I18nError> {
     let t = |id: &str| state.i18n.t(id, None);
     let mut args = FluentArgs::new();
@@ -404,10 +417,61 @@ fn orders_page(
                 status: t(status_id(order.status))?,
                 tone: status_tone(order.status).map_or("", Tone::name),
                 total: i18n::money(order.total.cents()),
+                again: again.remove(&order.id).unwrap_or_default(),
             })
         })
         .collect::<Result<_, i18n::I18nError>>()?;
     Ok((signed_in_as, rows))
+}
+
+/// "Bestel opnieuw" per order that can be ordered again: a link to each open drop that
+/// bakes one of its breads, named by date when there are several to choose from.
+async fn again_links(
+    state: &AppState,
+    conn: &mut PgConnection,
+    customer: CustomerId,
+) -> Result<HashMap<OrderId, Vec<AgainLink>>, Box<dyn std::error::Error + Send + Sync>> {
+    let candidates = orders::again::candidates(conn, customer).await?;
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut open: Vec<(PublicDrop, Vec<ProductId>)> = Vec::new();
+    for drop in crate::shop::coming(state, conn).await? {
+        if drop.status == PublicStatus::Open {
+            let orderable = crate::shop::orderable_again(state, conn, &drop).await?;
+            open.push((drop, orderable));
+        }
+    }
+    let mut links = HashMap::new();
+    for (order, products) in candidates {
+        let drops: Vec<&PublicDrop> = open
+            .iter()
+            .filter(|(_, orderable)| products.iter().any(|id| orderable.contains(id)))
+            .map(|(drop, _)| drop)
+            .collect();
+        let several = drops.len() > 1;
+        let mut list = Vec::with_capacity(drops.len());
+        for drop in drops {
+            let text = if several {
+                let mut args = FluentArgs::new();
+                args.set("date", crate::shop::drop_view(state, drop, true)?.date);
+                state.i18n.t("account-orders-again-on", Some(&args))?
+            } else {
+                state.i18n.t("account-orders-again", None)?
+            };
+            list.push(AgainLink {
+                href: format!(
+                    "{}?{}={}#bestel-hetzelfde",
+                    crate::shop::drop_path(drop.bake_day_id),
+                    crate::shop::AGAIN_QUERY,
+                    order.get()
+                ),
+                text,
+            });
+        }
+        links.insert(order, list);
+    }
+    Ok(links)
 }
 
 async fn logout(State(state): State<AppState>, session: Session) -> Response {

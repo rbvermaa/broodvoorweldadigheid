@@ -1,0 +1,14 @@
+{#- The answer to "Bestel hetzelfde" with htmx: the panel, which takes the focus from the
+    button that goes, then out of band every card's form and empty notes, the emptied
+    block and the basket link in the shop menu. -#}
+{% import "components/cart.html" as c %}
+{% import "components/product.html" as p %}
+{% call c::cart_panel(cart, true) %}{% endcall %}
+{%- for product in tiles %}
+{% call p::product_buy(product, true) %}{% endcall %}
+{% call p::product_feedback(product, true) %}{% endcall %}
+{%- endfor %}
+<div id="bestel-hetzelfde" hx-swap-oob="true"></div>
+{%- if let Some(link) = layout.basket() %}
+{% call c::basket_link(link.href, link.pieces, true) %}{% endcall %}
+{%- endif %}

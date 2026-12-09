@@ -24,6 +24,9 @@ account-orders-status = Status
 account-orders-total = Totaal
 account-orders-empty-title = Nog geen bestellingen
 account-orders-empty-text = Zodra je iets bestelt, zie je het hier.
+account-orders-again = Bestel opnieuw
+# $date: short date of an open Bread Drop, such as "za 19 dec"
+account-orders-again-on = Bestel opnieuw voor { $date }
 account-logout = Uitloggen
 
 account-status-pending_payment = Wacht op betaling

@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
@@ -16,7 +18,7 @@ use tower_sessions::Session;
 
 use super::money::field_value;
 use super::{
-    cart, drop_path, drop_view, find_drop, load_session, server_error, session_cart, today,
+    again, cart, drop_path, drop_view, find_drop, load_session, server_error, session_cart, today,
 };
 use crate::components::{self, ApprovedAllergens, Message, PriceChoice, ProductOrder};
 use crate::pages::{self, Layout};
@@ -44,6 +46,8 @@ struct DropPage<'a> {
     notice: Option<Notice>,
     /// `None` when nothing can be ordered and the cart holds nothing to show.
     cart: Option<components::Cart>,
+    /// "Bestel hetzelfde", for a returning customer with an empty basket.
+    again: Option<components::Again>,
 }
 
 /// Why a drop cannot be ordered from, in one sentence.
@@ -140,7 +144,10 @@ pub(crate) enum ListError {
 }
 
 /// The coming weeks' drops (F1a), planned drops included.
-async fn coming(state: &AppState, conn: &mut PgConnection) -> Result<Vec<PublicDrop>, ListError> {
+pub(crate) async fn coming(
+    state: &AppState,
+    conn: &mut PgConnection,
+) -> Result<Vec<PublicDrop>, ListError> {
     let from = today(state);
     let to = from.checked_add(CALENDAR_WEEKS.weeks()).unwrap_or(from);
     let clock = state.clock.as_ref();
@@ -239,16 +246,26 @@ pub async fn ical(State(state): State<AppState>) -> Response {
 pub async fn menu(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Query(query): Query<HashMap<String, String>>,
     session: Session,
 ) -> Response {
     if let Err(err) = load_session(&session).await {
         return server_error(&state, "cannot start a session", &err);
     }
+    let who = match again::who(&state, &session).await {
+        Ok(who) => who,
+        Err(err) => return server_error(&state, "cannot read the customer login", &err),
+    };
     let mut conn = match state.pool.acquire().await {
         Ok(conn) => conn,
         Err(err) => return server_error(&state, "no database connection", &err),
     };
-    menu_page(&state, &mut conn, &session, BakeDayId::new(id), None).await
+    let extras = Extras {
+        who,
+        requested: again::requested(&query, again::QUERY),
+        ..Extras::default()
+    };
+    menu_page(&state, &mut conn, &session, BakeDayId::new(id), extras).await
 }
 
 fn pwyw_hint(state: &AppState, pwyw: &domain::PayWhatYouWant) -> Result<String, i18n::I18nError> {
@@ -363,15 +380,33 @@ impl Answer {
     }
 }
 
-/// A drop's page. An `answer` from a form post without htmx shows at its product's card,
-/// or in the cart when the menu has no card for it.
+/// What a drop's page shows besides the drop: an answer to a form post without htmx, and
+/// who may see "Bestel hetzelfde".
+#[derive(Default)]
+pub(crate) struct Extras {
+    /// Shows at its product's card, or in the cart when the menu has no card for it.
+    pub answer: Option<Answer>,
+    /// Shows in the cart.
+    pub cart_message: Option<Message>,
+    pub who: again::Who,
+    /// The earlier order asked for, which counts only if it is the customer's own.
+    pub requested: Option<domain::OrderId>,
+}
+
+/// A drop's page.
 pub(crate) async fn menu_page(
     state: &AppState,
     conn: &mut PgConnection,
     session: &Session,
     day: BakeDayId,
-    answer: Option<Answer>,
+    extras: Extras,
 ) -> Response {
+    let Extras {
+        answer,
+        cart_message,
+        who,
+        requested,
+    } = extras;
     let token = match crate::csrf::token(session).await {
         Ok(token) => token,
         Err(err) => return server_error(state, "cannot start a session", &err),
@@ -411,8 +446,18 @@ pub(crate) async fn menu_page(
             Vec::new()
         })
     };
+    let again = if orderable && cart.as_ref().is_none_or(|c| c.is_empty()) {
+        again::block(state, conn, &drop, &who, requested)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "drop page without Bestel hetzelfde");
+                None
+            })
+    } else {
+        None
+    };
     // On a drop that is not open the notice already says why a cart action failed.
-    let mut message = None;
+    let mut message = cart_message;
     if let Some(answer) = answer.filter(|_| orderable) {
         match tiles
             .iter_mut()
@@ -433,6 +478,7 @@ pub(crate) async fn menu_page(
             notice: notice(state, &drop, &view, &others)?,
             drop: view,
             menu: tiles,
+            again,
             cart: if basket {
                 Some(cart::view(
                     state,

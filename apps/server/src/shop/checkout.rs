@@ -418,10 +418,20 @@ pub async fn form(
         Ok(found) => found,
         Err(response) => return *response,
     };
-    let fields = match prefill(&mut conn, &session, customer.map(|c| c.id)).await {
+    let mut fields = match prefill(&mut conn, &session, customer.map(|c| c.id)).await {
         Ok(fields) => fields,
         Err(err) => return server_error(&state, "cannot fill in the checkout", &err),
     };
+    if let Some((slot, donation)) =
+        super::again::checkout_defaults(&session, drop.bake_day_id).await
+    {
+        fields.slot = slot.map(|slot| slot.to_string()).unwrap_or_default();
+        fields.donation = match donation {
+            Some(DonationChoice::Save) => SAVE.to_owned(),
+            Some(DonationChoice::Charity(id)) => id.get().to_string(),
+            Some(DonationChoice::DropCharity) | None => String::new(),
+        };
+    }
     let message = message_for_closed(&state, &drop);
     render_page(
         &state,
@@ -489,6 +499,7 @@ async fn remember_guest_order(session: &Session, order: OrderId) {
 /// "Niet jij? Wis gegevens": the next checkout in this browser starts empty.
 pub async fn forget(Path(id): Path<i64>, session: Session) -> Response {
     forget_last_order(&session).await;
+    super::again::forget_defaults(&session).await;
     Redirect::to(&format!("{}/afrekenen", drop_path(BakeDayId::new(id)))).into_response()
 }
 
@@ -885,6 +896,7 @@ pub async fn submit(
         tracing::warn!(error = %err, "cannot forget the replaced order");
     }
     remember_guest_order(&session, order.id).await;
+    super::again::forget_defaults(&session).await;
     if let Err(err) = session.insert(HELD_KEY, order.id.get()).await {
         tracing::warn!(error = %err, "cannot remember the held order");
     }

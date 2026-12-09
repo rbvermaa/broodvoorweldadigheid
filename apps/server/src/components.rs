@@ -447,6 +447,23 @@ pub struct OrderRow {
     /// As in the `pill` macro.
     pub tone: &'static str,
     pub total: String,
+    /// "Bestel opnieuw" on each open drop that bakes one of its breads.
+    pub again: Vec<AgainLink>,
+}
+
+pub struct AgainLink {
+    pub href: String,
+    pub text: String,
+}
+
+/// "Bestel hetzelfde" above the menu of an open drop: the last order, and the form that
+/// fills the basket with it.
+pub struct Again {
+    pub action: String,
+    /// The earlier order's id; the server checks again whose it is.
+    pub order: i64,
+    pub summary: String,
+    pub hint: String,
 }
 
 pub struct CartRemove {

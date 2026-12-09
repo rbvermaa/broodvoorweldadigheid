@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $2) AS \"business!\",\n            COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p\n                WHERE p.order_id = $1 AND p.status = 'paid' AND NOT p.refund_due), 0)::bigint\n                AS \"refunded!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "business!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "refunded!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "c986d7e7fe99bd3bf8e1b348bda2d05ea15ed1427ef9a255fa41cab0e6aa25fe"
+}

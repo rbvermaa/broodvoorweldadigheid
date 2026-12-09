@@ -27,6 +27,9 @@ pub async fn sign_in(state: &AppState, session: &Session, id: CustomerId) -> Res
     end_login(state, session).await?;
     session.remove::<String>(CUSTOMER_KEY).await?;
     session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
+    session
+        .remove_value(crate::shop::AGAIN_DEFAULTS_KEY)
+        .await?;
     csrf::forget(session).await?;
     session.cycle_id().await?;
     let login = customer::start(&state.pool, id, state.clock.now()).await?;
@@ -46,6 +49,9 @@ pub async fn current(state: &AppState, session: &Session) -> Result<Option<Custo
     if found.is_none() {
         session.remove::<String>(CUSTOMER_KEY).await?;
         session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
+        session
+            .remove_value(crate::shop::AGAIN_DEFAULTS_KEY)
+            .await?;
     }
     Ok(found)
 }
@@ -60,6 +66,9 @@ pub async fn sign_out(state: &AppState, session: &Session) -> Result<(), Error> 
     end_login(state, session).await?;
     session.remove::<String>(CUSTOMER_KEY).await?;
     session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
+    session
+        .remove_value(crate::shop::AGAIN_DEFAULTS_KEY)
+        .await?;
     csrf::forget(session).await?;
     session.cycle_id().await?;
     Ok(())

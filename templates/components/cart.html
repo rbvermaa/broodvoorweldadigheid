@@ -44,3 +44,21 @@
 <a class="site-nav-basket" id="mandje-link" href="{{ href }}"{% if oob %} hx-swap-oob="true"{% endif %}>{{ layout.icon("shopping-basket")? }}{{ layout.t("site-nav-basket")? }}
 {%- if pieces > 0 %}<span class="site-nav-count" aria-hidden="true">{{ pieces }}</span><span class="visually-hidden"> {{ layout.t_count("site-nav-basket-count", pieces)? }}</span>{% endif %}</a>
 {%- endmacro %}
+
+{# again: components::Again. "Bestel hetzelfde" above a drop's menu. The form posts with
+   htmx to fill the basket; the answer swaps the cart panel and empties this block. #}
+{% macro again_block(again) %}
+<div id="bestel-hetzelfde">
+<section class="card card-text" aria-label="{{ layout.t("again-button")? }}">
+<p>{{ again.summary }}</p>
+<p>{{ again.hint }}</p>
+<form method="post" action="{{ again.action }}" hx-post="{{ again.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-sync="this:drop">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+<input type="hidden" name="bestelling" value="{{ again.order }}">
+{% call b::button(layout.t("again-button")?, kind = "submit") %}{% endcall %}
+</form>
+</section>
+</div>
+{% endmacro %}

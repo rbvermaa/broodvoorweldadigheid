@@ -93,3 +93,22 @@ Follow-ups from the last review (P2, not done yet):
   the order. Nothing starts the double opt-in of drop alerts (ADR 0021), so it gives no
   alerts. Either start `subscribers::subscribe` once the order is paid, or hide the box
   until that exists.
+
+## Bestel hetzelfde (2026-12-09)
+
+Most customers order the same one or two breads every time. A UX review proposed one tap
+that fills the basket of an open drop with what they ordered last time.
+
+| Choice | Why |
+|---|---|
+| The block "Vorige keer bestelde je: 2 × Landbrood, 1 × Rozijnenbrood" with "Bestel hetzelfde" shows above the menu of an open drop while its basket is empty, if at least one bread of the earlier order can be ordered there now | Nothing to offer otherwise; a filled basket is already the customer's own choice |
+| The earlier order is the newest that is paid (paid, confirmed or picked up), paid online, not refunded in full, of a customer who was not erased and has no business account (`orders::again`). Who: a signed-in customer (their own orders), or a guest through the order id the session already keeps for the checkout prefill (`last_order`, PR #143), and only that order. No new cookie and no new identifier. A visitor without a session reads nothing | Anyone can type anyone's email address, so an address in a form never finds an order. On-account orders follow F4b's own price rule and are out of scope |
+| "Mijn bestellingen" links each such order to each open drop that bakes one of its breads (`/drops/{id}?opnieuw=<order>`), by date when there are several. The drop page and the POST use that id only after checking it is the signed-in customer's own; otherwise their newest order. A guest's request names no order that counts | The order id in a link or form is not a secret, so it is never trusted alone |
+| `POST /drops/{id}/opnieuw` sits next to `/mandje`: same session, CSRF rule (ADR 0073) and shared rate limit. It runs each line through the same check as a normal add (`cart::check_line`: menu, approval, price bounds, stock, 12 per line) and sets the basket only while it is empty for this drop; a basket of another drop is replaced, as an add does. Holds start at checkout as always, and the customer still reviews and presses "Betaal" | One path for stock and limits. A second press or a reload changes nothing |
+| A bread not on the range now is left out with "Rozijnenbrood bakken we deze keer niet."; sold out with "… is uitverkocht."; a lower count (stock or the maximum of 12) is named | The customer sees at once what differs from last time |
+| **Price: the customer's own price of last time while it lies within today's minimum and maximum, else today's suggested price, with a message that names both amounts.** A fixed price stays fixed; a bread that was fixed and is now pay what you want gets the suggested price. The basket and the card show the price, which can be changed before paying | The own price is the customer's choice of how much to give; silently resetting it would change their donation. A price below a raised minimum cannot be accepted, and the suggestion is the bakery's own answer to "what should this cost now" |
+| The pickup slot of last time is preselected at checkout if this drop has one at the same place and local times; another charity or "save it" likewise if that charity is still active and the drop has a charity. They are kept in the session for that drop only and forgotten once an order is placed | Regulars pick up at the same time; a slot id belongs to one bake day, so the match is by place and time |
+| With htmx the answer is the cart panel (which takes the focus), every card's form out of band, the emptied block and the basket link, as in PR #148. Without JavaScript the drop page comes back with the message in the cart | Same pattern as the other cart changes |
+
+Not chosen: standing orders, one-click payment, suggestions from anything other than the
+last order. A no-JavaScript cart change that fails shows the drop page without the block.
