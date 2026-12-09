@@ -68,20 +68,19 @@ impl UnitPrice {
 
     /// A starter of `hydration` fed with `flour` at this price: the price of the flour
     /// spread over the starter it makes, `price × 100 ÷ (100 + hydration)` per gram, kept
-    /// as an exact fraction. `None` when that fraction does not fit.
+    /// as an exact fraction in lowest terms. `None` when even that does not fit.
     #[must_use]
     pub fn for_starter(self, flour: IngredientId, hydration: Pct) -> Option<Self> {
-        let flour_part = u64::from(Pct::HUNDRED.thousandths());
-        let starter = flour_part + u64::from(hydration.thousandths());
-        let common = gcd(flour_part, starter);
-        let price = self
-            .price
-            .cents()
-            .checked_mul(i64::try_from(flour_part / common).ok()?)?;
-        let weight_g = u64::from(self.weight_g).checked_mul(starter / common)?;
+        let flour_part = u128::from(Pct::HUNDRED.thousandths());
+        let starter = flour_part + u128::from(hydration.thousandths());
+        let cents = self.price.cents();
+        let price = u128::from(cents.unsigned_abs()) * flour_part;
+        let weight = u128::from(self.weight_g) * starter;
+        let common = gcd(price, weight);
+        let price = i64::try_from(price / common).ok()?;
         Some(Self {
-            price: Money::from_cents(price),
-            weight_g: u32::try_from(weight_g).ok()?,
+            price: Money::from_cents(if cents < 0 { -price } else { price }),
+            weight_g: u32::try_from(weight / common).ok()?,
             source: PriceSource::Flour(flour),
         })
     }
@@ -160,7 +159,7 @@ impl Fallbacks {
     }
 }
 
-const fn gcd(mut a: u64, mut b: u64) -> u64 {
+const fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }

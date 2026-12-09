@@ -398,3 +398,23 @@ fn a_flour_price_change_moves_the_cost_history_of_a_fed_starter() {
     assert_eq!(own.cost_on(date(2026, 6, 1)), Some(Money::from_cents(200)));
     assert!(own.events(date(2026, 2, 1), date(2026, 12, 31)).is_empty());
 }
+
+#[test]
+fn an_odd_hydration_still_prices_a_starter() {
+    // 83.333% on €20 per 25 kg: 8,000 cents per 183,333 g of starter.
+    let sack = UnitPrice::new(Money::from_cents(2_000), 25_000).unwrap();
+    let price = sack
+        .for_starter(IngredientId::new(FLOUR), Pct::from_thousandths(83_333))
+        .unwrap();
+    assert_eq!(
+        (price.price(), price.weight_g()),
+        (Money::from_cents(8_000), 183_333)
+    );
+    let free = UnitPrice::new(Money::from_cents(0), 25_000).unwrap();
+    assert_eq!(
+        free.for_starter(IngredientId::new(FLOUR), Pct::from_thousandths(83_333))
+            .unwrap()
+            .cost(1_000),
+        recipes::cost::MilliCents::ZERO
+    );
+}
