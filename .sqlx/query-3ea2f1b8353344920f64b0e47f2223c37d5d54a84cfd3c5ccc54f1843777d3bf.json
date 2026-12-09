@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT bdp.product_id, bdp.max_qty, p.active, p.sold_online,\n            p.allergens_approved_by IS NOT NULL AS \"approved!\",\n            (SELECT prev.max_qty FROM bake_day_product prev\n                JOIN bake_day earlier ON earlier.id = prev.bake_day_id\n                WHERE prev.product_id = bdp.product_id AND prev.max_qty IS NOT NULL\n                    AND earlier.date < this.date AND earlier.status <> 'cancelled'\n                ORDER BY earlier.date DESC, earlier.id DESC\n                LIMIT 1) AS last_max\n        FROM bake_day_product bdp\n        JOIN product p ON p.id = bdp.product_id\n        JOIN bake_day this ON this.id = bdp.bake_day_id\n        WHERE bdp.bake_day_id = $1\n        ORDER BY bdp.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "bake_day_product",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "max_qty",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "bake_day_product",
+            "name": "max_qty"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sold_online",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "sold_online"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "approved!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "last_max",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "3ea2f1b8353344920f64b0e47f2223c37d5d54a84cfd3c5ccc54f1843777d3bf"
+}

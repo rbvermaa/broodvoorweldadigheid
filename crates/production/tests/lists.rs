@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 
 use bakedays::{
-    BakeDayProduct, BakeDayStatus, ExtraInput, NewBakeDay, PickupSlotInput, Purpose, Schedule, days, extras, range,
+    BakeDayProduct, BakeDayStatus, ExtraInput, NewBakeDay, PickupSlotInput, Purpose, Schedule,
+    days, extras, range,
 };
 use domain::{
     BakeDayId, IngredientId, PickupLocationId, PickupSlotId, ProductId, RecipeId, RecipeVersionId,
@@ -347,7 +348,6 @@ async fn the_production_list_counts_firm_orders_and_extras(mut conn: PoolConnect
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_empty_day_has_an_empty_production_list(mut conn: PoolConnection<Postgres>) {
-    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
     let shop = shop(&mut conn, "2026-10-31").await;
     let list = production_list(&mut conn, shop.day).await.unwrap();
     assert!(list.products.is_empty());
@@ -460,7 +460,6 @@ async fn the_pickup_list_groups_by_slot_and_sorts_by_name(mut conn: PoolConnecti
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_day_without_orders_still_lists_its_slots(mut conn: PoolConnection<Postgres>) {
-    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
     let shop = shop(&mut conn, "2026-10-31").await;
     let list = pickup_list(&mut conn, shop.day).await.unwrap();
     assert_eq!(list.slots.len(), 2);

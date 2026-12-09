@@ -28,6 +28,11 @@ vandaag-costing-text = { $recipe } zonder recept, { $cost } zonder bekende kostp
 vandaag-costing-action = Naar kostprijzen
 
 vandaag-deadline-label = Bestel-deadline
+vandaag-not-ready = Bread Drop { $drop } is nog niet klaar om te openen: { $n ->
+    [one] één ding
+   *[other] { $n } dingen
+} om eerst te regelen.
+vandaag-not-ready-link = Bekijk wat er moet
 vandaag-deadline-text = Tot { $date } { $time }, voor de Bread Drop van { $drop }.
 vandaag-deadline-action = Naar de Bread Drop
 vandaag-deadline-none-value = –

@@ -2,7 +2,8 @@ use bakedays::{BakeDayProduct, BakeDayStatus};
 use bakedays::{NewBakeDay, Schedule, days, range};
 use db::audit::Actor;
 use domain::{
-    BakeDayId, Clock, CharityId, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId, ProductId,
+    BakeDayId, CharityId, Clock, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId,
+    ProductId,
 };
 use jiff::Timestamp;
 use orders::{

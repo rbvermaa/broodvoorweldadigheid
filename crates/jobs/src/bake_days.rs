@@ -84,7 +84,11 @@ fn record(
             refused.push(id);
         }
         Err(bakedays::Error::NotReady(must_fix)) => {
-            tracing::warn!(bake_day = id.get(), ?must_fix, "bake day not ready; not opened");
+            tracing::warn!(
+                bake_day = id.get(),
+                ?must_fix,
+                "bake day not ready; not opened"
+            );
             refused.push(id);
         }
         Err(err) => return Err(err.into()),

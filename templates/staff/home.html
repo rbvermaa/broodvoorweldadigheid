@@ -14,6 +14,9 @@
 </header>
 {% if kitchen_unapproved %}{% call fb::alert("warning", layout.t("kitchen-may-contain-unapproved")?) %}{% endcall %}
 {% if can_edit_allergens %}<p><a href="/staff/products/may-contain">{{ layout.t("kitchen-may-contain-link")? }}</a></p>{% endif %}{% endif %}
+{%- for (text, href) in not_ready %}
+{% call fb::alert("warning", text) %} <a class="button button-secondary button-small" href="{{ href }}"><span class="button-label">{{ layout.t("vandaag-not-ready-link")? }}</span></a>{% endcall %}
+{%- endfor %}
 {% if !tiles.is_empty() %}
 <section class="today-tiles" aria-labelledby="today-tiles-title">
 <h2 class="visually-hidden" id="today-tiles-title">{{ layout.t("vandaag-tiles-label")? }}</h2>

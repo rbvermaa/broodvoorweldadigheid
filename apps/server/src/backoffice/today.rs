@@ -83,6 +83,8 @@ struct Page<'a> {
     role: &'static str,
     kitchen_unapproved: bool,
     can_edit_allergens: bool,
+    /// Planned Bread Drops due within a week that are not ready to open, and their card.
+    not_ready: Vec<(String, String)>,
     tiles: Vec<Tile>,
     refunds: Option<Table>,
     drop: Option<DropCard>,
@@ -256,6 +258,19 @@ fn refunds_table(state: &AppState, now: Timestamp, list: &[RefundToDo]) -> Table
     }
 }
 
+fn not_ready_text(state: &AppState, day: &BakeDay, count: u32) -> String {
+    let mut args = i18n::FluentArgs::new();
+    args.set("drop", state.staff_i18n.short_date(day.date));
+    args.set("n", i64::from(count));
+    state
+        .staff_i18n
+        .t("vandaag-not-ready", Some(&args))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "missing text");
+            "vandaag-not-ready".to_owned()
+        })
+}
+
 fn invoices_text(state: &AppState, orders: u32, total: domain::Money) -> String {
     let mut args = i18n::FluentArgs::new();
     args.set("n", i64::from(orders));
@@ -412,6 +427,30 @@ async fn render(
             }),
         ));
     }
+    let mut not_ready = Vec::new();
+    if can(staff, Permission::ManageBakeDays) {
+        let week = state
+            .clock
+            .now_in_bakery()
+            .checked_add(jiff::ToSpan::days(7))
+            .map_or(Timestamp::MAX, |later| later.timestamp());
+        let planned = bakedays::days::planned_by(&mut conn, now, week)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        for day in planned {
+            let readiness = bakedays::ready::readiness(&mut conn, day.id, now)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            let count = u32::try_from(readiness.must_fix.len()).unwrap_or(u32::MAX);
+            if count > 0 {
+                attention = attention.saturating_add(1);
+                not_ready.push((
+                    not_ready_text(state, &day, count),
+                    format!("{}#{}", day_path(&day, ""), super::ready::ANCHOR),
+                ));
+            }
+        }
+    }
     if can(staff, Permission::ManageBakeDays) {
         let next = bakedays::days::next_deadline(&mut conn, now)
             .await
@@ -532,6 +571,7 @@ async fn render(
             role: role_message(staff.0.role),
             kitchen_unapproved: kitchen.approval.is_none(),
             can_edit_allergens: can(staff, Permission::EditAllergens),
+            not_ready,
             tiles,
             refunds,
             drop: drop_card,

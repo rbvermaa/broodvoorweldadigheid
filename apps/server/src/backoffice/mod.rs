@@ -29,6 +29,7 @@ pub mod polls;
 pub mod product_labels;
 pub mod products;
 pub mod quick_search;
+pub mod ready;
 pub mod recipes;
 pub mod reports;
 pub mod settings;

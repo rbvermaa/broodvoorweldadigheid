@@ -137,9 +137,7 @@ async fn no_pickup_slot_blocks_opening(mut conn: PoolConnection<Postgres>) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_passed_deadline_blocks_opening_from_the_deadline_on(
-    mut conn: PoolConnection<Postgres>,
-) {
+async fn a_passed_deadline_blocks_opening_from_the_deadline_on(mut conn: PoolConnection<Postgres>) {
     let day = create_day(&mut conn, &saturday()).await;
     ready(&mut conn, day.id).await;
     let cutoff = ts("2026-10-29T19:00:00Z");
@@ -174,7 +172,9 @@ async fn an_open_drop_stays_open_when_a_check_fails_later(mut conn: PoolConnecti
         bread.get(),
     )
     .await;
-    range::remove_product(&mut conn, day.id, bread).await.unwrap();
+    range::remove_product(&mut conn, day.id, bread)
+        .await
+        .unwrap();
     assert_eq!(status(&mut conn, day.id).await, BakeDayStatus::Open);
     clock.set(ts("2026-10-29T19:00:00Z"));
     let closed = days::close(&mut conn, &clock, day.id, Actor::System("test"))
@@ -211,9 +211,15 @@ async fn a_maximum_is_compared_with_the_last_drop_that_was_not_cancelled(
         .await
         .unwrap();
     }
-    days::cancel(&mut conn, &clock, cancelled.id, "Ziek", Actor::System("test"))
-        .await
-        .unwrap();
+    days::cancel(
+        &mut conn,
+        &clock,
+        cancelled.id,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
     let readiness = ready::readiness(&mut conn, day.id, clock.now())
         .await
         .unwrap();
@@ -238,7 +244,10 @@ async fn planned_drops_are_found_by_opening_time_or_deadline(mut conn: PoolConne
     let second = create_day(&mut conn, &next_saturday()).await;
     let ids = |days: Vec<bakedays::BakeDay>| days.into_iter().map(|d| d.id).collect::<Vec<_>>();
     let week = ts("2026-10-27T12:00:00Z");
-    assert_eq!(ids(days::planned_by(&mut conn, now, week).await.unwrap()), []);
+    assert_eq!(
+        ids(days::planned_by(&mut conn, now, week).await.unwrap()),
+        []
+    );
     let soon = ts("2026-10-30T12:00:00Z");
     assert_eq!(
         ids(days::planned_by(&mut conn, now, soon).await.unwrap()),
@@ -255,7 +264,9 @@ async fn planned_drops_are_found_by_opening_time_or_deadline(mut conn: PoolConne
     );
     let after_first = ts("2026-10-29T19:00:00Z");
     assert_eq!(
-        ids(days::planned_by(&mut conn, after_first, soon).await.unwrap()),
+        ids(days::planned_by(&mut conn, after_first, soon)
+            .await
+            .unwrap()),
         [second.id]
     );
 }

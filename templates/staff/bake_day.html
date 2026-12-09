@@ -16,10 +16,29 @@
 {% call fb::alert("warning", alert) %}{% endcall %}
 {%- endfor %}
 {% if !editable %}{% call fb::alert("info", layout.t("day-final")?) %}{% endcall %}{% endif %}
+{%- if let Some(ready) = ready %}
+<section class="card" aria-labelledby="klaar">
+<h2 id="klaar">{{ layout.t("ready-title")? }}</h2>
+{%- if !ready.fine.is_empty() %}
+{% call fb::alert("success", ready.fine, false) %}{% endcall %}
+{%- else %}
+<h3>{{ layout.t("ready-must-fix")? }}</h3>
+{%- for line in ready.must %}
+{% call fb::alert("error", line.text, false) %} <a class="button button-secondary button-small" href="{{ line.href }}"><span class="button-label">{{ line.link }}</span></a>{% endcall %}
+{%- endfor %}
+{%- endif %}
+{%- if !ready.look.is_empty() %}
+<h3>{{ layout.t("ready-worth-a-look")? }}</h3>
+{%- for line in ready.look %}
+{% call fb::alert("warning", line.text, false) %} <a class="button button-secondary button-small" href="{{ line.href }}"><span class="button-label">{{ line.link }}</span></a>{% endcall %}
+{%- endfor %}
+{%- endif %}
+</section>
+{%- endif %}
 {% if !actions.is_empty() || cancel_day.is_some() %}
 {% call l::cluster() %}
 {%- for action in actions %}
-{% call b::button(action.label, opens = action.dialog) %}{% endcall %}
+{% if action.prominent %}{% call b::button(action.label, opens = action.dialog) %}{% endcall %}{% else %}{% call b::button(action.label, variant = "secondary", opens = action.dialog) %}{% endcall %}{% endif %}
 {%- endfor %}
 {% if let Some(cancel) = cancel_day %}<a class="button button-danger" href="{{ cancel }}">{{ layout.t("staff-day-cancel-sick")? }}</a>{% endif %}
 {% endcall %}
@@ -77,7 +96,7 @@
 {% call d::confirm_dialog(row.dialog, layout.t("range-remove")?, row.confirm, layout.t("range-remove-confirm")?, row.action) %}{% endcall %}
 {%- endfor %}
 
-<h2>{{ layout.t("day-schedule")? }}</h2>
+<h2 id="planning">{{ layout.t("day-schedule")? }}</h2>
 <form method="post" action="{{ path }}/schedule">
 {% call s::csrf() %}{% endcall %}
 {% call l::form_grid() %}
@@ -90,7 +109,7 @@
 </form>
 {% endif %}
 
-<h2>{{ layout.t("day-slots")? }}</h2>
+<h2 id="ophaalmomenten">{{ layout.t("day-slots")? }}</h2>
 {% if slots.is_empty() %}<p>{{ layout.t("day-no-slots")? }}</p>{% else %}
 <ul>
 {%- for slot in slots %}
@@ -144,7 +163,7 @@
 {% endif %}
 
 {% if editable %}
-<h2>{{ layout.t("day-charity")? }}</h2>
+<h2 id="doel">{{ layout.t("day-charity")? }}</h2>
 <form method="post" action="{{ path }}/charity">
 {% call s::csrf() %}{% endcall %}
 {% call l::form_grid() %}

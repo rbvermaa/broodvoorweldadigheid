@@ -385,7 +385,10 @@ mod tests {
             ..complete()
         };
         for (max, last) in [(10, Some(20)), (40, Some(20)), (5, None), (9, Some(0))] {
-            assert!(worth_a_look(&with(max, last), NOW).is_empty(), "{max} {last:?}");
+            assert!(
+                worth_a_look(&with(max, last), NOW).is_empty(),
+                "{max} {last:?}"
+            );
         }
         assert_eq!(
             worth_a_look(&with(9, Some(20)), NOW),

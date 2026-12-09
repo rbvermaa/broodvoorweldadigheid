@@ -110,7 +110,13 @@ async fn saved_order(conn: &mut PgConnection, clock: &FakeClock) -> (OrderId, Sa
         .unwrap();
     let voedselbank = charity(conn, "Voedselbank").await;
     let product = bread(conn).await;
-    let day = open_drop(conn, clock, &saturday("2026-10-31", Some(voedselbank)), product).await;
+    let day = open_drop(
+        conn,
+        clock,
+        &saturday("2026-10-31", Some(voedselbank)),
+        product,
+    )
+    .await;
     let slot = days::list_slots(conn, day).await.unwrap()[0].id;
     let mut cart = Cart::new(day);
     cart.set(product, 2, None).unwrap();
