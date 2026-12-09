@@ -689,6 +689,7 @@ dependencies = [
  "domain",
  "i18n",
  "jiff",
+ "jobs",
  "notify",
  "serde",
  "serde_json",

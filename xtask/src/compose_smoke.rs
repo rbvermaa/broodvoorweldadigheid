@@ -14,6 +14,13 @@ const RUSTIC_PASSWORD: &str = "--password-file=/run/secrets/rustic_password";
 const KEEP: [&str; 3] = ["--keep-hourly=24", "--keep-daily=14", "--keep-weekly=8"];
 const SEED_SQL: &str = "CREATE TABLE IF NOT EXISTS smoke_check (id integer PRIMARY KEY); \
                         INSERT INTO smoke_check VALUES (1) ON CONFLICT DO NOTHING;";
+/// The logins the server holds open, and whether its role may do more than rows (ADR 0075).
+/// Connections from loopback are pg_isready's and psql's inside the postgres container.
+const SERVER_LOGIN_SQL: &str = "SELECT (SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity \
+     WHERE backend_type = 'client backend' AND client_addr IS NOT NULL \
+     AND NOT client_addr <<= '127.0.0.0/8') || ' ' || (SELECT (rolsuper OR rolcreatedb \
+     OR rolcreaterole OR rolreplication OR rolbypassrls)::text FROM pg_roles \
+     WHERE rolname = 'bvw_server')";
 const ATTEMPTS: u32 = 60;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const DEFAULT_SUBNET: &str = "10.89.1.0/24";
@@ -128,6 +135,11 @@ pub fn passkey_sign_in_ok(body: &str) -> bool {
 }
 
 /// `written` is curl's `--write-out "%{http_code} %{redirect_url}"`.
+/// Every connection from another container is `bvw_server`, which has no extra rights.
+pub fn server_login_ok(stdout: &str) -> bool {
+    stdout.trim() == "bvw_server false"
+}
+
 pub fn redirect_ok(written: &str, location: &str) -> bool {
     written.split_once(' ').is_some_and(|(status, url)| {
         matches!(status, "301" | "302" | "307" | "308") && url == location
@@ -432,6 +444,7 @@ fn smoke(stack: &Stack) -> Result<(), String> {
     })?;
     expect_redirect(stack, "localhost", "/health")?;
     expect_session(stack)?;
+    expect_server_login(stack)?;
     expect(stack, "localhost", "/drops", |body| body.contains("<h1>"))?;
     execute(stack, &stack.seed())?;
     execute(stack, &stack.backup_run())?;
@@ -454,9 +467,10 @@ fn smoke(stack: &Stack) -> Result<(), String> {
         ));
     }
     expect(stack, "localhost", "/health", health_ok)?;
+    expect(stack, "localhost", "/drops", |body| body.contains("<h1>"))?;
     println!(
-        "compose-smoke: health, passkey sign-in page, redirects, session, drops, backup, prune, \
-         restore test and restore passed"
+        "compose-smoke: health, passkey sign-in page, redirects, session, server login, drops, \
+         backup, prune, restore test and restore passed"
     );
     Ok(())
 }
@@ -498,6 +512,19 @@ fn expect_session(stack: &Stack) -> Result<(), String> {
     } else {
         Err(format!(
             "https://localhost{SESSION_PATH}: expected 200 and a session cookie, got {stdout:?}"
+        ))
+    }
+}
+
+fn expect_server_login(stack: &Stack) -> Result<(), String> {
+    let output = execute(stack, &stack.psql(SERVER_LOGIN_SQL))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if server_login_ok(&stdout) {
+        println!("compose-smoke: the server is connected as bvw_server only");
+        Ok(())
+    } else {
+        Err(format!(
+            "expected only bvw_server connections and a plain role, got {stdout:?}"
         ))
     }
 }
@@ -660,6 +687,15 @@ mod tests {
         assert!(!session_ok(&ok.replace("; Secure", "")));
         assert!(!session_ok(&ok.replace("bvw_session", "other")));
         assert!(!session_ok("HTTP/2 200\r\n\r\n\n200"));
+    }
+
+    #[test]
+    fn the_server_login_must_be_bvw_server_alone_and_plain() {
+        assert!(server_login_ok("bvw_server false\n"));
+        assert!(!server_login_ok("bvw_server true\n"));
+        assert!(!server_login_ok("bvw_server,postgres false\n"));
+        assert!(!server_login_ok("postgres false\n"));
+        assert!(!server_login_ok("\n"));
     }
 
     #[test]

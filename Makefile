@@ -133,7 +133,7 @@ STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx
 .DEFAULT_GOAL := help
 .PHONY: help check test fmt fmt-check lint nextest layers unsafe-forbid adr-numbers image-load deny audit coverage-report coverage server db-up \
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
-	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
+	images $(addprefix image-,$(IMAGES)) up down smoke server-login staff-add e2e e2e-local \
 	backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
 	backup-unschedule ai-server ai-check ai-ui
 
@@ -214,9 +214,19 @@ mollie-contract: ## Contract test against Mollie test mode (needs MOLLIE_TEST_AP
 server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
-up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
+up: server-login ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
 	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: $(SECRETS_DIR)/mollie-api-key is missing or empty; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
 	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
+
+# The server's own database login (ADR 0075). A secrets directory from before it gets the two
+# files on the next `make up`: the cli in the backup image writes them as the calling user,
+# without network, and never reads the files already there.
+server-login:
+	@if [ -e $(SECRETS_DIR)/database.env ] && [ ! -e $(SECRETS_DIR)/server-database.env ]; then \
+		docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+			--user "$$(id -u):$$(id -g)" --volume "$(abspath $(SECRETS_DIR)):/secrets" \
+			bvw-backup:$(BVW_IMAGE_TAG) dev-secrets --add-missing /secrets; \
+	fi
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
 	$(COMPOSE) down --remove-orphans

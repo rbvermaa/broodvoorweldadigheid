@@ -75,13 +75,35 @@ pub struct TickOutcome {
     pub cleaned: CleanupReport,
 }
 
-/// Creates or upgrades the apalis tables in their own `apalis` schema.
+/// Creates or upgrades the apalis tables in their own `apalis` schema. When every apalis
+/// migration is already applied it changes nothing, so the server, whose login may not
+/// create anything (ADR 0075), can call it after `cli migrate` has done the work.
 ///
 /// # Errors
 /// [`Error::Queue`] when the apalis migrations fail.
 pub async fn setup(pool: &PgPool) -> Result<(), Error> {
-    PostgresStorage::<()>::setup(pool).await?;
+    if !up_to_date(pool).await? {
+        PostgresStorage::<()>::setup(pool).await?;
+    }
     Ok(())
+}
+
+async fn up_to_date(pool: &PgPool) -> Result<bool, Error> {
+    let ledger: bool =
+        sqlx::query_scalar("SELECT to_regclass('apalis._sqlx_migrations') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !ledger {
+        return Ok(false);
+    }
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM apalis._sqlx_migrations WHERE success")
+            .fetch_all(pool)
+            .await?;
+    Ok(PostgresStorage::<()>::migrations()
+        .iter()
+        .filter(|migration| migration.migration_type.is_up_migration())
+        .all(|migration| applied.contains(&migration.version)))
 }
 
 /// `bake-day-tick:2026-10-29T19:00:00Z`

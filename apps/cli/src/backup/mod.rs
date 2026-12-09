@@ -597,10 +597,13 @@ async fn restore_and_compare(
     }
 }
 
+/// The dump carries no privileges (`pg_restore --no-privileges`), so the server role, when the
+/// cluster has it, gets its rights here (ADR 0075).
 async fn migrate_and_smoke_test(scratch_url: &str) -> Result<(), Error> {
     let pool = db::connect(scratch_url).await.map_err(Error::Migrate)?;
     let result = async {
         db::migrate(&pool).await?;
+        db::server_role::grant(&pool, db::server_role::NAME).await?;
         db::ping(&pool).await
     }
     .await;
