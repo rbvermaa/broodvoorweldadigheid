@@ -214,6 +214,12 @@ async fn the_login_page_asks_for_an_email_and_starts_no_session(pool: PgPool) {
     }
     assert!(page.cookie.is_none());
     assert!(!page.body.contains("name=\"_csrf\""));
+    assert!(
+        page.body
+            .contains("type=\"email\" autocomplete=\"email\" id=\"email\" name=\"email\""),
+        "{}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

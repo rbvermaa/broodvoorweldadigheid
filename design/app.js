@@ -172,6 +172,22 @@ document.addEventListener("submit", (event) => {
   }
   submitting = plain && !dirty();
 });
+// A form with data-submit-once posts once: a second tap while the next page loads does
+// nothing. Coming back to the page (back button) allows it again.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches("[data-submit-once]")) {
+    return;
+  }
+  if (form.dataset.sent) {
+    event.preventDefault();
+    return;
+  }
+  form.dataset.sent = "true";
+});
+window.addEventListener("pageshow", () => {
+  document.querySelectorAll("[data-submit-once][data-sent]").forEach((form) => delete form.dataset.sent);
+});
 ["input", "focusin"].forEach((type) => document.addEventListener(type, (event) => {
   if (event.target.closest?.("[data-autosave]")) {
     leaveTo = "";

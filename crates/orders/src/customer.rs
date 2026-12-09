@@ -1,5 +1,5 @@
 use db::time::to_micros;
-use domain::CustomerId;
+use domain::{CustomerId, OrderId};
 use jiff::Timestamp;
 use sqlx::PgConnection;
 
@@ -65,6 +65,51 @@ pub(crate) fn validate(input: &CustomerInput) -> Result<Valid, Error> {
         name: name.to_owned(),
         phone: phone.map(str::to_owned),
     })
+}
+
+/// Name, email and phone, to fill in a checkout form again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contact {
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+}
+
+/// The details on the customer record. `None` for an unknown or erased customer (F12).
+///
+/// # Errors
+/// A database error.
+pub async fn contact_of_customer(
+    conn: &mut PgConnection,
+    customer: CustomerId,
+) -> Result<Option<Contact>, Error> {
+    Ok(sqlx::query_as!(
+        Contact,
+        "SELECT name, email, phone FROM customer WHERE id = $1 AND erased_at IS NULL",
+        customer.get(),
+    )
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// The name and phone typed for `order`, with its customer's email. `None` for an
+/// unknown order or an erased customer (F12).
+///
+/// # Errors
+/// A database error.
+pub async fn contact_of_order(
+    conn: &mut PgConnection,
+    order: OrderId,
+) -> Result<Option<Contact>, Error> {
+    Ok(sqlx::query_as!(
+        Contact,
+        r#"SELECT o.customer_name AS name, c.email, o.customer_phone AS phone
+        FROM "order" o JOIN customer c ON c.id = o.customer_id
+        WHERE o.id = $1 AND c.erased_at IS NULL"#,
+        order.get(),
+    )
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// Finds the customer by email, or creates them from these details. A guest checkout

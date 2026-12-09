@@ -27,6 +27,7 @@ use crate::components::{Drop, DropCharity, DropMoment, DropOrdering, DropPickup,
 use crate::pages;
 use crate::state::AppState;
 
+pub(crate) use checkout::LAST_ORDER_KEY;
 pub(crate) use drops::{Featured, for_home};
 pub use lookups::PaymentLookups;
 pub use webhook::settle;
@@ -48,6 +49,7 @@ pub fn routes() -> Router<AppState> {
         .route("/drops/{id}", get(drops::menu))
         .route("/drops/{id}/mandje", post(cart::update))
         .route("/drops/{id}/afrekenen", get(checkout::form))
+        .route("/drops/{id}/afrekenen/wissen", post(checkout::forget))
         .route("/bestelling/{token}", get(order::page))
 }
 

@@ -16,8 +16,8 @@
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
-{% call f::field("text", "name", layout.t("contact-name")?, value = form.name, error = errors.name, required = true) %}{% endcall %}
-{% call f::field("email", "email", layout.t("contact-email")?, value = form.email, hint = layout.t("contact-email-hint")?, error = errors.email, required = true) %}{% endcall %}
+{% call f::field("text", "name", layout.t("contact-name")?, value = form.name, error = errors.name, required = true, autocomplete = "name") %}{% endcall %}
+{% call f::field("email", "email", layout.t("contact-email")?, value = form.email, hint = layout.t("contact-email-hint")?, error = errors.email, required = true, autocomplete = "email") %}{% endcall %}
 {% call f::field("textarea", "message", layout.t("contact-message")?, value = form.message, error = errors.message, required = true) %}{% endcall %}
 {% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}
 {% call b::button(layout.t("contact-send")?, kind = "submit") %}{% endcall %}

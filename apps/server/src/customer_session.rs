@@ -57,6 +57,7 @@ pub async fn current(state: &AppState, session: &Session) -> Result<Option<Custo
 pub async fn sign_out(state: &AppState, session: &Session) -> Result<(), Error> {
     end_login(state, session).await?;
     session.remove::<String>(CUSTOMER_KEY).await?;
+    session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
     csrf::forget(session).await?;
     session.cycle_id().await?;
     Ok(())

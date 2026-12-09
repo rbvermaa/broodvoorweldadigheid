@@ -12,7 +12,7 @@
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
-{% call f::field("email", "email", layout.t("account-email")?, value = email, error = error, required = true) %}{% endcall %}
+{% call f::field("email", "email", layout.t("account-email")?, value = email, error = error, required = true, autocomplete = "email") %}{% endcall %}
 {% call b::button(layout.t("account-login-submit")?, kind = "submit") %}{% endcall %}
 </form>
 {% endcall %}
