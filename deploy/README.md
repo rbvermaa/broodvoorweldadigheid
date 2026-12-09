@@ -26,7 +26,8 @@ shop's tables; it cannot create or change tables, read other schemas or run prog
 two `server-*` files on the next `make up`, `make staff-*` or `make restore-local` (run
 `make images` first; backups and `make down` work without the files). It runs
 `cli dev-secrets --add-missing` from the `bvw-backup` image, which only adds missing files
-and never reads the others. Every start of the migrate job then creates or repairs the role
+and never reads the others. It refuses a secrets directory that other users can open:
+run `chmod 700` on it first (a directory made by hand often has mode 755). Every start of the migrate job then creates or repairs the role
 and gives it its rights on every table, also on tables a new migration adds. A restore gives them again.
 
 Rolling back to an image from before `bvw_server` (ADR 0075): also set
