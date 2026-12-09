@@ -1,4 +1,4 @@
-# 0071 No session for page views, limits on every route, a cap on confirmation emails
+# 0073 No session for page views, limits on every route, a cap on confirmation emails
 
 Status: accepted, 2026-12-09. Supersedes in ADR 0007 "the home page starts a session" and
 "a 32-byte random token per session" for visitors without a login; in ADR 0018 "the time is
@@ -36,7 +36,7 @@ of strangers per hour.
 | Choice | Why |
 |---|---|
 | Every route but `/health` gets a time limit: 60 seconds, 5 minutes under `/staff` (`REQUEST_TIMEOUT`, `STAFF_REQUEST_TIMEOUT` in apps/server/src/lib.rs). Past it the handler is dropped, which gives back its database connection, and the client gets the 503 page | No request can hold a pool connection for ever. Checkout waits for Mollie for up to two tries of 15 seconds. Staff upload recipe photos from a phone and make PDFs; the recipe import itself runs in the background. `tokio::time::timeout` in a middleware, so no new dependency or feature |
-| A back-office request runs as its own task: past the 5 minutes the client gets the 503 page, but the work goes on to its end \| A sick-day cancel commits and then sends refunds to Mollie one by one, with nothing that resumes them later \|
+| A back-office request runs as its own task: past the 5 minutes the client gets the 503 page, but the work goes on to its end | A sick-day cancel commits and then sends refunds to Mollie one by one, with nothing that resumes them later |
 | A shop request cut off by the time limit does not save its session | Checkout stores the order before it calls Mollie and Mollie's webhook settles the payment, so a cut-off checkout leaves an unpaid order that the hold limit clears, not a lost payment |
 | Every route but `/health` shares one rate limit per client: 240 requests at once, then 10 per second (`CLIENT_BURST`, `CLIENT_PERIOD`), outside the stricter limits per route | A customer on the order page polls every 3 seconds (20 a minute) and loads a few pages and, once, about ten assets. A dozen customers behind one address stay below 600 a minute, and thirty can open the shop in the same minute. At 10 requests a second one address cannot keep the 10 pool connections busy |
 | `/health` has neither | The container health check must not depend on them; it has its own 3-second ping limit |

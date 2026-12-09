@@ -25,7 +25,7 @@ const FORM_LIMIT: usize = 2 * 1024 * 1024;
 /// The CSRF token of a session with a login, created on first use. Put it in a hidden
 /// `_csrf` field or pass it to `Layout::with_csrf_token`. Empty for a session without a
 /// login: nothing is stored for it, so showing a page to a new visitor starts no session,
-/// and [`verify`] asks the browser where the request came from instead (ADR 0071).
+/// and [`verify`] asks the browser where the request came from instead (ADR 0073).
 ///
 /// # Errors
 /// Fails when the session store cannot be read or written.

@@ -601,7 +601,7 @@ document.addEventListener("click", async (event) => {
   say(answer?.error ?? button.dataset.failed);
 });
 
-// The sign-in page comes without options, so showing it starts no session (ADR 0071): the
+// The sign-in page comes without options, so showing it starts no session (ADR 0073): the
 // button gets them here and cannot be tapped until they are in. When that fails, a tap
 // says so and asks again.
 const passkeyOptions = async (button) => {

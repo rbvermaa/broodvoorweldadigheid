@@ -51,7 +51,7 @@ pub struct SignInButton {
 
 /// The passkey button of the login page; `None` without passkeys (LAN mode). The page
 /// carries no challenge: app.js asks [`sign_in_options`] for one when the page loads, so
-/// only a browser that can use it starts a session (ADR 0071).
+/// only a browser that can use it starts a session (ADR 0073).
 pub fn sign_in_button(state: &AppState) -> Option<SignInButton> {
     relying_party(state).map(|_| SignInButton {
         options_from: SIGN_IN_OPTIONS_PATH,

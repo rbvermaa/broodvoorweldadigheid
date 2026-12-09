@@ -1,4 +1,4 @@
-//! Two traps for bots on public forms that send email (ADR 0018, ADR 0071): a field that
+//! Two traps for bots on public forms that send email (ADR 0018, ADR 0073): a field that
 //! people never see, and the time between showing the form and sending it. Templates add
 //! both with the `bot_traps` macro in components/field.html.
 
