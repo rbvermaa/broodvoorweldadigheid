@@ -6,8 +6,10 @@
 pub mod build;
 pub mod cost;
 mod error;
+pub mod fine;
 pub mod flour;
 pub mod formula;
+pub mod health;
 pub mod history;
 pub mod import;
 pub mod ingredients;

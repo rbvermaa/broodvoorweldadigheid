@@ -113,6 +113,11 @@ SECRETS_DIR := $(if $(BVW_SECRETS_DIR),$(if $(filter /%,$(BVW_SECRETS_DIR)),$(BV
 ifneq ($(wildcard $(SECRETS_DIR)/smtp-password),)
 COMPOSE_FILES += --file deploy/compose.smtp.yaml
 endif
+# The Mollie key (docs/go-live.md): without it the local shop takes no payments and the
+# live one does not start.
+ifneq ($(wildcard $(SECRETS_DIR)/mollie-api-key),)
+COMPOSE_FILES += --file deploy/compose.mollie.yaml
+endif
 COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) $(if $(PROD),,--profile mail)
 
 # Local backups (ADR 0050): a rustic repository in a host directory outside the checkout, so
@@ -210,6 +215,7 @@ server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
 up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
+	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: $(SECRETS_DIR)/mollie-api-key is missing or empty; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
 	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)

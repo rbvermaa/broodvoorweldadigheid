@@ -151,6 +151,9 @@ recipe-remove = { $name } weghalen
 recipe-toggle = Regels van { $name } tonen
 recipe-warning-sub-draft = { $name } versie { $n } is nog een concept en kan nog veranderen.
 recipe-warning-zero = Weegt 0 gram bij dit deeggewicht.
+recipe-warning-under-tenth = Weegt minder dan 0,1 gram bij dit deeggewicht.
+# A line above 0% that weighs less than 0.05 g
+recipe-under-tenth = < 0,1
 recipe-footer-dough = Deeg
 recipe-add-label = + Ingrediënt
 recipe-add-hint = Typ een naam en kies uit de lijst. Vul gram of procent in.
