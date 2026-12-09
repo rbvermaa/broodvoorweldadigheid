@@ -4,13 +4,16 @@
 {% import "staff/macros.html" as s %}
 {% block title %}{{ layout.t("staff-more")? }}{% endblock %}
 {% block page %}
-{% call st::page_header(layout.t("staff-more")?, "") %}{% endcall %}
+{%- let more = layout.t("staff-more")? %}
+{% call st::page_header(more, "") %}{% endcall %}
+<nav aria-label="{{ more }}">
 <ul class="staff-more">
 {% for entry in layout.staff_more() -%}
 <li><a class="staff-more-link" href="{{ entry.path }}">{{ layout.icon(entry.icon)? }}<span>{{ layout.t(entry.label)? }}</span></a></li>
 {% endfor -%}
 <li><a class="staff-more-link" href="/staff/zoeken">{{ layout.icon("search")? }}<span>{{ layout.t("quick-search-open")? }}</span></a></li>
 </ul>
+</nav>
 <section class="staff-more-account" aria-labelledby="staff-more-account">
 <h2 id="staff-more-account">{{ layout.t("staff-more-account")? }}</h2>
 <p>{{ layout.t("staff-signed-in-as")? }} <strong>{{ name }}</strong> ({{ layout.t(role)? }})</p>

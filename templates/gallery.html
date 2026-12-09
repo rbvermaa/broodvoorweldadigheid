@@ -293,7 +293,7 @@
 {%- let bar_label = layout.t("gallery-staff-bar")? %}
 <nav class="staff-bar" aria-label="{{ bar_label }}">
 <ul class="staff-bar-list">
-{%- for entry in crate::backoffice::nav::bar_for(None) %}
+{%- for entry in crate::backoffice::nav::bar_for(Some(auth::Role::Owner)) %}
 <li><a class="staff-bar-link" href="#gallery-staff"{% if entry.path == "/staff/bake-days" %} aria-current="page"{% endif %}><span class="staff-bar-icon">{{ layout.icon(entry.icon)? }}</span>{{ layout.t(entry.label)? }}</a></li>
 {%- endfor %}
 <li><a class="staff-bar-link" href="#gallery-staff"><span class="staff-bar-icon">{{ layout.icon("menu")? }}</span>{{ layout.t("staff-more")? }}</a></li>

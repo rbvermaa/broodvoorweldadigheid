@@ -657,8 +657,8 @@
 }
 
 /* The bottom bar on a phone: four sections and "More" in place of the rail. Its height is
-   size.target plus space.4; the page, the toasts and scrolled-to controls keep clear of
-   it. */
+   size.target plus space.5, room for a label on two lines; the page, the toasts and
+   scrolled-to controls keep clear of it. */
 .staff-shell .staff-bar {
   border-top: var(--border-thin) solid var(--color-staff-line);
   background: var(--color-staff-nav);
@@ -682,7 +682,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: calc(var(--size-target) + var(--space-4));
+  height: calc(var(--size-target) + var(--space-5));
   padding: var(--space-1);
   color: var(--color-staff-text-muted);
   font-size: var(--font-size-xs);
@@ -704,7 +704,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-1) var(--space-4);
+  padding: 0 var(--space-4);
   border: var(--border-thin) solid transparent;
   border-radius: var(--radius-full);
 }
@@ -1678,19 +1678,23 @@
 
   .staff-app .staff-main {
     margin-left: 0;
-    padding-bottom: calc(var(--size-target) + var(--space-4) + var(--space-5) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--size-target) + var(--space-5) + var(--space-5) + env(safe-area-inset-bottom));
   }
 
   .staff-app .staff-main * {
-    scroll-margin-bottom: calc(var(--size-target) + var(--space-4) + var(--space-2) + env(safe-area-inset-bottom));
+    scroll-margin-bottom: calc(var(--size-target) + var(--space-5) + var(--space-2) + env(safe-area-inset-bottom));
   }
 
   .staff-app .toast-region {
-    bottom: calc(var(--size-target) + var(--space-4) + env(safe-area-inset-bottom));
+    bottom: calc(var(--size-target) + var(--space-5) + var(--border-thin) + env(safe-area-inset-bottom));
   }
 
   .staff-app:has(.toast-region .toast) .staff-main {
-    padding-bottom: calc(var(--space-8) + var(--space-7) + var(--size-target) + var(--space-4) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--space-8) + var(--space-7) + var(--size-target) + var(--space-5) + env(safe-area-inset-bottom));
+  }
+
+  .staff-app:has(.toast-region .toast) .staff-main * {
+    scroll-margin-bottom: calc(var(--space-8) + var(--space-7) + var(--size-target) + var(--space-5) + var(--space-2) + env(safe-area-inset-bottom));
   }
 }
 

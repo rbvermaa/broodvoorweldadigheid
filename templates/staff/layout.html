@@ -24,6 +24,9 @@
 </ul>
 <button class="staff-rail-toggle" type="button" data-nav-toggle aria-controls="staff-rail" aria-pressed="{% if compact %}true{% else %}false{% endif %}" title="{{ layout.t("staff-nav-compact")? }}"><span class="staff-rail-when-wide">{{ layout.icon("panel-left-close")? }}</span><span class="staff-rail-when-compact">{{ layout.icon("panel-left-open")? }}</span><span class="visually-hidden">{{ layout.t("staff-nav-compact")? }}</span></button>
 </nav>
+<main id="inhoud" class="staff-main">
+{% block page %}{% endblock %}
+</main>
 {%- let bar_label = layout.t("staff-bar-label")? %}
 <nav class="staff-bar" aria-label="{{ bar_label }}">
 <ul class="staff-bar-list">
@@ -33,9 +36,6 @@
 <li><a class="staff-bar-link" href="/staff/menu"{% let more = layout.more_current() %}{% if !more.is_empty() %} aria-current="{{ more }}"{% endif %}><span class="staff-bar-icon">{{ layout.icon("menu")? }}</span>{{ layout.t("staff-more")? }}</a></li>
 </ul>
 </nav>
-<main id="inhoud" class="staff-main">
-{% block page %}{% endblock %}
-</main>
 {% call st::toasts() %}{% endcall %}
 {% include "staff/quick_search_dialog.html" %}
 </div>

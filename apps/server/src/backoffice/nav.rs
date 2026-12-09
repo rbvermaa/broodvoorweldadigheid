@@ -90,26 +90,30 @@ const fn only_for(permission: Permission, entry: Entry) -> Entry {
 }
 
 use Accent::{Blue, Butter, Cocoa, Lilac, Mint, Peach, Sage, Taupe, Terracotta};
-use Permission::Production;
+use Permission::{
+    Costing, EditAllergens, EditOrders, ManageBakeDays, ManageCharities, Polls, Privacy,
+    Production, Settings, ViewOrders, ViewReports,
+};
 
-// One line per entry, sorted by path; `order` sets the menu order (ADR 0044).
+// One line per entry, sorted by path; `order` sets the menu order (ADR 0044). The permission
+// is the one the section's own page requires, so no one sees a link to a page they cannot open.
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
     entry(0, "/staff", "vandaag-title", "house", Accent::None),
-    entry(10, "/staff/bake-days", "staff-nav-bake-days", "calendar-days", Terracotta),
-    entry(100, "/staff/business-accounts", "staff-nav-b2b", "building-2", Lilac),
-    entry(80, "/staff/charities", "staff-nav-charities", "heart-handshake", Butter),
-    entry(105, "/staff/costing", "staff-nav-costing", "calculator", Sage),
-    entry(30, "/staff/customers", "staff-nav-customers", "users", Lilac),
-    entry(50, "/staff/ingredients", "staff-nav-ingredients", "package", Sage),
-    entry(70, "/staff/locations", "staff-nav-locations", "map-pin", Mint),
+    only_for(ManageBakeDays, entry(10, "/staff/bake-days", "staff-nav-bake-days", "calendar-days", Terracotta)),
+    only_for(EditOrders, entry(100, "/staff/business-accounts", "staff-nav-b2b", "building-2", Lilac)),
+    only_for(ManageCharities, entry(80, "/staff/charities", "staff-nav-charities", "heart-handshake", Butter)),
+    only_for(Costing, entry(105, "/staff/costing", "staff-nav-costing", "calculator", Sage)),
+    only_for(Privacy, entry(30, "/staff/customers", "staff-nav-customers", "users", Lilac)),
+    only_for(EditAllergens, entry(50, "/staff/ingredients", "staff-nav-ingredients", "package", Sage)),
+    only_for(ManageBakeDays, entry(70, "/staff/locations", "staff-nav-locations", "map-pin", Mint)),
     only_for(Production, entry(15, "/staff/logboek", "logboek-title", "notebook-text", Taupe)),
-    entry(20, "/staff/orders", "staff-nav-orders", "receipt", Blue),
-    entry(90, "/staff/polls", "staff-nav-polls", "vote", Butter),
-    entry(40, "/staff/products", "staff-nav-products", "croissant", Cocoa),
-    entry(60, "/staff/recipes", "staff-nav-recipes", "book-open", Peach),
-    entry(110, "/staff/reports", "reports-title", "chart-column", Accent::None),
-    entry(120, "/staff/settings", "staff-nav-settings", "settings", Accent::None),
+    only_for(ViewOrders, entry(20, "/staff/orders", "staff-nav-orders", "receipt", Blue)),
+    only_for(Polls, entry(90, "/staff/polls", "staff-nav-polls", "vote", Butter)),
+    only_for(EditAllergens, entry(40, "/staff/products", "staff-nav-products", "croissant", Cocoa)),
+    only_for(Production, entry(60, "/staff/recipes", "staff-nav-recipes", "book-open", Peach)),
+    only_for(ViewReports, entry(110, "/staff/reports", "reports-title", "chart-column", Accent::None)),
+    only_for(Settings, entry(120, "/staff/settings", "staff-nav-settings", "settings", Accent::None)),
 ];
 
 /// The entries in menu order.
@@ -156,9 +160,17 @@ pub fn more_for(role: Option<Role>) -> Vec<Entry> {
     entries
 }
 
-/// Whether `path` lies in a section that the bottom bar leaves to "More".
+/// The pages outside the menu that a phone reaches through "More".
+const MORE_PAGES: [&str; 3] = ["/staff/name", "/staff/passkeys", "/staff/zoeken"];
+
+/// Whether `path` is "More", a page it links to, or in a section the bottom bar leaves to it.
 pub fn under_more(path: &str) -> bool {
-    path == MORE_PATH || current(path).is_some_and(|entry| !BAR.contains(&entry))
+    path == MORE_PATH
+        || MORE_PAGES.iter().any(|page| {
+            path.strip_prefix(page)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        || current(path).is_some_and(|entry| !BAR.contains(&entry))
 }
 
 /// The entry whose section holds `path`: the longest entry path that equals it or is a
@@ -233,7 +245,7 @@ mod tests {
         assert!(!paths(Some(Role::Counter)).contains(&"/staff/logboek"));
         assert!(!paths(None).contains(&"/staff/logboek"));
         assert_eq!(paths(Some(Role::Owner)).len(), ENTRIES.len());
-        assert_eq!(paths(Some(Role::Counter)).len(), ENTRIES.len() - 1);
+        assert!(!paths(Some(Role::Counter)).contains(&"/staff/recipes"));
     }
 
     /// The map in ADR 0055.
@@ -319,6 +331,8 @@ mod tests {
         assert!(!under_more("/staff"));
         assert!(!under_more("/staff/bake-days/3/pickup-list"));
         assert!(!under_more("/staff/recipes/2"));
-        assert!(!under_more("/staff/name"));
+        assert!(under_more("/staff/name"));
+        assert!(under_more("/staff/passkeys"));
+        assert!(!under_more("/staff/named"));
     }
 }

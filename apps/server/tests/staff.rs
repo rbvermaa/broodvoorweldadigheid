@@ -734,6 +734,8 @@ async fn a_phone_gets_a_bottom_bar_with_four_sections_and_more(pool: PgPool) {
         ("/staff/bake-days/new", "/staff/bake-days", "true"),
         ("/staff/settings", "/staff/menu", "true"),
         ("/staff/reports", "/staff/menu", "true"),
+        ("/staff/name", "/staff/menu", "true"),
+        ("/staff/passkeys", "/staff/menu", "true"),
     ] {
         let page = get_with(&app, path, Some(&cookie)).await;
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
@@ -744,14 +746,6 @@ async fn a_phone_gets_a_bottom_bar_with_four_sections_and_more(pool: PgPool) {
             "{path}: {bar}"
         );
     }
-
-    let own = get_with(&app, "/staff/name", Some(&cookie)).await;
-    assert_eq!(own.status, StatusCode::OK, "{}", own.body);
-    assert!(
-        !staff_bar(&own.body).contains("aria-current"),
-        "{}",
-        own.body
-    );
 }
 
 /// "More" holds every section of the rail that the bar leaves out, so a new section
@@ -786,7 +780,15 @@ async fn more_lists_every_section_the_bar_leaves_out(pool: PgPool) {
         let mut all = rail.clone();
         all.sort_unstable();
         assert_eq!(both, all, "{role:?}");
-        assert_eq!(bar.len(), 4, "{role:?}");
+        for path in rail.iter().chain(&bar).chain(&more) {
+            let opened = get_with(&app, path, Some(&cookie)).await;
+            assert_eq!(opened.status, StatusCode::OK, "{role:?} {path}");
+        }
+        if role == Role::Counter {
+            assert_eq!(bar, ["/staff", "/staff/orders"]);
+        } else {
+            assert_eq!(bar.len(), 4, "{role:?}");
+        }
 
         let journal = role.can(Permission::Production);
         assert_eq!(rail.contains(&"/staff/logboek"), journal, "{role:?}");

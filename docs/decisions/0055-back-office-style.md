@@ -35,7 +35,7 @@ the denser 36px and 32px sizes stay. The pickup list's own rule from F8 went int
 
 Changed 2026-12-09, later: below md (48rem) a bottom bar replaces the rail. It holds
 Today, Bread Drops, Orders and Recipes, which a baker opens on a bake or pickup day, and
-"More": icon above a short label, size.target plus space.4 high, the current entry marked
+"More": icon above a short label, size.target plus space.5 high, the current entry marked
 with `aria-current`, padded by `env(safe-area-inset-bottom)` (zero while the viewport
 meta has no `viewport-fit=cover`, which the shop shares). Orders, not the pickup list:
 the pickup list belongs to one Bread Drop and has no address of its own for "the next one".
@@ -43,6 +43,8 @@ the pickup list belongs to one Bread Drop and has no address of its own for "the
 no focus, works the same with a keyboard and a screen reader, and can carry the log-out
 form with its CSRF token without putting that on every page. It lists the rest of the
 menu in rail order (the rail has no groups), the search, the staff member's name, role,
-own links and log out. Both lists come from `nav::entries_for`, so a role sees no section
-it may not open; a missing bar section leaves the bar shorter. On a phone the page, the
+own links and log out. Both lists come from `nav::entries_for`, and every menu entry now
+carries the permission its own page requires, so a role sees no section
+it may not open (the rail showed counters links that answered 403); a missing bar section
+leaves the bar shorter. On a phone the page, the
 toasts and anything scrolled into view (`scroll-margin-bottom`) stay clear of the bar.
