@@ -16,7 +16,7 @@
 <div>
 <div role="status">
 {%- if let Some(message) = message %}
-{% call fb::alert(message.kind, message.text) %}{% for field in invalid %}{% if loop.first %} {% else %}, {% endif %}<a href="#{{ field.target }}">{{ field.label }}</a>{% endfor %}{% endcall %}
+{% call fb::alert(message.kind, message.text) %}{% for field in invalid %}{% if loop.first %} {% else %}, {% endif %}<a href="#{{ field.target }}">{{ field.label }}</a>{% endfor %}{% if let Some(href) = form.held_order %} <a href="{{ href }}">{{ layout.t("checkout-error-holds-link")? }}</a>{% endif %}{% endcall %}
 {%- endif %}
 </div>
 {%- if let Some(forget) = forget %}

@@ -35,6 +35,8 @@ pub enum Error {
     WrongStatus(crate::OrderStatus),
     #[error("the order is invoiced")]
     Invoiced,
+    #[error("the order cannot be paid again: {0:?}")]
+    Unpayable(crate::pay_again::Unpayable),
     #[error("too many orders are waiting for payment for this email or client address")]
     TooManyHolds,
     #[error("the order total is zero")]
