@@ -206,6 +206,24 @@ async fn faq_shows_the_seeded_questions(pool: PgPool) {
         reply.body
     );
     assert!(reply.body.contains("<strong>De Proef</strong>"));
+    for question in [
+        "Hoe werkt zelf je prijs kiezen?",
+        "Kan ik mijn bestelling wijzigen of annuleren?",
+        "Wat als ik mijn brood niet kan ophalen?",
+        "Mag iemand anders mijn brood ophalen?",
+    ] {
+        assert!(reply.body.contains(question), "{question}");
+    }
+    assert_eq!(reply.body.matches("<h2 id=\"vraag-").count(), 8);
+    assert!(
+        reply
+            .body
+            .contains("<a href=\"/contact\">Neem contact met ons op</a>"),
+        "{}",
+        reply.body
+    );
+    assert!(reply.body.contains("Kies in de shop een Bread Drop"));
+    assert!(!reply.body.contains("bakdag"), "{}", reply.body);
     assert!(reply.body.contains("href=\"/contact\""));
     assert!(
         reply.body.contains(

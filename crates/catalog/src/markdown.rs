@@ -1,5 +1,5 @@
 //! A small, safe Markdown subset for FAQ answers (F4e): paragraphs, `**bold**`, `*italic*`,
-//! `[text](https://…)` links and `-` or `*` bullet lists. Everything else is plain text.
+//! `[text](https://…)` and `[text](/page)` links and `-` or `*` bullet lists. Everything else is plain text.
 //!
 //! The result is structure, not HTML: templates render it, so askama escapes every piece
 //! of text and no `|safe` is needed.
@@ -10,7 +10,8 @@ pub enum Block {
     List(Vec<Vec<Span>>),
 }
 
-/// A run of text with one formatting. `link` is always a plain `https://` URL.
+/// A run of text with one formatting. `link` is always a plain `https://` URL or a path on
+/// this site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
@@ -217,11 +218,14 @@ fn link(chars: &[char], start: usize) -> Option<(String, Option<String>, usize)>
     Some((label, safe_url(&url), end + 1))
 }
 
-/// Only plain `https://` URLs without spaces, quotes or angle brackets.
+/// Only plain `https://` URLs and paths on this site (`/contact`), without spaces, quotes
+/// or angle brackets. `//host` is not a path: a browser reads it as another site.
 fn safe_url(url: &str) -> Option<String> {
-    let ok = url
+    let web = url
         .strip_prefix("https://")
-        .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'));
+    let path = url.starts_with('/') && !url.starts_with("//");
+    let ok = (web || path)
         && url
             .chars()
             .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'));

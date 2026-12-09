@@ -30,15 +30,15 @@ fn questions(entries: &[Faq]) -> Vec<&str> {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn four_published_questions_are_seeded(mut conn: PoolConnection<Postgres>) {
+async fn eight_published_questions_are_seeded(mut conn: PoolConnection<Postgres>) {
     let published = faq::list_published(&mut conn).await.unwrap();
-    assert_eq!(published.len(), 4);
+    assert_eq!(published.len(), 8);
     assert_eq!(
         published
             .iter()
             .map(|entry| entry.position)
             .collect::<Vec<_>>(),
-        [0, 1, 2, 3]
+        [0, 1, 2, 3, 4, 5, 6, 7]
     );
     assert!(published.iter().all(|entry| entry.published));
     assert!(
@@ -223,7 +223,7 @@ async fn concurrent_creates_get_distinct_positions(pool: sqlx::PgPool) {
         .map(|result| result.unwrap().position)
         .collect();
     positions.sort_unstable();
-    assert_eq!(positions, [4, 5, 6]);
+    assert_eq!(positions, [8, 9, 10]);
 }
 
 async fn futures_join<T>(
