@@ -125,6 +125,7 @@ impl<'a> Browser<'a> {
             cookie: RefCell::new(String::new()),
         };
         let reply = browser.get(path).await;
+        assert!(browser.cookie().is_empty(), "{path} starts no session");
         (browser, reply)
     }
 

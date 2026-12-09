@@ -384,7 +384,7 @@ async fn a_challenge_expires_after_5_minutes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn passkey_posts_need_the_csrf_header(pool: PgPool) {
+async fn passkey_posts_from_elsewhere_or_without_the_token_are_refused(pool: PgPool) {
     let bas = add(&pool, "Bas", Some("bas@example.org"), Role::Baker).await;
     let app = app(&pool);
     let mut fake = fake();
@@ -395,8 +395,10 @@ async fn passkey_posts_need_the_csrf_header(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
 
     let (cookie, _) = support::signed_in_at(&pool, &bas, start()).await;
-    let reply = post_json(&app, PATH, &cookie, None, &json!({ "credential": {} })).await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    for csrf in [None, Some(""), Some("bogus")] {
+        let reply = post_json(&app, PATH, &cookie, csrf, &json!({ "credential": {} })).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{csrf:?}");
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

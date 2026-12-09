@@ -568,6 +568,9 @@ document.addEventListener("click", async (event) => {
   }
   if (!button.dataset.options) {
     say(button.dataset.failed);
+    if (button.dataset.optionsFrom) {
+      passkeyOptions(button);
+    }
     return;
   }
   const options = JSON.parse(button.dataset.options);
@@ -599,15 +602,19 @@ document.addEventListener("click", async (event) => {
 });
 
 // The sign-in page comes without options, so showing it starts no session (ADR 0071): the
-// button gets them here, before anyone can tap it.
-window.addEventListener("pageshow", () => document.querySelectorAll("[data-passkey][data-options-from]").forEach(async (button) => {
+// button gets them here and cannot be tapped until they are in. When that fails, a tap
+// says so and asks again.
+const passkeyOptions = async (button) => {
+  button.disabled = true;
   const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
   const response = await fetch(button.dataset.optionsFrom, { method: "POST", headers: { "X-CSRF-Token": token } }).catch(() => null);
   const answer = await response?.json().catch(() => null);
   if (answer?.options) {
     button.dataset.options = JSON.stringify(answer.options);
   }
-}));
+  button.disabled = false;
+};
+window.addEventListener("pageshow", () => document.querySelectorAll("[data-passkey][data-options-from]").forEach(passkeyOptions));
 
 // "Uploading photos…" on the import page: the status line gets its text only while the
 // upload runs, so a screen reader announces it then and not on page load.

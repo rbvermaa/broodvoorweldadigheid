@@ -188,7 +188,9 @@ async fn customer_signed_in(app: &App, pool: &PgPool, email: &str) -> (String, S
     let cookie = reply.cookie.unwrap();
     let page = get(app, "/mijn-bestellingen", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK);
-    (cookie, csrf_of(&page.body))
+    let token = csrf_of(&page.body);
+    assert_eq!(token.len(), 43, "signed in, so with a token");
+    (cookie, token)
 }
 
 async fn subscriber(pool: &PgPool, email: &str) -> Option<(bool, bool)> {

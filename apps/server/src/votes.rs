@@ -39,6 +39,12 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         VOTE_PERIOD,
         VOTE_BURST,
     );
+    let vote = rate_limit::apply(
+        vote,
+        state,
+        crate::alerts::CONFIRMATION_PERIOD,
+        crate::alerts::CONFIRMATION_BURST,
+    );
     Router::new()
         .route(INDEX_PATH, get(index))
         .route("/stemmen/{id}", get(page))

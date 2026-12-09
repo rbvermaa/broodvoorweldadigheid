@@ -754,3 +754,39 @@ async fn choosing_on_my_orders_needs_a_login(pool: PgPool) {
     assert_eq!(reply.location.as_deref(), Some("/inloggen"));
     assert_eq!(donation_charity(&pool, mine).await, None);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn signing_in_again_replaces_the_session_id_and_the_csrf_token(pool: PgPool) {
+    customer(&pool, KNOWN).await;
+    let app = app(&pool).await;
+    let before = signed_in(&app, &pool).await;
+    let page = get(&app, "/mijn-bestellingen", Some(&before)).await;
+    let old_token = csrf_of(&page.body);
+    assert_eq!(old_token.len(), 43, "signed in, so with a token");
+
+    ask(&app, KNOWN).await;
+    let link = last_link(&pool).await;
+    let page = get(&app, &link, Some(&before)).await;
+    let body = format!("_csrf={}", csrf_of(&page.body));
+    let reply = post(&app, &link, Some(&before), &body).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let after = reply.cookie.expect("a new session id");
+    assert_ne!(after, before);
+
+    let page = get(&app, "/mijn-bestellingen", Some(&after)).await;
+    let new_token = csrf_of(&page.body);
+    assert_eq!(new_token.len(), 43);
+    assert_ne!(new_token, old_token);
+    let refused = post(
+        &app,
+        "/uitloggen",
+        Some(&after),
+        &format!("_csrf={old_token}"),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "the old token is gone"
+    );
+}

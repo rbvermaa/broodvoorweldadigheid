@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Form, Router, middleware};
+use axum::{Form, Router};
 use db::PgPool;
 use notify::Composer;
 use notify::subscribers::{self, Links, Subscribed, SubscriberError};
@@ -21,11 +21,16 @@ use tower_sessions::Session;
 use crate::bot_trap::{Traps, Verdict};
 use crate::pages::{self, Layout};
 use crate::state::AppState;
-use crate::{csrf, rate_limit, security};
+use crate::{csrf, rate_limit};
 
 /// Sign-ups: a burst of 5, then one every 12 seconds per client (spec, Security).
 pub const SUBSCRIBE_PERIOD: Duration = Duration::from_secs(12);
 pub const SUBSCRIBE_BURST: u32 = 5;
+/// On top of that, for sign-ups and for votes: ten at once, then one more every six
+/// minutes per client and form, so one client stays below
+/// [`notify::outbox::CONFIRMATIONS_PER_WINDOW`] and cannot use it up for everyone.
+pub const CONFIRMATION_PERIOD: Duration = Duration::from_secs(6 * 60);
+pub const CONFIRMATION_BURST: u32 = 10;
 
 /// What the owner set for drop alerts (ADR 0065): whether the shop sends its own and takes
 /// sign-ups, and the link to the newsletter the owner runs elsewhere (empty: none).
@@ -98,6 +103,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         SUBSCRIBE_PERIOD,
         SUBSCRIBE_BURST,
     );
+    let subscribe = rate_limit::apply(subscribe, state, CONFIRMATION_PERIOD, CONFIRMATION_BURST);
     Router::new()
         .route("/meldingen", get(form))
         .route("/meldingen/bevestig/{token}", get(confirm))
@@ -107,11 +113,8 @@ pub fn routes(state: &AppState) -> Router<AppState> {
 
 /// The unsubscribe POST, without session or CSRF check: mail clients send the RFC 8058
 /// one-click POST with neither. The token in the path is the only authority it needs.
-pub fn one_click_routes(state: AppState) -> Router {
-    Router::new()
-        .route("/meldingen/afmelden/{token}", post(unsubscribe))
-        .layer(middleware::map_response(security::headers))
-        .with_state(state)
+pub fn one_click_routes() -> Router<AppState> {
+    Router::new().route("/meldingen/afmelden/{token}", post(unsubscribe))
 }
 
 #[derive(Template)]

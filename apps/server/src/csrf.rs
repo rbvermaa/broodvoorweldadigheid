@@ -76,7 +76,8 @@ pub async fn verify(
     match has_login(&session).await {
         Ok(true) => {}
         Ok(false) => {
-            return if from_own_page(request.headers(), request.uri()) {
+            let https_only = state.config.cookie_secure;
+            return if from_own_page(request.headers(), request.uri(), https_only) {
                 next.run(request).await
             } else {
                 forbidden(&state, "not sent from one of our own pages")
@@ -125,22 +126,25 @@ fn forbidden(state: &AppState, reason: &'static str) -> Response {
 /// Whether the browser says the request comes from a page of this site: same scheme, host
 /// and port. Browsers set `Sec-Fetch-Site` and `Origin` themselves; a page cannot change
 /// them. Without `Sec-Fetch-Site` (an old browser, or plain http on a LAN address) the
-/// `Origin` must name the host the request was sent to. A request with neither is refused.
-fn from_own_page(headers: &HeaderMap, uri: &Uri) -> bool {
+/// `Origin` must name the host the request was sent to, and be https when `https_only`.
+/// A request with neither is refused.
+fn from_own_page(headers: &HeaderMap, uri: &Uri, https_only: bool) -> bool {
     if let Some(site) = headers.get(FETCH_SITE) {
         return site.as_bytes() == b"same-origin";
     }
-    let origin_host = headers
+    let origin = headers
         .get(ORIGIN)
         .and_then(|value| value.to_str().ok())
-        .and_then(|origin| origin.split_once("://"))
-        .map(|(_, host)| host);
+        .and_then(|origin| origin.split_once("://"));
     let host = headers
         .get(HOST)
         .and_then(|value| value.to_str().ok())
         .or_else(|| uri.authority().map(axum::http::uri::Authority::as_str));
-    match (origin_host, host) {
-        (Some(origin_host), Some(host)) => origin_host.eq_ignore_ascii_case(host),
+    match (origin, host) {
+        (Some((scheme, origin_host)), Some(host)) => {
+            origin_host.eq_ignore_ascii_case(host)
+                && (!https_only || scheme.eq_ignore_ascii_case("https"))
+        }
         _ => false,
     }
 }
@@ -214,7 +218,8 @@ mod tests {
         let uri = Uri::from_static("/contact");
         assert!(from_own_page(
             &headers(&[("sec-fetch-site", "same-origin")]),
-            &uri
+            &uri,
+            false
         ));
         for other in ["same-site", "cross-site", "none", ""] {
             let sent = headers(&[
@@ -222,7 +227,7 @@ mod tests {
                 ("origin", "https://bvw.test"),
                 ("host", "bvw.test"),
             ]);
-            assert!(!from_own_page(&sent, &uri), "{other}");
+            assert!(!from_own_page(&sent, &uri, false), "{other}");
         }
     }
 
@@ -236,7 +241,7 @@ mod tests {
         ];
         for (origin, host) in own {
             let sent = headers(&[("origin", origin), ("host", host)]);
-            assert!(from_own_page(&sent, &uri), "{origin}");
+            assert!(from_own_page(&sent, &uri, false), "{origin}");
         }
         let other = [
             ("https://evil.test", "bvw.test"),
@@ -248,26 +253,44 @@ mod tests {
         ];
         for (origin, host) in other {
             let sent = headers(&[("origin", origin), ("host", host)]);
-            assert!(!from_own_page(&sent, &uri), "{origin}");
+            assert!(!from_own_page(&sent, &uri, false), "{origin}");
         }
-        assert!(!from_own_page(&headers(&[("host", "bvw.test")]), &uri));
+        assert!(!from_own_page(
+            &headers(&[("host", "bvw.test")]),
+            &uri,
+            false
+        ));
         assert!(!from_own_page(
             &headers(&[("origin", "https://bvw.test")]),
-            &uri
+            &uri,
+            false
         ));
-        assert!(!from_own_page(&HeaderMap::new(), &uri));
+        assert!(!from_own_page(&HeaderMap::new(), &uri, false));
     }
 
+    #[test]
+    fn where_cookies_are_https_only_so_is_the_origin() {
+        let uri = Uri::from_static("/contact");
+        let http = headers(&[("origin", "http://bvw.test"), ("host", "bvw.test")]);
+        assert!(from_own_page(&http, &uri, false));
+        assert!(!from_own_page(&http, &uri, true));
+        let https = headers(&[("origin", "HTTPS://bvw.test"), ("host", "bvw.test")]);
+        assert!(from_own_page(&https, &uri, true));
+        let fetch_site = headers(&[("sec-fetch-site", "same-origin")]);
+        assert!(from_own_page(&fetch_site, &uri, true));
+    }
     #[test]
     fn the_request_target_counts_as_the_host_when_there_is_no_host_header() {
         let uri = Uri::from_static("https://bvw.test/contact");
         assert!(from_own_page(
             &headers(&[("origin", "https://bvw.test")]),
-            &uri
+            &uri,
+            false
         ));
         assert!(!from_own_page(
             &headers(&[("origin", "https://evil.test")]),
-            &uri
+            &uri,
+            false
         ));
     }
 

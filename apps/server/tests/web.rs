@@ -162,6 +162,9 @@ async fn a_first_visit_sets_no_cookie_and_stores_no_session(pool: PgPool) {
         "/meldingen",
         "/stemmen",
         "/inloggen",
+        "/inloggen/no-such-link",
+        "/staff/login/link/no-such-link",
+        "/bestelling/no-such-order",
         "/nope",
     ] {
         let reply = get_path(&app, path).await;
@@ -996,4 +999,22 @@ async fn the_shop_menu_marks_the_current_page(pool: PgPool) {
             "{menu}"
         );
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_one_click_unsubscribe_is_limited_with_the_security_headers(pool: PgPool) {
+    let app = server::router(state(pool));
+    let mut limited = None;
+    for _ in 0..340 {
+        let mut request = from_peer("/meldingen/afmelden/no-such-link", "192.0.2.1");
+        *request.method_mut() = axum::http::Method::POST;
+        let reply = send(&app, request).await;
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = Some(reply);
+            break;
+        }
+        assert_ne!(reply.status, StatusCode::FORBIDDEN, "no CSRF check here");
+    }
+    let limited = limited.expect("over the limit within 340 requests");
+    assert!(header(&limited, CONTENT_SECURITY_POLICY).contains("default-src 'self'"));
 }

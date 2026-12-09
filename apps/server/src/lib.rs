@@ -106,10 +106,6 @@ pub fn router(state: AppState) -> Router {
                 )
                 .route(staff_passkey::SIGN_IN_PATH, post(staff_passkey::sign_in))
                 .route(
-                    staff_passkey::SIGN_IN_OPTIONS_PATH,
-                    post(staff_passkey::sign_in_options),
-                )
-                .route(
                     &format!("{}/{{token}}", staff_email::LINK_PATH),
                     get(staff_email::link_page).post(staff_email::use_link),
                 ),
@@ -119,13 +115,36 @@ pub fn router(state: AppState) -> Router {
         LOGIN_PERIOD,
         LOGIN_BURST,
     );
+    // Its own budget: the sign-in page asks for options on every view, which would
+    // otherwise halve what `staff_login` leaves for the page itself.
+    let passkey_options = rate_limit::apply(
+        sessioned(
+            Router::new().route(
+                staff_passkey::SIGN_IN_OPTIONS_PATH,
+                post(staff_passkey::sign_in_options),
+            ),
+            &state,
+        ),
+        &state,
+        LOGIN_PERIOD,
+        LOGIN_BURST,
+    );
     shell(
         routes,
-        Some(checkout.merge(login).merge(staff_login)),
+        Some(
+            checkout
+                .merge(login)
+                .merge(staff_login)
+                .merge(passkey_options),
+        ),
         shop::webhook_routes(),
         state.clone(),
     )
-    .merge(guarded(alerts::one_click_routes(state.clone()), &state))
+    .merge(
+        guarded(alerts::one_click_routes(), &state)
+            .layer(middleware::map_response(security::headers))
+            .with_state(state),
+    )
 }
 
 /// CSRF checks inside a session layer.
@@ -142,8 +161,8 @@ fn sessioned(routes: Router<AppState>, state: &AppState) -> Router<AppState> {
 
 /// Wraps `routes` with what every page needs: the Dutch 404 and 405 pages, CSRF checks,
 /// sessions, security headers, the time limit and the per-client rate limit, and adds
-/// `/health` and the static assets. Those two
-/// stay outside the session layer, which saves the session on every request it sees.
+/// `/health` and the static assets. Those two stay outside the session layer, which saves
+/// the session on every request it sees.
 pub fn with_shell(routes: Router<AppState>, state: AppState) -> Router {
     shell(routes, None, Router::new(), state)
 }
