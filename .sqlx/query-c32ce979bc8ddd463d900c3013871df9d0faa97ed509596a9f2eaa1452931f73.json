@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT bdp.product_id, bdp.max_qty, p.active, p.sold_online,\n            p.allergens_approved_by IS NOT NULL AS \"approved!\",\n            (SELECT prev.max_qty FROM bake_day_product prev\n                JOIN bake_day earlier ON earlier.id = prev.bake_day_id\n                WHERE prev.product_id = bdp.product_id AND prev.max_qty IS NOT NULL\n                    AND earlier.date < this.date AND earlier.status <> 'cancelled'\n                ORDER BY earlier.date DESC, earlier.id DESC\n                LIMIT 1) AS last_max\n        FROM bake_day_product bdp\n        JOIN product p ON p.id = bdp.product_id\n        JOIN bake_day this ON this.id = bdp.bake_day_id\n        WHERE bdp.bake_day_id = $1\n        ORDER BY bdp.product_id",
+  "query": "SELECT bdp.product_id, bdp.max_qty, p.active, p.sold_online,\n            p.allergens_approved_by IS NOT NULL AS \"approved!\",\n            (SELECT prev.max_qty FROM bake_day_product prev\n                JOIN bake_day earlier ON earlier.id = prev.bake_day_id\n                WHERE prev.product_id = bdp.product_id AND prev.max_qty IS NOT NULL\n                    AND earlier.date < this.date AND earlier.status <> 'cancelled'\n                ORDER BY earlier.date DESC, earlier.id DESC\n                LIMIT 1) AS last_max\n        FROM bake_day_product bdp\n        JOIN product p ON p.id = bdp.product_id\n        JOIN bake_day this ON this.id = bdp.bake_day_id\n        WHERE bdp.bake_day_id = $1\n        ORDER BY bdp.product_id\n        FOR SHARE OF p",
   "describe": {
     "columns": [
       {
@@ -74,5 +74,5 @@
       null
     ]
   },
-  "hash": "3ea2f1b8353344920f64b0e47f2223c37d5d54a84cfd3c5ccc54f1843777d3bf"
+  "hash": "c32ce979bc8ddd463d900c3013871df9d0faa97ed509596a9f2eaa1452931f73"
 }

@@ -16,6 +16,7 @@
 {% call fb::alert("warning", alert) %}{% endcall %}
 {%- endfor %}
 {% if !editable %}{% call fb::alert("info", layout.t("day-final")?) %}{% endcall %}{% endif %}
+<div id="openen">
 {%- if let Some(ready) = ready %}
 <section class="card" aria-labelledby="klaar">
 <h2 id="klaar">{{ layout.t("ready-title")? }}</h2>
@@ -46,6 +47,7 @@
 {% call d::confirm_dialog(action.dialog, action.label, action.text, action.label, action.action) %}{% endcall %}
 {%- endfor %}
 {% endif %}
+</div>
 {% call l::link_row(layout.t("day-lists")?) %}
 {%- if let Some(text) = orders %}
 <a href="{{ path }}/orders">{{ text }}</a>
@@ -73,7 +75,7 @@
 {%- for row in range %}
 <tr id="{{ row.anchor }}">
 <td>{{ row.name }}</td>
-<td><form method="post" action="{{ row.edit }}" hx-post="{{ row.edit }}" hx-trigger="change, submit" hx-sync="this:replace" hx-target="#{{ row.anchor }}" hx-select="#{{ row.anchor }}" hx-select-oob="#status" hx-swap="outerHTML">
+<td><form method="post" action="{{ row.edit }}" hx-post="{{ row.edit }}" hx-trigger="change, submit" hx-sync="this:replace" hx-target="#{{ row.anchor }}" hx-select="#{{ row.anchor }}" hx-select-oob="#status, #openen" hx-swap="outerHTML">
 {% call s::csrf() %}{% endcall %}
 {% call f::inline_number(row.max_field, layout.t("range-max-qty")?, value = row.max_qty, error = errors.get(row.max_field)) %}{% endcall %}
 </form></td>

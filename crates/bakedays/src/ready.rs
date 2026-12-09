@@ -135,14 +135,17 @@ pub fn check(facts: &Facts, now: Timestamp) -> Readiness {
     }
 }
 
-/// Reads what [`check`] needs about `day`.
+/// Reads what [`check`] needs about `day`. Inside a transaction the products on the range
+/// and the company row stay locked `FOR SHARE` until it ends, so an approval cannot be
+/// taken away between the check and an opening that commits (the checkout order of
+/// ADR 0008: these rows come after the bake day).
 ///
 /// # Errors
 /// [`Error::Db`], [`Error::Catalog`] or [`Error::Corrupt`].
 pub async fn facts(conn: &mut PgConnection, day: &BakeDay) -> Result<Facts, Error> {
     let has_slots = days::has_slots(conn, day.id).await?;
-    let kitchen = catalog::company::kitchen_may_contain(conn).await?;
     let range = range_facts(conn, day.id).await?;
+    let kitchen = catalog::company::lock_kitchen_may_contain(conn).await?;
     Ok(Facts {
         cutoff_at: day.cutoff_at,
         has_charity: day.charity_id.is_some(),
@@ -185,7 +188,8 @@ async fn range_facts(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<Rang
         JOIN product p ON p.id = bdp.product_id
         JOIN bake_day this ON this.id = bdp.bake_day_id
         WHERE bdp.bake_day_id = $1
-        ORDER BY bdp.product_id"#,
+        ORDER BY bdp.product_id
+        FOR SHARE OF p"#,
         day.get(),
     )
     .fetch_all(conn)

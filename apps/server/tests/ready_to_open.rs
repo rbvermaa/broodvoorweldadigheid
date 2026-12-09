@@ -149,13 +149,17 @@ impl Client<'_> {
     }
 
     async fn htmx(&self, path: &str) -> Reply {
+        self.htmx_form(path, "").await
+    }
+
+    async fn htmx_form(&self, path: &str, body: &str) -> Reply {
         self.send(
             Request::post(path)
                 .header(COOKIE, &self.cookie)
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("hx-request", "true")
                 .header("x-csrf-token", &self.token)
-                .body(Body::empty())
+                .body(Body::from(body.to_owned()))
                 .expect("request"),
         )
         .await
@@ -426,4 +430,31 @@ async fn vandaag_names_a_drop_due_within_a_week_that_is_not_ready(pool: PgPool) 
         .get("/staff")
         .await
         .lacks(&english("vandaag-not-ready-link"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_inline_maximum_edit_brings_the_card_up_to_date(pool: PgPool) {
+    let app = app(pool.clone());
+    let day = planned(&pool, Some(charity(&pool).await)).await;
+    let bread = product(&pool, "Desem", true).await;
+    on_range(&pool, day, bread, Some(20)).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    baker.get(&path(day)).await.shows(&english("ready-fine"));
+    page_has_the_card_in_the_swap(&baker.get(&path(day)).await);
+
+    let edit = format!("{}/range/{}", path(day), bread.get());
+    let reply = baker
+        .htmx_form(&edit, &format!("max_qty_{}=0", bread.get()))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    page_has_the_card_in_the_swap(&reply);
+    reply.shows(&english_with("ready-zero-maximum", &[("product", "Desem")]));
+    reply.lacks(&english("ready-fine"));
+}
+
+/// The range row's inline form swaps `#openen`, the card and the open action, too.
+#[track_caller]
+fn page_has_the_card_in_the_swap(reply: &Reply) {
+    reply.shows("<div id=\"openen\">");
+    reply.shows("hx-select-oob=\"#status, #openen\"");
 }
