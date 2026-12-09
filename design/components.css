@@ -709,7 +709,6 @@ textarea.field-input {
   overflow-wrap: break-word;
 }
 
-/* The whole row is the link, so it is one tap target and one link to read out. */
 .drop-row-link {
   display: flex;
   flex-wrap: wrap;
@@ -728,6 +727,10 @@ textarea.field-input {
 
 .drop-row-date time {
   text-decoration: underline;
+}
+
+.drop-row-link:hover .drop-row-date time {
+  text-decoration-thickness: var(--border-rule);
 }
 
 .drop-row-status {

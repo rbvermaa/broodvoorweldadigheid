@@ -2700,3 +2700,67 @@ async fn a_cart_from_before_the_deadline_stays_visible_after_it(pool: PgPool) {
     assert!(!cart.contains("/afrekenen"), "{cart}");
     assert!(cart.contains("name=\"aantal-"), "{cart}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_drop_with_a_menu_that_is_not_open_yet_says_when_it_opens(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = days::create(&mut conn, &saturday(None, true))
+        .await
+        .unwrap();
+    days::update_schedule(
+        &mut conn,
+        day.id,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: Some(ts("2026-10-01T00:00:00Z")),
+            opens_at: Some(ts("2026-10-28T17:00:00Z")),
+            cutoff_at: day.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, day.id, bread, None).await;
+    let path = format!("/drops/{}", day.id.get());
+
+    let (browser, reply) = Browser::open(&shop, &path).await;
+    let html = reply.body;
+    assert_eq!(
+        html.matches("<div class=\"alert alert-info\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"alert-text\">{}</p>",
+            dutch_with("drop-state-opens", &[("when", "wo 28 okt 18:00")])
+        )),
+        "{html}"
+    );
+    let tile = tile_of(&html, "Desem");
+    assert!(!tile.contains("<form"), "{tile}");
+    assert!(tile.contains(" disabled>"), "{tile}");
+    for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
+
+    let id = bread.get().to_string();
+    let qty = format!("aantal-{id}");
+    let reply = browser
+        .post(
+            &format!("{path}/mandje"),
+            &[("product", id.as_str()), (qty.as_str(), "1")],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        reply.body.matches("<div class=\"alert ").count(),
+        1,
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains("id=\"mandje\""), "{}", reply.body);
+}

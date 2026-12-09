@@ -58,8 +58,9 @@ struct NextDrop {
     text: String,
 }
 
-/// The earliest other open drop. Once `drop` is over, the earliest one that still opens
-/// will do; a drop that has yet to open itself only points to one that is open.
+/// The earliest other open drop. Once `drop` is over, a drop that still opens will do: the
+/// first one after `drop`, else the earliest. A drop that has yet to open itself only
+/// points to one that is open.
 fn next_drop<'a>(drop: &PublicDrop, coming: &'a [PublicDrop]) -> Option<&'a PublicDrop> {
     let waiting = |status| matches!(status, PublicStatus::Planned | PublicStatus::MenuAnnounced);
     let others = || {
@@ -67,11 +68,14 @@ fn next_drop<'a>(drop: &PublicDrop, coming: &'a [PublicDrop]) -> Option<&'a Publ
             .iter()
             .filter(|other| other.bake_day_id != drop.bake_day_id)
     };
+    let upcoming = || others().filter(|other| waiting(other.status));
     others()
         .find(|other| other.status == PublicStatus::Open)
         .or_else(|| {
-            others()
-                .find(|other| waiting(other.status))
+            upcoming()
+                .filter(|other| other.date > drop.date)
+                .min_by_key(|other| other.date)
+                .or_else(|| upcoming().min_by_key(|other| other.date))
                 .filter(|_| !waiting(drop.status))
         })
 }
@@ -367,12 +371,14 @@ pub(crate) async fn menu_page(
     let others = if orderable {
         Vec::new()
     } else {
-        match coming(state, conn).await {
-            Ok(drops) => drops,
-            Err(err) => return server_error(state, "cannot list the other drops", &err),
-        }
+        coming(state, conn).await.unwrap_or_else(|error| {
+            tracing::error!(%error, "drop page without a link to the next drop");
+            Vec::new()
+        })
     };
-    let basket = orderable || message.is_some() || cart.as_ref().is_some_and(|c| !c.is_empty());
+    // On a drop that is not open the notice already says why a cart action failed.
+    let message = message.filter(|_| orderable);
+    let basket = orderable || cart.as_ref().is_some_and(|c| !c.is_empty());
     let layout = Layout::new(state).with_csrf_token(token);
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {

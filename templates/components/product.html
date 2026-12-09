@@ -69,7 +69,7 @@
 </div>
 {%- else if product.sold_out %}
 <div class="product-buy">
-{% call tile_price(product) %}{% endcall %}
+{% call tile_price(product, false) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
 {%- else %}

@@ -993,3 +993,43 @@ async fn the_footer_links_to_the_faq_and_the_contact_page(pool: PgPool) {
         assert!(!footer.contains(gone), "{gone} in {footer}");
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_next_drop_is_the_first_one_after_this_drop(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let earlier = drop_on(&mut conn, "2026-11-07", None).await;
+    let day = drop_on(&mut conn, "2026-11-14", None).await;
+    days::cancel(
+        &mut conn,
+        shop.clock.as_ref(),
+        day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
+
+    let html = drop_page(&shop, day).await;
+    assert!(
+        notice(&html).contains(&format!(
+            "<a {}>{}</a>",
+            link(earlier),
+            dutch_with("drop-next-upcoming", &[("date", "za 7 nov")])
+        )),
+        "{html}"
+    );
+
+    let later = drop_on(&mut conn, "2026-11-21", None).await;
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(
+        line.contains(&format!(
+            "<a {}>{}</a>",
+            link(later),
+            dutch_with("drop-next-upcoming", &[("date", "za 21 nov")])
+        )),
+        "{html}"
+    );
+    assert_eq!(line.matches("<a ").count(), 1, "{line}");
+}

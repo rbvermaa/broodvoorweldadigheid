@@ -5,14 +5,14 @@ use std::borrow::Cow;
 use db::PgPool;
 use sqlx::migrate::Migrator;
 
-const MIGRATION: i64 = 2026_12_24_000100;
+const MIGRATION: i64 = 20_261_224_000_100;
 
 const QUESTIONS: [&str; 8] = [
     "Hoe bestel en betaal ik?",
     "Waar haal ik mijn brood op?",
     "Hoe weet ik welke allergenen erin zitten?",
     "Waar gaat mijn geld naartoe?",
-    "Hoe werkt zelf je prijs kiezen?",
+    "Hoe kies ik zelf mijn prijs?",
     "Kan ik mijn bestelling wijzigen of annuleren?",
     "Wat als ik mijn brood niet kan ophalen?",
     "Mag iemand anders mijn brood ophalen?",

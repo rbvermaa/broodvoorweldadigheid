@@ -207,7 +207,7 @@ async fn faq_shows_the_seeded_questions(pool: PgPool) {
     );
     assert!(reply.body.contains("<strong>De Proef</strong>"));
     for question in [
-        "Hoe werkt zelf je prijs kiezen?",
+        "Hoe kies ik zelf mijn prijs?",
         "Kan ik mijn bestelling wijzigen of annuleren?",
         "Wat als ik mijn brood niet kan ophalen?",
         "Mag iemand anders mijn brood ophalen?",

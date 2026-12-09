@@ -29,7 +29,7 @@ drop-state-sold-out = Deze Bread Drop is uitverkocht.
 drop-state-cancelled = Deze Bread Drop gaat niet door.
 # $date: short date, such as "za 19 dec"
 drop-next-open = Bestellen kan nu voor de Bread Drop van { $date }.
-drop-next-upcoming = De volgende Bread Drop is { $date }.
+drop-next-upcoming = De volgende Bread Drop is op { $date }.
 drop-back = Alle Bread Drops
 cart-product = Product
 cart-remove = Weghalen: { $product }

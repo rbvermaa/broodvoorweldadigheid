@@ -27,7 +27,7 @@ SELECT new.question,
 FROM (VALUES
     (
         1,
-        'Hoe werkt zelf je prijs kiezen?',
+        'Hoe kies ik zelf mijn prijs?',
         E'Bij sommige broden kies je zelf wat je betaalt. Bij het brood staat een **richtprijs**: het bedrag dat wij voorstellen. Je mag meer of minder betalen, tussen het laagste en het hoogste bedrag dat erbij staat.\n\nAndere producten hebben een vaste prijs.'
     ),
     (
