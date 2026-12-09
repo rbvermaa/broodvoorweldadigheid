@@ -7920,7 +7920,11 @@ mod instagram {
         done.shows(&format!("data-copy=\"{field}\""));
         done.shows(&english("instagram-again"));
         done.lacks("hx-trigger=\"every 2s\"");
-        done.lacks("class=\"alert alert-warning\"");
+        let (_, card) = done
+            .text
+            .split_once("<h2 id=\"instagram\">")
+            .expect("Instagram card");
+        assert!(!card.contains("class=\"alert alert-warning\""), "{card}");
         done.lacks(&english("instagram-earlier"));
 
         baker

@@ -41,7 +41,7 @@ fn app(pool: PgPool) -> App {
     let clock = Arc::new(FakeClock::new(NOW.parse().expect("now")));
     let state = AppState::new(
         pool.clone(),
-        Translator::english().expect("English texts"),
+        Translator::dutch().expect("Dutch texts"),
         config,
     )
     .with_clock(clock.clone());
@@ -339,8 +339,12 @@ async fn opening_an_unready_drop_shows_the_same_lines(pool: PgPool) {
     let refused = baker.htmx(&format!("{}/open", path(day))).await;
     assert_eq!(refused.status, StatusCode::OK);
     refused.shows(&english_with("ready-refused", &[("lines", &line)]));
-    refused.shows(&format!("href=\"{}#klaar\"", path(day)));
+    refused.shows(&format!("href=\"{}?klaar=1#klaar\"", path(day)));
     refused.shows(&english("ready-link-card"));
+    baker
+        .get(&format!("{}?klaar=1", path(day)))
+        .await
+        .shows(&line);
 
     let refused = baker.post(&format!("{}/open", path(day))).await;
     assert_eq!(refused.status, StatusCode::CONFLICT);

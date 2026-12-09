@@ -1573,7 +1573,9 @@ async fn transition_refused(
         let (names, _) = product_names(state).await?;
         let text = super::ready::refusal(state, day, &names, must_fix);
         if is_htmx(headers) {
-            let card = format!("{}#{}", day_path(day.id), super::ready::ANCHOR);
+            // A query, so the link loads the page again rather than jumping to a card
+            // that may be older than this refusal.
+            let card = format!("{}?klaar=1#{}", day_path(day.id), super::ready::ANCHOR);
             return Ok(alert_fragment_linked(
                 state,
                 text,
