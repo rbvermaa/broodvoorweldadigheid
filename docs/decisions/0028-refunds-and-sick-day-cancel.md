@@ -23,7 +23,7 @@ the customers who paid got no money back, and only the Today card showed it.
 
 | Choice | Why |
 |---|---|
-| The every-minute tick sends every refund still `requested` two minutes after its last change (`orders::RESUME_AFTER`), and every failed refund whose retry is due, at most 20 per tick, after the outbox is drained. It goes through the same send path as the button (`orders::resume`, then the code of `issue`): read the payment at Mollie first, then send with key `refund-<id>-<attempt>` | The tick already runs on every server and survives restarts, and it also finds refunds left before this change. A job on the apalis queue cannot be added in the transaction of the cancel: apalis pushes on its own connection |
+| The every-minute tick sends every refund still `requested` two minutes after its last change (`orders::RESUME_AFTER`), and every failed refund whose retry is due, at most 20 per tick, after the outbox is drained, stopping at the first temporary error. It goes through the same send path as the button (`orders::resume`, then the code of `issue`): read the payment at Mollie first, then send with key `refund-<id>-<attempt>` | The tick already runs on every server and survives restarts, and it also finds refunds left before this change. A job on the apalis queue cannot be added in the transaction of the cancel: apalis pushes on its own connection |
 | The tick locks the row `FOR UPDATE SKIP LOCKED` and checks again under the lock that it is still due. A request sending the refund holds that lock during its Mollie call, so the tick skips it; a press while the tick sends waits on the lock and then finds the refund done | One refund at Mollie whoever comes first, without the tick waiting on a slow call |
 | A temporary provider error (`PaymentError::is_temporary`: unavailable, including network errors and 5xx, rate limited, or still processing) sets `refund.retry_at`: 1, 5, 15 and 60 minutes after attempts 1 to 4. After the fifth attempt, or after any other error or a refund Mollie failed, `retry_at` stays empty and only a person retries | Mollie being down for a while sorts itself out; a refusal does not change by asking again |
 | Today lists a failed refund only when no retry is due, or the retry is more than ten minutes late | A refund the tick will retry needs nobody yet, but a tick that stopped working still shows |
@@ -34,6 +34,12 @@ Follow-ups:
 
 - A server without Mollie credentials fails an open refund on its first tick (not
   configured is not temporary); it then waits on Today like any refused refund.
+- Any stack that runs the tick sends open refunds by itself, so a restored copy of the
+  database must never run with live Mollie keys.
+- Staff presses count as attempts too, so they use up automatic retries.
+- A timeout after Mollie took a refund gets a new idempotency key on the retry; only the
+  read of the payment first protects it. Mollie refuses a second full refund, so the worst
+  case is a refund shown failed that was paid; the next retry finds it done.
 - Refunds stay `done` once Mollie accepts them. Mollie's refund webhook and a refund that
   fails later at the bank are not read yet.
 - Payments refused with `refund_due` (for example a payment that completes after the day

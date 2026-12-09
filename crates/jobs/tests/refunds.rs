@@ -368,12 +368,23 @@ async fn a_refund_out_of_retries_waits_for_a_person(pool: PgPool) {
 
     mollie.set_down(true);
     shop.clock.advance(orders::RESUME_AFTER);
-    for _ in 0..10 {
+    for wait in orders::RETRY_AFTER {
         jobs::work(&pool, &shop.clock, &mail(&mollie))
             .await
             .unwrap();
-        shop.clock.advance(SignedDuration::from_hours(1));
+        assert_eq!(
+            refund(&mut conn, order).await.retry_at,
+            Some(shop.clock.now() + wait)
+        );
+        shop.clock.advance(wait);
     }
+    jobs::work(&pool, &shop.clock, &mail(&mollie))
+        .await
+        .unwrap();
+    shop.clock.advance(SignedDuration::from_hours(2));
+    jobs::work(&pool, &shop.clock, &mail(&mollie))
+        .await
+        .unwrap();
     let failed = refund(&mut conn, order).await;
     assert_eq!(failed.state, RefundState::Failed);
     assert_eq!(
