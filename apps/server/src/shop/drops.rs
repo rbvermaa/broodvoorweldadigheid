@@ -40,8 +40,91 @@ struct DropPage<'a> {
     drop: components::Drop,
     /// `None` until the menu is published.
     menu: Option<Vec<components::Product>>,
-    orderable: bool,
-    cart: components::Cart,
+    /// `None` while the drop is open for orders.
+    notice: Option<Notice>,
+    /// `None` when nothing can be ordered and the cart holds nothing to show.
+    cart: Option<components::Cart>,
+}
+
+/// Why a drop cannot be ordered from, in one sentence.
+struct Notice {
+    text: String,
+    next: Option<NextDrop>,
+}
+
+/// Another drop to order from instead, as a sentence that links to it.
+struct NextDrop {
+    href: String,
+    text: String,
+}
+
+/// The earliest other open drop. Once `drop` is over, a drop that still opens will do: the
+/// first one after `drop`, else the earliest. A drop that has yet to open itself only
+/// points to one that is open.
+fn next_drop<'a>(drop: &PublicDrop, coming: &'a [PublicDrop]) -> Option<&'a PublicDrop> {
+    let waiting = |status| matches!(status, PublicStatus::Planned | PublicStatus::MenuAnnounced);
+    let others = || {
+        coming
+            .iter()
+            .filter(|other| other.bake_day_id != drop.bake_day_id)
+    };
+    let upcoming = || others().filter(|other| waiting(other.status));
+    others()
+        .find(|other| other.status == PublicStatus::Open)
+        .or_else(|| {
+            upcoming()
+                .filter(|other| other.date > drop.date)
+                .min_by_key(|other| other.date)
+                .or_else(|| upcoming().min_by_key(|other| other.date))
+                .filter(|_| !waiting(drop.status))
+        })
+}
+
+fn notice(
+    state: &AppState,
+    drop: &PublicDrop,
+    view: &components::Drop,
+    coming: &[PublicDrop],
+) -> Result<Option<Notice>, i18n::I18nError> {
+    let t = &state.i18n;
+    let now = state.clock.now();
+    let text = match (drop.status, &view.ordering) {
+        (PublicStatus::Open, _) => return Ok(None),
+        (PublicStatus::Planned | PublicStatus::MenuAnnounced, Some(opens))
+            if !view.opens.is_empty() =>
+        {
+            let mut args = FluentArgs::new();
+            args.set("when", opens.when.clone());
+            t.t("drop-state-opens", Some(&args))?
+        }
+        (PublicStatus::Planned | PublicStatus::MenuAnnounced, _) => {
+            t.t("drop-state-planned", None)?
+        }
+        (PublicStatus::SoldOut, _) => t.t("drop-state-sold-out", None)?,
+        (PublicStatus::Closed, _) if drop.cutoff_at.is_some_and(|cutoff| now >= cutoff) => {
+            t.t("drop-state-deadline-passed", None)?
+        }
+        (PublicStatus::Closed, _) => t.t("drop-state-closed", None)?,
+        (PublicStatus::Cancelled, _) => t.t("drop-state-cancelled", None)?,
+    };
+    let next = match next_drop(drop, coming) {
+        Some(other) => {
+            let other_view = drop_view(state, other, true)?;
+            let mut args = FluentArgs::new();
+            args.set("date", other_view.date);
+            let id = if other.status == PublicStatus::Open {
+                "drop-next-open"
+            } else {
+                "drop-next-upcoming"
+            };
+            Some(NextDrop {
+                href: other_view.link,
+                text: t.t(id, Some(&args))?,
+            })
+        }
+        None => None,
+    };
+    Ok(Some(Notice { text, next }))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -238,6 +321,7 @@ async fn menu_tiles(
             name: product.name_nl.clone(),
             description: product.description_nl.clone(),
             price_cents: product.pricing.price_incl().cents(),
+            pay_what_you_want: matches!(product.pricing, Pricing::PayWhatYouWant(_)),
             allergens,
             sold_out: remaining == Some(0),
             remaining,
@@ -284,23 +368,41 @@ pub(crate) async fn menu_page(
     } else {
         StatusCode::OK
     };
+    let others = if orderable {
+        Vec::new()
+    } else {
+        coming(state, conn).await.unwrap_or_else(|error| {
+            tracing::error!(%error, "drop page without a link to the next drop");
+            Vec::new()
+        })
+    };
+    // On a drop that is not open the notice already says why a cart action failed.
+    let message = message.filter(|_| orderable);
+    let basket = orderable || cart.as_ref().is_some_and(|c| !c.is_empty());
+    let layout = Layout::new(state).with_csrf_token(token);
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {
-            layout: Layout::new(state)
-                .with_csrf_token(token)
-                .with_basket("#mandje"),
+            layout: if basket {
+                layout.with_basket("#mandje")
+            } else {
+                layout
+            },
+            notice: notice(state, &drop, &view, &others)?,
             drop: view,
             menu: tiles,
-            orderable,
-            cart: cart::view(
-                state,
-                day,
-                cart.as_ref(),
-                &cart_shelf,
-                &menu_ids,
-                orderable,
-                message,
-            )?,
+            cart: if basket {
+                Some(cart::view(
+                    state,
+                    day,
+                    cart.as_ref(),
+                    &cart_shelf,
+                    &menu_ids,
+                    orderable,
+                    message,
+                )?)
+            } else {
+                None
+            },
         })
     });
     match page {

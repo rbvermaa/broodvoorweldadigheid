@@ -1,5 +1,5 @@
 {# Markdown from catalog::markdown, such as FAQ answers. Every text is escaped; links are
-   always plain https URLs. #}
+   always plain https URLs or paths on this site. #}
 {% macro spans(spans) %}
 {%- for span in spans.iter() -%}
 {%- if let Some(href) = span.link %}<a href="{{ href }}">{% endif -%}

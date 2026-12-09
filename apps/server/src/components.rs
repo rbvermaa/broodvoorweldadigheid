@@ -11,6 +11,8 @@ pub struct Product {
     pub name: String,
     pub description: String,
     pub price_cents: i64,
+    /// The customer chooses the price (F4b); `price_cents` is then the suggested price.
+    pub pay_what_you_want: bool,
     /// `None` until the baker has approved the allergen data; the tile then says so.
     pub allergens: Option<ApprovedAllergens>,
     pub sold_out: bool,
@@ -354,7 +356,9 @@ pub struct Drop {
     pub ordering: Option<DropOrdering>,
     /// The bestel-deadline, for the list; `None` once ordering is over.
     pub deadline: Option<DropMoment>,
-    /// `vanaf ma 2 nov 09:00` when ordering opens later, for the list; else empty.
+    /// `Bestellen tot` for an open drop, `Bestel-deadline` before it opens; for the list.
+    pub deadline_label: String,
+    /// `bestellen kan vanaf ma 2 nov 09:00` when ordering opens later, for the list; else empty.
     pub opens: String,
     /// `None` for a normal sale (F4c).
     pub charity: Option<DropCharity>,

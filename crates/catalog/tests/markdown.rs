@@ -103,6 +103,19 @@ fn https_links_become_links() {
 }
 
 #[test]
+fn paths_on_this_site_become_links() {
+    assert_eq!(
+        parse("[Neem contact met ons op](/contact) of lees [de vragen](/faq#vraag-1)."),
+        vec![Block::Paragraph(vec![
+            link("Neem contact met ons op", "/contact"),
+            text(" of lees "),
+            link("de vragen", "/faq#vraag-1"),
+            text("."),
+        ])]
+    );
+}
+
+#[test]
 fn other_links_keep_only_their_text() {
     for url in [
         "javascript:alert(1)",
@@ -110,7 +123,10 @@ fn other_links_keep_only_their_text() {
         "http://example.org",
         "data:text/html,hoi",
         "//example.org",
-        "/relatief",
+        "/\\example.org",
+        "/pad met spatie",
+        "/pad\"onmouseover=\"alert(1)",
+        "relatief",
         "https://",
         "https://x/\"onmouseover=\"alert(1)",
         "https://x/ y",
