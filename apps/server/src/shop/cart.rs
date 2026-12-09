@@ -160,20 +160,57 @@ fn error(text: String) -> Message {
     }
 }
 
-struct Change {
-    product: ProductId,
-    qty: u32,
-    price: Option<Money>,
+pub(crate) struct Change {
+    pub product: ProductId,
+    pub qty: u32,
+    pub price: Option<Money>,
 }
 
-/// Checks one add, change or remove against the drop's menu and stock. `Err` holds the
-/// Dutch message for the customer.
+/// The pieces and price typed for `product`; an unreadable count is above every maximum.
+fn typed(form: &HashMap<String, String>, product: ProductId) -> (u32, Option<Money>) {
+    let qty = form
+        .get(&format!("aantal-{}", product.get()))
+        .map_or("", |q| q.trim())
+        .parse::<u32>()
+        .unwrap_or(u32::MAX);
+    let chosen = form
+        .get(&format!("prijs-{}", product.get()))
+        .and_then(|raw| parse_euros(raw));
+    (qty, chosen)
+}
+
+/// Checks one add, change or remove typed into a product's form. `Err` holds the Dutch
+/// message for the customer.
 async fn check(
     conn: &mut PgConnection,
     state: &AppState,
     drop: &PublicDrop,
     product: ProductId,
     form: &HashMap<String, String>,
+) -> Result<Result<Change, String>, Box<Response>> {
+    let qty = form
+        .get(&format!("aantal-{}", product.get()))
+        .map(|q| q.trim())
+        .unwrap_or_default()
+        .parse::<u32>()
+        .unwrap_or(u32::MAX);
+    let chosen = match form.get(&format!("prijs-{}", product.get())) {
+        Some(raw) => parse_euros(raw),
+        None => None,
+    };
+    check_line(conn, state, drop, product, qty, chosen).await
+}
+
+/// Checks `qty` pieces of `product` at the `chosen` price against the drop's menu and
+/// stock; the price counts only for a pay-what-you-want product, which needs one. `Err`
+/// holds the Dutch message for the customer.
+pub(crate) async fn check_line(
+    conn: &mut PgConnection,
+    state: &AppState,
+    drop: &PublicDrop,
+    product: ProductId,
+    qty: u32,
+    chosen: Option<Money>,
 ) -> Result<Result<Change, String>, Box<Response>> {
     let t = &state.i18n;
     let msg = |id: &str, args: Option<&FluentArgs<'_>>| {
@@ -182,18 +219,11 @@ async fn check(
     };
     let day = drop.bake_day_id;
     let menu = menu_ids(drop);
-    let qty_raw = form
-        .get(&format!("aantal-{}", product.get()))
-        .map(|q| q.trim())
-        .unwrap_or_default();
-    let qty = match qty_raw.parse::<u32>() {
-        Ok(qty) if qty <= SHOP_MAX_QTY => qty,
-        _ => {
-            let mut args = FluentArgs::new();
-            args.set("max", SHOP_MAX_QTY);
-            return Ok(Err(msg("cart-error-qty", Some(&args))?));
-        }
-    };
+    if qty > SHOP_MAX_QTY {
+        let mut args = FluentArgs::new();
+        args.set("max", SHOP_MAX_QTY);
+        return Ok(Err(msg("cart-error-qty", Some(&args))?));
+    }
     if qty == 0 {
         return Ok(Ok(Change {
             product,
@@ -219,11 +249,7 @@ async fn check(
     let price = match catalog.pricing {
         Pricing::Fixed(_) => None,
         Pricing::PayWhatYouWant(pwyw) => {
-            let raw = form
-                .get(&format!("prijs-{}", product.get()))
-                .map(String::as_str)
-                .unwrap_or_default();
-            let Some(chosen) = parse_euros(raw) else {
+            let Some(chosen) = chosen else {
                 return Ok(Err(msg("cart-error-price", None)?));
             };
             match pwyw.check(chosen) {
@@ -365,7 +391,11 @@ pub async fn update(
     let failed = answer.message.kind == "error";
     if !headers.contains_key("hx-request") {
         return if failed {
-            super::drops::menu_page(&state, &mut conn, &session, day, Some(answer)).await
+            let extras = super::drops::Extras {
+                answer: Some(answer),
+                ..super::drops::Extras::default()
+            };
+            super::drops::menu_page(&state, &mut conn, &session, day, extras).await
         } else if from_panel {
             Redirect::to(&format!("{}#mandje", drop_path(day))).into_response()
         } else {

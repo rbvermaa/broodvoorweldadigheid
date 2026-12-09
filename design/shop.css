@@ -1064,7 +1064,8 @@
 }
 
 /* "Mijn bestellingen": one soft card per order. On a phone two lines (number and status,
-   then bakdatum and total); from md one line in shared columns. */
+   then bakdatum and total); from md one line in shared columns. "Bestel opnieuw" links go
+   on a line of their own below. */
 .shop .order-rows {
   display: grid;
   gap: var(--space-3);
@@ -1095,6 +1096,13 @@
 
 .shop .order-row-total {
   font-variant-numeric: tabular-nums;
+}
+
+.shop .order-row-again {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: var(--space-1) var(--space-4);
 }
 
 /* The donation page: the total as one dark green block, a card per charity. */
@@ -1178,6 +1186,11 @@
 
   .shop .order-row-total {
     grid-column: total;
+  }
+
+  .shop .order-row > .order-row-again {
+    grid-row: 2;
+    grid-column: number / row-end;
   }
 
   :where(.shop) h1 {

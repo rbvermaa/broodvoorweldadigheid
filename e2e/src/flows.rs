@@ -411,7 +411,21 @@ async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .goto(on_server(&payment.redirect_url, &ctx.server)?.as_str())
         .await?;
     wait_for_text(driver, "#bestelstatus", &ctx.t("order-status-paid")?).await?;
-    axe(ctx, driver, "order status").await
+    axe(ctx, driver, "order status").await?;
+    order_again(ctx, driver, &drop).await
+}
+
+/// "Bestel hetzelfde" on the drop the browser just bought from: the basket fills with
+/// the paid order.
+async fn order_again(ctx: &Ctx, driver: &WebDriver, drop: &OpenDrop) -> Result<(), Error> {
+    driver
+        .goto(ctx.url(&format!("/drops/{}", drop.day)))
+        .await?;
+    wait_for_text(driver, "#bestel-hetzelfde", &ctx.t("again-button")?).await?;
+    axe(ctx, driver, "order again").await?;
+    click(driver, "#bestel-hetzelfde button[type=submit]").await?;
+    wait_for_text(driver, "#mandje", &ctx.t("again-filled")?).await?;
+    wait_for_text(driver, "#mandje", &drop.product_name).await
 }
 
 async fn pay_again(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {

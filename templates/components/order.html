@@ -43,6 +43,9 @@
 <span class="order-row-status"><span class="visually-hidden">{{ layout.t("account-orders-status")? }}</span> {% call fb::pill(row.status, row.tone) %}{% endcall %}</span>
 <span class="order-row-date"><span class="visually-hidden">{{ layout.t("account-orders-date")? }}</span> {{ row.date }}</span>
 <span class="order-row-total"><span class="visually-hidden">{{ layout.t("account-orders-total")? }}</span> {{ row.total }}</span>
+{%- if !row.again.is_empty() %}
+<span class="order-row-again">{%- for link in row.again.iter() %}<a href="{{ link.href }}">{{ link.text }}</a>{%- endfor %}</span>
+{%- endif %}
 </li>
 {%- endfor %}
 </ul>

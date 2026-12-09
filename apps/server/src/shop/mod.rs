@@ -1,6 +1,7 @@
 //! The public webshop: drop calendar, menu, cart, checkout, order status and the Mollie
 //! webhook (F1a, F4, F4b, F4c, F5). See ADR 0015.
 
+mod again;
 mod cart;
 mod checkout;
 mod drops;
@@ -27,8 +28,9 @@ use crate::components::{Drop, DropCharity, DropMoment, DropOrdering, DropPickup,
 use crate::pages;
 use crate::state::AppState;
 
+pub(crate) use again::QUERY as AGAIN_QUERY;
 pub(crate) use checkout::LAST_ORDER_KEY;
-pub(crate) use drops::{Featured, for_home};
+pub(crate) use drops::{Featured, coming, for_home};
 pub use lookups::PaymentLookups;
 pub use webhook::settle;
 
@@ -48,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route("/drops.ics", get(drops::ical))
         .route("/drops/{id}", get(drops::menu))
         .route("/drops/{id}/mandje", post(cart::update))
+        .route("/drops/{id}/opnieuw", post(again::fill))
         .route("/drops/{id}/afrekenen", get(checkout::form))
         .route("/drops/{id}/afrekenen/wissen", post(checkout::forget))
         .route("/bestelling/{token}", get(order::page))

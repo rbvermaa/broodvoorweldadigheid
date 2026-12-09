@@ -3,6 +3,7 @@
 mod checkout;
 mod common;
 mod customer_orders;
+mod order_again;
 mod donations;
 mod holds;
 mod limits;

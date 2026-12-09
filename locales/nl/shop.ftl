@@ -49,6 +49,21 @@ cart-error-capacity = Er { $n ->
     [one] is er nog maar 1
    *[other] zijn er nog maar { $n }
 } over.
+# "Bestel hetzelfde": the last order as the basket of an open drop. $qty: pieces, $product: name
+again-line = { $qty } × { $product }
+# $lines: again-line items joined with commas
+again-summary = Vorige keer bestelde je: { $lines }
+again-hint = Je betaalt weer de prijs die je vorige keer koos. Kan dat niet meer, dan vullen we de richtprijs in. Je kunt alles nog aanpassen voordat je betaalt.
+again-button = Bestel hetzelfde
+again-filled = Je mandje is gevuld zoals vorige keer. Kijk het na en reken af.
+again-nothing = Van je vorige bestelling kunnen we nu niets in je mandje doen.
+again-not-baked = { $product } bakken we deze keer niet.
+again-sold-out = { $product } is uitverkocht.
+again-lowered = Van { $product } kun je er nu { $qty } bestellen. Dat aantal staat in je mandje.
+# $was and $now: amounts, such as "€ 4,50"
+again-price-changed = Je prijs voor { $product } van vorige keer ({ $was }) kan nu niet meer. We hebben de richtprijs van { $now } ingevuld.
+# $reason: a cart-error message
+again-refused = { $product }: { $reason }
 product-pwyw-hint = Kies zelf je prijs, tussen { $min } en { $max }. Wij stellen { $suggested } voor.
 checkout-title = Afrekenen
 checkout-name = Naam

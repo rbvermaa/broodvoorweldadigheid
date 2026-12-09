@@ -20,6 +20,9 @@
 {%- if let Some(notice) = notice %}
 {% call fb::alert("info", notice.text) %}{% if let Some(next) = notice.next %} <a href="{{ next.href }}">{{ next.text }}</a>{% endif %}{% endcall %}
 {%- endif %}
+{%- if let Some(again) = again %}
+{% call c::again_block(again) %}{% endcall %}
+{%- endif %}
 <h2>{{ layout.t("drop-menu")? }}</h2>
 <div{% if cart.is_some() %} class="split drop-split"{% endif %}>
 <div>
