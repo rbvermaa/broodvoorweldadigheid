@@ -35,6 +35,10 @@ const CART_KEY: &str = "cart";
 /// Checkout: a burst of 5 tries, then one every 12 seconds per client (spec, Security).
 pub const CHECKOUT_PERIOD: Duration = Duration::from_secs(12);
 pub const CHECKOUT_BURST: u32 = 5;
+/// The webhook: 120 calls at once, then one every second per client. Mollie calls from a
+/// few addresses, once per status change of a payment, and tries again after a 429.
+pub const WEBHOOK_PERIOD: Duration = Duration::from_secs(1);
+pub const WEBHOOK_BURST: u32 = 120;
 
 /// Pages and htmx actions behind the session and CSRF layers.
 pub fn routes() -> Router<AppState> {
@@ -53,7 +57,8 @@ pub fn checkout_routes() -> Router<AppState> {
 }
 
 /// Mollie's webhook: no session and no CSRF token, since Mollie cannot send one. It
-/// only carries a payment id, which is looked up at Mollie before anything changes.
+/// only carries a payment id, which is looked up in our records and then at Mollie before
+/// anything changes. The server rate limits it.
 pub fn webhook_routes() -> Router<AppState> {
     Router::new().route("/webhooks/mollie", post(webhook::mollie))
 }

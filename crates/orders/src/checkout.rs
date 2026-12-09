@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use bakedays::{BakeDayStatus, range};
 use db::time::{from_micros, to_micros};
 use domain::{BakeDayId, Clock, OrderId, PickupSlotId, StaffUserId, in_bakery_time};
@@ -9,6 +11,7 @@ use crate::audit::{self, Actor, Entry};
 use crate::cart::{self, Cart, PricedLine};
 use crate::customer::{self, CustomerInput};
 use crate::holds;
+use crate::limits;
 use crate::order::{self, CancelReason, Channel, Order, OrderStatus, PaymentMode, vat_to_db};
 use crate::source::Orders;
 
@@ -195,7 +198,43 @@ pub async fn checkout(
         customer,
         slot,
         ordered_by,
-        Mode::Online(None),
+        Mode::Online {
+            replaces: None,
+            shop: None,
+        },
+    )
+    .await
+}
+
+/// [`checkout`] or [`checkout_replacing`] for a guest in the web shop, within the shop's
+/// limits ([`crate::limits`]): at most [`limits::SHOP_MAX_QTY`] pieces per line, and no
+/// further hold while the email address or `client` already has its share of orders
+/// waiting for payment. `client` is stored with the order until its hold ends.
+///
+/// # Errors
+/// Those of [`checkout_replacing`]; [`CartError::TooMany`](cart::CartError::TooMany) and
+/// [`Error::TooManyHolds`].
+pub async fn checkout_in_shop(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    cart: &Cart,
+    customer: &CustomerInput,
+    slot: PickupSlotId,
+    replaces: Option<OrderId>,
+    client: IpAddr,
+) -> Result<Order, Error> {
+    limits::ensure_shop_qty(cart)?;
+    place(
+        conn,
+        clock,
+        cart,
+        customer,
+        slot,
+        OrderedBy::Guest,
+        Mode::Online {
+            replaces,
+            shop: Some(client),
+        },
     )
     .await
 }
@@ -224,7 +263,10 @@ pub async fn checkout_replacing(
         customer,
         slot,
         ordered_by,
-        Mode::Online(Some(replaces)),
+        Mode::Online {
+            replaces: Some(replaces),
+            shop: None,
+        },
     )
     .await
 }
@@ -273,7 +315,11 @@ pub fn check_customer(customer: &CustomerInput) -> Result<(), Error> {
 #[derive(Debug, Clone, Copy)]
 enum Mode {
     /// Waits for payment within its hold; replaces the given pending order, if any.
-    Online(Option<OrderId>),
+    /// `shop` is the client address of a checkout bound by the shop's hold limits.
+    Online {
+        replaces: Option<OrderId>,
+        shop: Option<IpAddr>,
+    },
     OnAccount,
 }
 
@@ -297,9 +343,9 @@ async fn place(
     let facts = lock_day(&mut tx, day).await?;
     ensure_orderable(&facts, channel, now)?;
     let products = cart.products();
-    let replaces = match mode {
-        Mode::Online(replaces) => replaces,
-        Mode::OnAccount => None,
+    let (replaces, shop) = match mode {
+        Mode::Online { replaces, shop } => (replaces, shop),
+        Mode::OnAccount => (None, None),
     };
     let replaced = match replaces {
         Some(id) => Some(order::get(&mut tx, id).await?),
@@ -370,7 +416,7 @@ async fn place(
     ensure_slot_room(&mut tx, slot, max_orders, clock.now(), None).await?;
     let customer_id = customer::find_or_create(&mut tx, &details, now).await?;
     let (payment_mode, status, hold_expires_at) = match mode {
-        Mode::Online(_) => (
+        Mode::Online { .. } => (
             PaymentMode::Online,
             OrderStatus::PendingPayment,
             Some(now.checked_add(HOLD).map_err(|_| Error::Invalid("time"))?),
@@ -390,6 +436,9 @@ async fn place(
         }
     };
     let (year, seq) = next_number(&mut tx, now).await?;
+    if let Some(client) = shop {
+        limits::ensure_room_for_hold(&mut tx, customer_id, client, now).await?;
+    }
     let id = sqlx::query_scalar!(
         r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name,
             customer_phone, marketing_opt_in, bake_day_id, pickup_slot_id, channel,
@@ -416,6 +465,9 @@ async fn place(
     .fetch_one(&mut *tx)
     .await?;
     insert_lines(&mut tx, id, &lines).await?;
+    if let Some(client) = shop {
+        limits::remember_client(&mut tx, OrderId::new(id), client).await?;
+    }
     let order = order::get(&mut tx, OrderId::new(id)).await?;
     let actor = match ordered_by {
         OrderedBy::Guest => Actor::Customer(customer_id),

@@ -11,6 +11,7 @@ mod details;
 pub mod donations;
 mod error;
 mod holds;
+pub mod limits;
 pub mod manage;
 pub mod order;
 mod payment;
@@ -21,8 +22,8 @@ mod source;
 
 pub use cart::{Cart, CartError, CartLine, PricedLine};
 pub use checkout::{
-    HOLD, OrderedBy, check_customer, checkout, checkout_on_account, checkout_replacing,
-    same_as_order, slot_orders,
+    HOLD, OrderedBy, check_customer, checkout, checkout_in_shop, checkout_on_account,
+    checkout_replacing, same_as_order, slot_orders,
 };
 pub use customer::CustomerInput;
 pub use details::{
@@ -34,7 +35,8 @@ pub use holds::{cancel_pending, release_expired_holds};
 pub use order::{CancelReason, Channel, Order, OrderLine, OrderNumber, OrderStatus, PaymentMode};
 pub use payment::{
     DonationAllocation, PaidOutcome, Payment, PaymentReceived, RefundReason, allocations,
-    latest_payment_status, mark_paid, payment_started, record_payment_status, refunds_due,
+    latest_payment_status, mark_paid, payment_order, payment_started, record_payment_status,
+    refunds_due,
 };
 pub use pickup::{mark_picked_up, undo_picked_up};
 pub use refunds::{

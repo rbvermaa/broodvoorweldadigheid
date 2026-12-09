@@ -58,6 +58,7 @@ pub async fn release_expired_holds(
         .await?;
         released.push(id);
     }
+    crate::limits::forget_clients(&mut tx, now).await?;
     tx.commit().await?;
     Ok(released)
 }
