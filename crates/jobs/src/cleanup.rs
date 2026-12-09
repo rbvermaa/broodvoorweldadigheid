@@ -17,6 +17,8 @@ use crate::Error;
 pub const CUSTOMERS_PER_TICK: i64 = 50;
 /// Unpaid orders blanked per tick at most.
 pub const ORDERS_PER_TICK: i64 = 200;
+/// Unconfirmed drop-alert sign-ups deleted per tick at most.
+pub const SIGN_UPS_PER_TICK: i64 = 500;
 
 /// What one cleanup removed. Counts only: never an address or a name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,13 +51,14 @@ pub async fn tick(conn: &mut PgConnection, clock: &dyn Clock) -> Result<CleanupR
     let old_emails = notify::outbox::delete_retired(conn, clock).await?;
     let votes = notify::polls::delete_expired(conn, clock).await?;
     let old_votes = notify::polls::blank_old(conn, clock).await?;
-    let subscribers = notify::subscribers::delete_unconfirmed(conn, clock).await?;
+    let subscribers =
+        notify::subscribers::delete_unconfirmed(conn, clock, SIGN_UPS_PER_TICK).await?;
     let cutoff = now
         .checked_sub(UNPAID_ORDER)
         .unwrap_or(jiff::Timestamp::MIN);
     let mut unpaid_customers = 0;
     for customer in
-        orders::retention::unpaid_only_customers(conn, cutoff, CUSTOMERS_PER_TICK).await?
+        orders::retention::unpaid_only_customers(conn, cutoff, now, CUSTOMERS_PER_TICK).await?
     {
         if orders::retention::erase_unpaid_only(conn, customer, cutoff, now).await? {
             unpaid_customers += 1;

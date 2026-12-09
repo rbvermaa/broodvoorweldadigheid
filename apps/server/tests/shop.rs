@@ -3413,7 +3413,7 @@ async fn the_checkout_form_helps_the_browser_and_names_the_amount(pool: PgPool) 
         format!("<span class=\"button-label\">{pay}</span>"),
         dutch_with("checkout-pay-note", &[("methods", &methods)]),
         "novalidate data-submit-once>".to_owned(),
-        format!("<a href=\"/privacy\">{}</a>", dutch("privacy-link")),
+        format!("<a href=\"/privacy\">{}</a>", dutch("privacy-page-link")),
     ] {
         assert!(page.body.contains(&expected), "{expected}: {}", page.body);
     }

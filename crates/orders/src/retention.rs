@@ -17,7 +17,7 @@ use crate::privacy::{self, ERASED_NAME, Erase};
 const ACTOR: Actor = Actor::System("retention");
 
 /// Customers whose every order was never paid and ran out of its hold at or before
-/// `cutoff`, who are not signed in, gave no marketing consent, get no drop alerts and are
+/// `cutoff`, who are not signed in or waiting for a sign-in link, gave no marketing consent, get no drop alerts and are
 /// not business customers. At most `limit`, oldest first.
 ///
 /// # Errors
@@ -25,14 +25,16 @@ const ACTOR: Actor = Actor::System("retention");
 pub async fn unpaid_only_customers(
     conn: &mut PgConnection,
     cutoff: Timestamp,
+    now: Timestamp,
     limit: i64,
 ) -> Result<Vec<CustomerId>, Error> {
-    qualifying(conn, cutoff, limit, None).await
+    qualifying(conn, cutoff, now, limit, None).await
 }
 
 async fn qualifying(
     conn: &mut PgConnection,
     cutoff: Timestamp,
+    now: Timestamp,
     limit: i64,
     only: Option<CustomerId>,
 ) -> Result<Vec<CustomerId>, Error> {
@@ -55,6 +57,9 @@ async fn qualifying(
                 )
             )
             AND NOT EXISTS (SELECT 1 FROM customer_login l WHERE l.customer_id = c.id)
+            AND NOT EXISTS (SELECT 1 FROM customer_login_link k WHERE k.customer_id = c.id
+                AND k.used_at IS NULL
+                AND k.expires_at > timestamptz 'epoch' + $4::bigint * interval '1 microsecond')
             AND NOT EXISTS (SELECT 1 FROM business_account b WHERE b.customer_id = c.id)
             AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'business_account'
                 AND (a.after ->> 'customer_id')::bigint = c.id)
@@ -65,6 +70,7 @@ async fn qualifying(
         to_micros(cutoff),
         limit,
         only.map(CustomerId::get),
+        to_micros(now),
     )
     .fetch_all(conn)
     .await?
@@ -92,7 +98,22 @@ pub async fn erase_unpaid_only(
     )
     .fetch_optional(&mut *tx)
     .await?;
-    if qualifying(&mut tx, cutoff, 1, Some(customer))
+    sqlx::query!(
+        r#"SELECT a.id FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
+        WHERE o.customer_id = $1 ORDER BY a.id FOR UPDATE OF a"#,
+        customer.get(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    // Payment writers lock the order, not the customer: with the orders locked, a payment
+    // that came in meanwhile is seen by the check below.
+    sqlx::query!(
+        r#"SELECT id FROM "order" WHERE customer_id = $1 ORDER BY id FOR UPDATE"#,
+        customer.get()
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if qualifying(&mut tx, cutoff, now, 1, Some(customer))
         .await?
         .is_empty()
     {
@@ -121,27 +142,37 @@ pub async fn blank_unpaid_orders(
     limit: i64,
 ) -> Result<u64, Error> {
     let mut tx = conn.begin().await?;
-    let ids = sqlx::query_scalar!(
-        r#"UPDATE "order" SET customer_name = $3, customer_phone = NULL,
-            marketing_opt_in = false, status_token = gen_random_uuid()
-        WHERE id IN (
-            SELECT o.id FROM "order" o
-            WHERE o.payment_mode = 'online' AND o.status = 'cancelled'
-                AND o.paid_at IS NULL AND o.manual_invoice_id IS NULL
-                AND o.hold_expires_at
-                    <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
-                AND (o.customer_name <> $3 OR o.customer_phone IS NOT NULL
-                    OR o.marketing_opt_in)
-                AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id
-                    AND (p.status IN ('paid', 'authorized') OR p.refund_due))
-                AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)
-            ORDER BY o.id
-            LIMIT $2
-            FOR UPDATE OF o SKIP LOCKED
-        )
-        RETURNING id"#,
+    let candidates = sqlx::query_scalar!(
+        r#"SELECT o.id FROM "order" o
+        WHERE o.payment_mode = 'online' AND o.status = 'cancelled'
+            AND o.paid_at IS NULL AND o.manual_invoice_id IS NULL
+            AND o.hold_expires_at
+                <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND (o.customer_name <> $3 OR o.customer_phone IS NOT NULL
+                OR o.marketing_opt_in)
+            AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id
+                AND (p.status IN ('paid', 'authorized') OR p.refund_due))
+            AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)
+        ORDER BY o.id
+        LIMIT $2
+        FOR UPDATE OF o SKIP LOCKED"#,
         to_micros(cutoff),
         limit,
+        ERASED_NAME,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    // Payment writers hold the order lock, so any payment for these orders is committed
+    // by now; the select above may not have seen it, this new statement does.
+    let ids = sqlx::query_scalar!(
+        r#"UPDATE "order" o SET customer_name = $2, customer_phone = NULL,
+            marketing_opt_in = false, status_token = gen_random_uuid()
+        WHERE o.id = ANY($1)
+            AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id
+                AND (p.status IN ('paid', 'authorized') OR p.refund_due))
+            AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)
+        RETURNING o.id"#,
+        &candidates,
         ERASED_NAME,
     )
     .fetch_all(&mut *tx)

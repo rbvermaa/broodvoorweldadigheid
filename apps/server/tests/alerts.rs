@@ -181,7 +181,7 @@ async fn sign_up_page_asks_for_consent_and_starts_no_session(pool: PgPool) {
     assert!(
         page.body.contains(&format!(
             "<a href=\"/privacy\">{}</a>",
-            dutch("privacy-link")
+            dutch("privacy-page-link")
         )),
         "{}",
         page.body

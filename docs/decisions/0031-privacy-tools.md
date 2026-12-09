@@ -40,7 +40,17 @@ Follow-ups:
 |---|---|
 | The retention periods live in `domain::retention`: unpaid orders 30 days, unconfirmed sign-ups and votes 7 days (also the life of their confirmation links), outbox emails 90 days, vote addresses 30 days after the poll closed, business records 7 years. `notify` points its old constants at them | One place, which the job and the privacy page both read, so the page cannot state a period the code does not keep |
 | An online order that was never paid (cancelled, no `paid_at`, no paid or authorised payment, no refund due, no donation, not invoiced), whose hold ran out 30 days ago, is blanked like an erase: name `-`, no phone, no marketing wish, a new status token, an audit entry `unpaid_blanked` by `system:retention`. At most 200 per tick | The row is not deleted: its number, lines, payment attempts and audit entries point at it, and a payment that still completes must find it to be refunded. Order numbers are not invoice numbers (invoices are made by hand, F11a), so gaps would be allowed, but blanking needs no new rules for any of these |
-| A customer whose every order is such an order is erased with `orders::privacy::erase` (actor `system:retention`, no account-deleted email), unless signed in, subscribed to drop alerts, with marketing consent, or a business customer. Checked again under the customer row lock. At most 50 per tick, one transaction each | Otherwise their email address would stay for ever. The outbox is left to its own 90 days, so a sign-up confirmation sent in the same minute is not lost |
+| A customer whose every order is such an order is erased with `orders::privacy::erase` (actor `system:retention`, no account-deleted email), unless signed in or waiting for a sign-in link, subscribed to drop alerts, with marketing consent, or a business customer. Checked again under the customer row lock. At most 50 per tick, one transaction each | Otherwise their email address would stay for ever. The outbox is left to its own 90 days, so a sign-up confirmation sent in the same minute is not lost |
 | A guest's remembered last order no longer fills in the checkout once that order is blanked | It would show `-` as the name |
-| Drop-alert sign-ups never confirmed are deleted once their confirmation link ran out, or at once when it was withdrawn | The follow-up of ADR 0021 |
+| Drop-alert sign-ups never confirmed are deleted once their confirmation link ran out, or at once when it was withdrawn, at most 500 per tick. A sign-up takes or creates its row in one statement, so the cleanup cannot delete it in between | The follow-up of ADR 0021 |
 | `/privacy` states, in Dutch, what is collected per form, who receives it (Mollie, the email relay), the cookie, the periods above and what the customer can do. The footer of every shop page and the checkout, contact, alert and vote forms link to it. The trade name, address and KvK number come from the company settings and show only once filled in | Visitors must be told (GDPR art. 13). The session cookie is functional only and set only from the first cart, checkout or login (ADR 0073), so there is nothing to ask consent for and no cookie banner |
+
+Follow-ups of the amendment:
+
+- A customer kept because they are signed in, wait for a sign-in link or get drop alerts
+  keeps the name and phone of their first checkout on the `customer` row.
+- A payment that still completes for a blanked or erased order is refunded as usual, but
+  the order shows no name; this is the same as after a manual erase.
+- Nothing deletes paid orders or backups after 7 years, and staff cannot wipe an address
+  without a customer row (an unsubscribed one, a vote) in the app. docs/open-questions.md.
+- Recipe photos and AI task data have no retention period yet.

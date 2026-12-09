@@ -327,7 +327,7 @@ struct PrivacyPage<'a> {
 
 /// The numbers the privacy statement names, from the constants the code uses.
 #[must_use]
-pub fn privacy_args() -> FluentArgs<'static> {
+fn privacy_args() -> FluentArgs<'static> {
     use domain::retention::{
         BUSINESS_RECORDS_YEARS, SENT_EMAIL, UNCONFIRMED, UNPAID_ORDER, VOTE_ADDRESS, days,
     };
@@ -342,12 +342,13 @@ pub fn privacy_args() -> FluentArgs<'static> {
     args
 }
 
-const PRIVACY_SECTIONS: [(&str, &str); 5] = [
-    ("privacy-collect-title", "privacy-collect"),
-    ("privacy-share-title", "privacy-share"),
-    ("privacy-cookies-title", "privacy-cookies"),
-    ("privacy-keep-title", "privacy-keep"),
-    ("privacy-rights-title", "privacy-rights"),
+const PRIVACY_SECTIONS: [(&str, &str); 6] = [
+    ("privacy-page-collect-title", "privacy-page-collect"),
+    ("privacy-page-basis-title", "privacy-page-basis"),
+    ("privacy-page-share-title", "privacy-page-share"),
+    ("privacy-page-cookies-title", "privacy-page-cookies"),
+    ("privacy-page-keep-title", "privacy-page-keep"),
+    ("privacy-page-rights-title", "privacy-page-rights"),
 ];
 
 async fn privacy(State(state): State<AppState>) -> Response {
@@ -384,9 +385,9 @@ fn privacy_page<'a>(
     };
     let mut company = Vec::new();
     for (id, value) in [
-        ("privacy-company-name", Some(&contact.name)),
-        ("privacy-company-address", contact.address.as_ref()),
-        ("privacy-company-kvk", contact.kvk.as_ref()),
+        ("privacy-page-company-name", Some(&contact.name)),
+        ("privacy-page-company-address", contact.address.as_ref()),
+        ("privacy-page-company-kvk", contact.kvk.as_ref()),
     ] {
         if let Some(value) = value {
             let mut line = FluentArgs::new();
@@ -405,9 +406,9 @@ fn privacy_page<'a>(
         .collect::<Result<_, i18n::I18nError>>()?;
     Ok(PrivacyPage {
         layout: Layout::new(state),
-        intro: markdown("privacy-intro", None)?,
+        intro: markdown("privacy-page-intro", None)?,
         company,
-        who: markdown("privacy-who", None)?,
+        who: markdown("privacy-page-who", None)?,
         sections,
     })
 }

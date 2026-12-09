@@ -21,7 +21,7 @@
 {% call f::field("textarea", "message", layout.t("contact-message")?, value = form.message, error = errors.message, required = true) %}{% endcall %}
 {% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}
 {% call b::button(layout.t("contact-send")?, kind = "submit") %}{% endcall %}
-<p class="field-hint"><a href="/privacy">{{ layout.t("privacy-link")? }}</a></p>
+<p class="field-hint"><a href="/privacy">{{ layout.t("privacy-page-link")? }}</a></p>
 </form>
 <p><a href="/faq">{{ layout.t("contact-faq")? }}</a></p>
 {% endcall %}

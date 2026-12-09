@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE \"order\" o SET customer_name = $2, customer_phone = NULL,\n            marketing_opt_in = false, status_token = gen_random_uuid()\n        WHERE o.id = ANY($1)\n            AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id\n                AND (p.status IN ('paid', 'authorized') OR p.refund_due))\n            AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)\n        RETURNING o.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "81e47355a7acff6ec1a74d6105f1304f5f168539c61a831825e6254827d9c817"
+}

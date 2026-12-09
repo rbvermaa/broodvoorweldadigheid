@@ -588,10 +588,10 @@ async fn the_privacy_page_states_the_periods_the_code_uses_and_sets_no_cookie(po
     assert_eq!(page.cookie, None, "reading the page starts no session");
     assert!(
         page.body
-            .contains(&format!("<h1>{}</h1>", dutch("privacy-title")))
+            .contains(&format!("<h1>{}</h1>", dutch("privacy-page-title")))
     );
     for expected in [
-        format!("<strong>Betaalde bestellingen:</strong> {BUSINESS_RECORDS_YEARS} jaar"),
+        format!("<strong>Betaalde bestellingen:</strong> minstens {BUSINESS_RECORDS_YEARS} jaar"),
         format!("</strong> {} dagen nadat ze vervielen", days(UNPAID_ORDER)),
         format!("ongeveer {} minuten", orders::HOLD.as_mins()),
         format!("een kopie blijft {} dagen", days(SENT_EMAIL)),
@@ -625,7 +625,7 @@ async fn the_privacy_page_states_the_periods_the_code_uses_and_sets_no_cookie(po
 async fn the_footer_and_the_contact_form_link_to_the_privacy_page(pool: PgPool) {
     let site = site(pool);
     let footer = format!("<a href=\"/privacy\">{}</a>", dutch("footer-privacy"));
-    let form = format!("<a href=\"/privacy\">{}</a>", dutch("privacy-link"));
+    let form = format!("<a href=\"/privacy\">{}</a>", dutch("privacy-page-link"));
     let faq = get(&site.app, "/faq", None).await;
     assert!(faq.body.contains(&footer), "{}", faq.body);
     let contact = get(&site.app, "/contact", None).await;

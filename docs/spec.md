@@ -122,7 +122,7 @@ Removing modules does not remove the legal duties behind them. Bookkeeping, B2B 
 **Personal data kept (F12, ADR 0031).** The privacy page (`/privacy`) states these periods from `domain::retention`, the constants the cleanup uses:
 
 - Paid orders and payments: 7 years (above). Online orders never paid: name, phone number and marketing wish are blanked 30 days after their hold ran out; a customer who has nothing else is erased.
-- The client address of an unpaid shop order (`order_hold_client`, for the hold limit): only while the order waits for payment, about 16 minutes at most.
+- The client address of an unpaid shop order (`order_hold_client`, for the hold limit): only while the order waits for payment, about 15 minutes.
 - The session (cart, login, and for a guest the id of their last order, which fills in the next checkout): 14 days after the last request. A plain page view starts none (ADR 0073).
 - Drop-alert sign-ups and bread votes nobody confirmed: deleted when the 7-day confirmation link runs out. Confirmed votes lose address and wish 30 days after the poll closed. Emails in the outbox: 90 days.
 

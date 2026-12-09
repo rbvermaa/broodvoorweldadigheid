@@ -295,6 +295,8 @@ async fn a_signed_in_or_subscribed_customer_keeps_their_address(pool: PgPool) {
     let shop = Shop::new(&mut conn).await;
     let signed_in = shop.order(&mut conn, "ingelogd@example.org").await;
     let subscribed = shop.order(&mut conn, "lezer@example.org").await;
+    let consenting = shop.order(&mut conn, "toestemming@example.org").await;
+    let waiting = shop.order(&mut conn, "link@example.org").await;
     shop.clock.advance(orders::HOLD);
     orders::release_expired_holds(&mut conn, &shop.clock)
         .await
@@ -316,15 +318,33 @@ async fn a_signed_in_or_subscribed_customer_keeps_their_address(pool: PgPool) {
     .execute(&mut *conn)
     .await
     .unwrap();
+    sqlx::query(
+        r#"UPDATE customer SET marketing_consent = true
+        WHERE id = (SELECT customer_id FROM "order" WHERE id = $1)"#,
+    )
+    .bind(consenting.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO customer_login_link (token_hash, customer_id, created_at, expires_at)
+        SELECT sha256('k'), customer_id, $2::timestamptz, $2::timestamptz + interval '10 minutes'
+        FROM "order" WHERE id = $1"#,
+    )
+    .bind(waiting.get())
+    .bind(shop.clock.now().to_string())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
 
     assert_eq!(
         tick(&mut conn, &shop.clock).await.unwrap(),
         CleanupReport {
-            unpaid_orders: 2,
+            unpaid_orders: 4,
             ..CleanupReport::default()
         }
     );
-    for order in [signed_in, subscribed] {
+    for order in [signed_in, subscribed, consenting, waiting] {
         let order = orders::order::get(&mut conn, order).await.unwrap();
         assert!(!order.customer_erased);
         assert_eq!(order.customer_name, "-");
@@ -390,4 +410,76 @@ async fn unconfirmed_sign_ups_go_when_their_link_runs_out(pool: PgPool) {
         tick(&mut conn, &clock).await.unwrap(),
         CleanupReport::default()
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn failed_attempts_do_not_count_but_an_authorised_payment_does(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = Shop::new(&mut conn).await;
+    let failed = shop.order(&mut conn, "mislukt@example.org").await;
+    let authorised = shop.order(&mut conn, "onderweg@example.org").await;
+    shop.clock.advance(orders::HOLD);
+    orders::release_expired_holds(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    for (order, status, id) in [
+        (failed, "failed", "tr_f"),
+        (authorised, "authorized", "tr_a"),
+    ] {
+        sqlx::query(
+            "INSERT INTO payment (order_id, provider_payment_id, amount_cents, status, received_at)
+            VALUES ($1, $2, 450, $3, now())",
+        )
+        .bind(order.get())
+        .bind(id)
+        .bind(status)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    shop.clock.advance(UNPAID_ORDER + DAY);
+    assert_eq!(
+        tick(&mut conn, &shop.clock).await.unwrap(),
+        CleanupReport {
+            unpaid_customers: 1,
+            ..CleanupReport::default()
+        }
+    );
+    assert!(
+        orders::order::get(&mut conn, failed)
+            .await
+            .unwrap()
+            .customer_erased
+    );
+    let kept = orders::order::get(&mut conn, authorised).await.unwrap();
+    assert_eq!(kept.customer_name, "Test Klant");
+    assert!(!kept.customer_erased);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn blanking_stops_at_its_limit_and_goes_on_next_time(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let mut shop = Shop::new(&mut conn).await;
+    let paid = shop.order(&mut conn, "vaste-klant@example.org").await;
+    assert!(matches!(
+        shop.pay(&mut conn, paid).await,
+        PaidOutcome::Paid { .. }
+    ));
+    for _ in 0..3 {
+        shop.order(&mut conn, "vaste-klant@example.org").await;
+    }
+    shop.clock.advance(orders::HOLD);
+    orders::release_expired_holds(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    let now = shop.clock.now() + UNPAID_ORDER;
+    let cutoff = now - UNPAID_ORDER;
+    for expected in [2, 1, 0] {
+        assert_eq!(
+            orders::retention::blank_unpaid_orders(&mut conn, cutoff, now, 2)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
 }
