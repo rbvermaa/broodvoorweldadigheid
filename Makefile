@@ -19,6 +19,7 @@
 #   make staff-add NAME="Bas van 't Hof" ROLE=baker EMAIL=bas@example.org   let a person into the back office (stack must be up)
 #   make staff-list; make staff-email ID=1 EMAIL=bas@example.org   list the staff; set where sign-in links go
 #   make mail-test TO=you@example.org   send one test email through the relay the stack uses (docs/go-live.md)
+#   make audit ADVISORY_DB=github:rustsec/advisory-db   audit against today's advisories, not the pinned ones
 #   make smoke                  throwaway stack: health, backup and restore test
 #   make smoke SMOKE_ARGS=--keep-on-failure   leave a failed stack running to inspect it
 #   make images                 build every image for ARCH, docker load it, tag it BVW_IMAGE_TAG
@@ -47,6 +48,7 @@ LINUX_STORE ?=
 endif
 
 NIX_DEV := nix develop --command
+ADVISORY_DB ?=
 CHECK = nix build --no-link --print-build-logs .\#checks.$(HOST_SYSTEM).$(1)
 
 IMAGES := server postgres caddy backup mailpit
@@ -177,8 +179,8 @@ image-load: ## make image-NAME tags only BVW_IMAGE_TAG (fake nix and docker)
 deny: ## Licence, ban and source checks (cargo-deny)
 	$(call CHECK,deny)
 
-audit: ## Known-vulnerability check (cargo-audit)
-	$(call CHECK,audit)
+audit: ## Known-vulnerability check (cargo-audit); ADVISORY_DB=github:rustsec/advisory-db for the latest advisories
+	nix build --no-link --print-build-logs $(if $(ADVISORY_DB),--override-input advisory-db $(ADVISORY_DB) --no-write-lock-file) .\#checks.$(HOST_SYSTEM).audit
 
 coverage-report: ## Coverage report only (cargo llvm-cov)
 	$(call CHECK,coverage-report)

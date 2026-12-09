@@ -116,6 +116,18 @@ pub fn numeric_date(date: Date) -> String {
     format!("{:02}-{:02}-{:04}", date.day(), date.month(), date.year())
 }
 
+/// A free-text CSV cell that a spreadsheet cannot run as a formula: text starting with `=`, `+`,
+/// `-`, `@`, a tab or a carriage return gets a leading `'`. Only for text: a number the app
+/// formatted, such as `-4,50`, must stay a number.
+#[must_use]
+pub fn spreadsheet_text(text: &str) -> String {
+    if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    }
+}
+
 /// `11:00`
 #[must_use]
 pub fn time(time: Time) -> String {

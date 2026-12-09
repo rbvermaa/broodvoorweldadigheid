@@ -217,7 +217,7 @@ pub fn drops_csv(
     for drop in drops {
         out.row(&[
             csv_out::date(drop.date),
-            names(drop.charity),
+            csv_out::text(&names(drop.charity)),
             drop.orders.to_string(),
             csv_out::amount(drop.received),
             csv_out::amount(drop.refunds),
@@ -251,7 +251,7 @@ pub fn charities_csv(
     )?;
     for c in charities {
         out.row(&[
-            names(c.charity),
+            csv_out::text(&names(c.charity)),
             csv_out::amount(c.in_period),
             csv_out::amount(c.all_time),
             csv_out::amount(c.transferred),
@@ -297,6 +297,9 @@ mod tests {
         let t = Translator::dutch().unwrap();
         let text = drops_csv(&drops, &names, &t).unwrap();
         assert!(text.ends_with("31-10-2026;Doel 1;4;26,00;5,00;21,00;6,00;7,00;8,00\r\n"));
+        let formula = |_: CharityId| "=Doel".to_owned();
+        let text = drops_csv(&drops, &formula, &t).unwrap();
+        assert!(text.ends_with("31-10-2026;'=Doel;4;26,00;5,00;21,00;6,00;7,00;8,00\r\n"));
     }
 
     #[test]
@@ -331,6 +334,9 @@ mod tests {
         let t = Translator::dutch().unwrap();
         let text = charities_csv(&charities, &names, &t).unwrap();
         assert!(text.ends_with("Doel 1;6,00;12,00;6,00;6,00\r\n"));
+        let formula = |_: CharityId| "@Doel".to_owned();
+        let text = charities_csv(&charities, &formula, &t).unwrap();
+        assert!(text.ends_with("'@Doel;6,00;12,00;6,00;6,00\r\n"));
     }
 
     fn arb_fact() -> impl Strategy<Value = DonationFact> {

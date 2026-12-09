@@ -150,6 +150,10 @@ async fn uninvoiced_orders_are_listed_then_locked_by_the_invoice(
         text.ends_with("Totaal;;;;;21%;6,00;1,26;7,26\r\n"),
         "{text}"
     );
+    let mut formula = overview.clone();
+    formula.orders[0].lines[0].product_name = "-Desem".into();
+    let text = invoices::csv(&formula, &t).unwrap();
+    assert!(text.contains(";'-Desem;3;5,00;9%;"), "{text}");
 
     let invoice = |orders: Vec<domain::OrderId>, number: &str| NewInvoice {
         customer_id: c,

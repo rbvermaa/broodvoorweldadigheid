@@ -800,7 +800,7 @@ pub fn csv(overview: &InvoiceOverview, t: &Translator) -> Result<String, Error> 
             out.row(&[
                 order.number.to_string(),
                 csv_out::date(order.drop_date),
-                line.product_name.clone(),
+                csv_out::text(&line.product_name),
                 line.qty.to_string(),
                 csv_out::amount(line.unit_price_excl),
                 csv_out::rate(line.vat_rate),

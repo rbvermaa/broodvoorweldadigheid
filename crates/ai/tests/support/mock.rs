@@ -13,6 +13,7 @@ pub struct Reply {
     pub status: u16,
     pub body: String,
     pub delay: Duration,
+    pub location: Option<String>,
 }
 
 impl Reply {
@@ -21,6 +22,7 @@ impl Reply {
             status,
             body: body.into(),
             delay: Duration::ZERO,
+            location: None,
         }
     }
 }
@@ -118,8 +120,12 @@ async fn serve(mut stream: TcpStream, shared: Arc<Shared>) {
         Reply::new(404, target)
     };
     tokio::time::sleep(reply.delay).await;
+    let location = reply
+        .location
+        .map(|to| format!("location: {to}\r\n"))
+        .unwrap_or_default();
     let response = format!(
-        "HTTP/1.1 {} Mock\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+        "HTTP/1.1 {} Mock\r\ncontent-type: application/json\r\n{location}content-length: {}\r\nconnection: close\r\n\r\n{}",
         reply.status,
         reply.body.len(),
         reply.body

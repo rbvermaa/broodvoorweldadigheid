@@ -291,7 +291,7 @@ const PRODUCT_COLUMNS: [&str; 6] = [
 
 fn product_fields(product: &ProductPaid) -> [String; 6] {
     [
-        product.product_name.clone(),
+        csv_out::text(&product.product_name),
         product.pieces.to_string(),
         csv_out::amount(product.average_paid()),
         product
@@ -558,5 +558,10 @@ mod tests {
         assert!(lines[0].starts_with("Bakdatum;Product;Aantal;"), "{text}");
         assert_eq!(lines[1], "03-10-2026;Donatiebrood;2;8,00;6,00;8,00;8,00");
         assert_eq!(lines[2], "10-10-2026;Desem;1;5,45;;5,45;5,45");
+
+        let mut report = report;
+        report.products[0].product_name = "+Desem".to_owned();
+        let text = csv(&report, &t).unwrap();
+        assert!(text.contains("\r\n'+Desem;1;5,45;;5,45;5,45\r\n"), "{text}");
     }
 }

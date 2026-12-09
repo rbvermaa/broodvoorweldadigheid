@@ -343,6 +343,7 @@ struct Message {
 pub(crate) fn http_client(timeout: Duration) -> Result<reqwest::Client, Error> {
     reqwest::Client::builder()
         .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(Error::Http)
 }

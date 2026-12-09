@@ -23,9 +23,19 @@ x-mail: &mail
   # Also the Reply-To of mails to customers (ADR 0068).
   BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:-bakkerij@example.org}
 
+# For services proven with these flags by `make smoke`. Every image runs as a non-root user,
+# and Docker lets that user bind ports below 1024, so no capability is needed.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 services:
   postgres:
     image: bvw-postgres:${BVW_IMAGE_TAG:-dev}
+    <<: *hardened
+    tmpfs:
+      - /run/postgresql:uid=1000,gid=1000,mode=0755
     restart: unless-stopped
     init: true
     stop_signal: SIGINT
@@ -46,6 +56,7 @@ services:
   # The cli lives in the backup image. Runs once per `up`; the server waits for it.
   migrate:
     image: bvw-backup:${BVW_IMAGE_TAG:-dev}
+    <<: *hardened
     restart: "no"
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env
@@ -57,6 +68,7 @@ services:
 
   server:
     image: bvw-server:${BVW_IMAGE_TAG:-dev}
+    <<: *hardened
     restart: unless-stopped
     # Covers one SMTP send (40 s deadline) and its commit at shutdown (ADR 0022).
     stop_grace_period: 60s
@@ -95,6 +107,10 @@ services:
 
   caddy:
     image: bvw-caddy:${BVW_IMAGE_TAG:-dev}
+    <<: *hardened
+    # Caddy saves the config it runs to $XDG_CONFIG_HOME/caddy/autosave.json.
+    tmpfs:
+      - /config:uid=1000,gid=1000,mode=0750
     restart: unless-stopped
     environment:
       BVW_HTTPS_PORT: ${BVW_HTTPS_PORT:-8443}
@@ -135,6 +151,7 @@ services:
 
   backup:
     image: bvw-backup:${BVW_IMAGE_TAG:-dev}
+    <<: *hardened
     profiles: [backup]
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env

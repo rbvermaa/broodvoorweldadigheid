@@ -51,6 +51,11 @@ pub(crate) fn amount(money: Money) -> String {
     format!("{sign}{},{:02}", abs / 100, abs % 100)
 }
 
+/// For free text such as a product or charity name; see [`i18n::spreadsheet_text`].
+pub(crate) fn text(text: &str) -> String {
+    i18n::spreadsheet_text(text)
+}
+
 pub(crate) fn date(date: Date) -> String {
     i18n::numeric_date(date)
 }
@@ -77,6 +82,15 @@ mod tests {
         assert_eq!(rate(VatRate::Nine), "9%");
         assert_eq!(rate(VatRate::TwentyOne), "21%");
         assert_eq!(date(jiff::civil::date(2026, 3, 5)), "05-03-2026");
+    }
+
+    #[test]
+    fn text_cannot_start_a_formula_but_negative_amounts_stay_numbers() {
+        let t = Translator::dutch().unwrap();
+        let mut csv = Csv::new(&t, &["report-col-product", "report-col-refunds"]).unwrap();
+        csv.row(&[text("-Brood"), amount(Money::from_cents(-450))])
+            .unwrap();
+        assert!(csv.finish().unwrap().ends_with("'-Brood;-4,50\r\n"));
     }
 
     #[test]
