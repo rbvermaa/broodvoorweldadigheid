@@ -346,6 +346,9 @@ range-left = Over
 range-actions = Acties
 range-table-hint = Pas een maximum aan en druk op Enter of klik ernaast; dan is het opgeslagen.
 day-lists = Lijsten voor deze Bread Drop
+# $n: het aantal bestellingen, in elke status
+day-orders-link = Bestellingen ({ $n })
+day-promo = Promotieteksten om te kopiëren
 day-paid-title = Betaald bij deze Bread Drop
 day-paid-totals = Totalen
 day-paid-orders = Bestellingen

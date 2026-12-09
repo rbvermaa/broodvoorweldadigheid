@@ -141,6 +141,7 @@ async fn gallery_shows_every_component_and_state() {
         "<td class=\"table-edge-warn\">",
         "<td class=\"table-edge-alert\">",
         "<div class=\"card\">",
+        "<details class=\"disclosure\">\n<summary class=\"disclosure-summary\">",
     ] {
         assert!(html.contains(needle), "{needle} missing");
     }

@@ -343,6 +343,9 @@
 <h3>{{ layout.t("gallery-tables")? }}</h3>
 {% call t::table(staff_table, "#batches-caption") %}{% endcall %}
 <div class="card"><h3>{{ layout.t("gallery-card-title")? }}</h3><p>{{ layout.t("gallery-card-text")? }}</p></div>
+{% call s::disclosure(layout.t("gallery-card-title")?) %}
+<p>{{ layout.t("gallery-card-text")? }}</p>
+{% endcall %}
 
 <h3>{{ layout.t("gallery-alerts")? }}</h3>
 {% call fb::alert("info", layout.t("gallery-alert-info")?) %}{% endcall %}
