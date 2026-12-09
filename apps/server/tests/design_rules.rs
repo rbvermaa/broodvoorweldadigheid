@@ -1310,6 +1310,10 @@ fn staff_controls_are_finger_sized_on_a_touch_screen() {
             (depth == 0).then_some(start + at)
         })
         .expect("closing brace");
+    assert!(
+        css[end + 1..].trim().is_empty(),
+        "the touch rule set comes last in staff.css, so it wins over the denser sizes"
+    );
     let rules = css_rules(&css[start..end]);
     let tall = |control: &str| {
         rules.iter().any(|(selector, declarations)| {

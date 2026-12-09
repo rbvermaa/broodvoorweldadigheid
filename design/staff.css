@@ -2076,4 +2076,8 @@
     width: var(--size-target);
     height: var(--size-target);
   }
+
+  .staff-shell .import-row :is(.import-grams, .import-pct) {
+    line-height: var(--size-target);
+  }
 }

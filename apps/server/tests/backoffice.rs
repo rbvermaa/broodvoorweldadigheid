@@ -6179,6 +6179,22 @@ async fn the_bread_drop_page_puts_the_range_first_and_the_promotion_last(pool: P
     } else {
         alerting.lacks("<details class=\"disclosure\"");
     }
+
+    sqlx::query(
+        r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, channel, payment_mode, status, total_cents, created_at)
+        SELECT number_year, number_seq + 1000, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, 'manual', 'on_account', 'confirmed', 650, created_at
+        FROM "order" WHERE id = $1"#,
+    )
+    .bind(paid.order.id.get())
+    .execute(&pool)
+    .await
+    .expect("order on account");
+    owner.get(&path).await.shows(&format!(
+        "<a href=\"{path}/orders\">{}</a>",
+        english_count("day-orders-link", 2)
+    ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
