@@ -105,6 +105,7 @@ impl<'a> Gallery<'a> {
                     name: long.clone(),
                     description: t("gallery-product-desc")?,
                     price_cents: 650,
+                    pay_what_you_want: true,
                     allergens: Some(ApprovedAllergens::example(
                         vec!["cereals_containing_gluten"],
                         vec!["sesame_seeds", "nuts"],
@@ -127,6 +128,7 @@ impl<'a> Gallery<'a> {
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
+                    pay_what_you_want: false,
                     allergens: Some(ApprovedAllergens::example(
                         vec!["cereals_containing_gluten", "milk"],
                         Vec::new(),
@@ -140,6 +142,7 @@ impl<'a> Gallery<'a> {
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
+                    pay_what_you_want: false,
                     allergens: Some(ApprovedAllergens::example(
                         vec!["milk"],
                         Vec::new(),
@@ -159,6 +162,7 @@ impl<'a> Gallery<'a> {
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
+                    pay_what_you_want: false,
                     allergens: None,
                     sold_out: false,
                     remaining: None,
@@ -280,6 +284,7 @@ impl<'a> Gallery<'a> {
                         when: t("gallery-drop-until")?,
                         datetime: "2026-12-03T20:00+01:00".to_string(),
                     }),
+                    deadline_label: t("drop-label-order-until")?,
                     opens: String::new(),
                     charity: Some(DropCharity {
                         name: t("gallery-charity-a")?,
@@ -317,6 +322,7 @@ impl<'a> Gallery<'a> {
                         when: t("gallery-drop-until-year")?,
                         datetime: "2027-01-07T20:00+01:00".to_string(),
                     }),
+                    deadline_label: t("drop-label-deadline")?,
                     opens: with("drop-opens-from", "when", t("gallery-drop-from")?)?,
                     charity: None,
                     link: "/gallery".to_string(),

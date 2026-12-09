@@ -23,6 +23,9 @@
 {% call p::product_tile(product, false) %}{% endcall %}
 {%- endfor %}
 </div>
+{%- if !products.is_empty() %}
+<p><a class="button button-primary" href="{{ open.drop.link }}">{{ layout.t("drop-order-button")? }}</a></p>
+{%- endif %}
 {%- else %}
 <p>{{ layout.t("drop-menu-later")? }}</p>
 {%- endif %}
@@ -40,10 +43,11 @@
 {%- endif %}
 {% call l::band("sky", "zo-werkt-het", layout.t("home-steps-eyebrow")?, layout.t("home-steps-title")?) %}
 <ol class="steps" role="list">
-{%- for title in ["home-step-1-title", "home-step-2-title", "home-step-3-title"] %}
+{%- for (title, text) in [("home-step-1-title", "home-step-1-text"), ("home-step-2-title", "home-step-2-text"), ("home-step-3-title", "home-step-3-text")] %}
 <li class="card step">
 <span class="step-number" aria-hidden="true">{{ loop.index }}</span>
 <h3 class="step-title">{{ layout.t(title)? }}</h3>
+<p class="step-text">{{ layout.t(text)? }}</p>
 {%- if loop.last %}
 {%- if let Some(open) = featured %}
 {%- if let Some(pickup) = open.drop.pickups.first() %}

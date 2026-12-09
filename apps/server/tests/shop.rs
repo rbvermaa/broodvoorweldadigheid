@@ -2407,7 +2407,15 @@ async fn the_home_page_shows_the_menu_of_the_open_drop_to_look_at(pool: PgPool) 
         )),
         "{card}"
     );
-    assert_eq!(html.matches(&link).count(), 1, "{html}");
+    assert_eq!(html.matches(&link).count(), 2, "{html}");
+    let after_menu = &html[html.rfind("</article>").expect("menu")..];
+    assert!(
+        after_menu.starts_with(&format!(
+            "</article>\n\n</div>\n<p><a class=\"button button-primary\" {link}>{}</a></p>",
+            dutch("drop-order-button")
+        )),
+        "{after_menu}"
+    );
 
     let tile = tile_of(&html, "Desem");
     assert!(
@@ -2576,6 +2584,185 @@ async fn switching_alerts_off_keeps_the_retry_of_a_held_order(pool: PgPool) {
         "the held order is paid for, not replaced"
     );
     assert_eq!(shop.mollie.created().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_says_when_its_price_is_a_suggestion(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let fixed = product(&mut conn, &BREAD).await;
+    let free = product(
+        &mut conn,
+        &Spec {
+            name: "Rogge",
+            price: 600,
+            pwyw: Some((300, 900)),
+            ..BREAD
+        },
+    )
+    .await;
+    on_range(&mut conn, drop.day, fixed, None).await;
+    on_range(&mut conn, drop.day, free, None).await;
+    let suggested = format!(
+        "<p class=\"price-suggested\"><span class=\"price-note\">{}</span> <span class=\"price\">€\u{a0}6,00</span>",
+        dutch("product-price-suggested")
+    );
+    let choose = format!(
+        " <span class=\"price-note\">{}</span></p>",
+        dutch("product-price-choose")
+    );
+
+    let (_, home) = Browser::open(&shop, "/").await;
+    let tile = tile_of(&home.body, "Rogge");
+    assert!(tile.contains(&format!("{suggested}{choose}")), "{tile}");
+    let tile = tile_of(&home.body, "Desem");
+    assert!(
+        tile.contains("<span class=\"price\">€\u{a0}4,50</span>"),
+        "{tile}"
+    );
+    for gone in ["price-suggested", "price-note"] {
+        assert!(!tile.contains(gone), "{gone} in {tile}");
+    }
+
+    let (_, page) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    let tile = tile_of(&page.body, "Rogge");
+    assert!(tile.contains(&format!("{suggested}</p>")), "{tile}");
+    assert!(tile.contains(&dutch("product-your-price")), "{tile}");
+    assert_eq!(tile.matches("price-note").count(), 1, "{tile}");
+    let tile = tile_of(&page.body, "Desem");
+    assert!(!tile.contains("price-suggested"), "{tile}");
+    assert!(
+        tile.contains("<span class=\"price\">€\u{a0}4,50</span>"),
+        "{tile}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sold_out_drop_says_so_in_one_line_and_has_no_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    let path = format!("/drops/{}", drop.day.get());
+
+    let (browser, _) = Browser::open(&shop, &path).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    let (_, reply) = Browser::open(&shop, &path).await;
+    let html = reply.body;
+    assert_eq!(
+        html.matches("<div class=\"alert alert-info\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"alert-text\">{}</p>",
+            dutch("drop-state-sold-out")
+        )),
+        "{html}"
+    );
+    for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
+    assert!(
+        tile_of(&html, "Desem").contains(&dutch("product-sold-out")),
+        "{html}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_cart_from_before_the_deadline_stays_visible_after_it(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let path = format!("/drops/{}", drop.day.get());
+
+    let (browser, _) = Browser::open(&shop, &path).await;
+    browser.add(drop.day, bread, "2", None).await;
+    shop.clock.set(ts("2026-10-29T19:00:00Z"));
+
+    let html = browser.get(&path).await.body;
+    assert!(
+        html.contains(&dutch("drop-state-deadline-passed")),
+        "{html}"
+    );
+    let cart = &html[html
+        .find("<section class=\"cart\" id=\"mandje\"")
+        .expect("cart")..];
+    assert!(cart.contains("Desem"), "{cart}");
+    assert!(!cart.contains("/afrekenen"), "{cart}");
+    assert!(cart.contains("name=\"aantal-"), "{cart}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_drop_with_a_menu_that_is_not_open_yet_says_when_it_opens(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = days::create(&mut conn, &saturday(None, true))
+        .await
+        .unwrap();
+    days::update_schedule(
+        &mut conn,
+        day.id,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: Some(ts("2026-10-01T00:00:00Z")),
+            opens_at: Some(ts("2026-10-28T17:00:00Z")),
+            cutoff_at: day.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, day.id, bread, None).await;
+    let path = format!("/drops/{}", day.id.get());
+
+    let (browser, reply) = Browser::open(&shop, &path).await;
+    let html = reply.body;
+    assert_eq!(
+        html.matches("<div class=\"alert alert-info\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"alert-text\">{}</p>",
+            dutch_with("drop-state-opens", &[("when", "wo 28 okt 18:00")])
+        )),
+        "{html}"
+    );
+    let tile = tile_of(&html, "Desem");
+    assert!(!tile.contains("<form"), "{tile}");
+    assert!(tile.contains(" disabled>"), "{tile}");
+    for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
+
+    let id = bread.get().to_string();
+    let qty = format!("aantal-{id}");
+    let reply = browser
+        .post(
+            &format!("{path}/mandje"),
+            &[("product", id.as_str()), (qty.as_str(), "1")],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        reply.body.matches("<div class=\"alert ").count(),
+        1,
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains("id=\"mandje\""), "{}", reply.body);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
