@@ -204,3 +204,5 @@ recipe photos, never customer data (ADR 0061).
 Then `make down && make up`. The keys stay in the environment only: they are never stored
 in the database, logged, or shown in an error. Settings → "Default model for recipe import"
 picks the one the import page starts with.
+A key goes only over https: the server does not start when an endpoint with a key has a
+plain `http://` URL, unless that URL points at localhost.
