@@ -151,6 +151,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         Hub,
     ),
     (
+        "batches.rs",
+        "/staff/bake-days/{id}/batches/{batch}/veld/{field}",
+        "record::save_field",
+        Autosave,
+    ),
+    (
         "business.rs",
         "/staff/business-accounts/new",
         "create",
@@ -315,6 +321,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "orders.rs",
         "/staff/orders/{id}/refunds/{refund}/retry",
         "retry_refund",
+        Hub,
+    ),
+    (
+        "orders.rs",
+        "/staff/orders/{id}/payments/{payment}/refund",
+        "refund_payment",
         Hub,
     ),
     ("own_name.rs", "PATH", "save", Settings),

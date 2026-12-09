@@ -12,7 +12,7 @@ use crate::config::Config;
 pub const COOKIE_NAME: &str = "bvw_session";
 /// With `always_save` every request through the layer moves the expiry forward, so this is
 /// an idle timeout, not a lifetime.
-const IDLE_DAYS: i64 = 14;
+pub const IDLE_DAYS: i64 = 14;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The table comes from crates/db/migrations, so `PostgresStore::migrate` is never run.

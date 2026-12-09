@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM subscriber WHERE id IN (\n                SELECT id FROM subscriber WHERE confirmed_at IS NULL\n                    AND (confirm_expires_at IS NULL\n                        OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')\n                ORDER BY id LIMIT $2)\n            AND confirmed_at IS NULL\n            AND (confirm_expires_at IS NULL\n                OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e92741594572fff2832bf8a92d3cc9d08e9bbd3ef14c2197fbb1ee4d5ecaa4c6"
+}

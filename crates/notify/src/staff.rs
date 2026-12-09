@@ -1,10 +1,13 @@
-//! Notices about staff sign-in (F13, ADR 0063).
+//! Notices to staff: sign-in changes (F13, ADR 0063) and payments that have to go back
+//! (ADR 0012).
 
 use domain::Clock;
 use i18n::Translator;
 use sqlx::PgConnection;
 
-use crate::compose::{Company, ComposeError, Composer, PasskeyChange, PasskeyChanged};
+use crate::compose::{
+    Company, ComposeError, Composer, PasskeyChange, PasskeyChanged, RefundDueNotice,
+};
 use crate::outbox::{OutboxError, enqueue};
 
 #[derive(Debug, thiserror::Error)]
@@ -52,5 +55,23 @@ pub async fn queue_passkey_changed(
         })?;
         enqueue(conn, clock, &mail, None).await?;
     }
+    Ok(())
+}
+
+/// Queues the English notice that a payment has to go back (ADR 0012) to the bakery, at
+/// most once per `dedupe_key`. Call it in the transaction that marks the payment.
+///
+/// # Errors
+/// A database, compose or outbox error.
+pub async fn queue_refund_due(
+    conn: &mut PgConnection,
+    english: &Translator,
+    clock: &dyn Clock,
+    notice: &RefundDueNotice,
+    dedupe_key: &str,
+) -> Result<(), NoticeError> {
+    let company = Company::load(conn).await?;
+    let mail = Composer::new(english, &company).staff_refund_due(notice)?;
+    enqueue(conn, clock, &mail, Some(dedupe_key)).await?;
     Ok(())
 }

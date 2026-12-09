@@ -8,6 +8,7 @@ mod ids;
 mod money;
 mod payment;
 mod pwyw;
+pub mod retention;
 mod staff;
 mod totals;
 mod vat;

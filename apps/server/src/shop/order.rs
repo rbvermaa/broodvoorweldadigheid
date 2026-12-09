@@ -53,6 +53,8 @@ struct Situation {
     retry: Retry,
     /// A second payment came in for the paid order and goes back.
     paid_twice: bool,
+    /// Every such payment is refunded (ADR 0012).
+    paid_back: bool,
     /// Payments that are still open at Mollie, for a lookup when the webhook is late.
     outstanding: Vec<String>,
 }
@@ -138,13 +140,25 @@ async fn situation(
             }
         }
     };
+    let twice: Vec<&str> = payments
+        .iter()
+        .filter(|p| p.refund_reason == Some(RefundReason::PaidTwice))
+        .map(|p| p.reference.as_str())
+        .collect();
+    let paid_twice = shown == Shown::Paid && !twice.is_empty();
+    let paid_back = paid_twice && {
+        let refunds = orders::of_order(conn, order.id).await?;
+        twice.iter().all(|reference| {
+            refunds.iter().any(|r| {
+                r.provider_payment_id == *reference && r.state == orders::RefundState::Done
+            })
+        })
+    };
     Ok(Situation {
         shown,
         retry,
-        paid_twice: shown == Shown::Paid
-            && payments
-                .iter()
-                .any(|p| p.refund_reason == Some(RefundReason::PaidTwice)),
+        paid_twice,
+        paid_back,
         outstanding: payments
             .into_iter()
             .filter(|p| {
@@ -420,7 +434,12 @@ fn status_view(
     };
     let mut text = status_text(t, order, situation)?;
     if situation.paid_twice {
-        text = format!("{text} {}", t.t("order-status-paid-twice", None)?);
+        let id = if situation.paid_back {
+            "order-status-paid-twice-refunded"
+        } else {
+            "order-status-paid-twice"
+        };
+        text = format!("{text} {}", t.t(id, None)?);
     }
     let offered =
         situation.retry == Retry::Offered && matches!(shown, Shown::Waiting | Shown::Failed);

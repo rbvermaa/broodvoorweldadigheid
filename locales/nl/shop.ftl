@@ -104,6 +104,7 @@ order-status-waiting = We wachten op je betaling. Deze pagina ververst vanzelf.
 order-status-open = We wachten op je betaling. Je brood ligt tot { $time } voor je klaar. Heb je het betaalscherm gesloten? Betaal dan opnieuw.
 order-status-paid = We hebben je betaling ontvangen. Je krijgt een bevestiging per mail.
 order-status-paid-twice = Je hebt twee keer betaald. Het dubbele bedrag betalen we terug.
+order-status-paid-twice-refunded = Je hebt twee keer betaald. Het dubbele bedrag hebben we teruggestort.
 order-status-failed = Je betaling is niet gelukt. Je brood ligt nog tot { $time } voor je klaar.
 order-status-failed-limit = Je betaling is een paar keer niet gelukt, dus opnieuw betalen kan niet meer. Om { $time } komt je brood weer vrij, daarna kun je opnieuw bestellen.
 order-status-expired = Je betaling was niet op tijd binnen, dus je brood ligt niet meer voor je klaar. Bestel gerust opnieuw.

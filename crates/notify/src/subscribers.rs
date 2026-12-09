@@ -11,7 +11,7 @@ use crate::outbox::{self, OutboxError};
 use crate::token::{new_token, token_hash};
 
 /// How long a confirmation link works.
-pub const CONFIRM_VALID: SignedDuration = SignedDuration::from_hours(7 * 24);
+pub const CONFIRM_VALID: SignedDuration = domain::retention::UNCONFIRMED;
 /// A new confirmation email for the same address goes out at most this often.
 pub const RESEND_AFTER: SignedDuration = SignedDuration::from_mins(5);
 const MAX_EMAIL_LEN: usize = 254;
@@ -118,21 +118,17 @@ pub async fn subscribe(
     let email = parse_address(raw)?;
     let now = clock.now();
     let mut tx = conn.begin().await?;
-    sqlx::query!(
-        "INSERT INTO subscriber (email, created_at)
+    // The no-op update locks and returns an existing row in the same statement, so the
+    // cleanup of unconfirmed sign-ups cannot delete it in between.
+    let row = sqlx::query!(
+        r#"INSERT INTO subscriber (email, created_at)
         VALUES ($1, timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
-        ON CONFLICT ((lower(email))) DO NOTHING",
+        ON CONFLICT ((lower(email))) DO UPDATE SET email = subscriber.email
+        RETURNING id, email,
+            confirmed_at IS NOT NULL AND unsubscribed_at IS NULL AS "active!",
+            (extract(epoch FROM confirm_sent_at) * 1000000)::bigint AS sent_at_us"#,
         email,
         micros(now),
-    )
-    .execute(&mut *tx)
-    .await?;
-    let row = sqlx::query!(
-        r#"SELECT id, email,
-            confirmed_at IS NOT NULL AND unsubscribed_at IS NULL AS "active!",
-            (extract(epoch FROM confirm_sent_at) * 1000000)::bigint AS sent_at_us
-        FROM subscriber WHERE lower(email) = lower($1) FOR UPDATE"#,
-        email,
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -428,6 +424,34 @@ pub async fn forget(conn: &mut PgConnection, email: &str) -> Result<(), Subscrib
     withdraw_alerts(&mut tx, email).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Deletes sign-ups that were never confirmed once their confirmation link ran out, after
+/// [`CONFIRM_VALID`] (F12), with their unsubscribe tokens; at most `limit`. Returns how
+/// many.
+///
+/// # Errors
+/// [`SubscriberError::Db`].
+pub async fn delete_unconfirmed(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    limit: i64,
+) -> Result<u64, SubscriberError> {
+    Ok(sqlx::query!(
+        "DELETE FROM subscriber WHERE id IN (
+                SELECT id FROM subscriber WHERE confirmed_at IS NULL
+                    AND (confirm_expires_at IS NULL
+                        OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+                ORDER BY id LIMIT $2)
+            AND confirmed_at IS NULL
+            AND (confirm_expires_at IS NULL
+                OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+        micros(clock.now()),
+        limit,
+    )
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 /// A separate statement after the change to the subscriber row, so it sees alerts that a

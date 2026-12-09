@@ -139,6 +139,16 @@ pub struct OrderCancelled {
     pub refund: Option<Money>,
 }
 
+/// A payment the order could not take was paid back in full (ADR 0012).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefundDone {
+    pub to: Recipient,
+    pub order_number: String,
+    pub amount: Money,
+    /// The order was paid twice; otherwise the payment came too late or did not fit it.
+    pub paid_twice: bool,
+}
+
 /// F2: the baker cancels a whole drop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SickDayCancelled {
@@ -217,6 +227,17 @@ pub struct PasskeyChanged {
     pub passkey_name: String,
     pub change: PasskeyChange,
     pub at: String,
+}
+
+/// Tells the bakery that a payment came in that has to go back (ADR 0012).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefundDueNotice {
+    pub to: String,
+    pub order_number: String,
+    pub amount: Money,
+    /// The message id saying why, such as `refund-reason-paid_twice`.
+    pub reason: String,
+    pub order_url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -544,6 +565,35 @@ impl<'a> Composer<'a> {
             unsubscribe: None,
         };
         self.email(EmailKind::SickDayCancelled, &sick.to.email, parts)
+    }
+
+    /// # Errors
+    /// See [`Composer::order_cancelled`].
+    pub fn refund_done(&self, done: &RefundDone) -> Result<Email, ComposeError> {
+        if done.amount <= Money::ZERO {
+            return Err(ComposeError::Refund(done.amount.cents()));
+        }
+        let args = [
+            ("number", done.order_number.clone()),
+            ("amount", i18n::money(done.amount.cents())),
+        ];
+        let text = if done.paid_twice {
+            "email-refund-done-twice"
+        } else {
+            "email-refund-done-other"
+        };
+        let parts = Parts {
+            subject: self.t("email-refund-done-subject", &args)?,
+            heading: self.t("email-refund-done-heading", &[])?,
+            greeting: self.greeting(done.to.name.as_deref())?,
+            blocks: vec![
+                Block::Paragraph(self.t(text, &args)?),
+                Block::Paragraph(self.t("email-refund-done-days", &[])?),
+                Block::Paragraph(self.t("email-questions", &[])?),
+            ],
+            unsubscribe: None,
+        };
+        self.email(EmailKind::RefundDone, &done.to.email, parts)
     }
 
     /// # Errors

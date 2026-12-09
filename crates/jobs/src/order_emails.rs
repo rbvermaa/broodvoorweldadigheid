@@ -3,17 +3,19 @@
 
 use std::sync::Arc;
 
-use domain::{Clock, DonationAllocationId, Money, OrderId, bakery_time_zone, in_bakery_time};
+use domain::{
+    Clock, DonationAllocationId, Money, OrderId, RefundId, bakery_time_zone, in_bakery_time,
+};
 use i18n::Translator;
 use jiff::civil::{Time, time};
 use jiff::{SignedDuration, Timestamp};
 use notify::{
     Company, ComposeError, Composer, Donation, DonationMoved, Email, Item, OnAccountConfirmation,
     OrderCancelled, OrderConfirmation, OutboxError, OutboxId, Pickup, PickupMoved, PickupReminder,
-    Recipient, SickDayCancelled,
+    Recipient, RefundDone, SickDayCancelled,
 };
 use orders::donations::{Moved, SavedDonation};
-use orders::{OrderDetails, Payment};
+use orders::{OrderDetails, Payment, Refund, RefundReason};
 use sqlx::{Acquire, PgConnection};
 
 /// The local time on the day before pickup when the reminder goes out, unless configured.
@@ -102,6 +104,12 @@ pub fn donation_moved_key(allocation: DonationAllocationId) -> String {
 #[must_use]
 pub fn refund_key(payment: &Payment) -> String {
     format!("refund-due:{}", payment.id.get())
+}
+
+/// `refund-done:7`, per refund of a refund due payment.
+#[must_use]
+pub fn refund_done_key(refund: RefundId) -> String {
+    format!("refund-done:{}", refund.get())
 }
 
 /// When the pickup reminder for a pickup starting at `pickup` is due: `at` local time on
@@ -424,6 +432,34 @@ pub async fn enqueue_refund_notice(
         &key,
     )
     .await
+}
+
+/// Queues the email that a refund due payment (ADR 0012) was paid back, once per refund.
+/// Call it after the refund is done. Queues nothing for a refund of a payment the order
+/// accepted: the cancellation email already told that customer.
+///
+/// # Errors
+/// [`EmailError`].
+pub async fn enqueue_refund_done(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    emails: &OrderEmails,
+    refund: &Refund,
+) -> Result<Option<OutboxId>, EmailError> {
+    let Some(reason) = refund.surplus else {
+        return Ok(None);
+    };
+    let email = compose(conn, emails, refund.order_id, |composer, details| {
+        composer.refund_done(&RefundDone {
+            to: recipient(details),
+            order_number: details.order.number.to_string(),
+            amount: refund.amount,
+            paid_twice: reason == RefundReason::PaidTwice,
+        })
+    })
+    .await?;
+    let key = refund_done_key(refund.id);
+    Ok(notify::enqueue(conn, clock, &email, Some(&key)).await?)
 }
 
 /// Queues the pickup reminder of every paid or confirmed order whose reminder is due

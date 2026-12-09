@@ -14,11 +14,11 @@ use crate::subscribers::{Links, parse_address};
 use crate::token::{new_token, token_hash};
 
 /// How long a confirmation link works at most; never past the poll's closing time.
-pub const CONFIRM_VALID: SignedDuration = SignedDuration::from_hours(7 * 24);
+pub const CONFIRM_VALID: SignedDuration = domain::retention::UNCONFIRMED;
 /// A new confirmation email for the same address and poll goes out at most this often.
 pub const RESEND_AFTER: SignedDuration = SignedDuration::from_mins(5);
 /// How long a confirmed vote keeps its address and wish after its poll closed.
-pub const KEEP_ADDRESS: SignedDuration = SignedDuration::from_hours(30 * 24);
+pub const KEEP_ADDRESS: SignedDuration = domain::retention::VOTE_ADDRESS;
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_OPTION_CHARS: usize = 100;
 pub const MAX_WISH_CHARS: usize = 500;

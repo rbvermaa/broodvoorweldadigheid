@@ -170,10 +170,11 @@ async fn push_tick(storage: &mut TickStorage, minute: Timestamp) -> Result<bool,
 /// due pickup reminders and move saved donations past their date (an error in those two is
 /// logged and tried again next tick), queue
 /// the drop alerts that are now due, hand due emails to the relay, then delete expired
-/// customer logins and finished account-deleted emails. Every step is safe to repeat, so a retry
-/// of the whole tick changes nothing that already happened. Alerts wait while the bake-day
-/// step fails, so a day that should open never gets the menu alert instead; emails are
-/// sent either way. The first error is returned.
+/// customer logins and finished account-deleted emails and blank unpaid orders (F12,
+/// [`cleanup::tick`]). Every step is safe to repeat, so a retry of the whole tick changes
+/// nothing that already happened. Alerts wait while the bake-day step fails, so a day that
+/// should open never gets the menu alert instead; emails are sent either way. The first
+/// error is returned.
 ///
 /// # Errors
 /// The first [`Error`] of [`bake_days::tick`], [`orders::release_expired_holds`],
@@ -347,6 +348,9 @@ pub async fn handle_tick(
             old_emails = cleaned.old_emails,
             votes = cleaned.votes,
             old_votes = cleaned.old_votes,
+            subscribers = cleaned.subscribers,
+            unpaid_customers = cleaned.unpaid_customers,
+            unpaid_orders = cleaned.unpaid_orders,
             "cleanup"
         );
     }

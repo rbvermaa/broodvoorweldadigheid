@@ -16,8 +16,8 @@ pub use compose::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, DropMail, DropNews, Item, LoginLink, MenuLine, OnAccountConfirmation,
     OrderCancelled, OrderConfirmation, OrderLine, PasskeyChange, PasskeyChanged, Pickup,
-    PickupMoved, PickupReminder, Recipient, SickDayCancelled, SubscriptionConfirmation,
-    VoteConfirmation, is_address, test_message,
+    PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice, SickDayCancelled,
+    SubscriptionConfirmation, VoteConfirmation, is_address, test_message,
 };
 pub use content::RenderError;
 pub use email::{Email, EmailKind, EmailSender, OutgoingEmail, SendError, SendFuture};

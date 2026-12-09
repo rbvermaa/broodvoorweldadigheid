@@ -660,6 +660,182 @@ async fn the_staff_menu_marks_the_section_of_the_page(pool: PgPool) {
     );
 }
 
+/// The bottom bar a phone shows instead of the rail.
+fn staff_bar(page: &str) -> &str {
+    let start = page.find("<nav class=\"staff-bar\"").expect("bottom bar");
+    let end = page[start..].find("</nav>").expect("end of the bar") + start + "</nav>".len();
+    &page[start..end]
+}
+
+/// The targets of the links with exactly this class, in page order.
+fn hrefs<'a>(html: &'a str, class: &str) -> Vec<&'a str> {
+    let opening = format!("<a class=\"{class}\" href=\"");
+    html.match_indices(&opening)
+        .map(|(at, _)| {
+            let rest = &html[at + opening.len()..];
+            &rest[..rest.find('"').expect("end of href")]
+        })
+        .collect()
+}
+
+/// Text a screen reader reads for a piece of markup: everything outside tags.
+fn text_of(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    text.trim().to_owned()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_phone_gets_a_bottom_bar_with_four_sections_and_more(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+    let home = get_with(&app, "/staff", Some(&cookie)).await;
+    assert_eq!(home.status, StatusCode::OK, "{}", home.body);
+    let bar = staff_bar(&home.body);
+    assert_eq!(
+        hrefs(bar, "staff-bar-link"),
+        [
+            "/staff",
+            "/staff/bake-days",
+            "/staff/orders",
+            "/staff/recipes",
+            "/staff/menu"
+        ],
+        "{bar}"
+    );
+    for id in [
+        "vandaag-title",
+        "staff-nav-bake-days",
+        "staff-nav-orders",
+        "staff-nav-recipes",
+        "staff-more",
+    ] {
+        assert!(
+            bar.contains(&format!("</span>{}</a>", english(id))),
+            "{id}: {bar}"
+        );
+    }
+
+    for (path, marked, current) in [
+        ("/staff", "/staff", "page"),
+        ("/staff/bake-days", "/staff/bake-days", "page"),
+        ("/staff/orders", "/staff/orders", "page"),
+        ("/staff/recipes", "/staff/recipes", "page"),
+        ("/staff/menu", "/staff/menu", "page"),
+        ("/staff/bake-days/new", "/staff/bake-days", "true"),
+        ("/staff/settings", "/staff/menu", "true"),
+        ("/staff/reports", "/staff/menu", "true"),
+        ("/staff/name", "/staff/menu", "true"),
+        ("/staff/passkeys", "/staff/menu", "true"),
+    ] {
+        let page = get_with(&app, path, Some(&cookie)).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let bar = staff_bar(&page.body);
+        assert_eq!(bar.matches("aria-current").count(), 1, "{path}: {bar}");
+        assert!(
+            bar.contains(&format!("href=\"{marked}\" aria-current=\"{current}\">")),
+            "{path}: {bar}"
+        );
+    }
+}
+
+/// "More" holds every section of the rail that the bar leaves out, so a new section
+/// cannot be missing on a phone; a section the role may not open is in neither.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn more_lists_every_section_the_bar_leaves_out(pool: PgPool) {
+    let app = app(pool.clone(), &[]);
+    for (sub, role) in [
+        ("uuid-owner", Role::Owner),
+        ("uuid-baker", Role::Baker),
+        ("uuid-counter", Role::Counter),
+    ] {
+        let staff = add(&pool, sub, "Medewerker Mo", role).await;
+        let (cookie, _) = signed_in_at(&pool, &staff, Timestamp::now()).await;
+        let page = get_with(&app, "/staff/menu", Some(&cookie)).await;
+        assert_eq!(page.status, StatusCode::OK, "{role:?}: {}", page.body);
+        let main = &page.body[page.body.find("<main").expect("main")..];
+        assert!(main.contains(&english("staff-more")), "{role:?}");
+
+        let rail = hrefs(staff_menu(&page.body), "staff-nav-link");
+        let bar: Vec<&str> = hrefs(staff_bar(&page.body), "staff-bar-link")
+            .into_iter()
+            .filter(|path| *path != "/staff/menu")
+            .collect();
+        let more: Vec<&str> = hrefs(main, "staff-more-link")
+            .into_iter()
+            .filter(|path| !["/staff/zoeken", "/staff/name", "/staff/passkeys"].contains(path))
+            .collect();
+        assert!(bar.iter().all(|path| !more.contains(path)), "{role:?}");
+        let mut both = [bar.clone(), more.clone()].concat();
+        both.sort_unstable();
+        let mut all = rail.clone();
+        all.sort_unstable();
+        assert_eq!(both, all, "{role:?}");
+        for path in rail.iter().chain(&bar).chain(&more) {
+            let opened = get_with(&app, path, Some(&cookie)).await;
+            assert_eq!(opened.status, StatusCode::OK, "{role:?} {path}");
+        }
+        if role == Role::Counter {
+            assert_eq!(bar, ["/staff", "/staff/orders"]);
+        } else {
+            assert_eq!(bar.len(), 4, "{role:?}");
+        }
+
+        let journal = role.can(Permission::Production);
+        assert_eq!(rail.contains(&"/staff/logboek"), journal, "{role:?}");
+        assert_eq!(more.contains(&"/staff/logboek"), journal, "{role:?}");
+        assert!(!bar.contains(&"/staff/logboek"), "{role:?}");
+
+        assert!(main.contains("<strong>Medewerker Mo</strong>"), "{role:?}");
+        assert!(main.contains("<form method=\"post\" action=\"/staff/logout\">"));
+        assert!(
+            main.contains(&format!("name=\"{}\"", csrf::FIELD)),
+            "{main}"
+        );
+        assert!(main.contains(&english("staff-logout")), "{role:?}");
+    }
+}
+
+/// Every link and button in the rail and the bar has a name a screen reader can read, and
+/// the rail's links, which show only an icon below lg, also show it as a tooltip.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_menu_link_has_an_accessible_name(pool: PgPool) {
+    let owner = add(&pool, "uuid-owner", "Eigenaar Eva", Role::Owner).await;
+    let (cookie, _) = signed_in_at(&pool, &owner, Timestamp::now()).await;
+    let app = app(pool, &[]);
+    let page = get_with(&app, "/staff/orders", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let rail = staff_menu(&page.body);
+    let mut links = 0;
+    for (menu, needs_title) in [(rail, true), (staff_bar(&page.body), false)] {
+        for (at, _) in menu.match_indices("<a ") {
+            let link = &menu[at..at + menu[at..].find("</a>").expect("end of link")];
+            let opening = &link[..link.find('>').expect("end of tag")];
+            links += 1;
+            assert!(
+                !text_of(link).is_empty() || opening.contains("aria-label=\""),
+                "no name: {link}"
+            );
+            if needs_title {
+                assert!(opening.contains(" title=\""), "no tooltip: {link}");
+            }
+        }
+    }
+    assert!(links > 10, "found only {links} links");
+    let toggle = &rail[rail.find("<button").expect("toggle")..];
+    assert!(toggle.contains(" title=\""), "{toggle}");
+    assert!(!text_of(toggle).is_empty(), "{toggle}");
+}
+
 /// ADR 0055: the shell carries the colour of the section, every menu entry has an icon,
 /// and the rail stays narrow when the toggle in design/app.js left the cookie.
 #[sqlx::test(migrator = "db::MIGRATOR")]

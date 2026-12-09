@@ -1,0 +1,155 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.bake_day_id, (p.code_date - date 'epoch') AS \"code_days!\", p.mix_no,\n            p.dough_temp_tenths_c, p.water_temp_tenths_c, p.room_temp_tenths_c, p.bulk_minutes,\n            p.oven_note, p.bake_result, p.next_time, p.notes\n        FROM batch p JOIN recipe_version pv ON pv.id = p.recipe_version_id\n        WHERE pv.recipe_id = $1 AND p.next_time <> ''\n        ORDER BY p.code_date DESC, p.mix_no DESC\n        LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bake_day_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "code_days!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "mix_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "mix_no"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "dough_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "dough_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "water_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "water_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "room_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "room_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "bulk_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bulk_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "oven_note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "oven_note"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "bake_result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bake_result"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "next_time",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "next_time"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "73e12077bffbcfff258d9c6f7a7be6806e2bc90554b5a878fa6ac011f8c87c25"
+}

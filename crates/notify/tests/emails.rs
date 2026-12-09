@@ -8,8 +8,8 @@ use notify::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, DropNews, Email, EmailKind, Item, LoginLink, MenuLine, OnAccountConfirmation,
     OrderCancelled, OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange, PasskeyChanged,
-    Pickup, PickupMoved, PickupReminder, Recipient, SendError, SickDayCancelled,
-    SubscriptionConfirmation, VoteConfirmation,
+    Pickup, PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice, SendError,
+    SickDayCancelled, SubscriptionConfirmation, VoteConfirmation,
 };
 
 const NBSP: char = '\u{a0}';
@@ -622,6 +622,97 @@ fn staff_passkey_changed_is_english_for_each_change() {
 }
 
 #[test]
+fn staff_refund_due_is_english_and_links_to_the_order() {
+    let english = Translator::english().expect("English texts");
+    let company = company();
+    let notice = RefundDueNotice {
+        to: "bakker@broodvoorweldadigheid.nl".to_owned(),
+        order_number: "2026-0042".to_owned(),
+        amount: Money::from_cents(1250),
+        reason: "refund-reason-paid_twice".to_owned(),
+        order_url: "https://broodvoorweldadigheid.nl/staff/orders/42".to_owned(),
+    };
+    let email = Composer::new(&english, &company)
+        .staff_refund_due(&notice)
+        .expect("compose");
+    assert_eq!(email.kind, EmailKind::StaffRefundDue);
+    assert!(!email.kind.is_for_customers());
+    assert!(email.subject.contains("2026-0042"), "{}", email.subject);
+    assert!(email.text.contains("Paid twice"), "{}", email.text);
+    assert!(
+        email
+            .text
+            .contains("https://broodvoorweldadigheid.nl/staff/orders/42"),
+        "{}",
+        email.text
+    );
+    snapshot("staff-refund-due", &email);
+    let late = Composer::new(&english, &company)
+        .staff_refund_due(&RefundDueNotice {
+            reason: "refund-reason-hold_expired".to_owned(),
+            ..notice.clone()
+        })
+        .expect("compose");
+    assert!(late.text.contains("expired"), "{}", late.text);
+    for bad in [
+        RefundDueNotice {
+            amount: Money::ZERO,
+            ..notice.clone()
+        },
+        RefundDueNotice {
+            order_url: "http://broodvoorweldadigheid.nl/staff/orders/42".to_owned(),
+            ..notice.clone()
+        },
+        RefundDueNotice {
+            reason: "unknown".to_owned(),
+            ..notice.clone()
+        },
+    ] {
+        assert!(
+            Composer::new(&english, &company)
+                .staff_refund_due(&bad)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn refund_done_says_the_double_or_unused_payment_went_back() {
+    let done = RefundDone {
+        to: sanne(),
+        order_number: "2026-0042".to_owned(),
+        amount: Money::from_cents(1250),
+        paid_twice: true,
+    };
+    let twice = compose(|c| c.refund_done(&done));
+    assert_eq!(twice.kind, EmailKind::RefundDone);
+    assert!(twice.kind.is_for_customers());
+    assert!(twice.text.contains("twee keer betaald"), "{}", twice.text);
+    assert!(
+        twice.text.contains(&format!("€{NBSP}12,50")),
+        "{}",
+        twice.text
+    );
+    snapshot("refund-done-twice", &twice);
+    let other = compose(|c| {
+        c.refund_done(&RefundDone {
+            paid_twice: false,
+            ..done.clone()
+        })
+    });
+    assert!(!other.text.contains("twee keer"), "{}", other.text);
+    snapshot("refund-done-other", &other);
+    let i18n = i18n();
+    let company = company();
+    assert!(matches!(
+        Composer::new(&i18n, &company).refund_done(&RefundDone {
+            amount: Money::ZERO,
+            ..done
+        }),
+        Err(ComposeError::Refund(0))
+    ));
+}
+#[test]
 fn donation_moved() {
     let email = compose(|c| {
         c.donation_moved(&DonationMoved {
@@ -929,6 +1020,13 @@ fn staff_mails_have_no_reply_address_and_a_contact_message_keeps_its_sender() {
             change: PasskeyChange::Added,
             at: "7 December 2026, 10:30".to_owned(),
         }),
+        s.staff_refund_due(&RefundDueNotice {
+            to: "bakker@broodvoorweldadigheid.nl".to_owned(),
+            order_number: "2026-0042".to_owned(),
+            amount: Money::from_cents(450),
+            reason: "refund-reason-paid_twice".to_owned(),
+            order_url: "https://broodvoorweldadigheid.nl/staff/orders/42".to_owned(),
+        }),
     ];
     for email in staff {
         let raw = mime_with(Some(REPLIES), email.expect("compose"));
@@ -1150,6 +1248,15 @@ fn one_of_every_kind() -> Vec<(Email, Vec<&'static str>)> {
             vec![],
         ),
         (
+            c.refund_done(&RefundDone {
+                to: sanne(),
+                order_number: "2026-0042".to_owned(),
+                amount: Money::from_cents(3275),
+                paid_twice: true,
+            }),
+            vec![],
+        ),
+        (
             c.sick_day_cancelled(&SickDayCancelled {
                 to: sanne(),
                 order_number: "2026-0042".to_owned(),
@@ -1176,6 +1283,16 @@ fn one_of_every_kind() -> Vec<(Email, Vec<&'static str>)> {
                 at: "Tuesday 1 December 2026, 09:00".to_owned(),
             }),
             vec![],
+        ),
+        (
+            s.staff_refund_due(&RefundDueNotice {
+                to: "bakker@broodvoorweldadigheid.nl".to_owned(),
+                order_number: "2026-0042".to_owned(),
+                amount: Money::from_cents(3275),
+                reason: "refund-reason-paid_twice".to_owned(),
+                order_url: "https://broodvoorweldadigheid.nl/staff/orders/42".to_owned(),
+            }),
+            vec!["https://broodvoorweldadigheid.nl/staff/orders/42"],
         ),
         (
             c.subscription_confirmation(&SubscriptionConfirmation {
