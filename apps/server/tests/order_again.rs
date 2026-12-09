@@ -229,6 +229,10 @@ fn saturday(date: &str, charity: Option<CharityId>) -> NewBakeDay {
     }
 }
 
+/// When drops of [`open_drop`] open: [`on_range`] opens such a drop once it has
+/// something to order; drops with another opening time stay planned.
+const OPEN_DROP_OPENS: &str = "2026-10-01T00:00:00Z";
+
 async fn open_drop(conn: &mut PgConnection, input: &NewBakeDay) -> Drop {
     let day = days::create(conn, input).await.unwrap();
     days::update_schedule(
@@ -237,7 +241,7 @@ async fn open_drop(conn: &mut PgConnection, input: &NewBakeDay) -> Drop {
         &Schedule {
             online_ordering: day.online_ordering,
             menu_publish_at: None,
-            opens_at: Some(ts(OPENS)),
+            opens_at: Some(ts(OPEN_DROP_OPENS)),
             cutoff_at: day.cutoff_at,
         },
     )
@@ -249,9 +253,6 @@ async fn open_drop(conn: &mut PgConnection, input: &NewBakeDay) -> Drop {
         slot: slot.get().to_string(),
     }
 }
-
-/// When drops of [`open_drop`] open: [`on_range`] opens them once they are ready.
-const OPENS: &str = "2026-10-01T00:00:00Z";
 
 /// A product with approved allergens; `pwyw` is (minimum, maximum) around `price`.
 async fn product(
@@ -298,13 +299,13 @@ async fn on_range(conn: &mut PgConnection, day: BakeDayId, product: ProductId, m
     .unwrap();
     let draft = days::get(conn, day).await.unwrap();
     if draft.status == bakedays::BakeDayStatus::Draft
-        && draft.opens_at == Some(ts(OPENS))
-        && bakedays::ready::readiness(conn, day, ts(OPENS))
+        && let Some(opens_at) = draft.opens_at.filter(|at| *at == ts(OPEN_DROP_OPENS))
+        && bakedays::ready::readiness(conn, day, opens_at)
             .await
             .unwrap()
             .ready()
     {
-        days::open(conn, &FakeClock::new(ts(OPENS)), day, Actor::System("test"))
+        days::open(conn, &FakeClock::new(opens_at), day, Actor::System("test"))
             .await
             .unwrap();
     }
