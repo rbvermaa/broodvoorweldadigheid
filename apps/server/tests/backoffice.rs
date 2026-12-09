@@ -4315,6 +4315,8 @@ async fn the_pickup_list_counts_pickups_per_slot_and_for_the_drop(pool: PgPool) 
     page.shows(&format!("{all}>{}<", picked_up_of("0", "4")));
     page.shows(&format!("{slot}>{}<", picked_up_of("0", "3")));
     page.shows(&format!("{markt}>{}<", picked_up_of("0", "1")));
+    assert!(position(&page, "id=\"resultaten\"") < position(&page, all));
+    page.shows("hx-sync=\"#resultaten:queue all\"");
 
     let n = c.anna.id.get();
     let ticked = counter
