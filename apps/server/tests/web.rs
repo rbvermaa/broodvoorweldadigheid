@@ -822,7 +822,7 @@ async fn the_shop_menu_marks_the_current_page(pool: PgPool) {
 
 #[tokio::test]
 async fn security_txt_points_at_private_reporting_without_an_email_address() {
-    let now: jiff::Timestamp = "2026-12-09T10:00:00Z".parse().expect("timestamp");
+    let now: jiff::Timestamp = "2026-12-09T10:00:00.75Z".parse().expect("timestamp");
     let app = server::router(
         state(unused_pool()).with_clock(std::sync::Arc::new(testkit::FakeClock::new(now))),
     );

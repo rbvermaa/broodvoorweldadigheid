@@ -59,9 +59,9 @@ const SECURITY_TXT_VALID: SignedDuration = SignedDuration::from_hours(365 * 24);
 /// `/.well-known/security.txt` (RFC 9116): reports go to GitHub's private vulnerability
 /// reporting, so it names no email address.
 pub async fn security_txt(State(state): State<AppState>) -> impl IntoResponse {
-    let expires = state
-        .clock
-        .now()
+    let now = state.clock.now();
+    let expires = Timestamp::from_second(now.as_second())
+        .unwrap_or(now)
         .checked_add(SECURITY_TXT_VALID)
         .unwrap_or(Timestamp::MAX);
     (
