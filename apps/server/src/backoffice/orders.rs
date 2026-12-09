@@ -12,11 +12,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use bakedays::{BakeDay, days, pickup};
-use domain::{OrderId, PickupLocationId, PickupSlotId, RefundId, StaffUserId};
+use domain::{OrderId, PaymentId, PickupLocationId, PickupSlotId, RefundId, StaffUserId};
 use jobs::order_emails;
 use orders::audit::{self, Logged};
 use orders::manage::{self, OrderFilter};
-use orders::{OrderDetails, OrderNumber, OrderStatus, Payment, Refund, RefundState};
+use orders::{OrderDetails, OrderNumber, OrderStatus, Payment, Refund, RefundReason, RefundState};
 use serde::Deserialize;
 use sqlx::Acquire;
 use tower_sessions::Session;
@@ -43,6 +43,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/staff/orders/{id}/refunds/{refund}/retry",
             post(retry_refund),
+        )
+        .route(
+            "/staff/orders/{id}/payments/{payment}/refund",
+            post(refund_payment),
         )
 }
 
@@ -72,6 +76,7 @@ fn action_text(state: &AppState, action: &str) -> String {
         "picked_up_undone" => "staff-order-action-picked_up_undone",
         "pickup_moved" => "staff-order-action-pickup_moved",
         "invoiced" => "staff-order-action-invoiced",
+        "refund_requested" => "staff-order-action-refund_requested",
         "refund_done" => "staff-order-action-refund_done",
         "refund_failed" => "staff-order-action-refund_failed",
         other => return other.to_owned(),
@@ -102,6 +107,7 @@ pub fn refund_description(state: &AppState, number: OrderNumber) -> String {
 
 /// Sends `refunds` to the payment provider one by one. Runs after the cancel committed, so
 /// a failure is logged and kept on the refund for staff to retry, never shown as an error.
+/// A done refund of a refund due payment queues its email to the customer, once.
 pub async fn send_refunds(state: &AppState, refunds: &[Refund]) -> Step<()> {
     if refunds.is_empty() {
         return Ok(());
@@ -117,7 +123,18 @@ pub async fn send_refunds(state: &AppState, refunds: &[Refund]) -> Step<()> {
         )
         .await;
         match sent {
-            Ok(sent) if sent.state == RefundState::Done => {}
+            Ok(sent) if sent.state == RefundState::Done => {
+                if let Err(error) = order_emails::enqueue_refund_done(
+                    &mut conn,
+                    state.clock.as_ref(),
+                    &state.order_emails,
+                    &sent,
+                )
+                .await
+                {
+                    tracing::error!(refund = refund.id.get(), %error, "refund done without its email");
+                }
+            }
             Ok(sent) => {
                 tracing::warn!(refund = refund.id.get(), error = ?sent.last_error, "refund not sent");
             }
@@ -432,8 +449,17 @@ async fn actor_name(state: &AppState, actor: &str, names: &mut BTreeMap<i64, Str
 }
 
 fn payment_state(state: &AppState, payment: &Payment, refunds: &[Refund]) -> String {
-    if refunds.iter().any(|r| r.payment_id == payment.id) {
-        t(state, "staff-order-payment-refund-requested")
+    let latest = refunds.iter().rev().find(|r| r.payment_id == payment.id);
+    if let Some(refund) = latest {
+        match refund.state {
+            RefundState::Done => t_with(
+                state,
+                "staff-order-payment-refunded",
+                &[("amount", crate::backoffice::money(refund.amount.cents()))],
+            ),
+            RefundState::Failed => t(state, "staff-order-payment-refund-failed"),
+            RefundState::Requested => t(state, "staff-order-payment-refund-requested"),
+        }
     } else if payment.refunded.cents() > 0 {
         t_with(
             state,
@@ -445,6 +471,23 @@ fn payment_state(state: &AppState, payment: &Payment, refunds: &[Refund]) -> Str
     } else {
         t(state, "staff-order-payment-ok")
     }
+}
+
+/// The message saying why a refund due payment has to go back (ADR 0012).
+pub const fn reason_message(reason: RefundReason) -> &'static str {
+    match reason {
+        RefundReason::HoldExpired => "refund-reason-hold_expired",
+        RefundReason::DayFinal => "refund-reason-day_final",
+        RefundReason::OrderCancelled => "refund-reason-order_cancelled",
+        RefundReason::OrderConfirmed => "refund-reason-order_confirmed",
+        RefundReason::PaidTwice => "refund-reason-paid_twice",
+        RefundReason::AmountMismatch => "refund-reason-amount_mismatch",
+    }
+}
+
+/// Why a refund due payment has to go back, in plain words.
+pub fn reason_text(state: &AppState, reason: RefundReason) -> String {
+    t(state, reason_message(reason))
 }
 
 const fn awaits_pickup(status: OrderStatus) -> bool {
@@ -544,22 +587,35 @@ async fn render(
             })
             .collect(),
     };
+    let any_due = payments.iter().any(|p| p.refund_reason.is_some());
+    let mut payment_head = vec![
+        Cell::text(t(state, "staff-order-payment-reference")),
+        Cell::number(t(state, "staff-order-payment-amount")),
+        Cell::text(t(state, "staff-order-status")),
+    ];
+    if any_due {
+        payment_head.push(Cell::text(t(state, "staff-order-payment-reason")));
+    }
     let payments_table = Table {
         id: "betalingen".to_owned(),
         caption: t(state, "staff-order-payments-caption"),
-        head: vec![
-            Cell::text(t(state, "staff-order-payment-reference")),
-            Cell::number(t(state, "staff-order-payment-amount")),
-            Cell::text(t(state, "staff-order-status")),
-        ],
+        head: payment_head,
         rows: payments
             .iter()
             .map(|p| {
-                vec![
+                let mut row = vec![
                     Cell::text(p.provider_payment_id.clone()),
                     Cell::number(crate::backoffice::money(p.amount.cents())),
                     Cell::text(payment_state(state, p, &refunds)),
-                ]
+                ];
+                if any_due {
+                    row.push(Cell::text(
+                        p.refund_reason
+                            .map(|reason| reason_text(state, reason))
+                            .unwrap_or_default(),
+                    ));
+                }
+                row
             })
             .collect(),
     };
@@ -570,6 +626,7 @@ async fn render(
             Cell::text(t(state, "staff-order-history-when")),
             Cell::number(t(state, "staff-order-payment-amount")),
             Cell::text(t(state, "staff-order-status")),
+            Cell::text(t(state, "staff-order-refund-error")),
         ],
         rows: refunds
             .iter()
@@ -578,6 +635,7 @@ async fn render(
                     Cell::text(when(state, r.requested_at)),
                     Cell::number(crate::backoffice::money(r.amount.cents())),
                     Cell::text(t(state, refund_state_text(r.state))),
+                    Cell::text(r.last_error.clone().unwrap_or_default()),
                 ]
             })
             .collect(),
@@ -674,6 +732,33 @@ async fn render(
         });
     }
     if role.can(Permission::Refund) {
+        for payment in payments.iter().filter(|p| {
+            p.refund_reason.is_some()
+                && p.refunded < p.amount
+                && !refunds.iter().any(|r| r.payment_id == p.id)
+        }) {
+            let amount = crate::backoffice::money(payment.amount.cents());
+            actions.push(Confirm {
+                dialog: format!("refund-payment-{}", payment.id.get()),
+                label: t_with(
+                    state,
+                    "staff-order-refund-payment",
+                    &[("amount", amount.clone())],
+                ),
+                text: t_with(
+                    state,
+                    "staff-order-refund-payment-text",
+                    &[
+                        ("amount", amount),
+                        ("number", number.clone()),
+                        ("reference", payment.provider_payment_id.clone()),
+                    ],
+                ),
+                action: format!("{path}/payments/{}/refund", payment.id.get()),
+            });
+        }
+    }
+    if role.can(Permission::Refund) {
         for refund in refunds.iter().filter(|r| r.state != RefundState::Done) {
             actions.push(Confirm {
                 dialog: format!("refund-{}", refund.id.get()),
@@ -744,6 +829,7 @@ fn problem(state: &AppState, error: &orders::Error) -> Option<String> {
         orders::Error::SlotNotOnDay => "staff-order-error-slot",
         orders::Error::SlotFull => "staff-order-error-slot-full",
         orders::Error::Invoiced => "staff-order-error-invoiced",
+        orders::Error::NotRefundDue => "staff-order-error-not-refund-due",
         _ => return None,
     };
     Some(t(state, id))
@@ -957,6 +1043,41 @@ pub async fn retry_refund(
         };
         send_refunds(&state, std::slice::from_ref(&found)).await?;
         answer(&state, &session, &staff, &headers, &details, Ok(())).await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// Refunds a payment the order could not take, in full, through the provider (ADR 0012).
+/// A second press finds the refund already asked for and only sends it if it is not done.
+pub async fn refund_payment(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path((id, payment)): Path<(String, String)>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Refund)?;
+        let details = load_details(&state, &id).await?;
+        let payment = PaymentId::new(path_id(&state, &payment)?);
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let asked = orders::refund_due_payment(
+            &mut conn,
+            state.clock.as_ref(),
+            details.order.id,
+            payment,
+            staff.0.id,
+        )
+        .await;
+        drop(conn);
+        let result = match asked {
+            Ok(refund) => {
+                send_refunds(&state, std::slice::from_ref(&refund)).await?;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        answer(&state, &session, &staff, &headers, &details, result).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }
