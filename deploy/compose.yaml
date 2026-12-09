@@ -9,6 +9,8 @@
 # Staff sign in with a passkey or an email link (ADR 0063); BVW_BOOTSTRAP_OWNER_EMAIL names
 # the first owner (deploy/README.md).
 # compose.lan.yaml adds the Mac's LAN address for a phone (`make up LAN=1`).
+# compose.prod.yaml is the live shop (`make up PROD=1`, docs/go-live.md): never run this
+# file alone on a public address, since Mailpit shows every mail without a login.
 name: bvw
 
 # Mailpit catches every email on the local stack (ADR 0014, ADR 0022). A relay with a login

@@ -1,0 +1,28 @@
+# The live shop, added by `make up PROD=1` (docs/go-live.md "Proxy and TLS", ADR 0070):
+# https://$BVW_DOMAIN on ports 80 and 443 of every address, with a public certificate.
+# The domain, the relay and the reply address have no default here, and Mailpit does not
+# exist. `make` leaves the `mail` profile out as well.
+x-live-mail: &live-mail
+  SMTP_HOST: ${BVW_SMTP_HOST:?set BVW_SMTP_HOST to the real relay (docs/go-live.md)}
+  BAKERY_CONTACT_EMAIL: ${BVW_CONTACT_EMAIL:?set BVW_CONTACT_EMAIL to the mailbox that receives replies (docs/go-live.md)}
+
+services:
+  server:
+    environment:
+      PUBLIC_URL: https://${BVW_DOMAIN:?set BVW_DOMAIN to the domain of the shop, like broodvoorweldadigheid.nl}
+      <<: *live-mail
+
+  mail:
+    environment: *live-mail
+
+  caddy:
+    environment:
+      BVW_DOMAIN: ${BVW_DOMAIN:?set BVW_DOMAIN to the domain of the shop, like broodvoorweldadigheid.nl}
+      BVW_CADDY_ACCESS_LOG: ${BVW_CADDY_ACCESS_LOG:-}
+    ports: !override
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+
+  mailpit: !reset null
