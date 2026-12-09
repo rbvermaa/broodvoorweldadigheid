@@ -172,18 +172,20 @@ document.addEventListener("submit", (event) => {
   }
   submitting = plain && !dirty();
 });
-// A form with data-submit-once posts once: a second tap while the next page loads does
-// nothing. Coming back to the page (back button) allows it again.
+// A form with data-submit-once ignores a second tap for a few seconds while the next page
+// loads. After that, or back on the page (back button), it posts again, so a stopped load
+// can be retried.
+const SUBMIT_ONCE_MS = 5000;
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (event.defaultPrevented || !form.matches("[data-submit-once]")) {
     return;
   }
-  if (form.dataset.sent) {
+  if (Date.now() - Number(form.dataset.sent ?? 0) < SUBMIT_ONCE_MS) {
     event.preventDefault();
     return;
   }
-  form.dataset.sent = "true";
+  form.dataset.sent = String(Date.now());
 });
 window.addEventListener("pageshow", () => {
   document.querySelectorAll("[data-submit-once][data-sent]").forEach((form) => delete form.dataset.sent);

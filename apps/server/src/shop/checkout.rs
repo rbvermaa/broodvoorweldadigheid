@@ -240,8 +240,8 @@ async fn donation_choice(
 }
 
 /// The fields with an error, in the order of the form, the id of the first one, and the
-/// pickup window that gets focus when the pickup slot comes first: the chosen one, else the
-/// first that is not full.
+/// pickup window that gets focus when the pickup slot comes first: the chosen one if it can
+/// still be chosen, else the first that is not full. With every window full none gets focus.
 fn invalid_fields(
     state: &AppState,
     form: &Fields,
@@ -249,11 +249,10 @@ fn invalid_fields(
 ) -> (Vec<InvalidField>, String, usize) {
     let open = windows
         .iter()
-        .position(|window| window.selected)
+        .position(|window| window.selected && !window.is_full())
         .or_else(|| windows.iter().position(|window| !window.is_full()))
-        .unwrap_or(0)
-        + 1;
-    let pickup = format!("ophaalmoment-{open}");
+        .map(|index| index + 1);
+    let pickup = format!("ophaalmoment-{}", open.unwrap_or(1));
     let fields = [
         (&form.slot_error, pickup.as_str(), "checkout-pickup-short"),
         (&form.name_error, "naam", "checkout-name"),
@@ -273,7 +272,11 @@ fn invalid_fields(
         .first()
         .map(|field| field.target.clone())
         .unwrap_or_default();
-    let pickup_focus = if focus == pickup { open } else { 0 };
+    let pickup_focus = if focus == pickup {
+        open.unwrap_or(0)
+    } else {
+        0
+    };
     (invalid, focus, pickup_focus)
 }
 
