@@ -107,7 +107,9 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
                 "lines": lines,
             });
             if let Some(note) = &order.note {
-                entry["note"] = Value::String(note.clone());
+                let mut args = FluentArgs::new();
+                args.set("note", note.clone());
+                entry["note"] = Value::String(t.t("pickup-list-note", Some(&args))?);
             }
             orders.push(entry);
         }

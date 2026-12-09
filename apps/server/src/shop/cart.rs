@@ -421,12 +421,12 @@ pub async fn update(
                 }
                 None => Cart::new(day),
             };
-            if next.bake_day() == day
-                && let Err(err) = next.set(change.product, change.qty, change.price)
-            {
-                return server_error(&state, "cart refused a checked quantity", &err);
+            if next.bake_day() == day {
+                if let Err(err) = next.set(change.product, change.qty, change.price) {
+                    return server_error(&state, "cart refused a checked quantity", &err);
+                }
+                next.set_sliced(change.product, change.sliced);
             }
-            next.set_sliced(change.product, change.sliced);
             if let Err(err) = save_cart(&session, &next).await {
                 return server_error(&state, "cannot save the cart", &err);
             }

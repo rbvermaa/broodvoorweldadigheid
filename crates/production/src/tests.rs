@@ -681,13 +681,14 @@ fn a_note_and_a_sliced_line_are_on_the_pickup_paper_as_text() {
     let data = paper::pickup(&list, &english()).unwrap();
     let printed = &data["slots"][0]["orders"][0];
     assert_eq!(printed["lines"][0], "2× Desem, sliced");
-    assert_eq!(printed["note"], "Ophalen door *Piet* #read(\"/a\")");
+    assert_eq!(printed["note"], "Note: Ophalen door *Piet* #read(\"/a\")");
     assert!(data["slots"][0]["orders"][1].get("note").is_none());
     let (document, warnings) = pdf::layout(&pdf::PICKUP, &data).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     let text = pdf::text(&document);
     assert!(text.contains("2× Desem, sliced"), "{text}");
-    assert!(text.contains("Ophalen door *Piet* #read(\"/a\")"), "{text}");
+    assert!(text.contains("Note: Ophalen door *Piet*"), "{text}");
+    assert!(text.contains("#read(\"/a\")"), "{text}");
 }
 
 #[test]

@@ -517,6 +517,26 @@ mod tests {
     }
 
     #[test]
+    fn sliced_comes_back_only_while_the_baker_still_slices_it() {
+        let mut shop = Shop::new();
+        shop.products[0].sliceable = true;
+        let sliced = |product_id, paid, suggested| OrderLine {
+            sliced: true,
+            ..line(product_id, 1, paid, suggested)
+        };
+        let plan = shop.plan(&[
+            sliced(LANDBROOD, 600, Some(600)),
+            sliced(ROZIJNEN, 450, None),
+        ]);
+        let slicing: Vec<_> = plan
+            .lines
+            .iter()
+            .map(|l| (l.product_id, l.sliced))
+            .collect();
+        assert_eq!(slicing, [(LANDBROOD, true), (ROZIJNEN, false)]);
+    }
+
+    #[test]
     fn a_bread_that_is_not_baked_this_time_is_skipped() {
         let mut shop = Shop::new();
         shop.menu = vec![LANDBROOD];

@@ -24,7 +24,7 @@ impl OrderNote {
             .chars()
             .map(|c| match c {
                 '\r' | '\n' => '\n',
-                c if c.is_control() => ' ',
+                c if c.is_control() || hidden(c) => ' ',
                 c => c,
             })
             .collect();
@@ -48,6 +48,15 @@ impl OrderNote {
     pub fn into_string(self) -> String {
         self.0
     }
+}
+
+/// Invisible characters that reorder or hide text where the note is shown. The zero-width
+/// joiner stays: emoji are built with it.
+fn hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+    )
 }
 
 impl std::fmt::Display for OrderNote {
@@ -98,6 +107,14 @@ mod tests {
     }
 
     #[test]
+    fn hidden_direction_marks_become_spaces_but_emoji_stay() {
+        let note = OrderNote::parse("Piet\u{202E}tlah\u{200B}op \u{1F468}\u{200D}\u{1F373}")
+            .unwrap()
+            .unwrap();
+        assert_eq!(note.as_str(), "Piet tlah op \u{1F468}\u{200D}\u{1F373}");
+    }
+
+    #[test]
     fn a_windows_line_break_counts_once() {
         let lines = "ab\r\n".repeat(100);
         assert_eq!(
@@ -120,6 +137,7 @@ mod tests {
                 prop_assert!(!text.is_empty());
                 prop_assert!(text.chars().count() <= OrderNote::MAX_CHARS);
                 prop_assert!(text.chars().all(|c| c == '\n' || !c.is_control()));
+                prop_assert!(!text.chars().any(hidden));
                 prop_assert_eq!(OrderNote::parse(text), Ok(Some(note.clone())));
             }
         }

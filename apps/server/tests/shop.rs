@@ -1703,12 +1703,34 @@ async fn removing_from_another_drop_keeps_the_cart(pool: PgPool) {
     .await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, first.day, bread, None).await;
+    sliceable(&mut conn, bread).await;
     on_range(&mut conn, second.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", first.day.get())).await;
-    browser.add(first.day, bread, "2", None).await;
+    let id = bread.get().to_string();
+    let sliced = format!("gesneden-{id}");
+    browser
+        .post(
+            &format!("/drops/{}/mandje", first.day.get()),
+            &[
+                ("product", id.as_str()),
+                (&format!("aantal-{id}"), "2"),
+                (sliced.as_str(), "ja"),
+            ],
+            true,
+            true,
+        )
+        .await;
     browser.add(second.day, bread, "0", None).await;
     let page = browser.get(&format!("/drops/{}", first.day.get())).await;
     assert!(!page.body.contains(&dutch("cart-empty")), "{}", page.body);
+    let checkout = browser
+        .get(&format!("/drops/{}/afrekenen", first.day.get()))
+        .await;
+    assert!(
+        checkout.body.contains("<span>2 × Desem, gesneden</span>"),
+        "{}",
+        checkout.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4632,7 +4654,7 @@ async fn a_note_that_is_too_long_keeps_what_was_typed(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     let error = dutch_with("checkout-error-note", &[("chars", "301"), ("max", "300")]);
     for expected in [
-        format!("<p class=\"field-error\" id=\"opmerking-error\">"),
+        "<p class=\"field-error\" id=\"opmerking-error\">".to_owned(),
         error,
         "maxlength=\"300\" autofocus aria-describedby=\"opmerking-hint opmerking-error\" aria-invalid=\"true\">"
             .to_owned(),

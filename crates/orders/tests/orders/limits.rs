@@ -45,7 +45,7 @@ async fn order(
         shop.slot,
         InShop {
             replaces: None,
-            client: client,
+            client,
             note: None,
         },
     )

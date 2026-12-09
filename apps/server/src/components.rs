@@ -613,6 +613,12 @@ fn tenths(value: i128) -> String {
     format!("{}.{}", value / 10, value % 10)
 }
 
+/// A customer's note to the baker as lines, for the `note` macro; empty for no note.
+pub fn note_lines(note: Option<&str>) -> Vec<String> {
+    note.map(|note| note.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BarChart, StackedBar};
@@ -671,10 +677,4 @@ mod tests {
         assert!(chart.bars.is_empty());
         assert_eq!(chart.height, 60);
     }
-}
-
-/// A customer's note to the baker as lines, for the `note` macro; empty for no note.
-pub fn note_lines(note: Option<&str>) -> Vec<String> {
-    note.map(|note| note.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
 }
