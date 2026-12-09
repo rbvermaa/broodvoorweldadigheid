@@ -34,6 +34,7 @@ pub struct Gallery<'a> {
     chart: BarChart,
     drops: Vec<Drop>,
     carts: Vec<Cart>,
+    basket_pieces: i64,
     charity: CharityCard,
     charity_drops: i64,
     icons: Vec<&'static str>,
@@ -102,6 +103,7 @@ impl<'a> Gallery<'a> {
             }],
             products: vec![
                 Product {
+                    id: 1,
                     name: long.clone(),
                     description: t("gallery-product-desc")?,
                     price_cents: 650,
@@ -116,15 +118,21 @@ impl<'a> Gallery<'a> {
                     order: Some(ProductOrder {
                         action: "/gallery".to_string(),
                         product_id: 1,
-                        qty: "1".to_string(),
+                        qty: "2".to_string(),
                         price: Some(PriceChoice {
                             value: "6,50".to_string(),
                             hint: t("gallery-price-hint")?,
                         }),
                         error: String::new(),
+                        in_cart: Some(2),
+                    }),
+                    feedback: Some(Message {
+                        kind: "success",
+                        text: t("cart-added")?,
                     }),
                 },
                 Product {
+                    id: 3,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
@@ -137,8 +145,10 @@ impl<'a> Gallery<'a> {
                     sold_out: true,
                     remaining: Some(0),
                     order: None,
+                    feedback: None,
                 },
                 Product {
+                    id: 2,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
@@ -156,9 +166,12 @@ impl<'a> Gallery<'a> {
                         qty: "0".to_string(),
                         price: None,
                         error: t("gallery-amount-error")?,
+                        in_cart: None,
                     }),
+                    feedback: None,
                 },
                 Product {
+                    id: 4,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
                     price_cents: 450,
@@ -167,6 +180,7 @@ impl<'a> Gallery<'a> {
                     sold_out: false,
                     remaining: None,
                     order: None,
+                    feedback: None,
                 },
             ],
             allergens: ALLERGEN_ICONS.iter().map(|(code, _)| *code).collect(),
@@ -328,6 +342,7 @@ impl<'a> Gallery<'a> {
                     link: "/gallery".to_string(),
                 },
             ],
+            basket_pieces: 2,
             carts: vec![Cart {
                 action: "/gallery".to_string(),
                 lines: Table {

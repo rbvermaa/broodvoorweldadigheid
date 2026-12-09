@@ -172,6 +172,7 @@ async fn components_escape_user_text() {
     let tile = Tile {
         layout: Layout::new(&state),
         product: Product {
+            id: 1,
             name: "<script>alert(\"x\")</script>".to_string(),
             description: "Brood & \"boter\"".to_string(),
             price_cents: 450,
@@ -180,6 +181,7 @@ async fn components_escape_user_text() {
             sold_out: false,
             remaining: None,
             order: None,
+            feedback: None,
         },
     }
     .render()

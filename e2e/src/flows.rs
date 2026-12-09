@@ -253,7 +253,14 @@ async fn order_and_pay(
         return Err(format!("the stepper went from 3 to {stepped:?}, not 2").into());
     }
     click(driver, "form.product-order button[type=submit]").await?;
-    wait_for_text(driver, "#mandje", &ctx.t("cart-added")?).await?;
+    wait_for_text(
+        driver,
+        &format!("#melding-{}", drop.product),
+        &ctx.t("cart-added")?,
+    )
+    .await?;
+    wait_for_text(driver, "#mandje-link .site-nav-count", "2").await?;
+    wait_for_text(driver, "#mandje", &drop.product_name).await?;
     click(driver, "#mandje a.button-primary").await?;
 
     wait_for_text(driver, "h1", &ctx.t("checkout-title")?).await?;

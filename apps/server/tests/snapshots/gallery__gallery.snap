@@ -65,7 +65,8 @@ expression: without_asset_hashes(&gallery_html(&state))
 <nav class="site-nav" aria-label="Voorbeeld van het menu">
 <a href="#gallery-brand" aria-current="page">Bread Drops</a>
 <a href="#gallery-brand">Vragen</a>
-<a class="site-nav-basket" href="#gallery-brand"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m15 11-1 9" /><path d="m19 11-4-7" /><path d="M2 11h20" /><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" /><path d="M4.5 15.5h15" /><path d="m5 11 4-7" /><path d="m9 11 1 9" /></svg>Mandje (2)</a>
+
+<a class="site-nav-basket" id="mandje-link" href="#gallery-brand"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m15 11-1 9" /><path d="m19 11-4-7" /><path d="M2 11h20" /><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" /><path d="M4.5 15.5h15" /><path d="m5 11 4-7" /><path d="m9 11 1 9" /></svg>Mandje<span class="site-nav-count" aria-hidden="true">2</span><span class="visually-hidden"> 2 stuks</span></a>
 </nav>
 
 <hr class="rule">
@@ -419,7 +420,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <h2 id="gallery-products">Producttegels</h2>
 <div class="product-grid">
 
-<article class="product-tile">
+<article class="product-tile" id="product-1">
 <div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
 <div class="product-body">
 <h3 class="product-name">Zuurdesemvolkorenbrood met zonnebloempitten</h3>
@@ -445,7 +446,8 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 <p class="product-ingredients"><span class="allergen-heading">Ingrediënten:</span> Tarwebloem, water, zuurdesem (tarwe), zeezout.</p>
 <p class="product-status">Nog 3 over</p>
-<form class="product-order" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML">
+
+<form class="product-order" id="bestel-1" method="post" action="/gallery#product-1" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML" hx-sync="this:replace">
 <input type="hidden" name="_csrf" value="test-token">
 <input type="hidden" name="product" value="1">
 
@@ -471,21 +473,30 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 <div class="stepper">
 <button type="button" class="stepper-button" data-step="down" aria-label="Eén minder: Zuurdesemvolkorenbrood met zonnebloempitten"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /></svg></button>
-<input class="stepper-value" type="number" inputmode="numeric" id="aantal-1" name="aantal-1" value="1" min="0" max="3">
+<input class="stepper-value" type="number" inputmode="numeric" id="aantal-1" name="aantal-1" value="2" min="0" max="3">
 <button type="button" class="stepper-button" data-step="up" aria-label="Eén meer: Zuurdesemvolkorenbrood met zonnebloempitten"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button>
 </div>
 </div>
 
 </div>
+<p class="product-status">
+<span class="pill pill-ok"><span class="pill-dot" aria-hidden="true"></span>In je mandje: 2</span></p>
 
-<button type="submit" class="button button-primary"><span class="button-label">In je mandje</span></button>
+<button type="submit" class="button button-primary" id="knop-1"><span class="button-label">Mandje bijwerken</span></button>
 
 </form>
+
+
+<div class="product-feedback" id="melding-1" role="status">
+<div class="alert alert-success"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" role="img" aria-label="Gelukt"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><p class="alert-text">In je mandje gedaan.</p>
+</div>
+</div>
+
 </div>
 </article>
 
 
-<article class="product-tile product-tile-sold-out">
+<article class="product-tile product-tile-sold-out" id="product-3">
 <div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
 <div class="product-body">
 <h3 class="product-name">Desem wit</h3>
@@ -505,7 +516,8 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 <p class="product-status">
 <span class="pill pill-alert"><span class="pill-dot" aria-hidden="true"></span>Uitverkocht</span></p>
-<div class="product-buy">
+
+<div class="product-buy" id="bestel-3">
 
 <span class="price">€ 4,50</span>
 
@@ -513,11 +525,15 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary" disabled><span class="button-label">In je mandje</span></button>
 
 </div>
+
+
+<div class="product-feedback" id="melding-3" role="status"></div>
+
 </div>
 </article>
 
 
-<article class="product-tile">
+<article class="product-tile" id="product-2">
 <div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
 <div class="product-body">
 <h3 class="product-name">Desem wit</h3>
@@ -532,7 +548,8 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 
 
-<form class="product-order" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML">
+
+<form class="product-order" id="bestel-2" method="post" action="/gallery#product-2" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML" hx-sync="this:replace">
 <input type="hidden" name="_csrf" value="test-token">
 <input type="hidden" name="product" value="2">
 <div class="product-buy">
@@ -555,20 +572,25 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 </div>
 
-<button type="submit" class="button button-primary"><span class="button-label">In je mandje</span></button>
+<button type="submit" class="button button-primary" id="knop-2"><span class="button-label">In je mandje</span></button>
 
 </form>
+
+
+<div class="product-feedback" id="melding-2" role="status"></div>
+
 </div>
 </article>
 
 
-<article class="product-tile">
+<article class="product-tile" id="product-4">
 <div class="product-photo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487" /><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132" /><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42" /><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14" /><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676" /></svg></div>
 <div class="product-body">
 <h3 class="product-name">Desem wit</h3>
 <p class="product-description">Licht en luchtig.</p>
 <p class="product-status">Allergeneninformatie volgt. Je kunt dit product nog niet bestellen.</p>
-<div class="product-buy">
+
+<div class="product-buy" id="bestel-4">
 
 <span class="price">€ 4,50</span>
 
@@ -576,6 +598,10 @@ expression: without_asset_hashes(&gallery_html(&state))
 <button type="button" class="button button-primary" disabled><span class="button-label">In je mandje</span></button>
 
 </div>
+
+
+<div class="product-feedback" id="melding-4" role="status"></div>
+
 </div>
 </article>
 
@@ -649,7 +675,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 
 <section class="cart" id="mandje" aria-labelledby="mandje-titel">
 <h2 class="cart-title" id="mandje-titel"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m15 11-1 9" /><path d="m19 11-4-7" /><path d="M2 11h20" /><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" /><path d="M4.5 15.5h15" /><path d="m5 11 4-7" /><path d="m9 11 1 9" /></svg>Je mandje</h2>
-<div role="status">
+<div id="mandje-melding" role="status">
 
 <div class="alert alert-success" role="status"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" role="img" aria-label="Gelukt"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><p class="alert-text">Je bestelling is geplaatst.</p>
 </div>
@@ -674,6 +700,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <input type="hidden" name="_csrf" value="test-token">
 <input type="hidden" name="product" value="1">
 <input type="hidden" name="aantal-1" value="0">
+<input type="hidden" name="bron" value="mandje">
 
 <button type="submit" class="button button-secondary"><span class="button-label">Weghalen: Desem wit</span></button>
 

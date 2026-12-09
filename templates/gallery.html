@@ -37,7 +37,7 @@
 <nav class="site-nav" aria-label="{{ nav_label }}">
 <a href="#gallery-brand" aria-current="page">{{ layout.t("site-nav-drops")? }}</a>
 <a href="#gallery-brand">{{ layout.t("site-nav-faq")? }}</a>
-<a class="site-nav-basket" href="#gallery-brand">{{ layout.icon("shopping-basket")? }}{{ layout.t("gallery-cart")? }}</a>
+{% call c::basket_link("#gallery-brand", basket_pieces) %}{% endcall %}
 </nav>
 {% call brand::rule() %}{% endcall %}
 </section>
