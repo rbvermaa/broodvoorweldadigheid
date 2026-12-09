@@ -269,20 +269,38 @@ fn needs_tables(
     needs: &IngredientNeeds,
 ) -> Result<NeedsTables, production::Error> {
     let weight = |grams| production::weight(&state.staff_i18n, grams);
+    let any_starter = needs
+        .ingredients
+        .iter()
+        .any(|need| !need.starters.is_empty());
     let mut ingredients = Vec::with_capacity(needs.ingredients.len() + 1);
     for need in &needs.ingredients {
-        ingredients.push(vec![
-            Cell::text(need.ingredient.name.clone()),
-            Cell::number(weight(need.grams)?),
-        ]);
+        let mut row = vec![Cell::text(production::needs::need_name(
+            &state.staff_i18n,
+            need,
+        )?)];
+        if any_starter {
+            row.push(Cell::text(
+                production::needs::need_note(&state.staff_i18n, need)?.unwrap_or_default(),
+            ));
+        }
+        row.push(Cell::number(weight(need.grams)?));
+        ingredients.push(row);
     }
     if !ingredients.is_empty() {
         let sum = needs.ingredients.iter().map(|need| need.grams).sum();
-        ingredients.push(vec![
-            Cell::text(t(state, "needs-sum")),
-            Cell::number(weight(sum)?),
-        ]);
+        let mut row = vec![Cell::text(t(state, "needs-sum"))];
+        if any_starter {
+            row.push(Cell::text(String::new()));
+        }
+        row.push(Cell::number(weight(sum)?));
+        ingredients.push(row);
     }
+    let mut ingredient_head = vec![Cell::text(t(state, "needs-ingredient"))];
+    if any_starter {
+        ingredient_head.push(Cell::text(t(state, "needs-starter-column")));
+    }
+    ingredient_head.push(Cell::number(t(state, "needs-amount")));
     let any_loss = needs.doughs.iter().any(|dough| !dough.loss.is_none());
     let mut doughs = Vec::with_capacity(needs.doughs.len());
     for dough in &needs.doughs {
@@ -341,10 +359,7 @@ fn needs_tables(
         ingredients: Table {
             id: "boodschappen".to_owned(),
             caption: t(state, "needs-title"),
-            head: vec![
-                Cell::text(t(state, "needs-ingredient")),
-                Cell::number(t(state, "needs-amount")),
-            ],
+            head: ingredient_head,
             rows: ingredients,
         },
         doughs: Table {

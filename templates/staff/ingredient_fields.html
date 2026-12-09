@@ -1,5 +1,6 @@
 {#- The fields of an ingredient's page, each saving on its own (ADR 0056). They read
    `v`: backoffice::ingredients::FieldsView. #}
+{% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
 {% import "components/staff.html" as st %}
@@ -36,6 +37,10 @@
 {% call st::autosave("label_name", v.action("label_name"), layout.t("ingredient-label-name")?) %}
 {% call f::field("text", "label_name", layout.t("ingredient-label-name")?, value = v.form.label_name, hint = layout.t("ingredient-label-name-hint")?, autofocus = v.focus == "label_name") %}{% endcall %}
 {% endcall %}
+{%- else if which == "starter_flour" %}
+{% call st::autosave("starter_flour", v.action("starter_flour"), layout.t("ingredient-starter-flour")?) %}
+{% call f::select("starter_flour", layout.t("ingredient-starter-flour")?, v.flours, hint = layout.t("ingredient-starter-flour-hint")?, error = v.errors.get("starter_flour")) %}{% endcall %}
+{% endcall %}
 {%- endif %}
 {% endmacro %}
 
@@ -60,4 +65,21 @@
 </ul>
 {%- endif %}
 {% endcall %}
+{% endmacro %}
+
+{# The flour of a starter: its field when the ingredient is a starter, swapped out of band
+   after the role is saved (`oob`). #}
+{% macro starter_flour(oob) %}
+<div id="starter-flour"{% if oob %} hx-swap-oob="true"{% endif %}>
+{%- if v.starter() %}
+{% call field("starter_flour") %}{% endcall %}
+{%- endif %}</div>
+{% endmacro %}
+
+{# The flour's allergens the starter does not list; `oob` swaps it after a save. #}
+{% macro flour_warning(oob) %}
+<div id="starter-flour-warning"{% if oob %} hx-swap-oob="true"{% endif %}>
+{%- if !v.flour_warning.is_empty() %}
+{% call fb::alert("warning", v.flour_warning) %}{% endcall %}
+{%- endif %}</div>
 {% endmacro %}

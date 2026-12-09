@@ -417,3 +417,123 @@ async fn a_batch_made_with_dough_loss_costs_the_dough_it_mixed(pool: PgPool) {
     // Both batches over their 40 good pieces.
     assert_eq!(costs[&k.bread].cost, Some(cents(52)));
 }
+
+/// Flour 100, water 72, salt 2 and a starter ingredient at 20% (100% hydration) for 20
+/// breads of 900 g on 5 December: 9 278 g flour, 6 680 g water, 186 g salt and 1 856 g
+/// starter. Flour costs €1,00 and salt €1,20; water and the starter have no price.
+async fn starter_batch(conn: &mut PgConnection) -> (BatchId, IngredientId, IngredientId) {
+    let day = days::create(
+        conn,
+        &NewBakeDay {
+            date: date(2026, 12, 5),
+            location_id: DE_PROEF,
+            online_ordering: true,
+            charity_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let flour = ingredient(conn, "Tarwebloem", IngredientRole::Flour).await;
+    let water = ingredient(conn, "Water", IngredientRole::Water).await;
+    let salt = ingredient(conn, "Zeezout", IngredientRole::Other).await;
+    let starter = ingredients::create(
+        conn,
+        &IngredientInput {
+            name: "Desem".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(Pct::from_thousandths(100_000)),
+            supplier_name: String::new(),
+            allergens: BTreeSet::new(),
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let (recipe, version) = store::create(
+        conn,
+        &RecipeInput {
+            name: "Desembrood".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .unwrap();
+    let line = |percent: u32, id| LineInput {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: LinePart::Ingredient(id),
+    };
+    store::save_draft(
+        conn,
+        version.id,
+        &DraftInput {
+            lines: vec![
+                line(100, flour),
+                line(72, water),
+                line(2, salt),
+                line(20, starter),
+            ],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let bread = product(conn, "Desem wit", 900).await;
+    store::link_product(conn, recipe.id, bread).await.unwrap();
+    price(conn, flour, 100, date(2026, 12, 1)).await;
+    price(conn, salt, 120, date(2026, 12, 1)).await;
+    let id = batches::start_manual(conn, day, bread, 20, BAKER, &clock())
+        .await
+        .unwrap();
+    (id, starter, flour)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_fed_with_a_flour_is_priced_from_it(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let (id, starter, flour) = starter_batch(&mut conn).await;
+    let cost = costing::batch_cost(&mut conn, id, date(2026, 12, 5))
+        .await
+        .unwrap();
+    assert_eq!(cost.actual(), None, "the starter has no price");
+    let missing: Vec<IngredientId> = cost
+        .dough
+        .as_ref()
+        .unwrap()
+        .missing()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(missing, [starter], "water costs nothing");
+
+    ingredients::set_starter_flour(&mut conn, starter, Some(flour))
+        .await
+        .unwrap();
+    let cost = costing::batch_cost(&mut conn, id, date(2026, 12, 5))
+        .await
+        .unwrap();
+    // 9 278 g flour at €1,00, 186 g salt at €1,20, and the starter as 928 g flour.
+    assert_eq!(cost.actual(), Some(cents(1043)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_batch_cost_that_was_known_does_not_change(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let (id, starter, flour) = starter_batch(&mut conn).await;
+    price(&mut conn, starter, 300, date(2026, 12, 1)).await;
+    let before = costing::batch_cost(&mut conn, id, date(2026, 12, 5))
+        .await
+        .unwrap();
+    // The starter at its own €3,00: 1 856 g is €5,568.
+    assert_eq!(before.actual(), Some(cents(1507)));
+
+    ingredients::set_starter_flour(&mut conn, starter, Some(flour))
+        .await
+        .unwrap();
+    let after = costing::batch_cost(&mut conn, id, date(2026, 12, 5))
+        .await
+        .unwrap();
+    assert_eq!(after.actual(), before.actual());
+    assert_eq!(after.dough, before.dough);
+}

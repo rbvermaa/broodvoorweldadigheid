@@ -50,6 +50,11 @@ needs-dough-loss = { $net } voor { $n ->
    *[other] { $pieces } stuks
 } + { $pct }% verlies = { $total }
 needs-dough-loss-column = Met deegverlies
+# $starter: een ingrediënt, Desem
+needs-starter-water = Water voor { $starter }
+# $flour en $total zijn gewichten (928 g, 1,856 kg), $starter een ingrediënt
+needs-starter-flour = inclusief { $flour } voor { $total } { $starter }
+needs-starter-column = Voor desems
 needs-builds = Voordegen om aan te maken
 needs-builds-intro = Maak de eerste hoeveelheid aan. De degen gebruiken de tweede en de derde houd je over. In de boodschappenlijst zit ook wat je overhoudt.
 needs-build-preferment = Voordeeg

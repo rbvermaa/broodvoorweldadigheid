@@ -909,3 +909,72 @@ async fn a_day_without_a_deadline_takes_its_batches_at_once(mut conn: PoolConnec
     assert_eq!(needs.basis, Basis::Batches);
     assert_eq!(needs.ingredients[0].grams, 1800);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_fed_with_a_flour_is_on_the_shopping_list_as_that_flour(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
+    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
+    let water = ingredient(&mut conn, "Water", IngredientRole::Water).await;
+    let salt = ingredient(&mut conn, "Zeezout", IngredientRole::Other).await;
+    let starter = ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: "Desem".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(pct(100)),
+            supplier_name: String::new(),
+            allergens: std::collections::BTreeSet::new(),
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let (recipe_id, _) = recipe(
+        &mut conn,
+        "Desembrood",
+        RecipeKind::Dough,
+        &[
+            (LinePart::Ingredient(flour), 100),
+            (LinePart::Ingredient(water), 72),
+            (LinePart::Ingredient(salt), 2),
+            (LinePart::Ingredient(starter), 20),
+        ],
+    )
+    .await;
+    let bread = linked_product(&mut conn, "Desembrood", true, recipe_id).await;
+    extra(&mut conn, &clock, &shop, bread, 20, Purpose::Freezer).await;
+
+    let needs = ingredient_needs(&mut conn, shop.day, &clock).await.unwrap();
+    insta::assert_snapshot!(needs_table(&needs), @r"
+    2026-10-31
+    Desem: 1856 g [(0, 1856)]
+    Tarwebloem: 9278 g [(0, 9278)]
+    Water: 6680 g [(0, 6680)]
+    Zeezout: 186 g [(0, 186)]
+    dough Desembrood v1 18000 g: 20x Desembrood à 900 g
+    ");
+
+    ingredients::set_starter_flour(&mut conn, starter, Some(flour))
+        .await
+        .unwrap();
+    let needs = ingredient_needs(&mut conn, shop.day, &clock).await.unwrap();
+    insta::assert_snapshot!(needs_table(&needs), @r"
+    2026-10-31
+    Tarwebloem: 10206 g [(0, 10206)]
+    Water: 6680 g [(0, 6680)]
+    Zeezout: 186 g [(0, 186)]
+    Desem: 928 g [(0, 928)]
+    dough Desembrood v1 18000 g: 20x Desembrood à 900 g
+    ");
+    assert!(needs.ingredients[3].starter_water);
+    assert_eq!(needs.ingredients[0].starters[0].1, 1856);
+    assert_eq!(
+        needs.doughs[0].grams.total(),
+        18_000,
+        "the weigh sheet is the same"
+    );
+}

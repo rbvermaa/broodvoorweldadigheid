@@ -14,7 +14,8 @@ use jiff::ToSpan;
 use production::costing::{self, BatchCost};
 use recipes::IngredientRole;
 use recipes::cost::{
-    CostError, CostLine, DoughCost, PieceCost, STANDARD_PIECES, UnitPrice, Variance, round_div,
+    CostError, CostLine, DoughCost, PieceCost, PriceSource, STANDARD_PIECES, UnitPrice, Variance,
+    round_div,
 };
 use recipes::history::{self, CostChange, CostEvent};
 use recipes::margin::{self, Health, Margin, ProductMargin};
@@ -109,7 +110,11 @@ fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
         },
         |p| {
             [
-                Cell::text(as_entered(state, p)),
+                Cell::text(match p.source() {
+                    PriceSource::Entered => as_entered(state, p),
+                    PriceSource::Water => t(state, "costing-price-water"),
+                    PriceSource::Flour(_) => t(state, "costing-price-from-flour"),
+                }),
                 Cell::number(money(p.per_kg_cents())),
                 Cell::number(per_gram(p)),
             ]

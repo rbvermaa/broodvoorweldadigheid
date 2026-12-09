@@ -554,3 +554,108 @@ fn erased_customers_come_last_in_a_slot() {
     let seqs: Vec<i32> = orders.iter().map(|o| o.number.seq).collect();
     assert_eq!(seqs, [3, 2, 1]);
 }
+
+/// Flour 100, water 72, salt 2 and a starter ingredient at 20% (100% hydration) fed with
+/// the flour, for 20 pieces of 900 g (ADR 0071).
+fn needs_with_a_fed_starter(fed: bool) -> IngredientNeeds {
+    use std::collections::HashMap;
+
+    use domain::{DoughLoss, IngredientId};
+    use recipes::{Formula, IngredientRef, IngredientRole, Line, Part, Pct};
+
+    let ingredient = |id: i64, name: &str, role, hydration: Option<u32>| IngredientRef {
+        id: IngredientId::new(id),
+        name: name.to_owned(),
+        role,
+        hydration: hydration.map(Pct::from_thousandths),
+    };
+    let line = |part, percent: u32| Line {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: Part::Ingredient(part),
+    };
+    let flour = ingredient(1, "Tarwebloem", IngredientRole::Flour, None);
+    let formula = Formula {
+        lines: vec![
+            line(flour.clone(), 100),
+            line(ingredient(2, "Water", IngredientRole::Water, None), 72),
+            line(ingredient(3, "Zeezout", IngredientRole::Other, None), 2),
+            line(
+                ingredient(4, "Desem", IngredientRole::Starter, Some(100_000)),
+                20,
+            ),
+        ],
+    };
+    let products = vec![DoughProduct {
+        product_id: ProductId::new(1),
+        name: "Desem".to_owned(),
+        pieces: 20,
+        dough_g_per_piece: 900,
+    }];
+    let name = (None, "Desem".to_owned(), 3);
+    let dough = Dough::weigh(&formula, 18_000, DoughLoss::NONE, name, products).unwrap();
+    let flours = if fed {
+        HashMap::from([(IngredientId::new(4), flour)])
+    } else {
+        HashMap::new()
+    };
+    IngredientNeeds {
+        day: day(),
+        basis: Basis::Recipes,
+        ingredients: recipes::buying_list([&dough.grams], &flours),
+        doughs: vec![dough],
+        builds: Vec::new(),
+        missing: Vec::new(),
+    }
+}
+
+#[test]
+fn a_starter_fed_with_a_flour_is_bought_as_flour_and_water() {
+    let needs = needs_with_a_fed_starter(true);
+    let data = paper::needs(&needs, &english()).unwrap();
+    let (document, warnings) = pdf::layout(&pdf::NEEDS, &data).unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    let text = pdf::text(&document);
+    for line in [
+        "Tarwebloem | 10.206 kg\nincludes 928 g for 1.856 kg Desem",
+        "Water for Desem | 928 g",
+        "Water | 6.680 kg",
+        "Total | 18.000 kg",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("Desem | 1.856 kg"), "{text}");
+
+    let dutch = pdf::text(
+        &pdf::layout(&pdf::NEEDS, &paper::needs(&needs, &dutch()).unwrap())
+            .unwrap()
+            .0,
+    );
+    assert!(
+        dutch.contains("Tarwebloem | 10,206 kg\ninclusief 928 g voor 1,856 kg Desem"),
+        "{dutch}"
+    );
+
+    let csv = crate::ingredient_needs_csv(&needs, &english()).unwrap();
+    assert_eq!(
+        csv,
+        "\u{feff}Ingredient;Grams\r\nTarwebloem;10206\r\nWater;6680\r\nZeezout;186\r\nWater for Desem;928\r\n"
+    );
+}
+
+#[test]
+fn a_starter_without_a_flour_reads_as_before() {
+    let needs = needs_with_a_fed_starter(false);
+    let data = paper::needs(&needs, &english()).unwrap();
+    assert!(
+        data["ingredients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i.get("note").is_none())
+    );
+    let csv = crate::ingredient_needs_csv(&needs, &english()).unwrap();
+    assert_eq!(
+        csv,
+        "\u{feff}Ingredient;Grams\r\nDesem;1856\r\nTarwebloem;9278\r\nWater;6680\r\nZeezout;186\r\n"
+    );
+}
