@@ -3,7 +3,7 @@ source: crates/notify/tests/emails.rs
 expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
 ---
 To: sanne@example.org
-Subject: Je bestelling 2026-0042 is bevestigd
+Subject: Bestelling 2026-0042: ophalen za 5 dec 11:00–12:00
 
 Bedankt voor je bestelling!
 
