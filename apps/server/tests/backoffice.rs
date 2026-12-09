@@ -4374,10 +4374,14 @@ async fn picked_up_orders_look_done_and_sort_after_the_open_ones(pool: PgPool) {
     let ticked = counter
         .htmx(&format!("{}/{n}/picked-up", c.list), &[])
         .await;
-    ticked.shows(&format!("<article {anna} class=\"pickup-card pickup-done\">"));
+    ticked.shows(&format!(
+        "<article {anna} class=\"pickup-card pickup-done\">"
+    ));
 
     let after = counter.get(&c.list).await;
-    after.shows(&format!("<article {anna} class=\"pickup-card pickup-done\">"));
+    after.shows(&format!(
+        "<article {anna} class=\"pickup-card pickup-done\">"
+    ));
     after.shows(&format!("<article {klant} class=\"pickup-card\">"));
     after.shows(&format!(
         "<span class=\"pill pill-ok\">{}</span>",
