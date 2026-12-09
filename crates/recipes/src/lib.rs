@@ -3,6 +3,7 @@
 //! bake day (F15), ingredient prices, standard cost, cost history and margins (F16, F16a), the
 //! allergen roll-up (F17), and drafts proposed from recipe photos (F20).
 
+pub mod build;
 pub mod cost;
 mod error;
 pub mod flour;
@@ -19,6 +20,7 @@ pub mod rollup;
 pub mod schedule;
 pub mod wholegrain;
 
+pub use build::{Build, BuildExtra};
 pub use error::Error;
 pub use flour::{Amount, Share};
 pub use formula::{

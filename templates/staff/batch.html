@@ -21,8 +21,13 @@
 {%- for message in messages %}
 {% call fb::alert(message.kind, message.text) %}{% endcall %}
 {%- endfor %}
+{% if !dough_note.is_empty() %}<p>{{ dough_note }}</p>{% endif %}
 {% if let Some(lines) = lines %}{% call tb::table(lines) %}{% endcall %}{% endif %}
 {% if let Some(totals) = totals %}{% call tb::table(totals) %}{% endcall %}{% endif %}
+{% if let Some(builds) = builds %}
+{% call tb::table(builds) %}{% endcall %}
+<p class="field-hint">{{ layout.t("batch-builds-note")? }}</p>
+{% endif %}
 </div>
 {% call m::method(method) %}{% endcall %}
 {% if editable %}

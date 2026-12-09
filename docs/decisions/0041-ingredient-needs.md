@@ -2,6 +2,9 @@
 
 Status: proposed, 2026-11-25
 
+Amended 2026-12-09: a dough weighs pieces × dough per piece plus the dough loss, and what a
+preferment builds extra comes on top of the totals; see ADR 0071.
+
 F15: the ingredient totals of a bake day as a shopping list, on screen under
 `/staff/bake-days/{id}/ingredients` (Production permission), as PDF and as CSV.
 

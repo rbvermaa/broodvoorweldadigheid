@@ -104,6 +104,7 @@ const fn purpose_text(purpose: Purpose) -> &'static str {
         Purpose::Freezer => "production-extra-freezer",
         Purpose::SumUp => "production-extra-sumup",
         Purpose::Samples => "production-extra-samples",
+        Purpose::Spare => "production-extra-spare",
         Purpose::Other => "production-extra-other",
     }
 }
@@ -126,6 +127,7 @@ fn production_table(state: &AppState, list: &ProductionList) -> Table {
             sum.freezer += p.extras.freezer;
             sum.sumup += p.extras.sumup;
             sum.samples += p.extras.samples;
+            sum.spare += p.extras.spare;
             sum.other += p.extras.other;
             let mut row = vec![Cell::text(p.name.clone()), Cell::number(count(p.ordered))];
             row.extend(Purpose::ALL.map(|purpose| Cell::number(count(p.extras.get(purpose)))));
@@ -251,12 +253,14 @@ struct NeedsPage<'a> {
     csv: String,
     ingredients: Table,
     doughs: Table,
+    builds: Table,
     missing: Table,
 }
 
 struct NeedsTables {
     ingredients: Table,
     doughs: Table,
+    builds: Table,
     missing: Table,
 }
 
@@ -279,6 +283,7 @@ fn needs_tables(
             Cell::number(weight(sum)?),
         ]);
     }
+    let any_loss = needs.doughs.iter().any(|dough| !dough.loss.is_none());
     let mut doughs = Vec::with_capacity(needs.doughs.len());
     for dough in &needs.doughs {
         let products: Vec<String> = dough
@@ -292,10 +297,33 @@ fn needs_tables(
                 )
             })
             .collect();
-        doughs.push(vec![
+        let mut row = vec![
             Cell::text(production::needs::dough_name(&state.staff_i18n, dough)?),
             Cell::text(products.join(", ")),
-            Cell::number(weight(dough.grams.total())?),
+        ];
+        if any_loss {
+            row.push(Cell::text(
+                production::needs::loss_note(&state.staff_i18n, dough)?.unwrap_or_default(),
+            ));
+        }
+        row.push(Cell::number(weight(dough.grams.total())?));
+        doughs.push(row);
+    }
+    let mut dough_head = vec![
+        Cell::text(t(state, "needs-recipe")),
+        Cell::text(t(state, "needs-products")),
+    ];
+    if any_loss {
+        dough_head.push(Cell::text(t(state, "needs-dough-loss-column")));
+    }
+    dough_head.push(Cell::number(t(state, "needs-amount")));
+    let mut builds = Vec::with_capacity(needs.builds.len());
+    for build in &needs.builds {
+        builds.push(vec![
+            Cell::text(production::needs::build_name(&state.staff_i18n, build)?),
+            Cell::number(weight(build.build_g())?),
+            Cell::number(weight(build.use_g)?),
+            Cell::number(weight(build.keep_g())?),
         ]);
     }
     let missing = needs
@@ -322,12 +350,19 @@ fn needs_tables(
         doughs: Table {
             id: "degen".to_owned(),
             caption: t(state, "needs-doughs"),
-            head: vec![
-                Cell::text(t(state, "needs-recipe")),
-                Cell::text(t(state, "needs-products")),
-                Cell::number(t(state, "needs-amount")),
-            ],
+            head: dough_head,
             rows: doughs,
+        },
+        builds: Table {
+            id: "aanmaken".to_owned(),
+            caption: t(state, "needs-builds"),
+            head: vec![
+                Cell::text(t(state, "needs-build-preferment")),
+                Cell::number(t(state, "needs-build-build")),
+                Cell::number(t(state, "needs-build-use")),
+                Cell::number(t(state, "needs-build-keep")),
+            ],
+            rows: builds,
         },
         missing: Table {
             id: "geen-recept".to_owned(),
@@ -369,6 +404,7 @@ pub async fn needs_page(
                 csv: format!("{path}/csv"),
                 ingredients: tables.ingredients,
                 doughs: tables.doughs,
+                builds: tables.builds,
                 missing: tables.missing,
             },
         ))

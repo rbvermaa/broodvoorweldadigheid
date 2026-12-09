@@ -355,3 +355,65 @@ async fn a_batch_without_prices_leaves_the_cost_unknown(pool: PgPool) {
     assert_eq!(cost.actual(), None);
     assert_eq!(cost.per_piece, [(k.bread, None)]);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_batch_made_with_dough_loss_costs_the_dough_it_mixed(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let plain = batches::start_manual(&mut conn, k.day, k.bread, 20, BAKER, &clock())
+        .await
+        .unwrap();
+    catalog::company::set_dough_loss(
+        &mut conn,
+        domain::DoughLoss::from_thousandths(1_500).unwrap(),
+    )
+    .await
+    .unwrap();
+    let lossy = batches::start_manual(&mut conn, k.day, k.bread, 20, BAKER, &clock())
+        .await
+        .unwrap();
+    for id in [plain, lossy] {
+        batches::mark_mixed(&mut conn, id, BAKER, &clock())
+            .await
+            .unwrap();
+        bake(&mut conn, id, k.bread, 20, 0).await;
+    }
+    let grams = |cost: &costing::BatchCost| -> u64 {
+        cost.dough
+            .as_ref()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.grams)
+            .sum()
+    };
+
+    let plain = costing::batch_cost(&mut conn, plain, date(2026, 12, 5))
+        .await
+        .unwrap();
+    assert_eq!(grams(&plain), 18_000);
+    // 10 170 g flour at €1,00 and 203 g salt at €1,20.
+    assert_eq!(plain.actual(), Some(cents(1041)));
+    assert_eq!(plain.per_piece, [(k.bread, Some(cents(52)))]);
+    assert_eq!(plain.variance.unwrap().unwrap().yield_loss, Money::ZERO);
+
+    let lossy = costing::batch_cost(&mut conn, lossy, date(2026, 12, 5))
+        .await
+        .unwrap();
+    assert_eq!(grams(&lossy), 18_270);
+    assert_eq!(lossy.good_g, Some(18_000));
+    // 10 322 g flour and 206 g salt: the loss is flour that was used.
+    assert_eq!(lossy.actual(), Some(cents(1057)));
+    assert_eq!(lossy.per_piece, [(k.bread, Some(cents(53)))]);
+    let v = lossy.variance.unwrap().unwrap();
+    assert_eq!(v.standard, cents(1041));
+    assert_eq!(v.yield_loss, cents(16));
+    assert_eq!(v.recipe, Money::ZERO);
+    assert_eq!(v.actual, cents(1057));
+
+    let costs = costing::unit_costs(&mut conn, k.day, &[k.bread])
+        .await
+        .unwrap();
+    // Both batches over their 40 good pieces.
+    assert_eq!(costs[&k.bread].cost, Some(cents(52)));
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,\n            r.dough_g_per_piece,\n            v.version AS \"current_version?\",\n            coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),\n                '{}') AS \"products!\"\n        FROM recipe r\n        LEFT JOIN recipe_version v ON v.id = r.current_version_id\n        LEFT JOIN product p ON p.recipe_id = r.id\n        GROUP BY r.id, v.version\n        ORDER BY lower(r.name), r.id",
+  "query": "UPDATE recipe SET build_extra_g = $2, build_extra_pct_x1000 = $3 WHERE id = $1\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
   "describe": {
     "columns": [
       {
@@ -82,24 +82,44 @@
       },
       {
         "ordinal": 7,
-        "name": "current_version?",
+        "name": "dough_loss_pct_x1000",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recipe_version",
-            "name": "version"
+            "table": "recipe",
+            "name": "dough_loss_pct_x1000"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "products!",
-        "type_info": "TextArray",
-        "origin": "Expression"
+        "name": "build_extra_g",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "build_extra_g"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "build_extra_pct_x1000",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "build_extra_pct_x1000"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int4",
+        "Int4"
+      ]
     },
     "nullable": [
       false,
@@ -109,9 +129,10 @@
       true,
       false,
       true,
-      false,
-      null
+      true,
+      true,
+      true
     ]
   },
-  "hash": "e50c5ab6483808649ef6bcc28fac030f965850b7ab38b2c23985413748d4962d"
+  "hash": "a076c6b2a6a6069c3d5440bd7be3297be66f0769cd7a5621bf5df31a69c16bda"
 }

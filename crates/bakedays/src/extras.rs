@@ -29,11 +29,19 @@ pub enum Purpose {
     Freezer,
     SumUp,
     Samples,
+    /// A piece more than is needed, in case one fails (ADR 0071).
+    Spare,
     Other,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 4] = [Self::Freezer, Self::SumUp, Self::Samples, Self::Other];
+    pub const ALL: [Self; 5] = [
+        Self::Freezer,
+        Self::SumUp,
+        Self::Samples,
+        Self::Spare,
+        Self::Other,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -41,6 +49,7 @@ impl Purpose {
             Self::Freezer => "freezer",
             Self::SumUp => "sumup",
             Self::Samples => "samples",
+            Self::Spare => "spare",
             Self::Other => "other",
         }
     }

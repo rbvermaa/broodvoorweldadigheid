@@ -68,7 +68,7 @@ The MVP gets the bakery selling online. Phase 2 moves recipes and labels into th
 | F5 | Online payment | iDEAL and Wero, cards and Bancontact through Mollie's hosted checkout; status from webhooks | MVP |
 | F6 | Order management | Order list per bake day; edit, cancel and refund; customer notes; audit log | MVP |
 | F7 | Production list | Totals per product per bake day, orders plus extra production, on screen and as PDF | MVP |
-| F7a | Extra production | Add or change pieces per product on any bake day on top of orders, with a purpose (freezer, SumUp sales, samples, other); extras count against capacity so the webshop does not oversell; changeable until the batch is mixed | MVP |
+| F7a | Extra production | Add or change pieces per product on any bake day on top of orders, with a purpose (freezer, SumUp sales, samples, spare, other); extras count against capacity so the webshop does not oversell; changeable until the batch is mixed | MVP |
 | F8 | Pickup list | Orders per customer and time slot; tick off on a phone at pickup | MVP |
 | F9 | Emails | Order confirmation, pickup reminder, cancellation; Dutch templates | MVP |
 | F9a | Drop alerts | Opt-in email list with confirmation by email; people sign up on the site; subscribers hear when a drop's menu is published or ordering opens; one-click unsubscribe. The shop's own alerts are off until the owner switches them on; while they are off the shop links to a newsletter run outside this system and the back office offers each alert as text to copy into it (ADR 0065) | MVP |
@@ -85,7 +85,7 @@ The MVP gets the bakery selling online. Phase 2 moves recipes and labels into th
 | F14 | Recipe versions | Base recipes in baker's percentages with sub-recipes, preferments and hydration, relative to the recipe's own flour (main dough = 100%, owner 2026-11-26); a version freezes once a batch uses it, and editing creates the next version | Phase 2 |
 | F14a | Batches | The baker starts each batch by hand for any quantity; each batch copies the recipe version; the baker adjusts lines and quantities with an optional reason; grams recalculate live; a batch locks when mixed; actual pieces and waste are recorded after baking | Phase 2 |
 | F14b | Promote an adjustment | Save a batch formula as the next recipe version in one action | Phase 2 |
-| F15 | Ingredient needs | Ingredient totals per bake day as a shopping list, including extra production: from recipe versions before cutoff, from batch lines after | Phase 2 |
+| F15 | Ingredient needs | Ingredient totals per bake day as a shopping list, including extra production: from recipe versions before cutoff, from batch lines after. A dough weighs pieces × dough per piece plus the dough loss (bakery setting, 0 to 10%, or the recipe's own; a batch keeps the loss it was made with), and what a preferment builds extra to keep comes on top (ADR 0071) | Phase 2 |
 | F16 | Costing | Standard cost per product, actual cost per batch, and the variance split into recipe, price and yield; ingredient prices with a valid-from date | Phase 2 |
 | F16a | Cost history and margin | Per product: the days its standard cost per piece changed, with the reason (an ingredient price, a recipe version put in use) and the cost before and after; the margin (sale price excl. BTW minus standard cost) as an amount, a percentage and a health of gezond, dun, negatief or onbekend against a threshold in the company settings (default 40%); the cost split by ingredient group | Phase 2 |
 | F17 | Allergen roll-up | Allergens and ingredient text computed from the recipe and approved by the baker; a batch that swaps or adds an ingredient is re-checked and cannot be labelled until any difference is approved | Phase 2 |
@@ -313,7 +313,7 @@ BakeDay          date, online_ordering, charity_id?, menu_publish_at?, opens_at?
                  cancel_message?
 PickupSlot       bake_day_id, location_id, starts_at, ends_at, max_orders?
 BakeDayProduct   bake_day_id, product_id, max_qty?
-ProductionExtra  bake_day_id, product_id, qty, purpose (freezer | sumup | samples | other), note?
+ProductionExtra  bake_day_id, product_id, qty, purpose (freezer | sumup | samples | spare | other), note?
 
 Batch            bake_day_id, recipe_version_id, mix_no, flour_g,
                  status (planned | adjusted | mixed | baked), allergens[],

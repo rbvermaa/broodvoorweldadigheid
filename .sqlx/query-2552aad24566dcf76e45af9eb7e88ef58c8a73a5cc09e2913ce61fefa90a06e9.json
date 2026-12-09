@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id AS \"id!\", p.name_nl AS \"name_nl!\", p.dough_g_per_piece AS \"dough_g_per_piece!\",\n            p.recipe_id,\n            r.current_version_id AS \"version_id?\",\n            EXISTS (SELECT 1 FROM recipe_line l WHERE l.recipe_version_id = r.current_version_id)\n                AS \"has_lines!\"\n        FROM product p LEFT JOIN recipe r ON r.id = p.recipe_id\n        WHERE p.id = ANY($1)",
+  "query": "SELECT p.id AS \"id!\", p.name_nl AS \"name_nl!\", p.dough_g_per_piece AS \"dough_g_per_piece!\",\n            p.recipe_id, r.dough_loss_pct_x1000 AS \"dough_loss?\",\n            r.current_version_id AS \"version_id?\",\n            EXISTS (SELECT 1 FROM recipe_line l WHERE l.recipe_version_id = r.current_version_id)\n                AS \"has_lines!\"\n        FROM product p LEFT JOIN recipe r ON r.id = p.recipe_id\n        WHERE p.id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "dough_loss?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "dough_loss_pct_x1000"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "version_id?",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "has_lines!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -76,8 +87,9 @@
       true,
       true,
       true,
+      true,
       null
     ]
   },
-  "hash": "731bb0f6f656f070da0b92f249165274e25262b64f548273497a600c8864a430"
+  "hash": "2552aad24566dcf76e45af9eb7e88ef58c8a73a5cc09e2913ce61fefa90a06e9"
 }

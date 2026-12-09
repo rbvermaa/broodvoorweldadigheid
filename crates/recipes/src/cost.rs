@@ -225,7 +225,7 @@ pub struct VarianceInput<'a> {
     pub standard: &'a Formula,
     /// The batch's own lines.
     pub actual: &'a Formula,
-    /// Planned dough: planned pieces × dough per piece.
+    /// Planned dough: planned pieces × dough per piece, plus the batch's dough loss.
     pub dough_g: u64,
     /// Good pieces (baked minus waste) × dough per piece.
     pub good_g: u64,
@@ -252,7 +252,7 @@ pub struct Variance {
     pub actual: Money,
     pub recipe: Money,
     pub price: Money,
-    /// Positive when fewer good pieces came out than planned.
+    /// Positive when less dough became good pieces than was mixed: dough loss, waste.
     pub yield_loss: Money,
 }
 

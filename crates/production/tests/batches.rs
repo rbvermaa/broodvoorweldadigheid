@@ -1073,3 +1073,398 @@ async fn a_hydration_change_waits_for_a_starter_being_added_to_a_batch(pool: PgP
     let result = change.await.unwrap();
     assert!(matches!(result, Err(recipes::Error::InUse)), "{result:?}");
 }
+
+fn loss(thousandths: i64) -> domain::DoughLoss {
+    domain::DoughLoss::from_thousandths(thousandths).unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_batch_keeps_the_dough_loss_it_was_made_with(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let start = async |conn: &mut PgConnection| {
+        batches::start_manual(conn, k.day, k.bread, 12, BAKER, &clock())
+            .await
+            .unwrap()
+    };
+
+    let before = start(&mut conn).await;
+    assert_eq!(
+        batches::get(&mut conn, before).await.unwrap().dough_g(),
+        10_800
+    );
+
+    catalog::company::set_dough_loss(&mut conn, loss(1_500))
+        .await
+        .unwrap();
+    let old = batches::get(&mut conn, before).await.unwrap();
+    assert_eq!(old.dough_loss, domain::DoughLoss::NONE);
+    assert_eq!(old.dough_g(), 10_800, "an existing batch does not change");
+
+    let with_loss = start(&mut conn).await;
+    let batch = batches::get(&mut conn, with_loss).await.unwrap();
+    assert_eq!(batch.dough_loss, loss(1_500));
+    assert_eq!(batch.net_dough_g(), 10_800);
+    assert_eq!(batch.dough_g(), 10_962);
+    assert_eq!(batch.outputs[0].dough_g_per_piece, 900);
+    let created = &audit::history(&mut conn, "batch", with_loss.get())
+        .await
+        .unwrap()[0];
+    assert_eq!(
+        created.after.as_ref().unwrap()["dough_loss_pct_x1000"],
+        1_500
+    );
+
+    store::set_dough_loss(&mut conn, k.recipe, Some(loss(3_000)))
+        .await
+        .unwrap();
+    let own = start(&mut conn).await;
+    assert_eq!(
+        batches::get(&mut conn, own).await.unwrap().dough_g(),
+        10_800 + 324,
+        "the recipe's own loss beats the bakery's"
+    );
+    store::set_dough_loss(&mut conn, k.recipe, Some(domain::DoughLoss::NONE))
+        .await
+        .unwrap();
+    let none = start(&mut conn).await;
+    assert_eq!(
+        batches::get(&mut conn, none).await.unwrap().dough_g(),
+        10_800
+    );
+    store::set_dough_loss(&mut conn, k.recipe, None)
+        .await
+        .unwrap();
+    catalog::company::set_dough_loss(&mut conn, loss(5_000))
+        .await
+        .unwrap();
+
+    let made = batches::formulas_for_day(&mut conn, k.day).await.unwrap();
+    let weights: Vec<(u64, u64)> = made.iter().map(|f| (f.net_g, f.dough_g)).collect();
+    assert_eq!(
+        weights,
+        [
+            (10_800, 10_800),
+            (10_800, 10_962),
+            (10_800, 11_124),
+            (10_800, 10_800)
+        ],
+        "no batch follows the setting after it was made"
+    );
+    assert_eq!(made[1].loss, loss(1_500));
+    let scaled = made[1].formula.scale(made[1].dough_g).unwrap();
+    assert_eq!(
+        ingredient_totals(&scaled)
+            .iter()
+            .map(|(_, g)| g)
+            .sum::<u64>(),
+        10_962
+    );
+
+    batches::adjust(
+        &mut conn,
+        with_loss,
+        &Adjustment {
+            lines: Vec::new(),
+            pieces: vec![(k.bread, 20)],
+            reason: None,
+        },
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        batches::get(&mut conn, with_loss).await.unwrap().dough_g(),
+        18_270,
+        "more pieces take the batch's own loss along"
+    );
+
+    let refused = sqlx::query("UPDATE batch SET dough_loss_pct_x1000 = 0 WHERE id = $1")
+        .bind(with_loss.get())
+        .execute(&mut *conn)
+        .await;
+    assert!(refused.is_err(), "also for a writer outside the crate");
+    sqlx::query("UPDATE batch SET notes = 'koud deeg' WHERE id = $1")
+        .bind(with_loss.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+}
+
+/// A dough of flour 100, water 72, salt 2 and a 1:1 levain at 20%, on a product of 900 g
+/// with `pieces` extra pieces on the kitchen's day.
+async fn levain_bread(conn: &mut PgConnection, k: &Kitchen, pieces: u32) -> (ProductId, RecipeId) {
+    let salt = ingredient(conn, "Zout", IngredientRole::Other).await;
+    let line = |percent: u32, part| LineInput {
+        pct: pct(percent),
+        part,
+    };
+    let (levain, levain_version) = store::create(
+        conn,
+        &RecipeInput {
+            name: "Levain".to_owned(),
+            kind: RecipeKind::Preferment,
+        },
+    )
+    .await
+    .unwrap();
+    store::save_draft(
+        conn,
+        levain_version.id,
+        &DraftInput {
+            lines: vec![
+                line(100, LinePart::Ingredient(k.flour)),
+                line(100, LinePart::Ingredient(k.water)),
+            ],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let (recipe, version) = store::create(
+        conn,
+        &RecipeInput {
+            name: "Landbrood".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .unwrap();
+    store::save_draft(
+        conn,
+        version.id,
+        &DraftInput {
+            lines: vec![
+                line(100, LinePart::Ingredient(k.flour)),
+                line(72, LinePart::Ingredient(k.water)),
+                line(2, LinePart::Ingredient(salt)),
+                line(20, LinePart::Sub(levain_version.id)),
+            ],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let bread = product(conn, "Landbrood", 900).await;
+    store::link_product(conn, recipe.id, bread).await.unwrap();
+    extra(conn, k.day, bread, pieces).await;
+    (bread, levain.id)
+}
+
+fn grams_of(needs: &production::IngredientNeeds, name: &str) -> u64 {
+    needs
+        .ingredients
+        .iter()
+        .find(|n| n.ingredient.name == name)
+        .map_or(0, |n| n.grams)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn needs_add_the_loss_to_the_dough_and_show_what_a_levain_keeps(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (bread, levain) = levain_bread(&mut conn, &k, 20).await;
+    let clock = clock();
+
+    let plain = production::ingredient_needs(&mut conn, k.day, &clock)
+        .await
+        .unwrap();
+    assert_eq!(plain.doughs.len(), 1);
+    assert_eq!(plain.doughs[0].loss, domain::DoughLoss::NONE);
+    assert_eq!(plain.doughs[0].grams.total(), 18_000);
+    assert_eq!(plain.builds, vec![]);
+    assert_eq!(
+        (grams_of(&plain, "Tarwebloem"), grams_of(&plain, "Water")),
+        (9_278 + 928, 6_680 + 928)
+    );
+
+    store::set_build_extra(&mut conn, levain, Some(recipes::BuildExtra::Grams(100)))
+        .await
+        .unwrap();
+    let kept = production::ingredient_needs(&mut conn, k.day, &clock)
+        .await
+        .unwrap();
+    assert_eq!(
+        kept.doughs, plain.doughs,
+        "the extra never changes the dough"
+    );
+    assert_eq!(kept.builds.len(), 1);
+    let build = &kept.builds[0];
+    assert_eq!((build.name.as_str(), build.version), ("Levain", 1));
+    assert_eq!(
+        (build.build_g(), build.use_g, build.keep_g()),
+        (1_956, 1_856, 100)
+    );
+    assert_eq!(
+        (grams_of(&kept, "Tarwebloem"), grams_of(&kept, "Water")),
+        (9_278 + 928 + 50, 6_680 + 928 + 50)
+    );
+    assert_eq!(
+        kept.ingredients.iter().map(|n| n.grams).sum::<u64>(),
+        18_100
+    );
+
+    catalog::company::set_dough_loss(&mut conn, loss(1_500))
+        .await
+        .unwrap();
+    let lossy = production::ingredient_needs(&mut conn, k.day, &clock)
+        .await
+        .unwrap();
+    assert_eq!(lossy.doughs[0].net_g, 18_000);
+    assert_eq!(lossy.doughs[0].loss, loss(1_500));
+    assert_eq!(lossy.doughs[0].grams.total(), 18_270);
+    assert_eq!(lossy.doughs[0].products[0].dough_g_per_piece, 900);
+    assert_eq!(lossy.builds[0].use_g, 1_883);
+    assert_eq!(
+        lossy.ingredients.iter().map(|n| n.grams).sum::<u64>(),
+        18_370
+    );
+
+    extras::add(
+        &mut conn,
+        k.day,
+        bread,
+        &ExtraInput {
+            qty: 1,
+            purpose: Purpose::Spare,
+            note: None,
+        },
+        &Orders::new(&clock),
+    )
+    .await
+    .unwrap();
+    let spare = production::ingredient_needs(&mut conn, k.day, &clock)
+        .await
+        .unwrap();
+    assert_eq!(spare.doughs[0].pieces(), 21);
+    assert_eq!(spare.doughs[0].net_g, 21 * 900);
+    assert_eq!(spare.doughs[0].grams.total(), 18_900 + 284);
+    let list = production::production_list(&mut conn, k.day).await.unwrap();
+    assert_eq!(list.products[0].extras.spare, 1);
+    assert_eq!(list.products[0].to_bake(), 21);
+    assert_eq!(
+        batches::unbatched(&mut conn, k.day).await.unwrap(),
+        [(bread, "Landbrood".to_owned(), 21)]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn after_the_deadline_needs_take_each_batchs_own_loss(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (bread, levain) = levain_bread(&mut conn, &k, 20).await;
+    store::set_build_extra(
+        &mut conn,
+        levain,
+        Some(recipes::BuildExtra::pct(10_000).unwrap()),
+    )
+    .await
+    .unwrap();
+    catalog::company::set_dough_loss(&mut conn, loss(1_500))
+        .await
+        .unwrap();
+    batches::start_manual(&mut conn, k.day, bread, 12, BAKER, &clock())
+        .await
+        .unwrap();
+    catalog::company::set_dough_loss(&mut conn, loss(4_000))
+        .await
+        .unwrap();
+
+    let late = FakeClock::new("2026-12-05T05:00:00Z".parse().unwrap());
+    let needs = production::ingredient_needs(&mut conn, k.day, &late)
+        .await
+        .unwrap();
+    let doughs: Vec<(bool, u64, domain::DoughLoss, u64)> = needs
+        .doughs
+        .iter()
+        .map(|d| (d.batch.is_some(), d.net_g, d.loss, d.grams.total()))
+        .collect();
+    assert_eq!(
+        doughs,
+        [
+            (true, 10_800, loss(1_500), 10_962),
+            (false, 7_200, loss(4_000), 7_488),
+        ],
+        "the batch keeps its loss, the pieces in no batch follow the setting"
+    );
+    assert_eq!(needs.builds.len(), 1);
+    let build = &needs.builds[0];
+    assert_eq!(build.parts.len(), 2);
+    assert_eq!(build.use_g, build.parts.iter().map(|(_, g)| g).sum::<u64>());
+    assert_eq!(build.keep_g(), (build.use_g + 5) / 10);
+    assert_eq!(
+        needs.ingredients.iter().map(|n| n.grams).sum::<u64>(),
+        10_962 + 7_488 + build.keep_g()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recipe_keeps_its_dough_loss_and_build_extra(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let fresh = store::get(&mut conn, k.recipe).await.unwrap();
+    assert_eq!((fresh.dough_loss, fresh.build_extra), (None, None));
+
+    let set = store::set_dough_loss(&mut conn, k.recipe, Some(loss(2_500)))
+        .await
+        .unwrap();
+    assert_eq!(set.dough_loss, Some(loss(2_500)));
+    for extra in [
+        recipes::BuildExtra::Grams(100),
+        recipes::BuildExtra::pct(12_500).unwrap(),
+    ] {
+        let set = store::set_build_extra(&mut conn, k.recipe, Some(extra))
+            .await
+            .unwrap();
+        assert_eq!(set.build_extra, Some(extra));
+        assert_eq!(
+            store::build_extras(&mut conn, &[k.recipe, RecipeId::new(999_999)])
+                .await
+                .unwrap(),
+            std::collections::HashMap::from([(k.recipe, extra)])
+        );
+    }
+    let stored = store::get(&mut conn, k.recipe).await.unwrap();
+    assert_eq!(stored.dough_loss, Some(loss(2_500)));
+    assert_eq!(stored.current_version_id, fresh.current_version_id);
+    let listed = store::list(&mut conn).await.unwrap();
+    assert_eq!(listed[0].recipe, stored);
+
+    let cleared = store::set_build_extra(&mut conn, k.recipe, None)
+        .await
+        .unwrap();
+    assert_eq!(cleared.build_extra, None);
+    assert_eq!(
+        store::build_extras(&mut conn, &[k.recipe]).await.unwrap(),
+        std::collections::HashMap::new()
+    );
+    assert_eq!(
+        store::set_dough_loss(&mut conn, k.recipe, None)
+            .await
+            .unwrap()
+            .dough_loss,
+        None
+    );
+    assert!(matches!(
+        store::set_dough_loss(&mut conn, RecipeId::new(999_999), None).await,
+        Err(recipes::Error::NotFound)
+    ));
+    assert!(matches!(
+        store::set_build_extra(&mut conn, RecipeId::new(999_999), None).await,
+        Err(recipes::Error::NotFound)
+    ));
+    for refused in [
+        "UPDATE recipe SET build_extra_g = 10, build_extra_pct_x1000 = 1000",
+        "UPDATE recipe SET build_extra_g = 0",
+        "UPDATE recipe SET build_extra_pct_x1000 = 150",
+        "UPDATE recipe SET dough_loss_pct_x1000 = 10100",
+    ] {
+        assert!(
+            sqlx::query(refused).execute(&mut *conn).await.is_err(),
+            "{refused}"
+        );
+    }
+}
