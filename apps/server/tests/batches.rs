@@ -1687,6 +1687,25 @@ async fn every_bake_record_field_saves_on_its_own_after_baking(pool: PgPool) {
     assert_eq!(after.outputs, before.outputs);
     assert_eq!(after.status, Status::Baked);
 
+    let hours_cleared = baker
+        .post_htmx(
+            &format!("{batch}/veld/bulk"),
+            &[("bulk_hours", ""), ("bulk_minutes", "30")],
+        )
+        .await;
+    assert_eq!(hours_cleared.status, StatusCode::OK);
+    hours_cleared.shows(r#"name="bulk_hours" value="""#);
+    assert_eq!(record_of(&pool, id).await.bulk_minutes, Some(30));
+    let bulk_cleared = baker
+        .post_htmx(
+            &format!("{batch}/veld/bulk"),
+            &[("bulk_hours", ""), ("bulk_minutes", "")],
+        )
+        .await;
+    assert_eq!(bulk_cleared.status, StatusCode::OK);
+    bulk_cleared.shows(r#"name="bulk_minutes" value="""#);
+    assert_eq!(record_of(&pool, id).await.bulk_minutes, None);
+
     let plain = baker
         .post(&format!("{batch}/veld/result"), &[("result", "")])
         .await;

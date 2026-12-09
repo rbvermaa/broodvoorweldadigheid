@@ -544,10 +544,12 @@ pub async fn months(
                 .or_insert_with(|| summary(entry.day))
                 .entries += 1;
         }
-        months.push(Month {
-            month,
-            days: days.into_values().rev().collect(),
-        });
+        if !days.is_empty() {
+            months.push(Month {
+                month,
+                days: days.into_values().rev().collect(),
+            });
+        }
         bound = Some(month);
     }
     let older = if months.len() == limit && latest_day_before(&mut tx, now, bound).await?.is_some()
@@ -854,7 +856,8 @@ async fn record_events(
 ) -> Result<(), Error> {
     let rows = sqlx::query!(
         r#"SELECT b.id, b.bake_day_id, (b.code_date - date 'epoch') AS "code_days!", b.mix_no,
-            r.name AS recipe, a.after ->> 'field' AS "field!", a.after ->> 'value' AS "value!",
+            r.name AS recipe, a.after ->> 'field' AS "field!",
+            COALESCE(a.after ->> 'value', '') AS "value!",
             (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
         FROM audit_log a
         JOIN batch b ON b.id = a.entity_id
@@ -862,7 +865,6 @@ async fn record_events(
         JOIN recipe r ON r.id = v.recipe_id
         WHERE a.entity = 'batch' AND a.action = 'record'
             AND a.after ->> 'field' IN ('result', 'next_time')
-            AND COALESCE(a.after ->> 'value', '') <> ''
             AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
             AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
         ORDER BY a.at, a.id"#,
@@ -891,12 +893,15 @@ async fn record_events(
                 link: format!("/staff/bake-days/{}/batches/{}", row.bake_day_id, row.id),
                 scheduled: false,
             });
-        event.at = at;
+        if !row.value.is_empty() {
+            event.at = at;
+        }
         if let Subject::BatchRecord {
             rating, next_time, ..
         } = &mut event.subject
         {
             match row.field.as_str() {
+                "result" if row.value.is_empty() => *rating = None,
                 "result" => {
                     *rating = Some(Rating::from_code(&row.value).ok_or_else(|| {
                         Error::Corrupt(format!("audit_log bake result {}", row.value))
@@ -906,7 +911,12 @@ async fn record_events(
             }
         }
     }
-    events.extend(lines.into_values());
+    events.extend(lines.into_values().filter(|event| {
+        !matches!(
+            &event.subject,
+            Subject::BatchRecord { rating: None, next_time, .. } if next_time.is_empty()
+        )
+    }));
     Ok(())
 }
 

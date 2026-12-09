@@ -1358,6 +1358,13 @@ async fn a_result_or_next_time_in_a_bake_record_gets_one_line_a_day(pool: PgPool
         ),
         (Change::Oven("240 °C".to_owned()), "2026-12-05T12:03:00Z"),
         (Change::Rating(Some(Rating::Poor)), "2026-12-06T08:00:00Z"),
+        (Change::Rating(None), "2026-12-06T09:00:00Z"),
+        (
+            Change::NextTime("Meer water".to_owned()),
+            "2026-12-06T10:00:00Z",
+        ),
+        (Change::Rating(Some(Rating::Good)), "2026-12-07T07:00:00Z"),
+        (Change::Rating(None), "2026-12-07T07:30:00Z"),
         (Change::NextTime(String::new()), "2026-12-07T08:00:00Z"),
     ] {
         record::save(&mut conn, batch, change, anna, &clock(at))
@@ -1414,10 +1421,14 @@ async fn a_result_or_next_time_in_a_bake_record_gets_one_line_a_day(pool: PgPool
     let [event] = second.as_slice() else {
         panic!("{second:?}");
     };
-    assert!(matches!(
-        &event.subject,
-        Subject::BatchRecord { rating: Some(Rating::Poor), next_time, .. } if next_time.is_empty()
-    ));
+    assert_eq!(event.at, ts("2026-12-06T10:00:00Z"));
+    assert!(
+        matches!(
+            &event.subject,
+            Subject::BatchRecord { rating: None, next_time, .. } if next_time == "Meer water"
+        ),
+        "a cleared result is left out: {event:?}"
+    );
     let cleared = journal::day(&mut conn, &now, date(2026, 12, 7))
         .await
         .unwrap();

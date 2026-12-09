@@ -410,6 +410,14 @@ pub async fn save_field(
                     shown_form.next_time.clone_from(&form.next_time);
                     shown_form.notes.clone_from(&form.notes);
                 }
+                if field == Field::Bulk {
+                    form.bulk_hours
+                        .trim()
+                        .clone_into(&mut shown_form.bulk_hours);
+                    form.bulk_minutes
+                        .trim()
+                        .clone_into(&mut shown_form.bulk_minutes);
+                }
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
                     field: field.slug(),
