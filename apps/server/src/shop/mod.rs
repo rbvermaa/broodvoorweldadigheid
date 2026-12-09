@@ -53,9 +53,12 @@ pub fn routes() -> Router<AppState> {
         .route("/bestelling/{token}", get(order::page))
 }
 
-/// The checkout POST, which the server rate limits (spec, Security).
+/// The checkout POST and "Betaal opnieuw", which the server rate limits together (spec,
+/// Security; ADR 0074).
 pub fn checkout_routes() -> Router<AppState> {
-    Router::new().route("/drops/{id}/bestellen", post(checkout::submit))
+    Router::new()
+        .route("/drops/{id}/bestellen", post(checkout::submit))
+        .route("/bestelling/{token}/betalen", post(order::pay_again))
 }
 
 /// Mollie's webhook: no session and no CSRF token, since Mollie cannot send one. It

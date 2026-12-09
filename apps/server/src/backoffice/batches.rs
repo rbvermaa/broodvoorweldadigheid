@@ -34,6 +34,8 @@ use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
 
+mod record;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/staff/bake-days/{id}/batches", get(page))
@@ -59,6 +61,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/staff/bake-days/{id}/batches/{batch}/promote",
             post(promote),
+        )
+        .route(
+            "/staff/bake-days/{id}/batches/{batch}/veld/{field}",
+            post(record::save_field),
         )
 }
 
@@ -395,6 +401,9 @@ struct BatchPage<'a> {
     promote_action: String,
     label_links: Vec<(String, String)>,
     method: MethodView,
+    /// The bake record (ADR 0072); `v` for its field macros.
+    v: record::RecordView,
+    last: Option<record::LastTime>,
 }
 
 /// What the baker posted, applied to the batch as far as it reads; with the errors of the
@@ -810,6 +819,11 @@ enum BatchAnswer {
     },
     /// A change the batch refused as it is; the text says why.
     Refused(String),
+    /// A bake record field that did not save, without htmx.
+    Record {
+        form: record::RecordForm,
+        errors: Errors,
+    },
 }
 
 fn posted_or(raw: &[(String, String)], name: &str, fallback: String) -> String {
@@ -980,6 +994,7 @@ async fn render_batch(
     let mut adjusting = None;
     let mut refused = None;
     let mut query = Fields::default();
+    let mut record_form = None;
     match answer {
         BatchAnswer::Plain { saved: s, query: q } => {
             saved = s;
@@ -989,6 +1004,7 @@ async fn render_batch(
         BatchAnswer::Add { form, errors } => add = (form, errors),
         BatchAnswer::Actuals { raw, error } => actuals = (raw, error),
         BatchAnswer::Refused(text) => refused = Some(text),
+        BatchAnswer::Record { form, errors } => record_form = Some((form, errors)),
     }
     let batch = adjusting.as_ref().map_or(&stored, |p| &p.batch);
     let Weighed {
@@ -1066,6 +1082,8 @@ async fn render_batch(
         },
     )
     .await?;
+    let v = record::view(state, day, stored.id, record_form).await?;
+    let last = record::last_time(state, stored.id).await?;
     let code = stored.code.to_string();
     Ok(pages::render(
         state,
@@ -1115,6 +1133,8 @@ async fn render_batch(
                 }),
             promoted,
             promote_action: format!("{path}/promote"),
+            v,
+            last,
             method,
             label_links: stored
                 .outputs

@@ -1,0 +1,8 @@
+{#- One field of the bake record after a save (ADR 0056): the field; after a refusal an
+   error toast. -#}
+{% import "components/staff.html" as st %}
+{% import "staff/batch_record_fields.html" as rf %}
+{% call rf::field(field) %}{% endcall %}
+{%- if !toast.is_empty() %}
+{% call st::toast(toast_id, toast, "error", toast_href, layout.t("toast-to-field")?) %}{% endcall %}
+{%- endif %}

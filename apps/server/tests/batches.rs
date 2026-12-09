@@ -382,11 +382,19 @@ async fn counter_staff_cannot_see_or_change_batches(pool: PgPool) {
         format!("{batch}/mixed"),
         format!("{batch}/actuals"),
         format!("{batch}/promote"),
+        format!("{batch}/veld/notes"),
     ] {
-        let reply = counter.post(&path, &[("pieces", "10")]).await;
+        let reply = counter
+            .post(&path, &[("pieces", "10"), ("notes", "Te warm")])
+            .await;
         assert_eq!(reply.status, StatusCode::FORBIDDEN, "{path}");
     }
     assert_eq!(stored(&pool, id).await.status, Status::Planned);
+    assert_eq!(
+        stored(&pool, id).await.notes,
+        "",
+        "the record did not change"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -406,11 +414,19 @@ async fn changes_need_the_csrf_token(pool: PgPool) {
         format!("{batch}/mixed"),
         format!("{batch}/actuals"),
         format!("{batch}/promote"),
+        format!("{batch}/veld/notes"),
     ] {
-        let reply = baker.post_raw(&path, &[("pieces", "10")]).await;
+        let reply = baker
+            .post_raw(&path, &[("pieces", "10"), ("notes", "Te warm")])
+            .await;
         assert_eq!(reply.status, StatusCode::FORBIDDEN, "{path}");
     }
     assert_eq!(stored(&pool, id).await.status, Status::Planned);
+    assert_eq!(
+        stored(&pool, id).await.notes,
+        "",
+        "the record did not change"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1547,4 +1563,354 @@ async fn flour_set_to_zero_still_warns_and_can_be_restored(pool: PgPool) {
         .await
         .redirects_to(&format!("{path}?opgeslagen=1"));
     assert_eq!(stored(&pool, id).await.lines[0].actual_pct, Pct::HUNDRED);
+}
+
+async fn record_of(pool: &PgPool, id: BatchId) -> production::record::Record {
+    let mut conn = pool.acquire().await.expect("conn");
+    production::record::get(&mut conn, id)
+        .await
+        .expect("record")
+}
+
+async fn mixed_and_baked(pool: &PgPool, b: &Bakery, id: BatchId, clock: &FakeClock) {
+    let mut conn = pool.acquire().await.expect("conn");
+    let actor = orders::audit::Actor::System("test");
+    batches::mark_mixed(&mut conn, id, actor, clock)
+        .await
+        .expect("mixed");
+    batches::record_actuals(
+        &mut conn,
+        id,
+        &[batches::Actual {
+            product_id: b.bread,
+            pieces: 10,
+            waste: 0,
+        }],
+        actor,
+        clock,
+    )
+    .await
+    .expect("actuals");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_bake_record_field_saves_on_its_own_after_baking(pool: PgPool) {
+    use production::record::{Rating, Record};
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    mixed_and_baked(&pool, &b, id, &app.clock).await;
+    let before = stored(&pool, id).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+
+    let page = baker.get(&batch).await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows(&english("batch-record-title"));
+    for field in [
+        "dough_temp",
+        "water_temp",
+        "room_temp",
+        "bulk",
+        "oven",
+        "result",
+        "next_time",
+        "notes",
+    ] {
+        page.shows(&format!(
+            r#"id="veld-{field}" method="post" action="{batch}/veld/{field}""#
+        ));
+    }
+    page.shows(r#"inputmode="decimal""#);
+
+    for (field, values, shown) in [
+        (
+            "dough_temp",
+            vec![("dough_temp", "25,5")],
+            r#"value="25.5""#,
+        ),
+        (
+            "water_temp",
+            vec![("water_temp", "-1.5")],
+            r#"value="-1.5""#,
+        ),
+        ("room_temp", vec![("room_temp", "21")], r#"value="21.0""#),
+        (
+            "bulk",
+            vec![("bulk_hours", "4"), ("bulk_minutes", "30")],
+            r#"value="30""#,
+        ),
+        (
+            "oven",
+            vec![("oven", " 240 °C, steam ")],
+            r#"value="240 °C, steam""#,
+        ),
+        (
+            "result",
+            vec![("result", "okay")],
+            r#"value="okay" selected"#,
+        ),
+        (
+            "next_time",
+            vec![("next_time", "Shorter bulk ")],
+            "Shorter bulk </textarea>",
+        ),
+        (
+            "notes",
+            vec![("notes", "Cold kitchen")],
+            "Cold kitchen</textarea>",
+        ),
+    ] {
+        let reply = baker
+            .post_htmx(&format!("{batch}/veld/{field}"), &values)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}: {}", reply.text);
+        reply.shows(&format!(r#"id="veld-{field}""#));
+        reply.shows(shown);
+        reply.lacks("toast-error");
+    }
+    assert_eq!(
+        record_of(&pool, id).await,
+        Record {
+            dough_temp: Some(255),
+            water_temp: Some(-15),
+            room_temp: Some(210),
+            bulk_minutes: Some(270),
+            oven: "240 °C, steam".to_owned(),
+            rating: Some(Rating::Okay),
+            next_time: "Shorter bulk".to_owned(),
+            notes: "Cold kitchen".to_owned(),
+        }
+    );
+    let after = stored(&pool, id).await;
+    assert_eq!(after.lines, before.lines);
+    assert_eq!(after.outputs, before.outputs);
+    assert_eq!(after.status, Status::Baked);
+
+    let hours_cleared = baker
+        .post_htmx(
+            &format!("{batch}/veld/bulk"),
+            &[("bulk_hours", ""), ("bulk_minutes", "30")],
+        )
+        .await;
+    assert_eq!(hours_cleared.status, StatusCode::OK);
+    hours_cleared.shows(r#"name="bulk_hours" value="""#);
+    assert_eq!(record_of(&pool, id).await.bulk_minutes, Some(30));
+    let bulk_cleared = baker
+        .post_htmx(
+            &format!("{batch}/veld/bulk"),
+            &[("bulk_hours", ""), ("bulk_minutes", "")],
+        )
+        .await;
+    assert_eq!(bulk_cleared.status, StatusCode::OK);
+    bulk_cleared.shows(r#"name="bulk_minutes" value="""#);
+    assert_eq!(record_of(&pool, id).await.bulk_minutes, None);
+
+    let plain = baker
+        .post(&format!("{batch}/veld/result"), &[("result", "")])
+        .await;
+    plain.redirects_to(&format!("{batch}#bakverslag"));
+    assert_eq!(record_of(&pool, id).await.rating, None);
+
+    let unknown = baker
+        .post_htmx(&format!("{batch}/veld/status"), &[("status", "planned")])
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bake_record_field_that_does_not_read_says_why_next_to_it(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+    let long = "x".repeat(201);
+    for (field, values, error) in [
+        (
+            "dough_temp",
+            vec![("dough_temp", "warm")],
+            english("batch-record-error-temp"),
+        ),
+        (
+            "dough_temp",
+            vec![("dough_temp", "61")],
+            english("batch-record-error-temp"),
+        ),
+        (
+            "water_temp",
+            vec![("water_temp", "-6")],
+            english("batch-record-error-temp"),
+        ),
+        (
+            "bulk",
+            vec![("bulk_hours", "4"), ("bulk_minutes", "75")],
+            english("batch-record-error-bulk"),
+        ),
+        (
+            "bulk",
+            vec![("bulk_hours", "73"), ("bulk_minutes", "")],
+            english("batch-record-error-bulk"),
+        ),
+        (
+            "oven",
+            vec![("oven", long.as_str())],
+            english_with("batch-record-error-long", &[("n", "200")]),
+        ),
+    ] {
+        let reply = baker
+            .post_htmx(&format!("{batch}/veld/{field}"), &values)
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}: {}",
+            reply.text
+        );
+        reply.shows(&error);
+        reply.shows(r#"aria-invalid="true""#);
+        reply.shows(&format!(r#"id="toast-veld-{field}""#));
+        reply.shows(values[0].1);
+    }
+    assert!(record_of(&pool, id).await.is_empty());
+
+    let plain = baker
+        .post(&format!("{batch}/veld/room_temp"), &[("room_temp", "hot")])
+        .await;
+    assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+    plain.shows(&english("batch-record-error-temp"));
+    plain.shows(r#"value="hot""#);
+    plain.shows(&english("batch-adjust-title"));
+
+    let warm = baker
+        .post_htmx(&format!("{batch}/veld/dough_temp"), &[("dough_temp", "45")])
+        .await;
+    assert_eq!(warm.status, StatusCode::OK);
+    warm.shows(&english("batch-record-warm-dough"));
+    assert_eq!(record_of(&pool, id).await.dough_temp, Some(450));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_room_field_shows_the_kitchen_temperature_of_the_journal(pool: PgPool) {
+    let app = app(pool.clone());
+    app.clock.set("2026-12-05T06:00:00Z".parse().expect("now"));
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+    let hint = english_with("batch-record-room-hint", &[("temp", "19.5")]);
+    baker.get(&batch).await.lacks(&hint);
+    let mut conn = pool.acquire().await.expect("conn");
+    let staff: i64 = sqlx::query_scalar("SELECT id FROM staff_user LIMIT 1")
+        .fetch_one(&mut *conn)
+        .await
+        .expect("staff");
+    production::journal::add(
+        &mut conn,
+        app.clock.as_ref(),
+        domain::StaffUserId::new(staff),
+        &production::journal::EntryInput {
+            day: jiff::civil::date(2026, 12, 5),
+            note: String::new(),
+            kitchen_temp_tenths_c: Some(195),
+            humidity_pct: None,
+        },
+    )
+    .await
+    .expect("note");
+    drop(conn);
+    baker.get(&batch).await.shows(&hint);
+    assert_eq!(record_of(&pool, id).await.room_temp, None, "only shown");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn last_time_shows_the_latest_earlier_record_of_the_recipe(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let first = manual_batch(&pool, &b, &app.clock).await;
+    let second = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let date = Translator::english()
+        .expect("English texts")
+        .short_date(jiff::civil::date(2026, 12, 5));
+    let title = english_with("batch-last-title", &[("code", "261205-1"), ("date", &date)]);
+
+    let page = baker.get(&batch_path(b.day, second)).await;
+    page.lacks(r#"id="vorige-keer""#);
+    page.lacks(&english("batch-last-link"));
+
+    let first_path = batch_path(b.day, first);
+    for (field, values) in [
+        ("dough_temp", vec![("dough_temp", "26")]),
+        ("bulk", vec![("bulk_hours", "5"), ("bulk_minutes", "5")]),
+        ("result", vec![("result", "poor")]),
+        ("next_time", vec![("next_time", "Colder water")]),
+    ] {
+        let reply = baker
+            .post_htmx(&format!("{first_path}/veld/{field}"), &values)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}");
+    }
+    let page = baker.get(&batch_path(b.day, second)).await;
+    page.shows(r#"id="vorige-keer""#);
+    page.shows(&title);
+    page.shows(&english_with("batch-record-temp", &[("temp", "26.0")]));
+    page.shows(&english_with(
+        "batch-record-bulk-time",
+        &[("h", "5"), ("m", "05")],
+    ));
+    page.shows(&english("batch-record-result-poor"));
+    page.shows("Colder water");
+    page.shows(&format!(r#"<a href="{first_path}">"#));
+    let top = page.text.find(r#"id="vorige-keer""#).expect("last time");
+    let record = page.text.find(r#"id="bakverslag""#).expect("record");
+    assert!(top < record, "last time is near the top");
+
+    baker.get(&first_path).await.lacks(r#"id="vorige-keer""#);
+
+    let recipe = stored(&pool, first).await.recipe_id;
+    let recipe_page = baker.get(&format!("/staff/recipes/{}", recipe.get())).await;
+    assert_eq!(recipe_page.status, StatusCode::OK);
+    recipe_page.shows(&english("recipe-next-time"));
+    recipe_page.shows("Colder water");
+    recipe_page.shows(&english_with(
+        "recipe-next-time-from",
+        &[("code", "261205-1")],
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_result_and_next_time_get_a_line_in_the_journal(pool: PgPool) {
+    let app = app(pool.clone());
+    app.clock.set("2026-12-05T15:00:00Z".parse().expect("now"));
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+    for (field, values) in [
+        ("dough_temp", vec![("dough_temp", "25")]),
+        ("result", vec![("result", "good")]),
+        ("next_time", vec![("next_time", "More steam")]),
+    ] {
+        let reply = baker
+            .post_htmx(&format!("{batch}/veld/{field}"), &values)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{field}");
+    }
+    let detail = format!(
+        "{}; {}",
+        english_with("logboek-record-result", &[("result", "good")]),
+        english_with("logboek-record-next-time", &[("text", "More steam")])
+    );
+    let line = english_with(
+        "logboek-event-batch-recorded",
+        &[
+            ("code", "261205-1"),
+            ("recipe", "Desembrood"),
+            ("detail", &detail),
+        ],
+    );
+    let journal = baker.get("/staff/logboek/2026-12-05").await;
+    assert_eq!(journal.status, StatusCode::OK);
+    journal.shows(&line);
 }

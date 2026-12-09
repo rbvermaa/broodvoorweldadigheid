@@ -416,6 +416,9 @@ pub struct RecipeDetails {
     /// Opens the page at the dough weight at which the lines weigh what the photos say;
     /// `None` when the photos gave no weights.
     pub source_weight: Option<Link>,
+    /// The latest "Next time" note of a batch of this recipe (ADR 0072): the note, and a
+    /// link to its batch.
+    pub next_time: Option<(String, Link)>,
 }
 
 const LABEL_MODES: [(&str, Option<bool>, &str); 3] = [
@@ -569,10 +572,28 @@ async fn details(state: &AppState, staff: &Staff, recipe: &Recipe) -> Step<Recip
     let source_dough = store::source_dough(&mut conn, recipe.id)
         .await
         .map_err(|e| fail(state, &e))?;
+    let next_time = production::record::latest_next_time(&mut conn, recipe.id)
+        .await
+        .map_err(|e| fail(state, &e))?;
     drop(conn);
     let sources = sources(state, recipe.id).await?;
     let path = recipe_path(recipe.id);
     Ok(RecipeDetails {
+        next_time: next_time.map(|earlier| {
+            let link = Link {
+                href: format!(
+                    "/staff/bake-days/{}/batches/{}",
+                    earlier.bake_day_id.get(),
+                    earlier.batch_id.get()
+                ),
+                label: t_with(
+                    state,
+                    "recipe-next-time-from",
+                    &[("code", earlier.code.to_string())],
+                ),
+            };
+            (earlier.record.next_time, link)
+        }),
         source_weight: source_dough.map(|grams| Link {
             href: format!("{path}?gewicht={grams}"),
             label: t_with(

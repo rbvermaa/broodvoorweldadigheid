@@ -386,9 +386,10 @@ impl<'a> Composer<'a> {
         }));
         blocks.push(Block::Paragraph(self.t("email-questions", &[])?));
         let parts = Parts {
-            subject: self.t(
+            subject: self.order_subject(
                 "email-order-confirmation-subject",
-                &[("number", number.to_owned())],
+                number,
+                &order.pickup,
             )?,
             heading: self.t("email-order-confirmation-heading", &[])?,
             greeting: self.greeting(order.to.name.as_deref())?,
@@ -415,7 +416,7 @@ impl<'a> Composer<'a> {
             Block::Paragraph(self.t("email-questions", &[])?),
         ];
         let parts = Parts {
-            subject: self.t("email-on-account-subject", &[("number", number.to_owned())])?,
+            subject: self.order_subject("email-on-account-subject", number, &order.pickup)?,
             heading: self.t("email-on-account-heading", &[])?,
             greeting: self.greeting(order.to.name.as_deref())?,
             blocks,
@@ -963,6 +964,17 @@ impl<'a> Composer<'a> {
             Some(name) => self.t("email-greeting", &[("name", name.to_owned())]),
             None => self.t("email-greeting-anonymous", &[]),
         }
+    }
+
+    fn order_subject(&self, id: &str, number: &str, pickup: &Pickup) -> Result<String, I18nError> {
+        self.t(
+            id,
+            &[
+                ("number", number.to_owned()),
+                ("day", self.i18n.short_date(self.zone.date(pickup.starts))),
+                ("range", self.zone.time_range(pickup.starts, pickup.ends)?),
+            ],
+        )
     }
 
     fn day_and_range(&self, pickup: &Pickup) -> Result<(String, String), I18nError> {

@@ -14,6 +14,7 @@ mod holds;
 pub mod limits;
 pub mod manage;
 pub mod order;
+mod pay_again;
 mod payment;
 mod pickup;
 pub mod privacy;
@@ -33,10 +34,11 @@ pub use details::{
 pub use error::Error;
 pub use holds::{cancel_pending, release_expired_holds};
 pub use order::{CancelReason, Channel, Order, OrderLine, OrderNumber, OrderStatus, PaymentMode};
+pub use pay_again::{MAX_PAYMENTS, NextPayment, OPEN_GRACE, Unpayable, next_payment, payability};
 pub use payment::{
-    DonationAllocation, PaidOutcome, Payment, PaymentReceived, RefundReason, allocations,
-    latest_payment_status, mark_paid, payment_order, payment_started, record_payment_status,
-    refunds_due,
+    DonationAllocation, PaidOutcome, Payment, PaymentReceived, PaymentState, RefundReason,
+    allocations, latest_payment_status, mark_paid, payment_order, payment_started, payments_of,
+    record_payment_status, refunds_due,
 };
 pub use pickup::{mark_picked_up, undo_picked_up};
 pub use refunds::{

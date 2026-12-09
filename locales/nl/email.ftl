@@ -29,7 +29,7 @@ email-vat = BTW { $rate }% over { $net }
 email-refund = We storten { $amount } terug. Het kan een paar werkdagen duren voor het op je rekening staat.
 email-questions = Vragen? Beantwoord deze mail, dan helpen we je verder.
 
-email-order-confirmation-subject = Je bestelling { $number } is bevestigd
+email-order-confirmation-subject = Bestelling { $number }: ophalen { $day } { $range }
 email-order-confirmation-heading = Bedankt voor je bestelling!
 email-order-confirmation-intro = We gaan voor je bakken. Hieronder zie je wat je hebt besteld en wanneer je het kunt ophalen.
 email-order-confirmation-charity = Alles wat je voor deze Bread Drop betaalt, gaat naar { $charity }.
@@ -37,7 +37,7 @@ email-order-confirmation-saved = Je bewaart je donatie voor later. Kies vóór {
 email-order-confirmation-choose = Kies een goed doel
 email-order-confirmation-status = Bekijk je bestelling
 
-email-on-account-subject = Je bestelling { $number } op rekening is bevestigd
+email-on-account-subject = Bestelling { $number } op rekening: ophalen { $day } { $range }
 email-on-account-heading = Bedankt voor je bestelling!
 email-on-account-intro = We gaan voor je bakken. Hieronder zie je wat je op rekening hebt besteld en wanneer je het kunt ophalen.
 email-on-account-invoice = Je hoeft nu niets te betalen. Deze bestelling komt op je volgende factuur.
