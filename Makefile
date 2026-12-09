@@ -215,7 +215,7 @@ server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
 up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
-	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: no $(SECRETS_DIR)/mollie-api-key; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
+	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: $(SECRETS_DIR)/mollie-api-key is missing or empty; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
 	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)

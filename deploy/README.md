@@ -51,12 +51,15 @@ others, as the SMTP password is:
     (umask 022; cat > deploy/secrets/mollie-api-key)    # paste, Enter, Ctrl-D
     make down && make up
 
-Use the `test_` key from the Mollie dashboard for the local stack: payments go to Mollie's
-test mode. The live shop needs the `live_` key; the server refuses a `test_` key there.
-Without the file the local stack and `make smoke` run as before: the shop
-shows drops, checkout says payments are not possible right now, and the server log says
+Locally, only ever use the `test_` key: the local stack also accepts a `live_` key, which
+would take real payments. Mollie cannot reach the webhook at a local address, so a local
+order does not turn paid by itself. The live shop needs the `live_` key; the server refuses
+a `test_` key there.
+
+Without the file the local stack and `make smoke` run as before: the shop shows drops,
+checkout says payments are not possible right now, and the server log says
 "MOLLIE_API_KEY_FILE is not set". In production mode (`PROD=1`) `make up` stops without the
-file, and a server started another way refuses a live address without a key.
+file, and a server started another way does not start on a live address without a key.
 
 ## Staff sign-in by email link (F13)
 
