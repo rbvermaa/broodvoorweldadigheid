@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::time::Duration;
 
 use reqwest::Url;
@@ -53,6 +54,8 @@ pub enum ConfigError {
     Incomplete(&'static str, &'static str),
     #[error("{0} is not an http(s) URL: {1}")]
     BaseUrl(&'static str, String),
+    #[error("{0} is plain http while an API key is set for it; use https, or a localhost address")]
+    PlainHttpWithKey(&'static str),
     #[error("{0} is not a positive number of seconds: {1}")]
     Timeout(&'static str, String),
     /// The key has characters an HTTP header cannot carry; the value is never shown.
@@ -97,11 +100,15 @@ impl Config {
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
             .ok_or_else(|| ConfigError::BaseUrl(names.base_url, base_url.clone()))?;
+        let api_key = api_key(names.api_key, get(names.api_key))?;
+        if api_key.is_some() && base_url.scheme() == "http" && !is_this_machine(&base_url) {
+            return Err(ConfigError::PlainHttpWithKey(names.base_url));
+        }
         Ok(Some(Self {
             base_url,
             model: model.trim().to_owned(),
             timeout: timeout(names.timeout, get(names.timeout))?,
-            api_key: api_key(names.api_key, get(names.api_key))?,
+            api_key,
             label: get(names.label).map(|label| label.trim().to_owned()),
         }))
     }
@@ -112,6 +119,18 @@ impl Config {
         Url::parse(&format!("{root}/v1/chat/completions"))
             .map_err(|_| ConfigError::BaseUrl("base URL", self.base_url.to_string()))
     }
+}
+
+fn is_this_machine(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    host == "localhost"
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `None` when unset.
@@ -266,5 +285,52 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(config.timeout, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_key_is_only_sent_over_https_or_to_this_machine() {
+        let with_key = |url: &str| {
+            named(
+                &AI2,
+                &[
+                    ("AI2_BASE_URL", url),
+                    ("AI2_MODEL", "m"),
+                    ("AI2_API_KEY", "hz-key"),
+                ],
+            )
+        };
+        for remote in [
+            "http://inference.example/v1",
+            "http://192.168.1.20:8081",
+            "http://host.docker.internal:8081",
+            "http://localhost.example",
+        ] {
+            assert_eq!(
+                with_key(remote),
+                Err(ConfigError::PlainHttpWithKey("AI2_BASE_URL")),
+                "{remote}"
+            );
+        }
+        for allowed in [
+            "https://inference.example/v1",
+            "http://localhost:8081",
+            "http://127.0.0.1:8081",
+            "http://127.0.0.2",
+            "http://[::1]:8081",
+        ] {
+            assert!(with_key(allowed).unwrap().is_some(), "{allowed}");
+        }
+        assert!(
+            vars(&[(BASE_URL, "http://host.docker.internal:8081"), (MODEL, "m")])
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_refusal_names_the_variable_but_not_the_key() {
+        let message = ConfigError::PlainHttpWithKey("AI2_BASE_URL").to_string();
+        assert!(message.contains("AI2_BASE_URL"), "{message}");
+        assert!(message.contains("https"), "{message}");
     }
 }

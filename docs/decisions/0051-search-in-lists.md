@@ -12,6 +12,7 @@ without JavaScript, ignores case and accents and keeps the term in the URL.
 | Bread Drops | Date written out ("2 december", "zaterdag 5") or as numbers ("02-12"), location, charity |
 | Orders (`/staff/orders`) | The Bread Drops by date only |
 | Orders of one Bread Drop | Order number, customer name, email; only the number once the customer was erased (F12). The status and location filters are kept |
+| Pickup list of one Bread Drop (F8) | Order number, customer name; only the number once the customer was erased. Slots without a hit are hidden; the picked-up counts stay those of the whole slot |
 
 | Choice | Why |
 |---|---|

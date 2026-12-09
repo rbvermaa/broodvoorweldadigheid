@@ -1,10 +1,12 @@
-{# Form fields. kind: text, email, number, money, whole (a whole number typed as text, so
+{# Form fields. kind: text, email, tel, number, money, whole (a whole number typed as text, so
    `25.000` reaches the server as typed) or textarea. `readonly` (text and textarea) shows a
-   text to select and copy; `rows` is the height of a textarea. #}
-{% macro label(name, label, required, currency = false) %}
+   text to select and copy; `rows` is the height of a textarea. `autocomplete` (text, email,
+   tel) tells the browser what to fill in, such as name, email or tel. `optional` says in
+   the label that the field may stay empty. #}
+{% macro label(name, label, required, currency = false, optional = false) %}
 <label class="field-label" for="{{ name }}">{{ label }}
 {%- if currency %} <span class="visually-hidden">{{ layout.t("field-currency")? }}</span>{% endif %}
-{%- if required %} <span class="field-required" aria-hidden="true">({{ layout.t("field-required")? }})</span>{% endif %}</label>
+{%- if required %} <span class="field-required" aria-hidden="true">({{ layout.t("field-required")? }})</span>{% else if optional %} <span class="field-required">({{ layout.t("field-optional")? }})</span>{% endif %}</label>
 {% endmacro %}
 
 {% macro help(name, hint, error) %}
@@ -19,9 +21,9 @@
 {%- if disabled %} disabled{% endif %}
 {%- endmacro %}
 
-{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false, readonly = false, rows = "3") %}
+{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false, readonly = false, rows = "3", autocomplete = "", optional = false) %}
 <div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
-{% call label(name, label, required, kind == "money") %}{% endcall %}
+{% call label(name, label, required, kind == "money", optional) %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
 {%- if kind == "textarea" %}
 <textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
@@ -32,7 +34,7 @@
 {%- else if kind == "number" %}
 <input class="field-input field-input-number" type="number" inputmode="numeric" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else %}
-<input class="field-input" type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
+<input class="field-input" type="{{ kind }}"{% if !autocomplete.is_empty() %} autocomplete="{{ autocomplete }}"{% endif %} id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- endif %}
 </div>
 {% endmacro %}
@@ -40,12 +42,12 @@
 {# A required select with a single option chooses it. An optional select cannot tell a stored
    empty choice from a fresh form, so it does so only when the caller sets choose_only; it
    keeps the empty option either way. The flags arrive as bool or &bool; clone() reads both. #}
-{% macro select(name, label, options, hint = "", error = "", required = false, disabled = false, choose_only = false) %}
+{% macro select(name, label, options, hint = "", error = "", required = false, disabled = false, choose_only = false, autofocus = false) %}
 {%- let only = options.len() == 1 && (required.clone() || choose_only.clone()) %}
 <div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call label(name, label, required) %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
-<select class="field-input" id="{{ name }}" name="{{ name }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
+<select class="field-input" id="{{ name }}" name="{{ name }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- if !only || !required %}
 <option value="">{{ layout.t("select-placeholder")? }}</option>
 {%- endif %}

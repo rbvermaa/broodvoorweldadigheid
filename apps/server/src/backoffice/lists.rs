@@ -22,8 +22,8 @@ use tower_sessions::Session;
 
 use super::bake_days::{self, day_path};
 use super::{
-    Flash, Outcome, Rejection, Step, fail, invalid_status, is_htmx, layout, not_found, path_id,
-    require, t, t_with,
+    Flash, Outcome, Rejection, Search, SearchBox, Step, fail, invalid_status, is_htmx, layout,
+    not_found, path_id, require, t, t_with,
 };
 use crate::components::{ApprovedAllergens, Cell, ListedIngredient, Table, listed};
 use crate::pages::{self, Layout};
@@ -478,12 +478,17 @@ pub struct OrderCard {
     pub status: String,
     pub picked_up: bool,
     pub action: String,
+    /// `hx-select-oob` of the tick form: the counts a tick changes.
+    pub counts: String,
     pub saved: bool,
     pub error: String,
 }
 
 pub struct SlotSection {
     pub heading: String,
+    /// "12 of 30 picked up", or empty for a slot without orders.
+    pub progress: String,
+    pub progress_id: String,
     pub orders: Vec<OrderCard>,
 }
 
@@ -496,6 +501,8 @@ struct PickupPage<'a> {
     pdf: String,
     saved: bool,
     problem: String,
+    progress: String,
+    search: SearchBox,
     slots: Vec<SlotSection>,
     allergens: Vec<ProductAllergens>,
 }
@@ -599,7 +606,31 @@ fn status_text(order: &PickupOrder) -> &'static str {
     }
 }
 
-fn card(state: &AppState, list: &str, order: &PickupOrder, answer: Option<&Answer>) -> OrderCard {
+fn progress<'a>(state: &AppState, orders: impl IntoIterator<Item = &'a PickupOrder>) -> String {
+    let (done, total) = orders.into_iter().fold((0_u64, 0_u64), |(done, total), o| {
+        (done + u64::from(o.picked_up), total + 1)
+    });
+    if total == 0 {
+        return String::new();
+    }
+    t_with(
+        state,
+        "pickup-list-progress",
+        &[("done", count(done)), ("total", count(total))],
+    )
+}
+
+fn progress_id(slot: &production::SlotPickups) -> String {
+    format!("voortgang-{}", slot.slot.id.get())
+}
+
+fn card(
+    state: &AppState,
+    list: &str,
+    counts: &str,
+    order: &PickupOrder,
+    answer: Option<&Answer>,
+) -> OrderCard {
     let n = order.order_id.get();
     let answer = answer.filter(|a| a.order == order.order_id);
     let phone = order.customer_phone.clone().unwrap_or_default();
@@ -634,9 +665,15 @@ fn card(state: &AppState, list: &str, order: &PickupOrder, answer: Option<&Answe
             "{list}/{n}/{}",
             if order.picked_up { "undo" } else { "picked-up" }
         ),
+        counts: counts.to_owned(),
         saved: answer.is_some_and(|a| a.saved),
         error: answer.map(|a| a.error.clone()).unwrap_or_default(),
     }
+}
+
+enum Shown<'a> {
+    Page { saved: bool, search: &'a Search },
+    Tick { answer: Answer, htmx: bool },
 }
 
 async fn render_pickups(
@@ -644,39 +681,64 @@ async fn render_pickups(
     session: &Session,
     status: StatusCode,
     day: &BakeDay,
-    saved: bool,
-    answer: Option<Answer>,
-    htmx: bool,
+    shown: Shown<'_>,
 ) -> Outcome {
+    let unfiltered = Search::default();
+    let (saved, search, answer, htmx) = match shown {
+        Shown::Page { saved, search } => (saved, search, None, false),
+        Shown::Tick { answer, htmx } => (false, &unfiltered, Some(answer), htmx),
+    };
     let list = load_pickups(state, day).await?;
     let path = pickup_path(day);
     let zone = i18n::Amsterdam::new();
-    let slots = list
+    let searching = !search.text().is_empty();
+    let mut found = 0;
+    let slots: Vec<SlotSection> = list
         .slots
         .iter()
-        .map(|slot| SlotSection {
-            heading: t_with(
-                state,
-                "pickup-list-slot",
-                &[
-                    (
-                        "day",
-                        state.staff_i18n.short_date(zone.date(slot.slot.starts_at)),
-                    ),
-                    (
-                        "range",
-                        zone.time_range(slot.slot.starts_at, slot.slot.ends_at)
-                            .unwrap_or_default(),
-                    ),
-                    ("location", slot.location.clone()),
-                ],
-            ),
-            orders: slot
+        .map(|slot| {
+            let id = progress_id(slot);
+            let counts = format!("#voortgang, #{id}");
+            let mut orders: Vec<&PickupOrder> = slot
                 .orders
                 .iter()
-                .map(|order| card(state, &path, order, answer.as_ref()))
-                .collect(),
+                .filter(|o| {
+                    let number = o.number.to_string();
+                    if o.customer_erased {
+                        search.matches(&[&number])
+                    } else {
+                        search.matches(&[&number, &o.customer_name])
+                    }
+                })
+                .collect();
+            orders.sort_by_key(|o| o.picked_up);
+            found += orders.len();
+            SlotSection {
+                heading: t_with(
+                    state,
+                    "pickup-list-slot",
+                    &[
+                        (
+                            "day",
+                            state.staff_i18n.short_date(zone.date(slot.slot.starts_at)),
+                        ),
+                        (
+                            "range",
+                            zone.time_range(slot.slot.starts_at, slot.slot.ends_at)
+                                .unwrap_or_default(),
+                        ),
+                        ("location", slot.location.clone()),
+                    ],
+                ),
+                progress: progress(state, &slot.orders),
+                progress_id: id,
+                orders: orders
+                    .into_iter()
+                    .map(|order| card(state, &path, &counts, order, answer.as_ref()))
+                    .collect(),
+            }
         })
+        .filter(|slot| !searching || !slot.orders.is_empty())
         .collect();
     let shown = |id: OrderId| {
         list.slots
@@ -703,6 +765,8 @@ async fn render_pickups(
             pdf: format!("{path}/pdf"),
             saved,
             problem,
+            progress: progress(state, list.slots.iter().flat_map(|s| &s.orders)),
+            search: search.view(state, &path, found),
             slots,
             allergens: pickup_allergens(state, &list).await?,
         },
@@ -730,6 +794,7 @@ pub async fn pickup_page(
     session: Session,
     Path(id): Path<String>,
     Query(flash): Query<Flash>,
+    Query(search): Query<Search>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::PickupList)?;
@@ -739,9 +804,10 @@ pub async fn pickup_page(
             &session,
             StatusCode::OK,
             &day,
-            flash.saved(),
-            None,
-            false,
+            Shown::Page {
+                saved: flash.saved(),
+                search: &search,
+            },
         )
         .await
     };
@@ -837,9 +903,7 @@ async fn tick(
                     &session,
                     StatusCode::OK,
                     &day,
-                    false,
-                    Some(answer),
-                    true,
+                    Shown::Tick { answer, htmx: true },
                 )
                 .await
             }
@@ -855,9 +919,10 @@ async fn tick(
                     &session,
                     status,
                     &day,
-                    false,
-                    Some(answer),
-                    is_htmx(&headers),
+                    Shown::Tick {
+                        answer,
+                        htmx: is_htmx(&headers),
+                    },
                 )
                 .await
             }

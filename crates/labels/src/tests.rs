@@ -211,6 +211,33 @@ fn csv_rows_for_the_niimbot_import() {
 }
 
 #[test]
+fn csv_text_cannot_start_a_formula() {
+    let mut label = granola();
+    label.product = "=HYPERLINK(\"https://example.org\")".to_owned();
+    label.ingredients = vec![
+        ingredient("@SUM(1)", false),
+        ingredient("-havervlokken", true),
+    ];
+    label.business.name = "+Bakkerij".to_owned();
+    let csv = csv(
+        &[CsvRow {
+            label: &label,
+            copies: 24,
+            file: "261205-2-product.png",
+        }],
+        &T,
+    )
+    .unwrap();
+    let row = csv.lines().nth(1).unwrap();
+    assert_eq!(
+        row,
+        "261205-2-product.png;Productetiket;\"'=HYPERLINK(\"\"https://example.org\"\")\";\
+         '@SUM(1), -HAVERVLOKKEN;melk, sesamzaad;350 g;03-02-2027;;Droog en koel bewaren.;\
+         261205-2;'+Bakkerij, Voorbeeldlaan 1, 1234 AB Voorbeeld;24"
+    );
+}
+
+#[test]
 fn best_before_counts_calendar_days() {
     assert_eq!(
         best_before(date(2026, 12, 5), 90).unwrap(),

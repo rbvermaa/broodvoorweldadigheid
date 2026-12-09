@@ -592,3 +592,45 @@ async fn a_key_in_json_escapes_is_removed_after_decoding() {
     }
     assert!(!failure.to_string().contains(CLAUDE_KEY));
 }
+
+fn redirect() -> Reply {
+    Reply {
+        location: Some("/elsewhere".to_owned()),
+        ..Reply::new(307, "")
+    }
+}
+
+#[tokio::test]
+async fn no_provider_follows_a_redirect() {
+    let (claude_server, claude) = claude(vec![redirect()]).await;
+    let (gemini_server, gemini) = gemini(vec![redirect()]).await;
+    let hosted_server = MockServer::start(vec![redirect()]).await;
+    let hosted = Providers {
+        local2: Some(Config {
+            base_url: hosted_server.base_url().parse().unwrap(),
+            model: "glm-5.3-flash".to_owned(),
+            timeout: Duration::from_secs(5),
+            api_key: ApiKey::new(HETZNER_KEY),
+            label: None,
+        }),
+        ..Providers::default()
+    }
+    .provider(AiProvider::Local2)
+    .unwrap()
+    .unwrap();
+
+    for (provider, server) in [
+        (claude, claude_server),
+        (gemini, gemini_server),
+        (hosted, hosted_server),
+    ] {
+        let failure = recipe::extract(&provider, &images()).await.unwrap_err();
+        assert!(
+            matches!(failure.error, Error::Status { status: 307, .. }),
+            "{:?}: {:?}",
+            provider.kind(),
+            failure.error
+        );
+        assert_eq!(server.received().len(), 1, "{:?}", provider.kind());
+    }
+}

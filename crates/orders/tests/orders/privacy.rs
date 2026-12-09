@@ -482,3 +482,93 @@ async fn an_erase_waits_for_a_checkout_of_the_same_customer_and_sees_its_order(p
     ordering.commit().await.unwrap();
     assert_eq!(task.await.unwrap().unwrap(), Erase::OpenOrders);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_contact_details_of_an_order_and_a_customer_end_with_the_erase(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let mut me = guest("Sanne@Example.org");
+    me.phone = Some(" 06 1234 5678 ".to_owned());
+    let order = checkout(
+        &mut conn,
+        &clock,
+        &cart(&shop, &[(bread, 1, None)]),
+        &me,
+        shop.slot,
+        OrderedBy::Guest,
+    )
+    .await
+    .unwrap();
+    let mut other = guest("sanne@example.org");
+    other.name = "Sanne de Vries".to_owned();
+    let second = checkout(
+        &mut conn,
+        &clock,
+        &cart(&shop, &[(bread, 1, None)]),
+        &other,
+        shop.slot,
+        OrderedBy::Guest,
+    )
+    .await
+    .unwrap();
+
+    let typed = orders::Contact {
+        name: "Test Klant".to_owned(),
+        email: "sanne@example.org".to_owned(),
+        phone: Some("06 1234 5678".to_owned()),
+    };
+    assert_eq!(
+        orders::contact_of_order(&mut conn, order.id).await.unwrap(),
+        Some(typed.clone()),
+        "what was typed for this order"
+    );
+    assert_eq!(
+        orders::contact_of_order(&mut conn, second.id)
+            .await
+            .unwrap()
+            .map(|c| (c.name, c.phone)),
+        Some(("Sanne de Vries".to_owned(), None))
+    );
+    assert_eq!(
+        orders::contact_of_customer(&mut conn, order.customer_id)
+            .await
+            .unwrap(),
+        Some(typed),
+        "a later guest order does not change the customer"
+    );
+    assert_eq!(
+        orders::contact_of_order(&mut conn, domain::OrderId::new(9999))
+            .await
+            .unwrap(),
+        None
+    );
+
+    sqlx::query("UPDATE \"order\" SET status = 'cancelled', cancel_reason = 'hold_expired' WHERE customer_id = $1")
+        .bind(order.customer_id.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let erased = privacy::erase(
+        &mut conn,
+        order.customer_id,
+        Actor::Customer(order.customer_id),
+        clock.now(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(erased, Erase::Erased { .. }), "{erased:?}");
+    assert_eq!(
+        orders::contact_of_order(&mut conn, order.id).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        orders::contact_of_customer(&mut conn, order.customer_id)
+            .await
+            .unwrap(),
+        None
+    );
+}

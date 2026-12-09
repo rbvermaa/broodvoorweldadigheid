@@ -191,6 +191,7 @@ fn shell(
     }
     let guarded = guarded(
         Router::new()
+            .route("/.well-known/security.txt", get(security::security_txt))
             .route("/static/{*name}", get(assets::serve))
             .merge(open)
             .merge(sessioned),

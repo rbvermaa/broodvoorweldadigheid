@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
-use i18n::{Amsterdam, I18nError, Translator, decimal, money, numeric_date, time, time_range};
+use i18n::{
+    Amsterdam, I18nError, Translator, decimal, money, numeric_date, spreadsheet_text, time,
+    time_range,
+};
 use jiff::Timestamp;
 use jiff::civil::{date, time as t};
 
@@ -48,6 +51,23 @@ fn negative_money_puts_the_sign_after_the_euro() {
 fn numeric_date_is_dd_mm_yyyy() {
     assert_eq!(numeric_date(date(2026, 12, 5)), "05-12-2026");
     assert_eq!(numeric_date(date(2027, 1, 31)), "31-01-2027");
+}
+
+#[test]
+fn spreadsheet_text_cannot_start_a_formula() {
+    for formula in [
+        "=HYPERLINK(\"https://example.org\")",
+        "+31 6",
+        "-2+3",
+        "@SUM(A1)",
+        "\tvolkoren",
+        "\rvolkoren",
+    ] {
+        assert_eq!(spreadsheet_text(formula), format!("'{formula}"));
+    }
+    for text in ["Desem", "", "Spelt = lekker", " =1", "1,50", "'quoted"] {
+        assert_eq!(spreadsheet_text(text), text);
+    }
 }
 
 #[test]

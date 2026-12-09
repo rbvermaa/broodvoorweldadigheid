@@ -23,7 +23,7 @@
 {%- if signed_in %}
 <p>{{ layout.t("votes-signed-in")? }}</p>
 {%- else %}
-{% call f::field("email", "email", layout.t("votes-email")?, value = email, hint = layout.t("votes-email-hint")?, error = errors.email, required = true) %}{% endcall %}
+{% call f::field("email", "email", layout.t("votes-email")?, value = email, hint = layout.t("votes-email-hint")?, error = errors.email, required = true, autocomplete = "email") %}{% endcall %}
 {%- endif %}
 {% call f::field("textarea", "wens", layout.t("votes-wish")?, value = wish, hint = layout.t("votes-wish-hint")?, error = errors.wish) %}{% endcall %}
 {% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}

@@ -25,7 +25,7 @@ pub use checkout::{
     HOLD, OrderedBy, check_customer, checkout, checkout_in_shop, checkout_on_account,
     checkout_replacing, same_as_order, slot_orders,
 };
-pub use customer::CustomerInput;
+pub use customer::{Contact, CustomerInput, contact_of_customer, contact_of_order};
 pub use details::{
     OrderDetails, PickupDetails, awaiting_pickup, awaiting_pickup_in_slot, details,
     lock_awaiting_pickup, slots_in_use,

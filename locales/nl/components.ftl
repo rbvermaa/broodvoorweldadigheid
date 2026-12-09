@@ -1,5 +1,6 @@
 # Texts of the components in templates/components/.
 field-required = verplicht
+field-optional = niet verplicht
 field-error-label = Fout:
 field-currency = in euro
 stepper-less = Eén minder

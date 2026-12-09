@@ -8,12 +8,13 @@ use axum::response::{IntoResponse, Redirect, Response};
 use bakedays::calendar::PublicDrop;
 use bakedays::{BakeDayStatus, PublicStatus, days};
 use domain::{
-    BakeDayId, CharityId, IdempotencyKey, NewPayment, OrderId, PaymentMethod, PickupSlotId,
+    BakeDayId, CharityId, CustomerId, IdempotencyKey, NewPayment, OrderId, PaymentMethod,
+    PickupSlotId,
 };
 use i18n::{Amsterdam, FluentArgs};
 use orders::donations::{self, DonationChoice};
 use orders::limits::SHOP_MAX_QTY;
-use orders::{Cart, CartError, CustomerInput, Error as OrderError, Order, OrderStatus};
+use orders::{Cart, CartError, Contact, CustomerInput, Error as OrderError, Order, OrderStatus};
 use sqlx::{Acquire, PgConnection};
 use tower_sessions::Session;
 
@@ -21,6 +22,7 @@ use super::{
     cart, drop_path, drop_view, find_drop, load_session, save_cart, server_error, session_cart,
 };
 use crate::components::{self, Message, PickupWindow, SelectOption};
+use crate::customer_session::{self, CUSTOMER_KEY};
 use crate::pages::{self, Layout};
 use crate::rate_limit::ClientIp;
 use crate::state::AppState;
@@ -37,6 +39,21 @@ struct CheckoutPage<'a> {
     /// Where the donation goes, on a charity drop (F4d).
     donation: Option<DonationField>,
     message: Option<Message>,
+    /// The fields that need attention, in the order of the form, for the links in the alert.
+    invalid: Vec<InvalidField>,
+    /// The id of the first field with an error, which gets autofocus; empty for none.
+    focus: String,
+    /// The 1-based pickup window that gets autofocus; 0 for none.
+    pickup_focus: usize,
+    pay_label: String,
+    pay_note: String,
+    /// Where "Wis gegevens" posts, when the form shows a guest's remembered details.
+    forget: Option<String>,
+}
+
+struct InvalidField {
+    target: String,
+    label: String,
 }
 
 struct DonationField {
@@ -46,6 +63,10 @@ struct DonationField {
 
 const DROP_CHARITY: &str = "drop";
 const SAVE: &str = "bewaren";
+/// The last order a guest placed in this browser: its name, email and phone fill in the
+/// next checkout. Only the id is kept; the details are read from the order, so an erase
+/// (F12) also ends them.
+pub(crate) const LAST_ORDER_KEY: &str = "last_order";
 
 /// What the customer typed, and a Dutch message per field that is wrong.
 #[derive(Default)]
@@ -61,9 +82,21 @@ struct Fields {
     phone_error: String,
     slot_error: String,
     donation_error: String,
+    /// Filled in from the last order of a guest in this browser.
+    remembered: bool,
 }
 
 impl Fields {
+    fn from_contact(contact: Contact, remembered: bool) -> Self {
+        Self {
+            name: contact.name,
+            email: contact.email,
+            phone: contact.phone.unwrap_or_default(),
+            remembered,
+            ..Self::default()
+        }
+    }
+
     fn from_form(form: &HashMap<String, String>) -> Self {
         let get = |key: &str| form.get(key).cloned().unwrap_or_default();
         Self {
@@ -206,6 +239,76 @@ async fn donation_choice(
     })
 }
 
+/// The fields with an error, in the order of the form, the id of the first one, and the
+/// pickup window that gets focus when the pickup slot comes first: the chosen one if it can
+/// still be chosen, else the first that is not full. With every window full none gets focus.
+fn invalid_fields(
+    state: &AppState,
+    form: &Fields,
+    windows: &[PickupWindow],
+) -> (Vec<InvalidField>, String, usize) {
+    let open = windows
+        .iter()
+        .position(|window| window.selected && !window.is_full())
+        .or_else(|| windows.iter().position(|window| !window.is_full()))
+        .map(|index| index + 1);
+    let pickup = format!("ophaalmoment-{}", open.unwrap_or(1));
+    let fields = [
+        (&form.slot_error, pickup.as_str(), "checkout-pickup-short"),
+        (&form.name_error, "naam", "checkout-name"),
+        (&form.email_error, "email", "checkout-email"),
+        (&form.phone_error, "telefoon", "checkout-phone"),
+        (&form.donation_error, "donatie", "checkout-donation-short"),
+    ];
+    let invalid: Vec<InvalidField> = fields
+        .iter()
+        .filter(|(error, _, _)| !error.is_empty())
+        .map(|(_, target, label)| InvalidField {
+            target: (*target).to_owned(),
+            label: text(state, label, None),
+        })
+        .collect();
+    let focus = invalid
+        .first()
+        .map(|field| field.target.clone())
+        .unwrap_or_default();
+    let pickup_focus = if focus == pickup {
+        open.unwrap_or(0)
+    } else {
+        0
+    };
+    (invalid, focus, pickup_focus)
+}
+
+const fn method_text(method: PaymentMethod) -> &'static str {
+    match method {
+        PaymentMethod::Ideal => "payment-method-ideal",
+        PaymentMethod::Wero => "payment-method-wero",
+        PaymentMethod::CreditCard => "payment-method-creditcard",
+        PaymentMethod::Bancontact => "payment-method-bancontact",
+    }
+}
+
+/// The line under the pay button: Mollie, and the methods [`start_payment`] offers.
+fn pay_note(state: &AppState) -> String {
+    let names: Vec<String> = PaymentMethod::ALL
+        .iter()
+        .map(|method| text(state, method_text(*method), None))
+        .collect();
+    let methods = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            let mut args = FluentArgs::new();
+            args.set("rest", rest.join(", "));
+            args.set("last", last.clone());
+            text(state, "checkout-pay-methods", Some(&args))
+        }
+        _ => names.concat(),
+    };
+    let mut args = FluentArgs::new();
+    args.set("methods", methods);
+    text(state, "checkout-pay-note", Some(&args))
+}
+
 async fn render_page(
     state: &AppState,
     conn: &mut PgConnection,
@@ -231,30 +334,42 @@ async fn render_page(
         Ok(donation) => donation,
         Err(err) => return server_error(state, "cannot list charities", &err),
     };
+    let (invalid, focus, pickup_focus) = invalid_fields(state, &form, &windows);
     let page = drop_view(state, drop, false).and_then(|view| {
+        let cart = cart::view(
+            state,
+            drop.bake_day_id,
+            Some(cart),
+            &shelf,
+            &cart::menu_ids(drop),
+            false,
+            None,
+        )?;
+        let mut args = FluentArgs::new();
+        args.set("amount", state.i18n.money(cart.total_cents));
         Ok(CheckoutPage {
             layout: Layout::new(state)
                 .with_csrf_token(token)
                 .with_basket("#mandje"),
             drop: view,
             action: format!("{}/bestellen", drop_path(drop.bake_day_id)),
-            cart: cart::view(
-                state,
-                drop.bake_day_id,
-                Some(cart),
-                &shelf,
-                &cart::menu_ids(drop),
-                false,
-                None,
-            )?,
+            pay_label: text(state, "checkout-pay", Some(&args)),
+            pay_note: pay_note(state),
+            cart,
+            forget: form
+                .remembered
+                .then(|| format!("{}/afrekenen/wissen", drop_path(drop.bake_day_id))),
             form,
             windows,
             donation,
             message,
+            invalid,
+            focus,
+            pickup_focus,
         })
     });
     match page {
-        Ok(page) => pages::render(state, status, &page),
+        Ok(page) => crate::account::no_store(pages::render(state, status, &page)),
         Err(err) => server_error(state, "cannot show the checkout", &err),
     }
 }
@@ -287,6 +402,10 @@ pub async fn form(
     if let Err(err) = load_session(&session).await {
         return server_error(&state, "cannot start a session", &err);
     }
+    let customer = match customer_session::current(&state, &session).await {
+        Ok(customer) => customer,
+        Err(err) => return server_error(&state, "cannot read the customer login", &err),
+    };
     let mut conn = match state.pool.acquire().await {
         Ok(conn) => conn,
         Err(err) => return server_error(&state, "no database connection", &err),
@@ -295,17 +414,78 @@ pub async fn form(
         Ok(found) => found,
         Err(response) => return *response,
     };
+    let fields = match prefill(&mut conn, &session, customer.map(|c| c.id)).await {
+        Ok(fields) => fields,
+        Err(err) => return server_error(&state, "cannot fill in the checkout", &err),
+    };
     let message = message_for_closed(&state, &drop);
     render_page(
         &state,
         &mut conn,
         &session,
         (&drop, &cart),
-        Fields::default(),
+        fields,
         message,
         StatusCode::OK,
     )
     .await
+}
+
+/// A signed-in customer's details from their customer record; otherwise those of the last
+/// order a guest placed in this browser, if its customer was not erased.
+async fn prefill(
+    conn: &mut PgConnection,
+    session: &Session,
+    customer: Option<CustomerId>,
+) -> Result<Fields, OrderError> {
+    if let Some(customer) = customer {
+        return Ok(orders::contact_of_customer(conn, customer)
+            .await?
+            .map(|contact| Fields::from_contact(contact, false))
+            .unwrap_or_default());
+    }
+    let last = match session.get::<i64>(LAST_ORDER_KEY).await {
+        Ok(last) => last,
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot read the last order");
+            None
+        }
+    };
+    let Some(last) = last else {
+        return Ok(Fields::default());
+    };
+    match orders::contact_of_order(conn, OrderId::new(last)).await? {
+        Some(contact) => Ok(Fields::from_contact(contact, true)),
+        None => {
+            forget_last_order(session).await;
+            Ok(Fields::default())
+        }
+    }
+}
+
+async fn forget_last_order(session: &Session) {
+    if let Err(err) = session.remove::<i64>(LAST_ORDER_KEY).await {
+        tracing::warn!(error = %err, "cannot forget the last order");
+    }
+}
+
+/// A signed-in customer's details come from their record, so only a guest's order is kept.
+async fn remember_guest_order(session: &Session, order: OrderId) {
+    match session.get::<String>(CUSTOMER_KEY).await {
+        Ok(None) => {
+            if let Err(err) = session.insert(LAST_ORDER_KEY, order.get()).await {
+                tracing::warn!(error = %err, "cannot remember the last order");
+            }
+        }
+        Ok(Some(_)) => {}
+        Err(err) => tracing::warn!(error = %err, "cannot read the customer login"),
+    }
+}
+
+/// "Niet jij? Wis gegevens": the next checkout in this browser starts empty.
+pub async fn forget(Path(id): Path<i64>, session: Session) -> Response {
+    forget_last_order(&session).await;
+    Redirect::to(&format!("{}/afrekenen", drop_path(BakeDayId::new(id)))).into_response()
 }
 
 fn message_for_closed(state: &AppState, drop: &PublicDrop) -> Option<Message> {
@@ -663,6 +843,7 @@ pub async fn submit(
     {
         tracing::warn!(error = %err, "cannot forget the replaced order");
     }
+    remember_guest_order(&session, order.id).await;
     std::mem::drop(conn);
     if let Err(err) = save_cart(&session, &Cart::new(day)).await {
         tracing::warn!(error = %err, "cannot empty the cart");

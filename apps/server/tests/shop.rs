@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
-use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, Request, StatusCode};
 use bakedays::{NewBakeDay, Schedule, days};
 use domain::PaymentProvider;
@@ -797,9 +797,17 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
             form_page.body
         );
     }
-    for text in ["checkout-hold", "checkout-pay", "checkout-marketing"] {
+    for text in ["checkout-hold", "checkout-marketing"] {
         assert!(form_page.body.contains(&dutch(text)), "{text}");
     }
+    let pay = dutch_with("checkout-pay", &[("amount", "€\u{a0}25,00")]);
+    assert!(
+        form_page
+            .body
+            .contains(&format!("<span class=\"button-label\">{pay}</span>")),
+        "the pay button names what the chosen prices add up to: {}",
+        form_page.body
+    );
     assert!(
         !form_page.body.contains("split-aside-first") && !form_page.body.contains("hx-post"),
         "{}",
@@ -2945,4 +2953,394 @@ async fn a_fifth_unpaid_order_from_one_address_must_wait(pool: PgPool) {
         reply.body
     );
     assert_eq!(order_statuses(&shop.pool).await.len(), 4);
+}
+
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
+fn csrf_of(body: &str) -> String {
+    let marker = "name=\"_csrf\" value=\"";
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
+    let end = start + body[start..].find('"').unwrap();
+    body[start..end].to_owned()
+}
+
+/// A browser signed in as the customer with `email` through the emailed link, and its
+/// CSRF token.
+async fn signed_in<'a>(shop: &'a Shop, email: &str) -> (Browser<'a>, String) {
+    let (browser, _) = Browser::open(shop, "/inloggen").await;
+    browser
+        .post("/inloggen", &[("email", email)], false, true)
+        .await;
+    let text: String = sqlx::query_scalar(
+        "SELECT text_body FROM email_outbox WHERE kind = 'login_link' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&shop.pool)
+    .await
+    .unwrap();
+    let start = text.find(&format!("{PUBLIC_URL}/inloggen/")).expect("link") + PUBLIC_URL.len();
+    let link = text[start..start + "/inloggen/".len() + 43].to_owned();
+    browser.get(&link).await;
+    let reply = browser.post(&link, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let token = csrf_of(&browser.get("/mijn-bestellingen").await.body);
+    assert!(!token.is_empty(), "signed in");
+    (browser, token)
+}
+
+fn checkout_path(drop: &Drop) -> String {
+    format!("/drops/{}/afrekenen", drop.day.get())
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_checkout_form_helps_the_browser_and_names_the_amount(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "2", None).await;
+
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let pay = dutch_with("checkout-pay", &[("amount", "€\u{a0}9,00")]);
+    let methods = dutch_with(
+        "checkout-pay-methods",
+        &[("rest", "iDEAL, Wero, creditcard"), ("last", "Bancontact")],
+    );
+    for expected in [
+        "type=\"text\" autocomplete=\"name\" id=\"naam\" name=\"naam\"".to_owned(),
+        "type=\"email\" autocomplete=\"email\" id=\"email\" name=\"email\"".to_owned(),
+        "type=\"tel\" autocomplete=\"tel\" id=\"telefoon\" name=\"telefoon\"".to_owned(),
+        format!(
+            "{} <span class=\"field-required\">({})</span></label>",
+            dutch("checkout-phone"),
+            dutch("field-optional")
+        ),
+        format!("<span class=\"button-label\">{pay}</span>"),
+        dutch_with("checkout-pay-note", &[("methods", &methods)]),
+        "novalidate data-submit-once>".to_owned(),
+    ] {
+        assert!(page.body.contains(&expected), "{expected}: {}", page.body);
+    }
+    assert_eq!(pay, "Betaal €\u{a0}9,00");
+    assert!(
+        dutch_with("checkout-pay-note", &[("methods", &methods)])
+            .contains("iDEAL, Wero, creditcard of Bancontact"),
+        "the methods start_payment offers"
+    );
+    assert!(!page.body.contains("autofocus"), "{}", page.body);
+    assert!(!page.body.contains(&dutch("checkout-remembered")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn after_a_failed_submit_the_alert_links_the_fields_and_the_first_gets_focus(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let submit = format!("/drops/{}/bestellen", drop.day.get());
+
+    let reply = browser
+        .post(
+            &submit,
+            &[("naam", " "), ("email", "geen-mail"), ("ophaalmoment", "")],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let links = format!(
+        "{} <a href=\"#ophaalmoment-1\">{}</a>, <a href=\"#naam\">{}</a>, <a href=\"#email\">{}</a></p>",
+        dutch("checkout-error-form"),
+        dutch("checkout-pickup-short"),
+        dutch("checkout-name"),
+        dutch("checkout-email"),
+    );
+    for expected in [
+        "role=\"alert\"".to_owned(),
+        links,
+        dutch("checkout-error-name"),
+        "id=\"ophaalmoment-1\" name=\"ophaalmoment\"".to_owned(),
+    ] {
+        assert!(reply.body.contains(&expected), "{expected}: {}", reply.body);
+    }
+    let radio = &reply.body[reply.body.find("id=\"ophaalmoment-1\"").unwrap()..];
+    assert!(
+        radio[..radio.find('>').unwrap()].contains(" autofocus"),
+        "{radio}"
+    );
+    assert_eq!(reply.body.matches("autofocus").count(), 1, "{}", reply.body);
+
+    let reply = browser
+        .post(
+            &submit,
+            &[
+                ("naam", "Test Klant"),
+                ("email", "geen-mail"),
+                ("ophaalmoment", &drop.slot),
+            ],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    for expected in [
+        format!(
+            "{} <a href=\"#email\">{}</a></p>",
+            dutch("checkout-error-form"),
+            dutch("checkout-email")
+        ),
+        "id=\"email\" name=\"email\" value=\"geen-mail\" autofocus".to_owned(),
+        "id=\"naam\" name=\"naam\" value=\"Test Klant\" required>".to_owned(),
+    ] {
+        assert!(reply.body.contains(&expected), "{expected}: {}", reply.body);
+    }
+    assert_eq!(reply.body.matches("autofocus").count(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_returning_guest_finds_the_form_filled_in_and_can_clear_it(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(page.body.contains("id=\"naam\" name=\"naam\" value=\"\""));
+    assert!(!page.body.contains(&dutch("checkout-remembered")));
+
+    let reply = browser
+        .post(
+            &format!("/drops/{}/bestellen", drop.day.get()),
+            &[
+                ("naam", "Gast Klant"),
+                ("email", "Gast@Example.org"),
+                ("telefoon", "06 3333 4444"),
+                ("ophaalmoment", &drop.slot),
+            ],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    browser.add(drop.day, bread, "1", None).await;
+    let page = browser.get(&checkout_path(&drop)).await;
+    let forget = format!("{}/wissen", checkout_path(&drop));
+    for expected in [
+        "id=\"naam\" name=\"naam\" value=\"Gast Klant\"".to_owned(),
+        "id=\"email\" name=\"email\" value=\"gast@example.org\"".to_owned(),
+        "id=\"telefoon\" name=\"telefoon\" value=\"06 3333 4444\"".to_owned(),
+        dutch("checkout-remembered"),
+        format!("<form method=\"post\" action=\"{forget}\">"),
+        dutch("checkout-forget"),
+    ] {
+        assert!(page.body.contains(&expected), "{expected}: {}", page.body);
+    }
+    let session: Vec<u8> = sqlx::query_scalar("SELECT data FROM http_session")
+        .fetch_one(&shop.pool)
+        .await
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&session).contains("Gast"),
+        "the session keeps only the order id"
+    );
+
+    let reply = browser.post(&forget, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.header(LOCATION), checkout_path(&drop));
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(
+        page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains(&dutch("checkout-remembered")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasing_the_customer_ends_the_remembered_details(pool: PgPool) {
+    use domain::Clock as _;
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    browser.add(drop.day, bread, "1", None).await;
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(page.body.contains("value=\"Test Klant\""), "{}", page.body);
+
+    let order = only_order(&shop.pool).await;
+    sqlx::query(
+        "UPDATE \"order\" SET status = 'cancelled', cancel_reason = 'hold_expired' WHERE id = $1",
+    )
+    .bind(order.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let erased = orders::privacy::erase(
+        &mut conn,
+        order.customer_id,
+        Actor::System("test"),
+        shop.clock.now(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(erased, orders::privacy::Erase::Erased { .. }));
+
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(
+        page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("klant@example.org"));
+    assert!(!page.body.contains(&dutch("checkout-remembered")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_signed_in_customer_finds_their_record_filled_in(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    sqlx::query(
+        "INSERT INTO customer (email, name, phone, created_at)
+        VALUES ('vaste@example.org', 'Vaste Klant', '06 1111 2222', now())",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let (browser, token) = signed_in(&shop, "vaste@example.org").await;
+    let product_id = bread.get().to_string();
+    let qty = format!("aantal-{product_id}");
+    let cart_path = format!("/drops/{}/mandje", drop.day.get());
+    let pairs = [
+        ("_csrf", token.as_str()),
+        ("product", product_id.as_str()),
+        (qty.as_str(), "1"),
+    ];
+    let add = || browser.post(&cart_path, &pairs, true, true);
+    assert_eq!(add().await.status, StatusCode::OK);
+
+    let page = browser.get(&checkout_path(&drop)).await;
+    for expected in [
+        "id=\"naam\" name=\"naam\" value=\"Vaste Klant\"",
+        "id=\"email\" name=\"email\" value=\"vaste@example.org\"",
+        "id=\"telefoon\" name=\"telefoon\" value=\"06 1111 2222\"",
+    ] {
+        assert!(page.body.contains(expected), "{expected}: {}", page.body);
+    }
+    assert!(!page.body.contains(&dutch("checkout-remembered")));
+
+    let reply = browser
+        .post(
+            &format!("/drops/{}/bestellen", drop.day.get()),
+            &[
+                ("_csrf", token.as_str()),
+                ("naam", "Zus van Vaste Klant"),
+                ("email", "vaste@example.org"),
+                ("telefoon", ""),
+                ("ophaalmoment", &drop.slot),
+            ],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let order = only_order(&shop.pool).await;
+    assert_eq!(order.customer_name, "Zus van Vaste Klant");
+    assert_eq!(order.customer_phone, None);
+    let record: (String, Option<String>) =
+        sqlx::query_as("SELECT name, phone FROM customer WHERE email = 'vaste@example.org'")
+            .fetch_one(&shop.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        record,
+        ("Vaste Klant".to_owned(), Some("06 1111 2222".to_owned())),
+        "checkout changes only the order"
+    );
+    assert_eq!(add().await.status, StatusCode::OK);
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(page.body.contains("value=\"Vaste Klant\""), "{}", page.body);
+
+    let reply = browser
+        .post("/uitloggen", &[("_csrf", token.as_str())], false, true)
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert_eq!(page.status, StatusCode::OK, "the cart stays");
+    assert!(
+        page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
+        "a signed-in order is not remembered for the next guest: {}",
+        page.body
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn signing_in_forgets_the_guest_details_and_no_checkout_is_cached(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    sqlx::query(
+        "INSERT INTO customer (email, name, created_at)
+        VALUES ('vaste@example.org', 'Vaste Klant', now())",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let (browser, token) = signed_in(&shop, "vaste@example.org").await;
+    let reply = browser
+        .post("/uitloggen", &[("_csrf", token.as_str())], false, true)
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    browser.add(drop.day, bread, "1", None).await;
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(page.body.contains("value=\"Test Klant\""), "{}", page.body);
+    assert_eq!(page.header(CACHE_CONTROL), "private, no-store");
+
+    browser
+        .post("/inloggen", &[("email", "vaste@example.org")], false, true)
+        .await;
+    let text: String = sqlx::query_scalar(
+        "SELECT text_body FROM email_outbox WHERE kind = 'login_link' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&shop.pool)
+    .await
+    .unwrap();
+    let start = text.find(&format!("{PUBLIC_URL}/inloggen/")).expect("link") + PUBLIC_URL.len();
+    let link = text[start..start + "/inloggen/".len() + 43].to_owned();
+    let reply = browser.post(&link, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    sqlx::query("DELETE FROM customer_login")
+        .execute(&shop.pool)
+        .await
+        .unwrap();
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
+        "the guest's details went with the sign-in, also when the login ends without a sign-out: {}",
+        page.body
+    );
 }

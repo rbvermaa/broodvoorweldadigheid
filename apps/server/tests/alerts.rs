@@ -171,6 +171,12 @@ async fn sign_up_page_asks_for_consent_and_starts_no_session(pool: PgPool) {
         page.body
             .contains("<div class=\"field-trap\" aria-hidden=\"true\">")
     );
+    assert!(
+        page.body
+            .contains("type=\"email\" autocomplete=\"email\" id=\"email\" name=\"email\""),
+        "{}",
+        page.body
+    );
     assert!(page.body.contains("name=\"website\""));
 }
 
