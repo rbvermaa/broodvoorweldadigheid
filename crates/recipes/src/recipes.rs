@@ -43,7 +43,7 @@ pub struct Recipe {
     /// Grams of dough for one piece; where a version opens and what a product made from
     /// the recipe starts with.
     pub dough_g_per_piece: Option<u32>,
-    /// Dough lost between mixing and shaping;  follows the bakery's setting (ADR 0071).
+    /// Dough lost between mixing and shaping; `None` follows the bakery's setting (ADR 0071).
     pub dough_loss: Option<DoughLoss>,
     /// What a preferment is built with on top of what the doughs use (ADR 0071).
     pub build_extra: Option<BuildExtra>,

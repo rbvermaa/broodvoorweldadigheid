@@ -448,11 +448,13 @@ fn a_dough_without_loss_or_extra_reads_as_before() {
 fn one_piece_and_a_whole_percentage_read_naturally() {
     let mut needs = needs_with_loss_and_levain();
     needs.doughs[0].products[0].pieces = 1;
-    needs.doughs[0].loss = domain::DoughLoss::from_thousandths(2_000).unwrap();
+    needs.doughs[0].products[0].dough_g_per_piece = 18_000;
     let note = crate::needs::loss_note(&english(), &needs.doughs[0])
         .unwrap()
         .unwrap();
-    assert_eq!(note, "18.000 kg for 1 piece + 2% loss = 18.270 kg");
+    assert_eq!(note, "18.000 kg for 1 piece + 1.5% loss = 18.270 kg");
+    let whole = domain::DoughLoss::from_thousandths(2_000).unwrap();
+    assert_eq!(crate::needs::loss_text(&english(), whole), "2");
 }
 
 #[test]

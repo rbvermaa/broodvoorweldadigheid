@@ -1068,7 +1068,19 @@ async fn a_levain_with_a_build_extra_shows_build_use_and_keep(pool: PgPool) {
     let page = baker.get(&levain_path).await;
     page.shows("<form class=\"autosave\" id=\"veld-build_extra\"");
     page.shows("name=\"build_extra\" value=\"\"");
-    page.lacks("name=\"dough_loss\"");
+    page.shows("name=\"dough_loss\"");
+    for (kind, shown) in [("dough", false), ("preferment", true)] {
+        let changed = baker
+            .post_htmx(&format!("{levain_path}/veld/kind"), &[("kind", kind)])
+            .await;
+        assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+        assert_eq!(
+            changed.headers.get("hx-redirect").expect("reload"),
+            levain_path.as_str()
+        );
+        let page = baker.get(&levain_path).await;
+        assert_eq!(page.text.contains("name=\"build_extra\""), shown, "{kind}");
+    }
     for wrong in ["veel", "0", "101%", "1.5"] {
         let refused = baker
             .post_htmx(

@@ -111,7 +111,7 @@ pub struct FieldsView {
     pub dough_weight: String,
     pub dough_loss: String,
     pub build_extra: String,
-    /// A preferment shows its build extra, any other kind its dough loss.
+    /// Only a preferment shows its build extra.
     pub preferment: bool,
     pub errors: Errors,
 }
@@ -310,6 +310,13 @@ pub async fn save_field(
         let outcome = store_field(&state, &before, field, &fields, &mut v).await?;
         match (outcome, is_htmx(&headers)) {
             (Ok(after), false) => Ok(redirect(&headers, recipe_path(after.id))),
+            // The build extra field is on the page only for a preferment.
+            (Ok(after), true)
+                if (after.kind == RecipeKind::Preferment)
+                    != (before.kind == RecipeKind::Preferment) =>
+            {
+                Ok(redirect(&headers, recipe_path(after.id)))
+            }
             (Ok(after), true) => {
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
