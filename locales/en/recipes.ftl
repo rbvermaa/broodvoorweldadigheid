@@ -144,7 +144,9 @@ recipe-cell-pct = Baker’s percentage { $name }
 recipe-remove = Remove { $name }
 recipe-toggle = Show lines of { $name }
 recipe-warning-sub-draft = { $name } version { $n } is still a draft and may change.
-recipe-warning-zero = Weighs 0 grams at this dough weight.
+recipe-warning-zero = Weighs less than 0.1 gram at this dough weight.
+# A line above 0% that weighs less than 0.05 g
+recipe-under-tenth = < 0.1
 recipe-footer-dough = Dough
 recipe-add-label = + Ingredient
 recipe-add-hint = Type a name and pick from the list. Enter grams or a percentage.

@@ -9,12 +9,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use bakedays::BakeDay;
-use domain::{BatchId, IngredientId, ProductId, in_bakery_time};
+use domain::{BatchId, BatchLineId, IngredientId, ProductId, in_bakery_time};
 use i18n::FluentArgs;
 use orders::audit::Actor;
-use production::batches::{self, Actual, Adjustment, Batch, LineRef, Status};
+use production::batches::{self, Actual, Adjustment, Batch, FlourFrom, LineRef, Status};
+use recipes::fine::{self, Exact, Weight};
+use recipes::health::{self, Health};
 use recipes::schedule::default_start;
-use recipes::{Part, ScaleError, Scaled, ingredient_totals, ingredients};
+use recipes::{Base, Part, Pct, ScaleError, Scaled, ingredient_totals, ingredients};
 use tower_sessions::Session;
 
 use super::bake_days::{self, day_path};
@@ -22,7 +24,7 @@ use super::form::{
     Errors, Fields, line_kept_or_rounded, line_pct_value, parse_count, parse_pct, pct_text,
 };
 use super::recipes::method::{MethodView, Shown, load_view};
-use super::recipes::{Message, version_path};
+use super::recipes::{Message, off_text, version_path, weight_text};
 use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, is_htmx, layout, not_found, path_id,
     require, saved, t, t_with,
@@ -48,6 +50,7 @@ pub fn routes() -> Router<AppState> {
             "/staff/bake-days/{id}/batches/{batch}/lines",
             post(add_line),
         )
+        .route("/staff/bake-days/{id}/batches/{batch}/flour", post(flour))
         .route("/staff/bake-days/{id}/batches/{batch}/mixed", post(mixed))
         .route(
             "/staff/bake-days/{id}/batches/{batch}/actuals",
@@ -344,6 +347,8 @@ pub struct AddForm {
     pub ingredient: String,
     pub pct: String,
     pub reason: String,
+    /// The flour line the added flour takes its share from; empty for none.
+    pub take_from: String,
 }
 
 #[derive(Template)]
@@ -357,6 +362,12 @@ struct BatchPage<'a> {
     locked: bool,
     editable: bool,
     facts: Table,
+    health: Option<Table>,
+    flour_warning: String,
+    /// The flour lines "Bring flour to 100%" can change; empty when it is not offered.
+    flour_lines: Vec<SelectOption>,
+    flour_action: String,
+    fine: bool,
     lines: Option<Table>,
     totals: Option<Table>,
     builds: Option<Table>,
@@ -370,6 +381,7 @@ struct BatchPage<'a> {
     reason_error: String,
     has_errors: bool,
     ingredients: Vec<SelectOption>,
+    take_from: Vec<SelectOption>,
     add: AddForm,
     add_errors: Errors,
     add_action: String,
@@ -468,8 +480,14 @@ fn ref_name(state: &AppState, part: &LineRef) -> String {
     }
 }
 
-fn sub_rows(state: &AppState, scaled: &[Scaled<'_>], depth: usize, rows: &mut Vec<Vec<Cell>>) {
-    for line in scaled {
+fn sub_rows(
+    state: &AppState,
+    scaled: &[Scaled<'_>],
+    exact: &[Exact],
+    depth: usize,
+    rows: &mut Vec<Vec<Cell>>,
+) {
+    for (line, exact) in scaled.iter().zip(exact) {
         rows.push(vec![
             Cell::text(format!(
                 "{}{}",
@@ -478,15 +496,108 @@ fn sub_rows(state: &AppState, scaled: &[Scaled<'_>], depth: usize, rows: &mut Ve
             )),
             Cell::text(t(state, "batch-line-none")),
             Cell::number(pct_text(line.line.pct)),
-            Cell::number(grams_text(line.grams)),
+            Cell::number(weight_text(state, line.grams, exact.micrograms)),
         ]);
-        sub_rows(state, &line.lines, depth + 1, rows);
+        sub_rows(state, &line.lines, &exact.lines, depth + 1, rows);
     }
+}
+
+/// A figure of the formula check, with the recipe's own when it differs.
+fn health_row(state: &AppState, label: &str, own: String, recipe: Option<String>) -> Vec<Cell> {
+    let recipe = match recipe {
+        Some(recipe) if recipe == own => t(state, "batch-health-same"),
+        Some(recipe) => recipe,
+        None => t(state, "batch-line-none"),
+    };
+    vec![
+        Cell::text(t(state, label)),
+        Cell::number(own),
+        Cell::number(recipe),
+    ]
+}
+
+/// Main flour, all flour, hydration and salt of the batch next to its recipe's (ADR 0042,
+/// "Formula check"), from the same analysis as the recipe table's footer.
+fn health_table(state: &AppState, own: &Health, recipe: Option<&Health>) -> Table {
+    let none = || t(state, "batch-line-none");
+    let opt = |pct: Option<Pct>| pct.map_or_else(none, pct_text);
+    let mut rows = Vec::new();
+    if own.analysis.base == Base::MainFlour {
+        rows.push(health_row(
+            state,
+            "batch-health-main-flour",
+            off_text(own.analysis.main_flour),
+            recipe.map(|r| off_text(r.analysis.main_flour)),
+        ));
+    }
+    let starter_flour = |h: &Health| h.analysis.total_flour != h.analysis.main_flour;
+    let any_starter = starter_flour(own) || recipe.is_some_and(starter_flour);
+    if any_starter || own.analysis.base == Base::AllFlour {
+        rows.push(health_row(
+            state,
+            "batch-health-total-flour",
+            pct_text(own.analysis.total_flour),
+            recipe.map(|r| pct_text(r.analysis.total_flour)),
+        ));
+    }
+    rows.push(health_row(
+        state,
+        "batch-health-hydration",
+        opt(own.analysis.hydration),
+        recipe.map(|r| opt(r.analysis.hydration)),
+    ));
+    if own.salt_of_main.is_some() || recipe.is_some_and(|r| r.salt_of_main.is_some()) {
+        rows.push(health_row(
+            state,
+            "batch-health-salt-main",
+            opt(own.salt_of_main),
+            recipe.map(|r| opt(r.salt_of_main)),
+        ));
+    }
+    if any_starter && (own.salt_of_all.is_some() || recipe.is_some_and(|r| r.salt_of_all.is_some()))
+    {
+        rows.push(health_row(
+            state,
+            "batch-health-salt-all",
+            opt(own.salt_of_all),
+            recipe.map(|r| opt(r.salt_of_all)),
+        ));
+    }
+    Table {
+        id: "deegcontrole".to_owned(),
+        caption: t(state, "batch-health-caption"),
+        head: vec![
+            Cell::text(t(state, "batch-health-figure")),
+            Cell::number(t(state, "batch-line-actual")),
+            Cell::number(t(state, "batch-line-base")),
+        ],
+        rows,
+    }
+}
+
+/// The warning when the batch's own flour is not 100%; empty when it is or the batch has
+/// no flour lines of its own.
+fn flour_warning(state: &AppState, health: &Health) -> String {
+    let main = health.analysis.main_flour;
+    if health.analysis.base != Base::MainFlour || main == Pct::HUNDRED {
+        return String::new();
+    }
+    let id = if main > Pct::HUNDRED {
+        "batch-flour-over"
+    } else {
+        "batch-flour-under"
+    };
+    t_with(state, id, &[("pct", off_text(main))])
 }
 
 /// What the batch page shows of a batch's weights.
 #[derive(Default)]
 struct Weighed {
+    health: Option<Table>,
+    /// Main flour is not 100%: what that means; else empty.
+    flour_warning: String,
+    /// A line shows in tenths of a gram.
+    fine: bool,
     lines: Option<Table>,
     totals: Option<Table>,
     /// The preferments with a build extra: build, use in this dough, keep (ADR 0071).
@@ -582,8 +693,16 @@ async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
         .await
         .map_err(|e| fail(state, &e))?;
     drop(conn);
+    let exact = fine::exact(&formula, dough).unwrap_or_default();
+    let own = health::of(&formula).ok();
+    let recipe = health::of(&batches::base_formula(batch, &formula)).ok();
     let mut rows = Vec::new();
-    for (line, scaled) in batch.lines.iter().zip(&scaled) {
+    let mut fine_shown = false;
+    for ((line, scaled), exact) in batch.lines.iter().zip(&scaled).zip(&exact) {
+        fine_shown |= !matches!(
+            fine::weight(scaled.grams, exact.micrograms),
+            Weight::Grams(_)
+        );
         let name = ref_name(state, &line.part);
         let name = match line.base_pct {
             None => t_with(state, "batch-line-added", &[("name", name)]),
@@ -597,20 +716,31 @@ async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
                     .map_or_else(|| t(state, "batch-line-none"), pct_text),
             ),
             Cell::number(pct_text(line.actual_pct)),
-            Cell::number(grams_text(scaled.grams)),
+            Cell::number(weight_text(state, scaled.grams, exact.micrograms)),
         ]);
-        sub_rows(state, &scaled.lines, 1, &mut rows);
+        sub_rows(state, &scaled.lines, &exact.lines, 1, &mut rows);
     }
+    let exact_totals = fine::totals(&formula, &exact);
     let totals = ingredient_totals(&scaled)
         .into_iter()
-        .map(|(ingredient, grams)| {
+        .zip(&exact_totals)
+        .map(|((ingredient, grams), (_, micrograms))| {
+            fine_shown |= !matches!(fine::weight(grams, *micrograms), Weight::Grams(_));
             vec![
                 Cell::text(ingredient.name.clone()),
-                Cell::number(grams_text(grams)),
+                Cell::number(weight_text(state, grams, *micrograms)),
             ]
         })
         .collect();
     Ok(Weighed {
+        health: own
+            .as_ref()
+            .map(|own| health_table(state, own, recipe.as_ref())),
+        flour_warning: own
+            .as_ref()
+            .map(|own| flour_warning(state, own))
+            .unwrap_or_default(),
+        fine: fine_shown,
         lines: Some(Table {
             id: "regels".to_owned(),
             caption: t_with(
@@ -776,7 +906,29 @@ fn empty_add() -> AddForm {
         ingredient: String::new(),
         pct: String::new(),
         reason: String::new(),
+        take_from: String::new(),
     }
+}
+
+/// The batch's flour lines above 0% as choices, `selected` chosen.
+fn flour_options(state: &AppState, batch: &Batch, selected: &str) -> Vec<SelectOption> {
+    batch
+        .lines
+        .iter()
+        .filter(|line| share(line).flour && line.actual_pct.thousandths() > 0)
+        .map(|line| SelectOption {
+            value: line.id.get().to_string(),
+            label: t_with(
+                state,
+                "batch-flour-option",
+                &[
+                    ("name", ref_name(state, &line.part)),
+                    ("pct", pct_text(line.actual_pct)),
+                ],
+            ),
+            selected: line.id.get().to_string() == selected,
+        })
+        .collect()
 }
 
 async fn render_batch(
@@ -818,6 +970,9 @@ async fn render_batch(
     }
     let batch = adjusting.as_ref().map_or(&stored, |p| &p.batch);
     let Weighed {
+        health,
+        flour_warning,
+        fine,
         lines,
         totals,
         builds,
@@ -853,6 +1008,19 @@ async fn render_batch(
         adjusting.as_ref().map(|p| &p.errors),
     );
     let (add, add_errors) = add;
+    let editable = !locked && !day.status.is_final();
+    let flour_lines = if editable && adjusting.is_none() && !flour_warning.is_empty() {
+        flour_options(state, &stored, "")
+    } else {
+        Vec::new()
+    };
+    let take_from = std::iter::once(SelectOption {
+        value: String::new(),
+        label: t(state, "batch-add-from-none"),
+        selected: add.take_from.is_empty(),
+    })
+    .chain(flour_options(state, &stored, &add.take_from))
+    .collect();
     let ingredients = all_ingredients
         .iter()
         .map(|i| SelectOption {
@@ -887,8 +1055,13 @@ async fn render_batch(
             journal: super::journal::day_path(day.date),
             saved,
             locked,
-            editable: !locked && !day.status.is_final(),
+            editable,
             facts: facts(state, &stored),
+            health,
+            flour_warning,
+            flour_lines,
+            flour_action: format!("{path}/flour"),
+            fine,
             lines,
             totals,
             builds,
@@ -905,6 +1078,7 @@ async fn render_batch(
             has_errors: adjusting.as_ref().is_some_and(|p| !p.errors.is_empty()),
             reason: adjusting.map(|p| p.reason).unwrap_or_default(),
             ingredients,
+            take_from,
             add,
             add_errors,
             add_action: format!("{path}/lines"),
@@ -1127,8 +1301,23 @@ pub async fn add_line(
             ingredient: fields.text("ingredient").to_owned(),
             pct: fields.text("add_pct").to_owned(),
             reason: fields.text("add_reason").to_owned(),
+            take_from: fields.text("take_from").to_owned(),
         };
         let mut errors = Errors::default();
+        let from = if form.take_from.is_empty() {
+            None
+        } else {
+            let line = form
+                .take_from
+                .parse::<i64>()
+                .ok()
+                .map(BatchLineId::new)
+                .and_then(|id| batch.lines.iter().find(|line| line.id == id));
+            if line.is_none() {
+                errors.add("take_from", t(&state, "batch-flour-choose"));
+            }
+            line
+        };
         let ingredient = form.ingredient.parse::<i64>().ok().map(IngredientId::new);
         if ingredient.is_none() {
             errors.add("ingredient", t(&state, "batch-add-error-ingredient"));
@@ -1151,36 +1340,132 @@ pub async fn add_line(
             .await
             .is_ok_and(|found| found.role == recipes::IngredientRole::Flour);
         let pct = recipes::flour::step_for(recipes::Share { pct, flour });
-        let result = batches::add_line(
-            &mut conn,
-            batch.id,
-            ingredient,
-            pct,
-            Some(&form.reason),
-            actor(&staff),
-            state.clock.as_ref(),
-        )
-        .await;
+        let result = match from {
+            Some(from) => {
+                let added = FlourFrom {
+                    ingredient,
+                    pct,
+                    from: from.id,
+                };
+                let reason = Some(form.reason.as_str());
+                batches::add_line_from(
+                    &mut conn,
+                    batch.id,
+                    added,
+                    reason,
+                    actor(&staff),
+                    state.clock.as_ref(),
+                )
+                .await
+            }
+            None => {
+                batches::add_line(
+                    &mut conn,
+                    batch.id,
+                    ingredient,
+                    pct,
+                    Some(&form.reason),
+                    actor(&staff),
+                    state.clock.as_ref(),
+                )
+                .await
+            }
+        };
         drop(conn);
+        let refused = |errors: Errors, form| {
+            let status = invalid_status(&headers);
+            let answer = BatchAnswer::Add { form, errors };
+            render_batch(&state, &session, status, &day, batch.clone(), answer)
+        };
         match result {
             Ok(()) => Ok(saved(&headers, &batch_path(&day, batch.id))),
+            Err(production::Error::Invalid("take_from")) => {
+                errors.add("take_from", t(&state, "batch-add-error-from"));
+                refused(errors, form).await
+            }
+            Err(production::Error::Invalid("short")) => {
+                if let Some(from) = from {
+                    let args = [
+                        ("name", ref_name(&state, &from.part)),
+                        ("pct", pct_text(from.actual_pct)),
+                    ];
+                    errors.add("add_pct", t_with(&state, "batch-add-error-short", &args));
+                }
+                refused(errors, form).await
+            }
             Err(production::Error::Locked) => {
                 locked_answer(&state, &session, &headers, &day, batch.id).await
             }
             Err(production::Error::Invalid("lines")) => {
                 errors.add("ingredient", t(&state, "batch-add-error-full"));
-                let status = invalid_status(&headers);
-                let answer = BatchAnswer::Add { form, errors };
-                render_batch(&state, &session, status, &day, batch, answer).await
+                refused(errors, form).await
             }
             Err(production::Error::Recipes(recipes::Error::NotFound)) => {
                 errors.add("ingredient", t(&state, "batch-add-error-ingredient"));
-                let status = invalid_status(&headers);
-                let answer = BatchAnswer::Add { form, errors };
-                render_batch(&state, &session, status, &day, batch, answer).await
+                refused(errors, form).await
             }
             Err(error) => Err(production_error(&state, &error)),
         }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
+/// "Bring flour to 100%": the chosen flour line takes or gives the difference.
+pub async fn flour(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path((id, batch)): Path<(String, String)>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let (day, batch) = load_batch(&state, &id, &batch).await?;
+        if batch.status.is_locked() || day.status.is_final() {
+            return locked_answer(&state, &session, &headers, &day, batch.id).await;
+        }
+        let from = fields
+            .text("from")
+            .parse::<i64>()
+            .ok()
+            .map(BatchLineId::new)
+            .and_then(|id| batch.lines.iter().find(|line| line.id == id));
+        let refusal = match from {
+            None => t(&state, "batch-flour-choose"),
+            Some(from) => {
+                let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+                let result = batches::flour_to_hundred(
+                    &mut conn,
+                    batch.id,
+                    from.id,
+                    None,
+                    actor(&staff),
+                    state.clock.as_ref(),
+                )
+                .await;
+                drop(conn);
+                match result {
+                    Ok(()) => return Ok(saved(&headers, &batch_path(&day, batch.id))),
+                    Err(production::Error::Locked) => {
+                        return locked_answer(&state, &session, &headers, &day, batch.id).await;
+                    }
+                    Err(production::Error::Invalid("short")) => t_with(
+                        &state,
+                        "batch-flour-short",
+                        &[
+                            ("name", ref_name(&state, &from.part)),
+                            ("pct", pct_text(from.actual_pct)),
+                        ],
+                    ),
+                    Err(production::Error::Invalid("take_from")) => t(&state, "batch-flour-choose"),
+                    Err(error) => return Err(production_error(&state, &error)),
+                }
+            }
+        };
+        let status = invalid_status(&headers);
+        let answer = BatchAnswer::Refused(refusal);
+        render_batch(&state, &session, status, &day, batch.clone(), answer).await
     };
     run.await.unwrap_or_else(Rejection::into_response)
 }

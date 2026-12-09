@@ -378,6 +378,7 @@ async fn counter_staff_cannot_see_or_change_batches(pool: PgPool) {
         batch.clone(),
         format!("{batch}/preview"),
         format!("{batch}/lines"),
+        format!("{batch}/flour"),
         format!("{batch}/mixed"),
         format!("{batch}/actuals"),
         format!("{batch}/promote"),
@@ -401,6 +402,7 @@ async fn changes_need_the_csrf_token(pool: PgPool) {
         batch.clone(),
         format!("{batch}/preview"),
         format!("{batch}/lines"),
+        format!("{batch}/flour"),
         format!("{batch}/mixed"),
         format!("{batch}/actuals"),
         format!("{batch}/promote"),
@@ -1211,4 +1213,298 @@ async fn a_spare_piece_is_an_extra_that_needs_dough(pool: PgPool) {
         .get(&format!("/staff/bake-days/{}/ingredients", b.day.get()))
         .await
         .shows("23.400 kg");
+}
+
+/// The table row whose first cell is `first`, from that cell to the end of the row.
+fn row<'a>(page: &'a str, first: &str) -> &'a str {
+    let start = page
+        .find(&format!("<td>{first}</td>"))
+        .unwrap_or_else(|| panic!("no row {first:?} in:\n{page}"));
+    let rest = &page[start..];
+    &rest[..rest.find("</tr>").expect("end of row")]
+}
+
+fn cells(row: &str) -> Vec<String> {
+    row.split("<td")
+        .skip(1)
+        .map(|cell| {
+            let text = &cell[cell.find('>').expect("cell") + 1..];
+            text[..text.find("</td>").expect("cell end")].to_owned()
+        })
+        .collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rye_on_top_shows_the_drift_and_taking_it_from_the_wheat_fixes_it(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+
+    let page = baker.get(&path).await;
+    page.shows(&english("batch-health-caption"));
+    let same = english("batch-health-same");
+    assert_eq!(
+        cells(row(&page.text, &english("batch-health-hydration")))[1..],
+        ["75%", same.as_str()]
+    );
+    page.lacks(&english_with("batch-flour-over", &[("pct", "120%")]));
+    page.lacks(&format!("action=\"{path}/flour\""));
+    page.shows("name=\"take_from\"");
+
+    baker
+        .post(
+            &format!("{path}/lines"),
+            &[
+                ("ingredient", &b.rye.get().to_string()),
+                ("add_pct", "20"),
+                ("take_from", ""),
+            ],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let page = baker.get(&path).await;
+    page.shows(&english_with("batch-flour-over", &[("pct", "120%")]));
+    let figures = |label: &str| cells(row(&page.text, &english(label)))[1..].to_vec();
+    assert_eq!(figures("batch-health-main-flour"), ["120%", "100%"]);
+    assert_eq!(figures("batch-health-hydration"), ["62.5%", "75%"]);
+    assert_eq!(figures("batch-health-salt-main"), ["1.7%", "2%"]);
+    page.lacks(&english("batch-health-salt-all"));
+    page.shows(&format!("action=\"{path}/flour\""));
+
+    let wheat = stored(&pool, id).await.lines[0].id;
+    let short = stored(&pool, id).await.lines[3].id;
+    let mut conn = pool.acquire().await.expect("conn");
+    batches::adjust(
+        &mut conn,
+        id,
+        &batches::Adjustment {
+            lines: vec![(wheat, Pct::from_thousandths(130_000))],
+            ..batches::Adjustment::default()
+        },
+        orders::audit::Actor::System("test"),
+        app.clock.as_ref(),
+    )
+    .await
+    .expect("adjust");
+    drop(conn);
+    // 130 + 20 = 150%: the rye cannot give up 50%.
+    let refused = baker
+        .post(
+            &format!("{path}/flour"),
+            &[("from", &short.get().to_string())],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english_with(
+        "batch-flour-short",
+        &[("name", "Roggebloem"), ("pct", "20%")],
+    ));
+    baker
+        .post(
+            &format!("{path}/flour"),
+            &[("from", &wheat.get().to_string())],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    assert_eq!(
+        stored(&pool, id).await.lines[0].actual_pct,
+        Pct::from_thousandths(80_000)
+    );
+    let page = baker.get(&path).await;
+    page.lacks(&english_with("batch-flour-over", &[("pct", "120%")]));
+    let figures = |label: &str| cells(row(&page.text, &english(label)))[1..].to_vec();
+    assert_eq!(figures("batch-health-main-flour"), ["100%", same.as_str()]);
+    assert_eq!(figures("batch-health-hydration"), ["75%", same.as_str()]);
+    assert_eq!(figures("batch-health-salt-main"), ["2%", same.as_str()]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_added_flour_takes_its_share_from_the_flour_chosen(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let spelt = ingredient(&pool, "Speltbloem", IngredientRole::Flour).await;
+    let seeds = ingredient(&pool, "Lijnzaad", IngredientRole::Other).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+    let wheat = stored(&pool, id).await.lines[0].id.get().to_string();
+
+    let refused = baker
+        .post(
+            &format!("{path}/lines"),
+            &[
+                ("ingredient", &seeds.get().to_string()),
+                ("add_pct", "5"),
+                ("take_from", &wheat),
+            ],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("batch-add-error-from"));
+    let refused = baker
+        .post(
+            &format!("{path}/lines"),
+            &[
+                ("ingredient", &spelt.get().to_string()),
+                ("add_pct", "150"),
+                ("take_from", &wheat),
+            ],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english_with(
+        "batch-add-error-short",
+        &[("name", "Tarwebloem"), ("pct", "100%")],
+    ));
+    assert_eq!(stored(&pool, id).await.lines.len(), 3);
+
+    baker
+        .post(
+            &format!("{path}/lines"),
+            &[
+                ("ingredient", &spelt.get().to_string()),
+                ("add_pct", "30"),
+                ("add_reason", "speltproef"),
+                ("take_from", &wheat),
+            ],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let batch = stored(&pool, id).await;
+    let pcts: Vec<u32> = batch
+        .lines
+        .iter()
+        .map(|l| l.actual_pct.thousandths())
+        .collect();
+    assert_eq!(pcts, [70_000, 75_000, 2_000, 30_000]);
+    let page = baker.get(&path).await;
+    page.lacks(&english_with("batch-flour-over", &[("pct", "130%")]));
+    assert_eq!(
+        cells(row(&page.text, &english("batch-health-main-flour")))[1],
+        "100%"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_counts_in_hydration_and_salt_of_all_flour(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let desem = ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: "Desem".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(Pct::from_thousandths(100_000)),
+            supplier_name: String::new(),
+            allergens: BTreeSet::new(),
+        },
+    )
+    .await
+    .expect("starter")
+    .id;
+    drop(conn);
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+    baker
+        .post(
+            &format!("{path}/lines"),
+            &[("ingredient", &desem.get().to_string()), ("add_pct", "20")],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let page = baker.get(&path).await;
+    let figures = |label: &str| cells(row(&page.text, &english(label)))[1..].to_vec();
+    assert_eq!(figures("batch-health-main-flour"), ["100%", "Same"]);
+    assert_eq!(figures("batch-health-total-flour"), ["110%", "100%"]);
+    // 75 + 10 water on 100 + 10 flour.
+    assert_eq!(figures("batch-health-hydration"), ["77.3%", "75%"]);
+    assert_eq!(figures("batch-health-salt-main"), ["2%", "Same"]);
+    assert_eq!(figures("batch-health-salt-all"), ["1.8%", "2%"]);
+    page.lacks(&english_with("batch-flour-over", &[("pct", "100%")]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_mixed_batch_shows_its_figures_but_offers_no_change(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+    baker
+        .post(
+            &format!("{path}/lines"),
+            &[("ingredient", &b.rye.get().to_string()), ("add_pct", "20")],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    baker
+        .post(&format!("{path}/mixed"), &[])
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+
+    let page = baker.get(&path).await;
+    page.shows(&english_with("batch-flour-over", &[("pct", "120%")]));
+    assert_eq!(
+        cells(row(&page.text, &english("batch-health-hydration")))[1..],
+        ["62.5%", "75%"]
+    );
+    page.lacks(&format!("action=\"{path}/flour\""));
+    page.lacks("name=\"take_from\"");
+    page.lacks(&format!("action=\"{path}/lines\""));
+    let wheat = stored(&pool, id).await.lines[0].id.get().to_string();
+    let refused = baker
+        .post(&format!("{path}/flour"), &[("from", &wheat)])
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(
+        stored(&pool, id).await.lines[0].actual_pct,
+        Pct::from_thousandths(100_000)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_test_loaf_weighs_its_yeast_in_tenths_of_a_gram(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let yeast = ingredient(&pool, "Gist", IngredientRole::Other).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let id = batches::start_manual(
+        &mut conn,
+        b.day,
+        b.bread,
+        1,
+        orders::audit::Actor::System("test"),
+        app.clock.as_ref(),
+    )
+    .await
+    .expect("batch");
+    drop(conn);
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+    baker
+        .post(
+            &format!("{path}/lines"),
+            &[("ingredient", &yeast.get().to_string()), ("add_pct", "0,1")],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+
+    let page = baker.get(&path).await;
+    page.shows(&english_with("batch-lines-caption", &[("grams", "900")]));
+    let grams = |name: &str| cells(row(&page.text, name)).last().cloned().expect("grams");
+    // 900 g over 177.1%: wheat 508.2, water 381.1, salt 10.16, yeast 0.508.
+    assert_eq!(grams("Tarwebloem"), "508");
+    assert_eq!(grams("Water"), "381");
+    assert_eq!(grams("Zeezout"), "10.2");
+    assert_eq!(
+        grams(&english_with("batch-line-added", &[("name", "Gist")])),
+        "0.5"
+    );
+    assert_eq!(grams("Gist"), "0.5", "the total per ingredient too");
+    page.shows(&english("batch-fine-note"));
 }

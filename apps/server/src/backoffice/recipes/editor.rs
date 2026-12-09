@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use catalog::products as catalog_products;
 use domain::{Allergen, IngredientId, ProductId, RecipeVersionId};
+use recipes::fine::{self, Exact, Weight};
 use recipes::flour::{self, Edit};
 use recipes::recipes::{self as store, MAX_LEAD_TIME_HOURS, MAX_LINE_PCT};
 use recipes::schedule::default_start;
@@ -38,8 +39,8 @@ use super::method::{
     error_text as method_error_text, load_view, start_on_page,
 };
 use super::{
-    Link, Message, grams_text, info_text, load_version, pct_text, recipe_error, recipe_path,
-    status_text, sub_label, version_path, wholegrain_text,
+    Link, Message, grams_text, info_text, load_version, off_text, pct_text, recipe_error,
+    recipe_path, status_text, sub_label, version_path, weight_text, wholegrain_text,
 };
 use crate::components::{Cell, SelectOption, Table};
 use crate::pages::{self, Layout};
@@ -390,15 +391,26 @@ fn contains_version(formula: &Formula, id: RecipeVersionId) -> bool {
     })
 }
 
+/// A line's weight, or "none" when the formula cannot be weighed.
+fn shown_grams(state: &AppState, scaled: Option<&Scaled<'_>>, exact: Option<&Exact>) -> String {
+    match (scaled, exact) {
+        (Some(s), Some(e)) => weight_text(state, s.grams, e.micrograms),
+        (Some(s), None) => grams_text(s.grams),
+        _ => t(state, "recipe-none"),
+    }
+}
+
 fn children(
     state: &AppState,
     lines: &[Line],
     scaled: Option<&[Scaled<'_>]>,
+    exact: Option<&[Exact]>,
     depth: usize,
     out: &mut Vec<Child>,
 ) {
     for (index, line) in lines.iter().enumerate() {
         let scaled_line = scaled.and_then(|s| s.get(index));
+        let exact_line = exact.and_then(|e| e.get(index));
         let (name, (icon, icon_label)) = match &line.part {
             Part::Ingredient(i) => (i.name.clone(), role_icon(state, i.role)),
             Part::Sub(s) => (sub_label(state, &s.name, s.version), ("", String::new())),
@@ -408,7 +420,7 @@ fn children(
             name,
             icon,
             icon_label,
-            grams: scaled_line.map_or_else(|| t(state, "recipe-none"), |s| grams_text(s.grams)),
+            grams: shown_grams(state, scaled_line, exact_line),
             pct: pct_text(line.pct),
         });
         if let Part::Sub(sub) = &line.part {
@@ -416,6 +428,7 @@ fn children(
                 state,
                 &sub.formula.lines,
                 scaled_line.map(|s| s.lines.as_slice()),
+                exact_line.map(|e| e.lines.as_slice()),
                 depth + 1,
                 out,
             );
@@ -469,12 +482,14 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
         _ => None,
     };
     let top = scaled.as_deref().ok();
+    let exact = fine::exact(formula, scale.grams).ok();
     formula
         .lines
         .iter()
         .enumerate()
         .map(|(index, line)| {
             let scaled_line = top.and_then(|s| s.get(index));
+            let exact_line = exact.as_deref().and_then(|e| e.get(index));
             let mut kids = Vec::new();
             let (name, link, (icon, icon_label), warning) = match &line.part {
                 Part::Ingredient(i) => (
@@ -492,6 +507,7 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                         state,
                         &sub.formula.lines,
                         scaled_line.map(|s| s.lines.as_slice()),
+                        exact_line.map(|e| e.lines.as_slice()),
                         1,
                         &mut kids,
                     );
@@ -503,7 +519,9 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                     )
                 }
             };
-            let warning = if warning.is_empty() && scaled_line.is_some_and(|s| s.grams == 0) {
+            let warning = if warning.is_empty()
+                && exact_line.is_some_and(|e| fine::weight(0, e.micrograms) == Weight::UnderTenth)
+            {
                 t(state, "recipe-warning-zero")
             } else {
                 warning
@@ -532,7 +550,7 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                 icon,
                 icon_label,
                 detail: line_detail(state, line),
-                grams: scaled_line.map_or_else(|| t(state, "recipe-none"), |s| grams_text(s.grams)),
+                grams: shown_grams(state, scaled_line, exact_line),
                 grams_value: scaled_line.map(|s| s.grams.to_string()).unwrap_or_default(),
                 pct: pct_text(line.pct),
                 pct_value: line_pct_value(Share {
@@ -564,15 +582,6 @@ fn shares(formula: &Formula) -> Vec<Share> {
 
 fn is_flour(line: &Line) -> bool {
     matches!(&line.part, Part::Ingredient(i) if i.role == IngredientRole::Flour)
-}
-
-/// A flour sum that is off: with three decimals when one would round to 100%.
-fn off_text(pct: Pct) -> String {
-    if pct.tenths() == Pct::HUNDRED.tenths() {
-        format!("{}%", pct_value(pct))
-    } else {
-        pct_text(pct)
-    }
 }
 
 /// The refusal of "Vastzetten" for `off`, this version or a draft sub-recipe in its formula,
