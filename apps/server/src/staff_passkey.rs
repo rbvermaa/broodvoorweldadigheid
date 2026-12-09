@@ -24,6 +24,7 @@ use crate::staff_session;
 use crate::state::AppState;
 
 pub const SIGN_IN_PATH: &str = "/staff/login/passkey";
+pub const SIGN_IN_OPTIONS_PATH: &str = "/staff/login/passkey/options";
 pub const PATH: &str = "/staff/passkeys";
 const SIGN_IN_KEY: &str = "passkey_sign_in";
 const REGISTER_KEY: &str = "passkey_register";
@@ -44,27 +45,29 @@ pub fn relying_party(state: &AppState) -> Option<RelyingParty> {
 
 /// What the sign-in page needs for its passkey button.
 pub struct SignInButton {
-    pub options: String,
+    pub options_from: &'static str,
     pub action: &'static str,
 }
 
-/// A fresh sign-in challenge for the login page, kept in the session. `None` without
-/// passkeys (LAN mode).
-///
-/// # Errors
-/// The session store or the random source failed.
-pub async fn sign_in_button(
-    state: &AppState,
-    session: &Session,
-) -> Result<Option<SignInButton>, String> {
-    let Some(rp) = relying_party(state) else {
-        return Ok(None);
-    };
-    let options = start_sign_in(state, &rp, session).await?;
-    Ok(Some(SignInButton {
-        options: options.to_string(),
+/// The passkey button of the login page; `None` without passkeys (LAN mode). The page
+/// carries no challenge: app.js asks [`sign_in_options`] for one when the page loads, so
+/// only a browser that can use it starts a session (ADR 0071).
+pub fn sign_in_button(state: &AppState) -> Option<SignInButton> {
+    relying_party(state).map(|_| SignInButton {
+        options_from: SIGN_IN_OPTIONS_PATH,
         action: SIGN_IN_PATH,
-    }))
+    })
+}
+
+/// `POST /staff/login/passkey/options`: a fresh sign-in challenge, kept in the session.
+pub async fn sign_in_options(State(state): State<AppState>, session: Session) -> Response {
+    let Some(rp) = relying_party(&state) else {
+        return pages::error(&state, StatusCode::NOT_FOUND);
+    };
+    match start_sign_in(&state, &rp, &session).await {
+        Ok(options) => Json(json!({ "options": options })).into_response(),
+        Err(error) => json_server_error(&state, &error),
+    }
 }
 
 async fn start_sign_in(

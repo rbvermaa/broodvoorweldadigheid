@@ -99,6 +99,13 @@
 </div>
 {% endmacro %}
 
+{# Both bot traps of a public form that sends email (ADR 0071): the trap field and the time
+   the form was shown. The handler reads them with `bot_trap::Traps`. #}
+{% macro bot_traps(label) %}
+{% call trap("website", label) %}{% endcall %}
+<input type="hidden" name="shown" value="{{ layout.shown_at() }}">
+{% endmacro %}
+
 {# Fields for a table cell: the label is for screen readers only, the column head shows
    it. `form` ties the field to a form elsewhere on the page, for a row whose cells hold
    one form's fields. #}

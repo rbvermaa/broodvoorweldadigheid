@@ -3,6 +3,7 @@
 
 use db::audit::Actor;
 use domain::StaffUserId;
+use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -86,11 +87,10 @@ impl Reply {
     }
 }
 
-/// A browser: keeps the session cookie and the page's CSRF token.
+/// A browser: keeps the session cookie from the moment the shop sets one.
 struct Browser<'a> {
     shop: &'a Shop,
-    cookie: String,
-    token: String,
+    cookie: RefCell<String>,
 }
 
 async fn send(app: &Router, mut request: Request<Body>) -> Reply {
@@ -110,14 +110,6 @@ async fn send(app: &Router, mut request: Request<Body>) -> Reply {
     }
 }
 
-fn csrf_token(html: &str) -> String {
-    let start = html
-        .find("<meta name=\"csrf-token\" content=\"")
-        .expect("csrf meta tag")
-        + "<meta name=\"csrf-token\" content=\"".len();
-    html[start..].split('"').next().unwrap().to_owned()
-}
-
 fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
@@ -128,64 +120,56 @@ fn form(pairs: &[(&str, &str)]) -> String {
 
 impl<'a> Browser<'a> {
     async fn open(shop: &'a Shop, path: &str) -> (Self, Reply) {
-        let reply = send(&shop.app, Request::get(path).body(Body::empty()).unwrap()).await;
-        let cookie = reply
-            .header(SET_COOKIE)
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        let token = csrf_token(&reply.body);
-        (
-            Self {
-                shop,
-                cookie,
-                token,
-            },
-            reply,
-        )
+        let browser = Self {
+            shop,
+            cookie: RefCell::new(String::new()),
+        };
+        let reply = browser.get(path).await;
+        (browser, reply)
+    }
+
+    fn cookie(&self) -> String {
+        self.cookie.borrow().clone()
+    }
+
+    async fn send(&self, builder: axum::http::request::Builder, body: Body) -> Reply {
+        let builder = match self.cookie() {
+            cookie if cookie.is_empty() => builder,
+            cookie => builder.header(COOKIE, cookie),
+        };
+        let reply = send(&self.shop.app, builder.body(body).unwrap()).await;
+        if let Some(pair) = reply.header(SET_COOKIE).split(';').next()
+            && !pair.is_empty()
+        {
+            *self.cookie.borrow_mut() = pair.to_owned();
+        }
+        reply
     }
 
     async fn get(&self, path: &str) -> Reply {
-        send(
-            &self.shop.app,
-            Request::get(path)
-                .header(COOKIE, &self.cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
+        self.send(Request::get(path), Body::empty()).await
     }
 
     async fn htmx_get(&self, path: &str) -> Reply {
-        send(
-            &self.shop.app,
-            Request::get(path)
-                .header(COOKIE, &self.cookie)
-                .header("hx-request", "true")
-                .body(Body::empty())
-                .unwrap(),
+        self.send(
+            Request::get(path).header("hx-request", "true"),
+            Body::empty(),
         )
         .await
     }
 
-    /// A form post as the page sends it, with the `_csrf` field unless `csrf` is false.
-    async fn post(&self, path: &str, pairs: &[(&str, &str)], htmx: bool, csrf: bool) -> Reply {
-        let mut all = pairs.to_vec();
-        if csrf {
-            all.push(("_csrf", &self.token));
+    /// A form post as the browser sends it from one of the shop's own pages; with
+    /// `own_page` false, as it arrives from anywhere else.
+    async fn post(&self, path: &str, pairs: &[(&str, &str)], htmx: bool, own_page: bool) -> Reply {
+        let mut builder =
+            Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if own_page {
+            builder = builder.header("sec-fetch-site", "same-origin");
         }
-        let mut builder = Request::post(path)
-            .header(COOKIE, &self.cookie)
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded");
         if htmx {
             builder = builder.header("hx-request", "true");
         }
-        send(
-            &self.shop.app,
-            builder.body(Body::from(form(&all))).unwrap(),
-        )
-        .await
+        self.send(builder, Body::from(form(pairs))).await
     }
 
     async fn add(

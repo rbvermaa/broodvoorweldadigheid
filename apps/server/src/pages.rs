@@ -135,6 +135,7 @@ pub struct Layout<'a> {
     staff_nav_compact: bool,
     staff_role: Option<Role>,
     basket: &'static str,
+    shown_at: i64,
 }
 
 impl<'a> Layout<'a> {
@@ -151,6 +152,7 @@ impl<'a> Layout<'a> {
                 .unwrap_or(false),
             staff_role: STAFF_ROLE.try_with(Cell::get).ok().flatten(),
             basket: "",
+            shown_at: state.clock.now().as_microsecond(),
         }
     }
 
@@ -158,7 +160,7 @@ impl<'a> Layout<'a> {
     /// app.js sends with every HTMX request.
     #[must_use]
     pub fn with_csrf_token(mut self, token: String) -> Self {
-        self.csrf_token = Some(token);
+        self.csrf_token = (!token.is_empty()).then_some(token);
         self
     }
 
@@ -224,6 +226,12 @@ impl<'a> Layout<'a> {
             },
             assets::Asset::url,
         )
+    }
+
+    /// When this page was made, in microseconds since the epoch: the value of the hidden
+    /// time field of [`crate::bot_trap::Traps`].
+    pub fn shown_at(&self) -> i64 {
+        self.shown_at
     }
 
     pub fn csrf_token(&self) -> Option<&str> {
@@ -391,8 +399,7 @@ fn bare_server_error(state: &AppState) -> Response {
         .into_response()
 }
 
-/// The shop's htmx actions need a CSRF token, so the home page starts a session. Without
-/// its drops the home page still shows, so a database hiccup does not take it down.
+/// Without its drops the home page still shows, so a database hiccup does not take it down.
 pub async fn home(
     axum::extract::State(state): axum::extract::State<AppState>,
     session: tower_sessions::Session,
@@ -400,7 +407,7 @@ pub async fn home(
     let token = match crate::csrf::token(&session).await {
         Ok(token) => token,
         Err(error) => {
-            tracing::error!(%error, "cannot start a session");
+            tracing::error!(%error, "cannot load the session");
             return self::error(&state, StatusCode::INTERNAL_SERVER_ERROR);
         }
     };

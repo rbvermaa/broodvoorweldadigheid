@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod assets;
 pub mod background;
 pub mod backoffice;
+pub mod bot_trap;
 pub mod clock;
 pub mod components;
 pub mod config;
@@ -41,8 +42,10 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use serde::Serialize;
@@ -62,7 +65,7 @@ const LOGIN_BURST: u32 = 10;
 const LOGIN_PERIOD: Duration = Duration::from_secs(6);
 
 pub fn router(state: AppState) -> Router {
-    let site = site::routes(&state, state.clock.clone());
+    let site = site::routes(&state);
     let mut routes = Router::new()
         .route("/", get(pages::home))
         .merge(shop::routes())
@@ -103,6 +106,10 @@ pub fn router(state: AppState) -> Router {
                 )
                 .route(staff_passkey::SIGN_IN_PATH, post(staff_passkey::sign_in))
                 .route(
+                    staff_passkey::SIGN_IN_OPTIONS_PATH,
+                    post(staff_passkey::sign_in_options),
+                )
+                .route(
                     &format!("{}/{{token}}", staff_email::LINK_PATH),
                     get(staff_email::link_page).post(staff_email::use_link),
                 ),
@@ -118,7 +125,7 @@ pub fn router(state: AppState) -> Router {
         shop::webhook_routes(),
         state.clone(),
     )
-    .merge(alerts::one_click_routes(state))
+    .merge(guarded(alerts::one_click_routes(state.clone()), &state))
 }
 
 /// CSRF checks inside a session layer.
@@ -134,7 +141,8 @@ fn sessioned(routes: Router<AppState>, state: &AppState) -> Router<AppState> {
 }
 
 /// Wraps `routes` with what every page needs: the Dutch 404 and 405 pages, CSRF checks,
-/// sessions and security headers, and adds `/health` and the static assets. Those two
+/// sessions, security headers, the time limit and the per-client rate limit, and adds
+/// `/health` and the static assets. Those two
 /// stay outside the session layer, which saves the session on every request it sees.
 pub fn with_shell(routes: Router<AppState>, state: AppState) -> Router {
     shell(routes, None, Router::new(), state)
@@ -157,14 +165,71 @@ fn shell(
     if let Some(limited) = limited {
         sessioned = sessioned.merge(limited);
     }
+    let guarded = guarded(
+        Router::new()
+            .route("/static/{*name}", get(assets::serve))
+            .merge(open)
+            .merge(sessioned),
+        &state,
+    );
     Router::new()
         .route("/health", get(health))
-        .route("/static/{*name}", get(assets::serve))
-        .merge(open)
-        .merge(sessioned)
+        .merge(guarded)
         .layer(middleware::map_response(security::headers))
         .layer(middleware::from_fn(pages::request_path))
         .with_state(state)
+}
+
+/// The longest a shop request may take. Checkout is the slowest: it waits for Mollie, up
+/// to two tries of 15 seconds.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The same for the back office, where a phone uploads recipe photos and PDFs are made.
+const STAFF_REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Every client may send 240 requests at once, then 10 more per second. A customer on the
+/// order page polls every 3 seconds and loads a few pages a minute, so a household or a
+/// phone carrier's shared address with a dozen customers stays far below it.
+const CLIENT_BURST: u32 = 240;
+const CLIENT_PERIOD: Duration = Duration::from_millis(100);
+
+async fn within_time(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let limit = time_limit(request.uri().path());
+    answer_within(&state, limit, next.run(request)).await
+}
+
+fn time_limit(path: &str) -> Duration {
+    if pages::is_staff_path(path) {
+        STAFF_REQUEST_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
+/// Past `limit` the handler is dropped, which gives back its database connection, and the
+/// client gets the 503 page.
+async fn answer_within(
+    state: &AppState,
+    limit: Duration,
+    answer: impl Future<Output = Response>,
+) -> Response {
+    if let Ok(response) = tokio::time::timeout(limit, answer).await {
+        return response;
+    }
+    tracing::warn!(?limit, "request took too long");
+    pages::error(state, StatusCode::SERVICE_UNAVAILABLE)
+}
+
+/// The time limit and the per-client rate limit that every route but `/health` gets.
+fn guarded<S>(routes: Router<S>, state: &AppState) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    rate_limit::apply(
+        routes.layer(middleware::from_fn_with_state(state.clone(), within_time)),
+        state,
+        CLIENT_PERIOD,
+        CLIENT_BURST,
+    )
 }
 
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
@@ -252,6 +317,7 @@ pub async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
 
     #[tokio::test]
     async fn stalled_ping_counts_as_down() {
@@ -262,5 +328,53 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body.db, "down");
+    }
+
+    fn state() -> AppState {
+        let config = config::Config::from_lookup(|key| {
+            (key == "DATABASE_URL").then(|| "postgres://unused/db".to_owned())
+        })
+        .expect("config");
+        let pool = db::connect_lazy("postgres://postgres@127.0.0.1:1/unused", PING_TIMEOUT)
+            .expect("lazy pool");
+        AppState::new(
+            pool,
+            i18n::Translator::dutch().expect("Dutch texts"),
+            config,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_request_that_takes_too_long_gets_the_503_page() {
+        let state = state();
+        let stalled = answer_within(
+            &state,
+            Duration::from_millis(50),
+            std::future::pending::<Response>(),
+        )
+        .await;
+        assert_eq!(stalled.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(stalled.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        let title = state.i18n.t("error-server-title", None).expect("text");
+        assert!(String::from_utf8_lossy(&body).contains(&title));
+
+        let in_time = answer_within(&state, Duration::from_secs(5), async {
+            StatusCode::NO_CONTENT.into_response()
+        })
+        .await;
+        assert_eq!(in_time.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn the_back_office_gets_more_time_than_the_shop() {
+        for path in ["/", "/drops/3/bestellen", "/contact", "/staffing"] {
+            assert_eq!(time_limit(path), REQUEST_TIMEOUT, "{path}");
+        }
+        for path in ["/staff", "/staff/recipes/import", "/staff/login"] {
+            assert_eq!(time_limit(path), STAFF_REQUEST_TIMEOUT, "{path}");
+        }
+        assert!(REQUEST_TIMEOUT < STAFF_REQUEST_TIMEOUT);
     }
 }

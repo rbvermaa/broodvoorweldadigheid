@@ -23,9 +23,10 @@
 {# passkey_button: starts a passkey ceremony in design/app.js (ADR 0063). `ceremony` is
    "register" or "sign-in", `options` the server's JSON, `action` where the answer goes;
    texts appear in the element with id `message`. `name_field` is the id of the field with
-   the new passkey's name. #}
-{% macro passkey_button(label, ceremony, options, action, message, name_field = "") %}
+   the new passkey's name. With `options_from`, app.js posts there for the options when the
+   page shows, and `options` stays empty. #}
+{% macro passkey_button(label, ceremony, options, action, message, name_field = "", options_from = "") %}
 <button type="button" class="button button-primary" data-passkey="{{ ceremony }}" data-options="{{ options }}" data-action="{{ action }}" data-message="{{ message }}" data-unsupported='{{ layout.t("staff-passkey-unsupported")? }}' data-failed='{{ layout.t("staff-passkey-failed")? }}'
-{%- if !name_field.is_empty() %} data-name-field="{{ name_field }}"{% endif %}><span class="button-label">{{ label }}</span></button>
+{%- if !name_field.is_empty() %} data-name-field="{{ name_field }}"{% endif %}{% if !options_from.is_empty() %} data-options-from="{{ options_from }}"{% endif %}><span class="button-label">{{ label }}</span></button>
 <p class="field-error" id="{{ message }}" role="alert" hidden></p>
 {% endmacro %}

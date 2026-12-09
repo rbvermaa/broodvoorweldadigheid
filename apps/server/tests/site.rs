@@ -54,8 +54,8 @@ struct Site {
 
 fn site_with(pool: PgPool, contact_email: Option<&str>) -> Site {
     let clock = Arc::new(FakeClock::new("2026-12-01T09:00:00Z".parse().unwrap()));
-    let state = state(pool.clone(), contact_email);
-    let routes = site::routes(&state, clock.clone());
+    let state = state(pool.clone(), contact_email).with_clock(clock.clone());
+    let routes = site::routes(&state);
     Site {
         app: server::with_shell(routes, state),
         clock,
@@ -106,25 +106,27 @@ async fn get(app: &Router, path: &str, cookie: Option<&str>) -> Reply {
     send(app, request.body(Body::empty()).expect("request")).await
 }
 
-/// A browser that opened the contact form: its session cookie and CSRF token.
+/// A browser that opened the contact form: the hidden time field of the form it got.
 struct Visitor {
-    cookie: String,
-    token: String,
+    shown: String,
 }
 
+fn shown_of(page: &str) -> String {
+    page.split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("shown field")
+        .to_owned()
+}
+
+/// Opens the form as a first-time visitor, which starts no session.
 async fn open_form(site: &Site) -> Visitor {
     let reply = get(&site.app, "/contact", None).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    let token = reply
-        .body
-        .split("name=\"_csrf\" value=\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("csrf field")
-        .to_owned();
+    assert_eq!(reply.cookie, None);
+    assert!(!reply.body.contains("name=\"_csrf\""));
     Visitor {
-        cookie: reply.cookie.expect("session cookie"),
-        token,
+        shown: shown_of(&reply.body),
     }
 }
 
@@ -149,19 +151,22 @@ fn body(fields: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-async fn post(site: &Site, cookie: &str, fields: &[(&str, &str)]) -> Reply {
-    let request = Request::post("/contact")
-        .header(COOKIE, cookie)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(body(fields)))
-        .expect("request");
+/// `fetch_site` is the browser's `Sec-Fetch-Site`: where the page with the form lives.
+async fn post(site: &Site, fetch_site: Option<&str>, fields: &[(&str, &str)]) -> Reply {
+    let mut request =
+        Request::post("/contact").header(CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(fetch_site) = fetch_site {
+        request = request.header("sec-fetch-site", fetch_site);
+    }
+    let request = request.body(Body::from(body(fields))).expect("request");
     send(&site.app, request).await
 }
 
+/// Sends the form the visitor got, from our own page.
 async fn submit(site: &Site, visitor: &Visitor, fields: &[(&str, &str)]) -> Reply {
-    let mut all = vec![("_csrf", visitor.token.as_str())];
+    let mut all = vec![("shown", visitor.shown.as_str())];
     all.extend_from_slice(fields);
-    post(site, &visitor.cookie, &all).await
+    post(site, Some("same-origin"), &all).await
 }
 
 const GOOD: [(&str, &str); 3] = [
@@ -419,17 +424,18 @@ async fn a_submit_right_after_opening_the_form_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn sending_needs_the_csrf_token(pool: PgPool) {
+async fn sending_from_another_site_is_refused(pool: PgPool) {
     let site = site(pool);
     let visitor = open_form(&site).await;
     wait(&site);
-    let missing = post(&site, &visitor.cookie, &GOOD).await;
-    assert_eq!(missing.status, StatusCode::FORBIDDEN);
-    let mut fields = vec![("_csrf", "verkeerd")];
+    let mut fields = vec![("shown", visitor.shown.as_str())];
     fields.extend_from_slice(&GOOD);
-    let wrong = post(&site, &visitor.cookie, &fields).await;
-    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    for elsewhere in [Some("cross-site"), Some("same-site"), None] {
+        let reply = post(&site, elsewhere, &fields).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{elsewhere:?}");
+    }
     assert!(queued(&site.pool).await.is_empty());
+    assert_eq!(submit(&site, &visitor, &GOOD).await.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -445,9 +451,7 @@ async fn sending_is_rate_limited_per_client(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(reply.body.contains(&dutch("error-too-many-title")));
     assert_eq!(
-        get(&site.app, "/contact", Some(&visitor.cookie))
-            .await
-            .status,
+        get(&site.app, "/contact", None).await.status,
         StatusCode::OK
     );
 }
@@ -512,29 +516,15 @@ async fn the_main_router_serves_faq_and_contact(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_submit_without_showing_the_form_first_is_refused(pool: PgPool) {
-    let clock = Arc::new(FakeClock::new("2026-12-01T09:00:00Z".parse().unwrap()));
-    let state = state(pool.clone(), Some(BAKERY));
-    let routes = site::routes(&state, clock.clone()).route(
-        "/token",
-        axum::routing::get(|session: tower_sessions::Session| async move {
-            server::csrf::token(&session).await.expect("token")
-        }),
-    );
-    let site = Site {
-        app: server::with_shell(routes, state),
-        clock,
-        pool,
-    };
-    let reply = get(&site.app, "/token", None).await;
-    let visitor = Visitor {
-        cookie: reply.cookie.expect("session cookie"),
-        token: reply.body,
-    };
-    wait(&site);
-    let refused = submit(&site, &visitor, &GOOD).await;
+    let site = site(pool);
+    let refused = post(&site, Some("same-origin"), &GOOD).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(refused.body.contains(&dutch("contact-error-too-fast")));
+    assert!(queued(&site.pool).await.is_empty());
 
+    let visitor = Visitor {
+        shown: shown_of(&refused.body),
+    };
     wait(&site);
     let sent = submit(&site, &visitor, &GOOD).await;
     assert_eq!(sent.status, StatusCode::OK, "the refusal started the timer");
@@ -542,11 +532,9 @@ async fn a_submit_without_showing_the_form_first_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn two_tabs_with_different_messages_both_arrive(pool: PgPool) {
+async fn a_double_submit_queues_one_email_and_a_new_form_a_new_one(pool: PgPool) {
     let site = site(pool);
     let first = open_form(&site).await;
-    let reply = get(&site.app, "/contact", Some(&first.cookie)).await;
-    assert_eq!(reply.status, StatusCode::OK);
     wait(&site);
     let other = with("message", "En nog een vraag over zaterdag.");
     assert_eq!(submit(&site, &first, &GOOD).await.status, StatusCode::OK);
@@ -554,12 +542,12 @@ async fn two_tabs_with_different_messages_both_arrive(pool: PgPool) {
     assert_eq!(submit(&site, &first, &other).await.status, StatusCode::OK);
     assert_eq!(queued(&site.pool).await.len(), 2);
 
-    get(&site.app, "/contact", Some(&first.cookie)).await;
+    let again = open_form(&site).await;
     wait(&site);
-    assert_eq!(submit(&site, &first, &GOOD).await.status, StatusCode::OK);
+    assert_eq!(submit(&site, &again, &GOOD).await.status, StatusCode::OK);
     assert_eq!(
         queued(&site.pool).await.len(),
-        2,
-        "a retry after another form view"
+        3,
+        "the same words from a form shown later are a new message"
     );
 }
