@@ -31,6 +31,18 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro dough_target() %}
+{% call st::autosave("dough_target", v.action("dough_target"), layout.t("settings-dough-target")?) %}
+{% call f::field("decimal", "dough_target", layout.t("settings-dough-target")?, value = v.dough_target, hint = layout.t("settings-dough-target-hint")?, error = v.errors.get("dough_target")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro mixing_friction() %}
+{% call st::autosave("mixing_friction", v.action("mixing_friction"), layout.t("settings-friction")?) %}
+{% call f::field("decimal", "mixing_friction", layout.t("settings-friction")?, value = v.mixing_friction, hint = layout.t("settings-friction-hint")?, error = v.errors.get("mixing_friction")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro import_provider() %}
 {% call st::autosave("import_provider", v.action("import_provider"), layout.t("settings-import-provider")?) %}
 {% call f::select("import_provider", layout.t("settings-import-provider")?, v.import_providers(layout)?, hint = layout.t("settings-import-provider-hint")?, error = v.errors.get("import_provider"), required = true) %}{% endcall %}
@@ -83,6 +95,8 @@
 {%- else if which == "address" %}{% call address() %}{% endcall %}
 {%- else if which == "margin_threshold" %}{% call margin_threshold() %}{% endcall %}
 {%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
+{%- else if which == "dough_target" %}{% call dough_target() %}{% endcall %}
+{%- else if which == "mixing_friction" %}{% call mixing_friction() %}{% endcall %}
 {%- else if which == "import_provider" %}{% call import_provider() %}{% endcall %}
 {%- else if which == "drop_alerts" %}{% call drop_alerts() %}{% endcall %}
 {%- else if which == "newsletter_url" %}{% call newsletter_url() %}{% endcall %}

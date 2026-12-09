@@ -1914,3 +1914,333 @@ async fn a_result_and_next_time_get_a_line_in_the_journal(pool: PgPool) {
     assert_eq!(journal.status, StatusCode::OK);
     journal.shows(&line);
 }
+
+async fn kitchen_note(pool: &PgPool, clock: &FakeClock, tenths: i32) {
+    let mut conn = pool.acquire().await.expect("conn");
+    let staff: i64 = sqlx::query_scalar("SELECT id FROM staff_user LIMIT 1")
+        .fetch_one(&mut *conn)
+        .await
+        .expect("staff");
+    production::journal::add(
+        &mut conn,
+        clock,
+        domain::StaffUserId::new(staff),
+        &production::journal::EntryInput {
+            day: jiff::civil::date(2026, 12, 5),
+            note: String::new(),
+            kitchen_temp_tenths_c: Some(tenths),
+            humidity_pct: None,
+        },
+    )
+    .await
+    .expect("note");
+}
+
+fn water_result(c: &str) -> String {
+    english_with("batch-water-result", &[("temp", c)])
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_water_helper_opens_with_the_target_and_the_room_it_knows(pool: PgPool) {
+    let app = app(pool.clone());
+    app.clock.set("2026-12-05T06:00:00Z".parse().expect("now"));
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+
+    let page = baker.get(&batch).await;
+    page.shows(&english("batch-water-title"));
+    page.shows(&format!(
+        "<form method=\"get\" action=\"{batch}#watertemperatuur\" hx-get=\"{batch}\""
+    ));
+    page.shows("name=\"water_target\" value=\"25\"");
+    page.shows("name=\"water_room\" value=\"\"");
+    page.shows("name=\"water_friction\" value=\"0\"");
+    page.shows("inputmode=\"decimal\" autocomplete=\"off\" id=\"water_room\"");
+    page.lacks("name=\"water_preferment\"");
+    page.shows(&english("batch-water-room-needed"));
+    page.lacks(&english("batch-water-use"));
+
+    kitchen_note(&pool, &app.clock, 195).await;
+    let page = baker.get(&batch).await;
+    page.shows("name=\"water_room\" value=\"19.5\"");
+    page.shows("name=\"water_flour\" value=\"\"");
+    // 3 × 25 − (19.5 + 19.5 + 0) = 36
+    page.shows(&water_result("36"));
+    page.shows(&english_with(
+        "batch-water-how",
+        &[
+            ("factor", "3"),
+            ("target", "25"),
+            ("parts", "19.5 + 19.5 + 0"),
+            ("water", "36"),
+        ],
+    ));
+    assert_eq!(record_of(&pool, id).await.room_temp, None, "nothing saved");
+    let cleared = baker
+        .get(&format!(
+            "{batch}?water_target=25&water_room=&water_flour=&water_friction=0"
+        ))
+        .await;
+    cleared.shows("name=\"water_room\" value=\"\"");
+    cleared.shows(&english("batch-water-room-needed"));
+    cleared.lacks("Use water at");
+
+    baker
+        .post(&format!("{batch}/veld/room_temp"), &[("room_temp", "21")])
+        .await
+        .redirects_to(&format!("{batch}#bakverslag"));
+    let page = baker.get(&batch).await;
+    page.shows("name=\"water_room\" value=\"21\"");
+    page.shows(&water_result("33"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_water_helper_works_out_what_was_typed_and_warns(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+    let ask = |query: &str| format!("{batch}?{query}");
+
+    // 3 × 26 − (18 + 16.5 + 4) = 39.5, shown as 40.
+    let page = baker
+        .get(&ask(
+            "water_target=26&water_room=18&water_flour=16%2C5&water_friction=4",
+        ))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    page.shows("name=\"water_target\" value=\"26\"");
+    page.shows("name=\"water_flour\" value=\"16,5\"");
+    page.shows(&water_result("40"));
+    page.shows(&english_with(
+        "batch-water-how",
+        &[
+            ("factor", "3"),
+            ("target", "26"),
+            ("parts", "18 + 16.5 + 4"),
+            ("water", "39.5"),
+        ],
+    ));
+    page.shows(&english("batch-water-use"));
+    page.shows(&format!(
+        "<form method=\"post\" action=\"{batch}/veld/water_temp\" hx-post=\"{batch}/veld/water_temp\" hx-target=\"#veld-water_temp\""
+    ));
+    page.shows("<input type=\"hidden\" name=\"water_temp\" value=\"40\">");
+    page.lacks(&english("batch-water-ice"));
+
+    // 3 × 20 − (31 + 31) = −2: ice, and nothing to use.
+    let page = baker
+        .get(&ask("water_target=20&water_room=31&water_flour=31"))
+        .await;
+    page.shows(&water_result("-2"));
+    page.shows(&english("batch-water-ice"));
+    page.lacks(&english("batch-water-use"));
+
+    // 3 × 30 − (5 + 5) = 80: too hot.
+    let page = baker.get(&ask("water_target=30&water_room=5")).await;
+    page.shows(&water_result("80"));
+    page.shows(&english("batch-water-too-hot"));
+    page.lacks(&english("batch-water-use"));
+
+    let page = baker
+        .get(&ask("water_target=40&water_room=20&water_friction=31"))
+        .await;
+    page.shows(&english("batch-water-error-target"));
+    page.shows(&english("batch-water-error-friction"));
+    page.shows(&english_with(
+        "batch-water-field-error",
+        &[
+            ("field", &english("batch-water-target")),
+            ("error", &english("batch-water-error-target")),
+        ],
+    ));
+    page.shows(&english_with(
+        "batch-water-field-error",
+        &[
+            ("field", &english("batch-water-friction")),
+            ("error", &english("batch-water-error-friction")),
+        ],
+    ));
+    page.shows("hx-sync=\"this:replace\" hx-target=\"#water-inhoud\" hx-select=\"#water-inhoud\"");
+    page.lacks("Use water at");
+    let page = baker.get(&ask("water_room=warm")).await;
+    page.shows(&english("batch-record-error-temp"));
+    page.lacks("Use water at");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_dough_with_a_starter_counts_it_three_times_the_target(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let desem = ingredients::create(
+        &mut conn,
+        &IngredientInput {
+            name: "Desem".to_owned(),
+            label_name: String::new(),
+            role: IngredientRole::Starter,
+            hydration: Some(Pct::from_thousandths(100_000)),
+            supplier_name: String::new(),
+            allergens: BTreeSet::new(),
+        },
+    )
+    .await
+    .expect("starter")
+    .id;
+    drop(conn);
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+    baker
+        .post(
+            &format!("{batch}/lines"),
+            &[("ingredient", &desem.get().to_string()), ("add_pct", "20")],
+        )
+        .await
+        .redirects_to(&format!("{batch}?opgeslagen=1"));
+    let page = baker.get(&format!("{batch}?water_room=20")).await;
+    page.shows("name=\"water_preferment\" value=\"\"");
+    page.shows(&english("batch-water-same-as-room"));
+    // 4 × 25 − (20 + 20 + 20 + 0) = 40
+    page.shows(&water_result("40"));
+    // 4 × 26 − (18 + 16 + 20 + 0) = 50
+    let page = baker
+        .get(&format!(
+            "{batch}?water_target=26&water_room=18&water_flour=16&water_preferment=20"
+        ))
+        .await;
+    page.shows(&water_result("50"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_target_and_friction_come_from_settings_and_a_recipe_may_aim_elsewhere(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let batch = batch_path(b.day, id);
+
+    let settings = owner.get("/staff/settings").await;
+    settings.shows(&english("settings-dough-temp-title"));
+    settings.shows("<form class=\"autosave\" id=\"veld-dough_target\"");
+    settings.shows("name=\"dough_target\" value=\"25\"");
+    settings.shows("name=\"mixing_friction\" value=\"0\"");
+    for (field, value) in [("dough_target", "24"), ("mixing_friction", "3")] {
+        let refused = baker
+            .post(&format!("/staff/settings/veld/{field}"), &[(field, value)])
+            .await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{field}");
+        let refused = owner
+            .post_raw(&format!("/staff/settings/veld/{field}"), &[(field, value)])
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::FORBIDDEN,
+            "{field} needs the token"
+        );
+    }
+    for (field, wrong, error) in [
+        ("dough_target", "14", "settings-dough-target-error"),
+        ("dough_target", "", "settings-dough-target-error"),
+        ("mixing_friction", "-1", "settings-friction-error"),
+        ("mixing_friction", "30.5", "settings-friction-error"),
+    ] {
+        let refused = owner
+            .post(&format!("/staff/settings/veld/{field}"), &[(field, wrong)])
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{wrong:?}"
+        );
+        refused.shows(&english(error));
+    }
+    for (field, value) in [("dough_target", "24"), ("mixing_friction", "3")] {
+        owner
+            .post(&format!("/staff/settings/veld/{field}"), &[(field, value)])
+            .await
+            .redirects_to("/staff/settings");
+    }
+    let mut conn = pool.acquire().await.expect("conn");
+    assert_eq!(
+        catalog::company::dough_target(&mut conn)
+            .await
+            .expect("target")
+            .tenths(),
+        240
+    );
+    drop(conn);
+    let page = baker.get(&format!("{batch}?water_room=20")).await;
+    page.shows("name=\"water_target\" value=\"24\"");
+    page.shows("name=\"water_friction\" value=\"3\"");
+    // 3 × 24 − (20 + 20 + 3) = 29
+    page.shows(&water_result("29"));
+
+    let recipe_path = format!("/staff/recipes/{}", recipe_of(&pool, b.bread).await);
+    let recipe = baker.get(&recipe_path).await;
+    recipe.shows("name=\"dough_target\" value=\"\"");
+    recipe.shows(&english("recipe-dough-target-hint"));
+    let refused = baker
+        .post(
+            &format!("{recipe_path}/veld/dough_target"),
+            &[("dough_target", "36")],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("recipe-dough-target-error"));
+    baker
+        .post(
+            &format!("{recipe_path}/veld/dough_target"),
+            &[("dough_target", "26,5")],
+        )
+        .await
+        .redirects_to(&recipe_path);
+    baker
+        .get(&recipe_path)
+        .await
+        .shows("name=\"dough_target\" value=\"26.5\"");
+    let page = baker.get(&format!("{batch}?water_room=20")).await;
+    page.shows("name=\"water_target\" value=\"26.5\"");
+    // 3 × 26.5 − (20 + 20 + 3) = 36.5, shown as 37
+    page.shows(&water_result("37"));
+    baker
+        .post(
+            &format!("{recipe_path}/veld/dough_target"),
+            &[("dough_target", "")],
+        )
+        .await
+        .redirects_to(&recipe_path);
+    let page = baker.get(&batch).await;
+    page.shows("name=\"water_target\" value=\"24\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn use_this_saves_the_water_temperature_in_the_bake_record(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let batch = batch_path(b.day, id);
+    let helper = format!("{batch}?water_room=18&water_flour=16");
+    assert_eq!(counter.get(&helper).await.status, StatusCode::FORBIDDEN);
+    baker
+        .get(&helper)
+        .await
+        .shows("<input type=\"hidden\" name=\"water_temp\" value=\"41\">");
+    let use_it = format!("{batch}/veld/water_temp");
+    let refused = baker.post_raw(&use_it, &[("water_temp", "41")]).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "needs the token");
+    let refused = counter.post(&use_it, &[("water_temp", "41")]).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(record_of(&pool, id).await.water_temp, None);
+    let swapped = baker.post_htmx(&use_it, &[("water_temp", "41")]).await;
+    assert_eq!(swapped.status, StatusCode::OK);
+    swapped.shows("id=\"veld-water_temp\"");
+    swapped.shows("name=\"water_temp\" value=\"41.0\"");
+    assert_eq!(record_of(&pool, id).await.water_temp, Some(410));
+}

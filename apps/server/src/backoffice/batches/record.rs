@@ -211,7 +211,7 @@ impl RecordView {
 }
 
 /// The kitchen temperature of the latest journal entry of `day` that has one.
-async fn kitchen_temp(
+pub(super) async fn kitchen_temp(
     state: &AppState,
     conn: &mut PgConnection,
     day: &BakeDay,

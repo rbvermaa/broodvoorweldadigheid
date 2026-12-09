@@ -8,6 +8,7 @@
 {% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
 {% import "staff/batch_record_fields.html" as rf %}
+{% import "staff/batch_water.html" as wt %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ heading }}{% endblock %}
 {% block page %}
@@ -58,6 +59,7 @@
 {% call m::method(method) %}{% endcall %}
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 {% call rf::record_card() %}{% endcall %}
+{% call wt::water_card() %}{% endcall %}
 {% if editable %}
 <h2>{{ layout.t("batch-adjust-title")? }}</h2>
 <p class="field-hint">{{ layout.t("batch-adjust-hint")? }}</p>
