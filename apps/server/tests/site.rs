@@ -534,7 +534,7 @@ async fn without_a_bakery_address_nothing_is_queued(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_main_router_serves_faq_and_contact(pool: PgPool) {
     let app = server::router(state(pool, Some(BAKERY)));
-    for path in ["/faq", "/contact"] {
+    for path in ["/faq", "/contact", "/privacy"] {
         assert_eq!(get(&app, path, None).await.status, StatusCode::OK, "{path}");
     }
 }
@@ -575,4 +575,60 @@ async fn a_double_submit_queues_one_email_and_a_new_form_a_new_one(pool: PgPool)
         3,
         "the same words from a form shown later are a new message"
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_privacy_page_states_the_periods_the_code_uses_and_sets_no_cookie(pool: PgPool) {
+    use domain::retention::{
+        BUSINESS_RECORDS_YEARS, SENT_EMAIL, UNCONFIRMED, UNPAID_ORDER, VOTE_ADDRESS, days,
+    };
+    let site = site(pool);
+    let page = get(&site.app, site::PRIVACY_PATH, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(page.cookie, None, "reading the page starts no session");
+    assert!(
+        page.body
+            .contains(&format!("<h1>{}</h1>", dutch("privacy-page-title")))
+    );
+    for expected in [
+        format!("<strong>Betaalde bestellingen:</strong> minstens {BUSINESS_RECORDS_YEARS} jaar"),
+        format!("</strong> {} dagen nadat ze vervielen", days(UNPAID_ORDER)),
+        format!("ongeveer {} minuten", orders::HOLD.as_mins()),
+        format!("een kopie blijft {} dagen", days(SENT_EMAIL)),
+        format!("wissen we je adres na {} dagen", days(UNCONFIRMED)),
+        format!("wissen we na {} dagen", days(UNCONFIRMED)),
+        format!("{} dagen nadat de stemming sloot", days(VOTE_ADDRESS)),
+        format!("verloopt {} dagen nadat", server::session::IDLE_DAYS),
+        "<a href=\"/mijn-bestellingen\">Mijn bestellingen</a>".to_owned(),
+        "<a href=\"/contact\">Stuur ons een bericht</a>".to_owned(),
+        "<a href=\"https://autoriteitpersoonsgegevens.nl\">Autoriteit Persoonsgegevens</a>"
+            .to_owned(),
+        format!("<a href=\"/privacy\">{}</a>", dutch("footer-privacy")),
+    ] {
+        assert!(page.body.contains(&expected), "{expected}: {}", page.body);
+    }
+    assert!(
+        !page.body.contains("KvK"),
+        "no KvK number until the owner sets one"
+    );
+
+    sqlx::query("UPDATE company SET address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let page = get(&site.app, site::PRIVACY_PATH, None).await;
+    assert!(page.body.contains("<p>Teststraat 1, 1234 AB Testdorp</p>"));
+    assert!(page.body.contains("<p>KvK 12345678</p>"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_footer_and_the_contact_form_link_to_the_privacy_page(pool: PgPool) {
+    let site = site(pool);
+    let footer = format!("<a href=\"/privacy\">{}</a>", dutch("footer-privacy"));
+    let form = format!("<a href=\"/privacy\">{}</a>", dutch("privacy-page-link"));
+    let faq = get(&site.app, "/faq", None).await;
+    assert!(faq.body.contains(&footer), "{}", faq.body);
+    let contact = get(&site.app, "/contact", None).await;
+    assert!(contact.body.contains(&footer));
+    assert!(contact.body.contains(&form), "{}", contact.body);
 }

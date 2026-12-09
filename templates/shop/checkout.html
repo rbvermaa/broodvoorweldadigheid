@@ -63,6 +63,7 @@
 <p>{{ layout.t("checkout-hold")? }}</p>
 {% call b::button(pay_label, kind = "submit", form = "afrekenen") %}{% endcall %}
 <p class="field-hint">{{ pay_note }}</p>
+<p class="field-hint"><a href="/privacy">{{ layout.t("privacy-page-link")? }}</a></p>
 </section>
 </div>
 {% endcall %}
