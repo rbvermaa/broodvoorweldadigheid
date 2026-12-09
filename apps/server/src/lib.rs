@@ -212,8 +212,28 @@ const CLIENT_BURST: u32 = 240;
 const CLIENT_PERIOD: Duration = Duration::from_millis(100);
 
 async fn within_time(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let limit = time_limit(request.uri().path());
+    let path = request.uri().path();
+    let limit = time_limit(path);
+    if pages::is_staff_path(path) {
+        return answer_within(&state, limit, finished(&state, next.run(request))).await;
+    }
     answer_within(&state, limit, next.run(request)).await
+}
+
+/// Runs `answer` as its own task, so it finishes also when nobody waits for it any more.
+/// Back-office work such as a sick-day cancel sends refunds one by one after its commit
+/// and must not stop halfway.
+async fn finished(
+    state: &AppState,
+    answer: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    match tokio::spawn(answer).await {
+        Ok(response) => response,
+        Err(err) => {
+            tracing::error!(error = %err, "request task failed");
+            pages::error(state, StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
 }
 
 fn time_limit(path: &str) -> Duration {
@@ -386,6 +406,22 @@ mod tests {
         assert_eq!(in_time.status(), StatusCode::NO_CONTENT);
     }
 
+    #[tokio::test]
+    async fn back_office_work_finishes_after_its_time_is_up() {
+        let state = state();
+        let (done, was_done) = tokio::sync::oneshot::channel();
+        let work = finished(&state, async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            done.send(()).expect("someone still listens");
+            StatusCode::NO_CONTENT.into_response()
+        });
+        let late = answer_within(&state, Duration::from_millis(20), work).await;
+        assert_eq!(late.status(), StatusCode::SERVICE_UNAVAILABLE);
+        was_done.await.expect("the work went on");
+
+        let failed = finished(&state, async { panic!("handler bug") }).await;
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
     #[test]
     fn the_back_office_gets_more_time_than_the_shop() {
         for path in ["/", "/drops/3/bestellen", "/contact", "/staffing"] {
