@@ -16,6 +16,7 @@
 {% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}
 <p>{{ layout.t("alerts-consent")? }}</p>
 {% call b::button(layout.t("alerts-submit")?, kind = "submit") %}{% endcall %}
+<p class="field-hint"><a href="/privacy">{{ layout.t("privacy-link")? }}</a></p>
 </form>
 {% endcall %}
 {% endblock %}

@@ -28,6 +28,7 @@
 {% call f::field("textarea", "wens", layout.t("votes-wish")?, value = wish, hint = layout.t("votes-wish-hint")?, error = errors.wish) %}{% endcall %}
 {% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}
 {% call b::button(layout.t("votes-submit")?, kind = "submit") %}{% endcall %}
+<p class="field-hint"><a href="/privacy">{{ layout.t("privacy-link")? }}</a></p>
 </form>
 {%- else %}
 {% call fb::alert("info", layout.t("votes-closed")?) %}{% endcall %}

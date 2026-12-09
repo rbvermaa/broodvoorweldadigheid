@@ -178,6 +178,14 @@ async fn sign_up_page_asks_for_consent_and_starts_no_session(pool: PgPool) {
         page.body
     );
     assert!(page.body.contains("name=\"website\""));
+    assert!(
+        page.body.contains(&format!(
+            "<a href=\"/privacy\">{}</a>",
+            dutch("privacy-link")
+        )),
+        "{}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
