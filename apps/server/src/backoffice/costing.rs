@@ -95,7 +95,8 @@ pub(super) fn per_gram(price: UnitPrice) -> String {
     format!("€{}", crate::backoffice::decimal(millicents, 5))
 }
 
-/// The price as entered, per kilo and per gram; "no price" and two empty cells without.
+/// The price as entered, or where a filled-in price comes from, then per kilo and per gram;
+/// "no price" and two empty cells without.
 fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
     price.map_or_else(
         || {
@@ -349,6 +350,9 @@ async fn overview(
         let valid = prices::valid_on(&mut conn, today)
             .await
             .map_err(|e| fail(&state, &e))?;
+        let filled = prices::prices_on(&mut conn, today)
+            .await
+            .map_err(|e| fail(&state, &e))?;
         let products = products::list_all(&mut conn)
             .await
             .map_err(|e| fail(&state, &e))?;
@@ -387,7 +391,7 @@ async fn overview(
                     let price = valid.get(&i.id);
                     [Cell::link(i.name.clone(), ingredient_path(i.id))]
                         .into_iter()
-                        .chain(price_cells(&state, price.map(|p| p.price)))
+                        .chain(price_cells(&state, filled.get(&i.id).copied()))
                         .chain([Cell::date(price.map_or_else(String::new, |p| {
                             state.staff_i18n.compact_date(p.valid_from)
                         }))])

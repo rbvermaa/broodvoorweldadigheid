@@ -73,7 +73,8 @@ pub fn shopping_list<'a>(doughs: impl IntoIterator<Item = &'a DoughGrams>) -> Ve
 /// [`shopping_list`] with every starter in `flours` that has a hydration bought as its
 /// flour and water: per dough its grams split as in [`IngredientRef::flour_and_water`],
 /// the flour added to that flour's line and the water on a line of its own, so the list
-/// still adds up to the doughs. Those water lines come last, by starter.
+/// still adds up to the doughs. Those water lines come last, by starter; a starter without
+/// water has none.
 pub fn buying_list<'a>(
     doughs: impl IntoIterator<Item = &'a DoughGrams>,
     flours: &StarterFlours,
@@ -104,7 +105,9 @@ pub fn buying_list<'a>(
                     .starters
                     .push((ingredient.clone(), *grams, split.flour)),
             }
-            add(&mut list, ingredient, true, index, split.water);
+            if split.water > 0 {
+                add(&mut list, ingredient, true, index, split.water);
+            }
         }
     }
     list.sort_by(|a, b| {

@@ -58,6 +58,10 @@ Open:
   include the loss. Adding it means a loss per date in the cost history.
 - A starter with a price entered once keeps it, since prices are never deleted; it is not
   priced from its flour then.
+- The link to the flour is today's, not dated: choosing another flour, or none, moves the
+  derived price of old batches and of the cost history with it. Only entered prices are
+  history.
+- A fed starter whose flour has no price is listed as missing under the starter's name.
 - Extras are still not refused after mixing (ADR 0042), so a spare added late shows as in
   no batch.
 - Two versions of one preferment on the same Bread Drop (a batch on the old version, a

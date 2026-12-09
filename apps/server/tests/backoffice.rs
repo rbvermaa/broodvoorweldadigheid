@@ -7858,4 +7858,8 @@ async fn a_starter_fed_with_a_flour_is_bought_and_priced_as_that_flour(pool: PgP
     cost.shows(&english("costing-price-from-flour"));
     cost.shows(&english("costing-price-water"));
     cost.lacks(&english("costing-no-price"));
+    let overview = owner.get("/staff/costing").await;
+    assert_eq!(overview.status, StatusCode::OK, "{}", overview.text);
+    overview.shows(&english("costing-price-from-flour"));
+    overview.shows(&english("costing-price-water"));
 }

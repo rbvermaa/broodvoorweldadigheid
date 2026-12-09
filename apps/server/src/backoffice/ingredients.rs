@@ -359,6 +359,8 @@ pub struct FieldsView {
     /// The allergens of the starter's flour that the starter does not list, in words; or
     /// empty.
     pub flour_warning: String,
+    /// The ingredient is a starter as saved, so it can be fed with a flour.
+    pub stored_starter: bool,
     /// The id of the input that gets `autofocus`, or empty.
     pub focus: String,
 }
@@ -418,6 +420,7 @@ impl FieldsView {
             roles: form.role_options(state),
             flours,
             flour_warning,
+            stored_starter: stored.role == IngredientRole::Starter,
             form,
             errors,
             focus: String::new(),
@@ -485,6 +488,9 @@ struct FieldPage<'a> {
     field: &'static str,
     v: FieldsView,
     saved: Option<(Head, Aside)>,
+    /// The ingredient became a starter or stopped being one, so its flour field comes or
+    /// goes. Otherwise that field is left alone, so a save of it still queued is kept.
+    starter_changed: bool,
     toast: String,
     toast_id: String,
     toast_href: String,
@@ -939,6 +945,8 @@ pub async fn save_field(
                     toast: String::new(),
                     toast_id: String::new(),
                     toast_href: String::new(),
+                    starter_changed: (saved.role == IngredientRole::Starter)
+                        != (ingredient.role == IngredientRole::Starter),
                 };
                 Ok(pages::render(&state, StatusCode::OK, &page))
             }
@@ -974,6 +982,7 @@ pub async fn save_field(
                     toast_href: format!("#veld-{}", field.slug()),
                     v,
                     saved: None,
+                    starter_changed: false,
                 };
                 Ok(pages::render(
                     &state,

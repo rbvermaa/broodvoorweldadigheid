@@ -3879,6 +3879,15 @@ async fn a_starter_names_its_flour_and_warns_about_its_allergens(pool: PgPool) {
     );
     let page = baker.get(&ingredient_page(k.salt)).await;
     page.shows(&warning);
+    let wetter = baker
+        .htmx_post(
+            &field_path(k.salt, "role"),
+            &[("role", "starter"), ("hydration", "90")],
+        )
+        .await;
+    assert_eq!(wetter.status, StatusCode::OK, "{}", wetter.text);
+    wetter.lacks("<div id=\"starter-flour\" hx-swap-oob");
+    wetter.shows(&warning);
 
     let ticked = baker
         .htmx_post(
@@ -3947,5 +3956,19 @@ async fn a_starter_names_its_flour_and_warns_about_its_allergens(pool: PgPool) {
         )
         .await;
     assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_ingredient(&pool, k.salt).await.starter_flour, None);
+
+    baker
+        .htmx_post(
+            &field_path(k.salt, "starter_flour"),
+            &[("starter_flour", &k.flour.get().to_string())],
+        )
+        .await;
+    let other = baker
+        .htmx_post(&field_path(k.salt, "role"), &[("role", "other")])
+        .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    other.shows("<div id=\"starter-flour\" hx-swap-oob=\"true\"></div>");
+    other.shows("<div id=\"starter-flour-warning\" hx-swap-oob=\"true\"></div>");
     assert_eq!(stored_ingredient(&pool, k.salt).await.starter_flour, None);
 }

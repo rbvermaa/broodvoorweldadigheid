@@ -71,7 +71,7 @@
    after the role is saved (`oob`). #}
 {% macro starter_flour(oob) %}
 <div id="starter-flour"{% if oob %} hx-swap-oob="true"{% endif %}>
-{%- if v.starter() %}
+{%- if v.stored_starter %}
 {% call field("starter_flour") %}{% endcall %}
 {%- endif %}</div>
 {% endmacro %}

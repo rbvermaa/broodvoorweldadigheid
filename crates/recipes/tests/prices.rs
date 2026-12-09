@@ -441,8 +441,7 @@ async fn standard_cost_is_the_version_in_use_at_the_prices_of_a_date(
         .unwrap();
     assert_eq!(costs.len(), 5, "an unknown product is left out");
     let of = |id: ProductId| costs.iter().find(|c| c.product.product_id == id).unwrap();
-    // 900 g of dough is 100 parts flour in 180: 500 g at €1,00 per kg; water without a
-    // price of its own costs nothing (ADR 0071).
+    // 900 g of dough is 100 parts flour in 180: 500 g at €1,00 per kg, water at €0.
     assert_eq!(of(bread).per_piece(), Some(Money::from_cents(50)));
     assert_eq!(of(no_dough).cost, Err(NoCost::NoDough));
     assert_eq!(of(no_recipe).cost, Err(NoCost::NoRecipe));

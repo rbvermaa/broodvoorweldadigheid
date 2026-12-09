@@ -4,10 +4,13 @@
 
 use std::collections::HashMap;
 
+use domain::RecipeVersionId;
 use domain::{DoughLoss, IngredientId, Money};
 use proptest::prelude::*;
 use recipes::cost::{DoughCost, Fallbacks, PriceSource, Prices, UnitPrice};
+use recipes::history::{CostChange, CostTimeline, VersionUse};
 use recipes::needs::{StarterFlours, buying_list};
+use recipes::prices::Price;
 use recipes::{DoughGrams, Formula, IngredientRef, IngredientRole, Line, Part, Pct, shopping_list};
 
 const FLOUR: i64 = 1;
@@ -168,7 +171,7 @@ proptest! {
         let list = buying_list([&dough], &fed_with_flour());
         let starter_g = grams(&today, STARTER, false).unwrap();
         let added = grams(&list, FLOUR, false).unwrap() - grams(&today, FLOUR, false).unwrap();
-        let water = grams(&list, STARTER, true).unwrap();
+        let water = grams(&list, STARTER, true).unwrap_or(0);
         prop_assert_eq!(added + water, starter_g);
         let flour_line = list.iter().find(|n| n.ingredient.id == IngredientId::new(FLOUR)).unwrap();
         prop_assert_eq!(&flour_line.starters, &vec![(formula_starter(&formula), starter_g, added)]);
@@ -301,4 +304,97 @@ proptest! {
         let expected = (2 * exact + denominator).div_euclid(2 * denominator);
         prop_assert_eq!(price.cost(grams).get(), expected);
     }
+}
+
+#[test]
+fn a_starter_without_water_has_no_water_line() {
+    let dough = DoughGrams::from_formula(&bread(0), 20 * 900).unwrap();
+    let list = buying_list([&dough], &fed_with_flour());
+    assert_eq!(grams(&list, STARTER, true), None);
+    assert_eq!(grams(&list, FLOUR, false), Some(9_278 + 1_856));
+    assert_eq!(list.iter().map(|n| n.grams).sum::<u64>(), 20 * 900);
+}
+
+fn price_row(id: i64, ingredient: i64, cents: i64, valid_from: jiff::civil::Date) -> Price {
+    Price {
+        id,
+        ingredient_id: IngredientId::new(ingredient),
+        price: per_kg(cents),
+        valid_from,
+        created_at: jiff::Timestamp::UNIX_EPOCH,
+    }
+}
+
+#[test]
+fn a_flour_price_change_moves_the_cost_history_of_a_fed_starter() {
+    use jiff::civil::date;
+
+    let version = RecipeVersionId::new(1);
+    let formula = Formula {
+        lines: vec![
+            line(
+                ingredient(SALT, "Zeezout", IngredientRole::Other, None),
+                100,
+            ),
+            line(starter(100), 100),
+        ],
+    };
+    let mut prices = HashMap::from([
+        (
+            IngredientId::new(SALT),
+            vec![price_row(1, SALT, 100, date(2026, 1, 1))],
+        ),
+        (
+            IngredientId::new(FLOUR),
+            vec![
+                price_row(3, FLOUR, 200, date(2026, 6, 1)),
+                price_row(2, FLOUR, 100, date(2026, 1, 1)),
+            ],
+        ),
+    ]);
+    let timeline = |prices: HashMap<IngredientId, Vec<Price>>| CostTimeline {
+        dough_g_per_piece: 1000,
+        uses: vec![VersionUse {
+            version_id: version,
+            version: 1,
+            from: None,
+            approximate: false,
+        }],
+        formulas: HashMap::from([(version, formula.clone())]),
+        prices,
+        fallbacks: fallbacks(100),
+    };
+    // 500 g salt at €1,00 and 500 g starter: 250 g flour at €1,00, then at €2,00.
+    let fed = timeline(prices.clone());
+    assert_eq!(fed.cost_on(date(2026, 5, 31)), Some(Money::from_cents(75)));
+    assert_eq!(fed.cost_on(date(2026, 6, 1)), Some(Money::from_cents(100)));
+    let events = fed.events(date(2026, 2, 1), date(2026, 12, 31));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].date, date(2026, 6, 1));
+    match &events[0].changes[..] {
+        [
+            CostChange::Price {
+                ingredient,
+                old,
+                new,
+            },
+        ] => {
+            assert_eq!(ingredient.id, IngredientId::new(STARTER));
+            assert_eq!(
+                old.map(UnitPrice::per_kg_cents),
+                Some(Money::from_cents(50))
+            );
+            assert_eq!(new.per_kg_cents(), Money::from_cents(100));
+            assert_eq!(new.source(), PriceSource::Flour(IngredientId::new(FLOUR)));
+        }
+        other => panic!("{other:?}"),
+    }
+
+    prices.insert(
+        IngredientId::new(STARTER),
+        vec![price_row(4, STARTER, 300, date(2026, 1, 1))],
+    );
+    let own = timeline(prices);
+    assert_eq!(own.cost_on(date(2026, 6, 1)), Some(Money::from_cents(200)));
+    assert!(own.events(date(2026, 2, 1), date(2026, 12, 31)).is_empty());
 }

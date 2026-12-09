@@ -6,7 +6,7 @@
 {%- if let Some((head, aside)) = saved.as_ref() %}
 {% call st::detail_header("/staff/ingredients", layout.t("staff-nav-ingredients")?, head.title, head.subtitle, head.chips, true) %}{% endcall %}
 {% call ing::derived(aside, true) %}{% endcall %}
-{%- if field == "role" %}
+{%- if starter_changed %}
 {% call ing::starter_flour(true) %}{% endcall %}
 {%- endif %}
 {% call ing::flour_warning(true) %}{% endcall %}
