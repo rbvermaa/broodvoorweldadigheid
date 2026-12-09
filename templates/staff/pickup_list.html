@@ -36,7 +36,7 @@
 </ul>
 <p>{{ layout.t("pickup-list-status")? }}: {% if order.picked_up %}{% call st::pill(order.status, "ok") %}{% endcall %}{% else %}{% call st::pill(order.status) %}{% endcall %}{% endif %}</p>
 <div role="status">{% if order.saved %}{% call fb::saved() %}{% endcall %}{% endif %}{% if !order.error.is_empty() %}{% call fb::alert("error", order.error) %}{% endcall %}{% endif %}</div>
-<form class="pickup-actions" method="post" action="{{ order.action }}" hx-select-oob="{{ order.counts }}" hx-disabled-elt="find button[type=submit]" hx-post="{{ order.action }}" hx-target="#{{ order.anchor }}" hx-select="#{{ order.anchor }}" hx-swap="outerHTML">
+<form method="post" action="{{ order.action }}" hx-select-oob="{{ order.counts }}" hx-disabled-elt="find button[type=submit]" hx-post="{{ order.action }}" hx-target="#{{ order.anchor }}" hx-select="#{{ order.anchor }}" hx-swap="outerHTML">
 {% call s::csrf() %}{% endcall %}
 {% if order.picked_up %}
 {% call b::button(layout.t("lists-undo")?, variant = "secondary", kind = "submit") %}{% endcall %}

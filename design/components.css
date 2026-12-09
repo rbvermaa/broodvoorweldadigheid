@@ -269,6 +269,10 @@ textarea.field-input {
   margin-top: auto;
 }
 
+.product-feedback .alert {
+  margin: 0;
+}
+
 .product-tile-sold-out .product-status {
   color: var(--color-error);
   font-weight: var(--font-weight-bold);

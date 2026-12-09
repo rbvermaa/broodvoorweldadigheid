@@ -1285,3 +1285,62 @@ fn email_text_colours_are_checked_pairs() {
     }
     assert!(checked >= 20, "checked only {checked} combinations");
 }
+
+/// On a touch screen every back-office control is at least `size.target` high, from one
+/// rule set; a mouse keeps the denser sizes.
+#[test]
+fn staff_controls_are_finger_sized_on_a_touch_screen() {
+    let css = std::fs::read_to_string(repo().join("design/staff.css")).expect("staff.css");
+    let query = "@media (pointer: coarse) {";
+    assert_eq!(
+        css.matches(query).count(),
+        1,
+        "one touch rule set in staff.css"
+    );
+    let start = css.find(query).expect("touch rule set") + query.len();
+    let mut depth = 1;
+    let end = css[start..]
+        .char_indices()
+        .find_map(|(at, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(start + at)
+        })
+        .expect("closing brace");
+    assert!(
+        css[end + 1..].trim().is_empty(),
+        "the touch rule set comes last in staff.css, so it wins over the denser sizes"
+    );
+    let rules = css_rules(&css[start..end]);
+    let tall = |control: &str| {
+        rules.iter().any(|(selector, declarations)| {
+            selector.contains(control)
+                && declarations.iter().any(|d| {
+                    d.split_once(':').is_some_and(|(property, value)| {
+                        ["min-height", "height"].contains(&property.trim())
+                            && value.trim() == "var(--size-target)"
+                    })
+                })
+        })
+    };
+    for control in [
+        ".button",
+        ".button-small",
+        ".field-input",
+        ".table .field-input",
+        ".staff-nav-link",
+        ".link-row a",
+        ".segmented-item",
+        ".chip",
+        ".toast-action",
+        ".toast-close",
+    ] {
+        assert!(
+            tall(control),
+            "{control} is not size.target high on a touch screen"
+        );
+    }
+}

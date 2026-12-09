@@ -1,6 +1,7 @@
-{# kind: info, success, warning or error. Errors are announced at once. #}
-{% macro alert(kind, text) %}
-<div class="alert {% if kind == "success" %}alert-success{% else if kind == "warning" %}alert-warning{% else if kind == "error" %}alert-error{% else %}alert-info{% endif %}" role="{% if kind == "error" %}alert{% else %}status{% endif %}">
+{# kind: info, success, warning or error. Errors are announced at once. `live = false`
+   leaves the announcing to a role="status" element around it that is already on the page. #}
+{% macro alert(kind, text, live = true) %}
+<div class="alert {% if kind == "success" %}alert-success{% else if kind == "warning" %}alert-warning{% else if kind == "error" %}alert-error{% else %}alert-info{% endif %}"{% if live %} role="{% if kind == "error" %}alert{% else %}status{% endif %}"{% endif %}>
 {%- if kind == "success" %}{{ layout.icon_labelled("circle-check", layout.t("alert-success")?.as_str())? }}
 {%- else if kind == "warning" %}{{ layout.icon_labelled("triangle-alert", layout.t("alert-warning")?.as_str())? }}
 {%- else if kind == "error" %}{{ layout.icon_labelled("circle-alert", layout.t("alert-error")?.as_str())? }}
