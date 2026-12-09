@@ -64,9 +64,10 @@ Check them again after any DNS change:
 Going back to Mailpit: remove `deploy/secrets/smtp-password` and the `BVW_SMTP_*` lines,
 then `make up`.
 
-Mailpit still starts with `make up`, but gets no mail once a relay is set. To stop it:
-`docker compose --file deploy/compose.yaml --project-name bvw stop mailpit` (the next
-`make up` starts it again).
+Mailpit still starts with a plain `make up`, but gets no mail once a relay is set. To stop
+it: `docker compose --file deploy/compose.yaml --project-name bvw stop mailpit` (the next
+`make up` starts it again). In production mode (`PROD=1`, "Proxy and TLS" below) Mailpit
+does not exist.
 
 ### Send a test mail
 
@@ -128,9 +129,108 @@ newsletter and its unsubscribe link are MailerLite's.
   "the SMTP relay refuses our emails" means a wrong setting (the mails stay queued and go
   out once it is fixed); "email failed for good" means one recipient's address was refused.
 
-### Open decisions for the owner
+## Proxy and TLS
+
+The live shop runs in production mode: `make … PROD=1` (ADR 0070). It serves
+`https://$BVW_DOMAIN` on ports 80 and 443 with a public certificate, redirects http to
+https, sends HSTS, and has no Mailpit. Without `PROD=1` the stack is the local one:
+`localhost` only, Caddy's own certificate, and Mailpit, which shows every mail without a
+login. Never put that one on a public address.
+
+### Before the first start
+
+- [ ] **to do** DNS: an A record for the domain to the host's IPv4 address. An AAAA
+  record only if the host has IPv6 and the IPv6 check below passes.
+
+      dig +short A broodvoorweldadigheid.nl
+      dig +short AAAA broodvoorweldadigheid.nl
+
+- [ ] **to do** HSTS covers every name under the domain (`includeSubDomains`), and
+  browsers remember it for a year. List every name under the domain that people open in a
+  browser and check each one serves https. Names that only carry mail records (`lm1._domainkey`, `lm-bounces`,
+  `_dmarc`) are not affected.
+- [ ] **to do** Firewall: TCP 80 and 443 open from everywhere, for IPv4 and IPv6. The
+  stack publishes nothing else. Port 80 stays open for the redirect and for the certificate.
+- [ ] **to do** On the host, in every shell that runs `make` for the stack:
+
+      export PROD=1
+
+  `make` needs it for every stack target: `up`, `down`, `backup`, `staff-*`, `mail-test`.
+  A `make up` without it starts the local stack instead: the shop is then gone from the
+  public address (it listens on 127.0.0.1 only) until `make up PROD=1`.
+- [ ] **to do** Add the domain to `deploy/.env`, next to the mail lines from "Email":
+
+      BVW_DOMAIN=broodvoorweldadigheid.nl
+
+  `BVW_SMTP_HOST` and `BVW_CONTACT_EMAIL` have no default in production mode. Compose
+  stops and names the one that is missing.
+- [ ] **to do** The Mollie key file holds the `live_` key.
+
+### Start
+
+- [ ] **to do** `make up PROD=1`. Caddy asks for the certificate on the first start; this
+  takes up to a minute and needs the DNS record and port 80.
+
+The server refuses to start when a local setting reaches the live address. Its log says
+which one (`docker compose --file deploy/compose.yaml --project-name bvw logs server`):
+
+| Log says | Fix |
+|---|---|
+| `SMTP_HOST is mailpit, the local mail catcher, but PUBLIC_URL … is not a local address` | Set `BVW_SMTP_HOST` to the relay |
+| `BAKERY_CONTACT_EMAIL … is a placeholder` | Set `BVW_CONTACT_EMAIL` to the mailbox that receives replies |
+| `MOLLIE_API_KEY_FILE holds a test_ key` | Put the `live_` key in the file |
+
+### Checks on the live host
+
+Run these from another machine, with `D` the domain and `IP4` the host's IPv4 address:
+
+    D=broodvoorweldadigheid.nl
+    IP4=<the host's IPv4 address>
+
+- [ ] **to do** http redirects to https: `curl -sI http://$D/` shows `308` and
+  `Location: https://…`.
+- [ ] **to do** The certificate is public: `curl -sI https://$D/` works without `-k`.
+- [ ] **to do** HSTS: `curl -sI https://$D/ | grep -i strict-transport-security` shows
+  `max-age=31536000; includeSubDomains`.
+- [ ] **to do** Mailpit is not there:
+
+      docker compose --file deploy/compose.yaml --project-name bvw ps --all | grep -i mailpit   # on the host: prints nothing
+      curl -sI --resolve mail.$D:443:$IP4 https://mail.$D/            # fails: no certificate for this name
+      curl -sI --resolve mail.localhost:443:$IP4 https://mail.localhost/   # fails the same way
+      curl -s --resolve mail.$D:80:$IP4 http://mail.$D/ | grep -ci mailpit # prints 0
+      curl -s --max-time 5 http://$IP4:8025/ ; curl -s --max-time 5 https://$IP4:8025/   # both fail: port closed
+
+  Any Mailpit page here means the local stack is running on a public address: `make down`,
+  then `make up PROD=1`.
+- [ ] **to do** Caddy sees the real client address, for IPv4 and for IPv6. The rate
+  limiter counts per client address (`apps/server/src/rate_limit.rs`). When Docker hides
+  the addresses, all visitors count as one: a single abuser can lock everyone out of
+  checkout and sign-in, and nobody is limited on their own.
+
+  1. Add `BVW_CADDY_ACCESS_LOG=log` to `deploy/.env`, then `make up PROD=1`.
+  2. From a connection outside the host's network, note your own public IPv4 and IPv6
+     address, then run `curl -4 -sI https://$D/` and `curl -6 -sI https://$D/`.
+  3. On the host:
+
+         docker compose --file deploy/compose.yaml --project-name bvw logs --since 5m caddy | grep -o '"remote_ip":"[^"]*"' | sort | uniq -c
+
+  4. Pass: the list shows your own two addresses. Fail: it shows an address from the
+     Compose network (`10.89.0.…`), another private address, or the same address for both
+     requests.
+  5. Remove `BVW_CADDY_ACCESS_LOG` from `deploy/.env` and `make up PROD=1` again. The log
+     holds visitor addresses; it must not stay on.
+
+  IPv4 must pass before go-live. When IPv6 fails, either fix it on the host (Docker
+  passes IPv6 through its own proxy unless the Compose network has IPv6 and Docker manages
+  ip6tables) or remove the AAAA record, so nobody reaches the shop over IPv6. The fix
+  depends on the host, which is not chosen yet.
+- [ ] **to do** Staff sign-in works on the live address: ask for a link at
+  `https://$D/staff/login` and check it arrives through the relay.
+
+## Open decisions for the owner
 
 | Question | Default if nothing is decided |
 |---|---|
 | Add a `rua` address to DMARC? | No reports |
 | An outbox page in the back office? | The database query above |
+| Serve `www.broodvoorweldadigheid.nl` too (redirect to the bare domain)? | Not served: the address does not answer |

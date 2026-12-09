@@ -16,6 +16,29 @@ subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW
 
 Caddy's local CA is in the `caddy` volume at /data/caddy/pki/authorities/local/root.crt.
 
+## The live shop (production mode)
+
+Everything above is the local stack. It must never be reachable from the internet:
+Mailpit shows every caught email, staff sign-in links included, without a login.
+
+The live shop runs with one switch, `PROD=1` (ADR 0070):
+
+    export PROD=1          # in every shell that runs make for the live stack
+    make up                # https://$BVW_DOMAIN on ports 80 and 443
+
+| | Local (`make up`) | Live (`make up PROD=1`) |
+|---|---|---|
+| Compose files | `compose.yaml` | plus `compose.prod.yaml` |
+| Caddy config | `Caddyfile`: `localhost`, Caddy's own certificate | `Caddyfile.prod`: `BVW_DOMAIN`, public certificate, http to https redirect, HSTS |
+| Ports | 8080 and 8443 on 127.0.0.1 | 80 and 443 on every address |
+| Mailpit | runs, at `mail.localhost` | does not exist |
+| `BVW_DOMAIN`, `BVW_SMTP_HOST`, `BVW_CONTACT_EMAIL` | have local defaults | must be set (`deploy/.env`); Compose stops when one is missing |
+
+The server also refuses to start when its public address is not a local one and the relay
+is `mailpit`, the contact address is a placeholder at `example.org`, or the Mollie key is a
+`test_` key. The steps and the checks for the live host are in
+[docs/go-live.md](../docs/go-live.md), "Proxy and TLS".
+
 ## Staff sign-in by email link (F13)
 
 Open https://localhost:8443/staff/login (in LAN mode: the LAN address, below), enter your
