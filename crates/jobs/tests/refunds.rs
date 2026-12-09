@@ -76,9 +76,6 @@ async fn shop(conn: &mut PgConnection) -> Shop {
     )
     .await
     .unwrap();
-    days::open(conn, &clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     let id: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
@@ -103,6 +100,9 @@ async fn shop(conn: &mut PgConnection) -> Shop {
     )
     .await
     .unwrap();
+    days::open(conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let mut cart = Cart::new(day.id);
     cart.set(product, 2, None).unwrap();
     Shop {
