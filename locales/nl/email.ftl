@@ -65,6 +65,12 @@ email-order-cancelled-subject = Je bestelling { $number } is geannuleerd
 email-order-cancelled-heading = Je bestelling is geannuleerd
 email-order-cancelled-intro = Je bestelling { $number } voor de Bread Drop van { $date } is geannuleerd.
 
+email-refund-done-subject = Je geld voor bestelling { $number } is teruggestort
+email-refund-done-heading = We hebben je geld teruggestort
+email-refund-done-twice = Je hebt twee keer betaald voor bestelling { $number }. Het dubbele bedrag van { $amount } hebben we teruggestort.
+email-refund-done-other = We konden je betaling van { $amount } voor bestelling { $number } niet gebruiken. Daarom hebben we dat hele bedrag teruggestort.
+email-refund-done-days = Het kan een paar werkdagen duren voor het op je rekening staat.
+
 email-sick-day-subject = De Bread Drop van { $date } gaat niet door
 email-sick-day-heading = Helaas, deze Bread Drop gaat niet door
 email-sick-day-intro = De Bread Drop van { $date } gaat niet door, dus we hebben je bestelling { $number } geannuleerd. Dit is het bericht van de bakker:
