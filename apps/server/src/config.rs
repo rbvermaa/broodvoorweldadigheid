@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use auth::BootstrapOwner;
@@ -63,6 +63,18 @@ pub enum ConfigError {
     InvalidPickupReminderAt(String),
     #[error("BAKERY_CONTACT_EMAIL {0:?} is not an email address")]
     InvalidContactEmail(String),
+    #[error(
+        "SMTP_HOST is mailpit, the local mail catcher, but PUBLIC_URL {0} is not a local address; set SMTP_HOST to the real relay"
+    )]
+    MailpitOnLiveSite(String),
+    #[error(
+        "BAKERY_CONTACT_EMAIL {address} is a placeholder, but PUBLIC_URL {public_url} is not a local address; set it to the mailbox that receives replies"
+    )]
+    PlaceholderContactEmail { address: String, public_url: String },
+    #[error(
+        "MOLLIE_API_KEY_FILE holds a test_ key, but PUBLIC_URL {0} is not a local address; use the live_ key"
+    )]
+    MollieTestKeyOnLiveSite(String),
 }
 
 impl std::fmt::Debug for Config {
@@ -153,6 +165,17 @@ impl Config {
                 }
             })
             .transpose()?;
+        if !is_private_host(host_of(&public_url)) {
+            if lookup("SMTP_HOST").is_some_and(|host| host.trim().eq_ignore_ascii_case("mailpit")) {
+                return Err(ConfigError::MailpitOnLiveSite(public_url));
+            }
+            if let Some(address) = contact_email.as_deref().filter(|raw| is_placeholder(raw)) {
+                return Err(ConfigError::PlaceholderContactEmail {
+                    address: address.to_string(),
+                    public_url,
+                });
+            }
+        }
         Ok(Self {
             bind_addr,
             database_url,
@@ -171,11 +194,25 @@ impl Config {
 
     /// The host of [`Config::public_url`], such as `broodvoorweldadigheid.nl`.
     pub fn public_host(&self) -> &str {
-        let rest = self
-            .public_url
-            .split_once("://")
-            .map_or(self.public_url.as_str(), |(_, rest)| rest);
-        rest.split([':', '/']).next().unwrap_or(rest)
+        host_of(&self.public_url)
+    }
+
+    /// False for the addresses a local, LAN or test stack uses: `localhost`, names under
+    /// `.localhost` and `.test`, and loopback, private and link-local IPv4 addresses.
+    /// Everything else can be reached by customers.
+    pub fn is_live(&self) -> bool {
+        !is_private_host(self.public_host())
+    }
+
+    /// # Errors
+    /// [`ConfigError::MollieTestKeyOnLiveSite`] for a `test_` key on a live site.
+    pub fn check_mollie_mode(&self, test_key: bool) -> Result<(), ConfigError> {
+        if test_key && self.is_live() {
+            return Err(ConfigError::MollieTestKeyOnLiveSite(
+                self.public_url.clone(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -212,6 +249,30 @@ fn is_origin(url: &str) -> bool {
 
 fn non_empty(lookup: &impl Fn(&str) -> Option<String>, key: &str) -> Option<String> {
     lookup(key).filter(|value| !value.is_empty())
+}
+
+fn host_of(origin: &str) -> &str {
+    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    rest.split([':', '/']).next().unwrap_or(rest)
+}
+
+fn is_private_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private() || ip.is_link_local();
+    }
+    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".test")
+}
+
+/// An address at one of the reserved example domains, like the Compose default.
+fn is_placeholder(address: &str) -> bool {
+    let domain = address
+        .rsplit_once('@')
+        .map_or("", |(_, domain)| domain)
+        .to_ascii_lowercase();
+    ["example.org", "example.com", "example.net"]
+        .iter()
+        .any(|reserved| domain == *reserved || domain.ends_with(&format!(".{reserved}")))
 }
 
 #[cfg(test)]
@@ -395,6 +456,7 @@ mod tests {
         assert_eq!(none.contact_email, None);
         let set = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://db/bakery"),
+            ("PUBLIC_URL", "https://localhost:8443"),
             ("BAKERY_CONTACT_EMAIL", "bakker@example.org"),
         ]))
         .expect("config");
@@ -548,6 +610,136 @@ mod tests {
                 Err(ConfigError::InvalidPublicUrl(bad.to_string())),
                 "{bad}"
             );
+        }
+    }
+
+    const LIVE: (&str, &str) = ("PUBLIC_URL", "https://broodvoorweldadigheid.nl");
+    const DB: (&str, &str) = ("DATABASE_URL", "postgres://db/bakery");
+    const LOCAL_URLS: [&str; 9] = [
+        "https://localhost:8443",
+        "http://127.0.0.1:8080",
+        "https://shop.localhost:8443",
+        "https://broodvoorweldadigheid.test",
+        "https://10.0.0.18:8443",
+        "https://172.16.4.2",
+        "https://172.31.255.255:8443",
+        "https://192.168.1.20:8443",
+        "https://169.254.10.10",
+    ];
+    const LIVE_URLS: [&str; 7] = [
+        "https://broodvoorweldadigheid.nl",
+        "https://shop.example.org:8443",
+        "https://notlocalhost",
+        "https://localhost.example.nl",
+        "https://test",
+        "https://172.32.0.1",
+        "https://8.8.8.8:8443",
+    ];
+
+    #[test]
+    fn only_localhost_test_names_and_private_addresses_are_local() {
+        for url in LOCAL_URLS {
+            let config = Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url)])).expect(url);
+            assert!(!config.is_live(), "{url}");
+        }
+        for url in LIVE_URLS {
+            let config = Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url)])).expect(url);
+            assert!(config.is_live(), "{url}");
+        }
+        assert!(
+            Config::from_lookup(lookup(&[DB]))
+                .expect("config")
+                .is_live()
+        );
+    }
+
+    #[test]
+    fn a_live_site_refuses_mailpit_as_the_relay() {
+        for host in ["mailpit", "Mailpit", " mailpit "] {
+            for url in LIVE_URLS {
+                assert_eq!(
+                    Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url), ("SMTP_HOST", host)])),
+                    Err(ConfigError::MailpitOnLiveSite(url.to_string())),
+                    "{host} {url}"
+                );
+            }
+        }
+        assert_eq!(
+            Config::from_lookup(lookup(&[DB, ("SMTP_HOST", "mailpit")])),
+            Err(ConfigError::MailpitOnLiveSite(
+                DEFAULT_PUBLIC_URL.to_string()
+            ))
+        );
+        for url in LOCAL_URLS {
+            assert!(
+                Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url), ("SMTP_HOST", "mailpit")]))
+                    .is_ok(),
+                "{url}"
+            );
+        }
+        for host in ["smtp.lettermint.co", "mailpit.example.nl", ""] {
+            assert!(
+                Config::from_lookup(lookup(&[DB, LIVE, ("SMTP_HOST", host)])).is_ok(),
+                "{host}"
+            );
+        }
+        assert!(Config::from_lookup(lookup(&[DB, LIVE])).is_ok());
+    }
+
+    #[test]
+    fn a_live_site_refuses_the_placeholder_contact_address() {
+        for address in [
+            "bakkerij@example.org",
+            "bakkerij@EXAMPLE.ORG",
+            "bakkerij@mail.example.org",
+            "bakkerij@example.com",
+            "bakkerij@example.net",
+        ] {
+            assert_eq!(
+                Config::from_lookup(lookup(&[DB, LIVE, ("BAKERY_CONTACT_EMAIL", address)])),
+                Err(ConfigError::PlaceholderContactEmail {
+                    address: address.to_string(),
+                    public_url: LIVE.1.to_string(),
+                }),
+                "{address}"
+            );
+        }
+        for url in LOCAL_URLS {
+            let config = Config::from_lookup(lookup(&[
+                DB,
+                ("PUBLIC_URL", url),
+                ("BAKERY_CONTACT_EMAIL", "bakkerij@example.org"),
+            ]))
+            .expect(url);
+            assert_eq!(
+                config.contact_email.as_deref(),
+                Some("bakkerij@example.org")
+            );
+        }
+        for address in [
+            "winkel@broodvoorweldadigheid.test",
+            "winkel@notexample.org",
+            "winkel@example.org.test",
+        ] {
+            assert!(
+                Config::from_lookup(lookup(&[DB, LIVE, ("BAKERY_CONTACT_EMAIL", address)])).is_ok(),
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_site_refuses_a_mollie_test_key() {
+        let live = Config::from_lookup(lookup(&[DB, LIVE])).expect("config");
+        assert_eq!(
+            live.check_mollie_mode(true),
+            Err(ConfigError::MollieTestKeyOnLiveSite(LIVE.1.to_string()))
+        );
+        assert_eq!(live.check_mollie_mode(false), Ok(()));
+        for url in LOCAL_URLS {
+            let local = Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url)])).expect(url);
+            assert_eq!(local.check_mollie_mode(true), Ok(()), "{url}");
+            assert_eq!(local.check_mollie_mode(false), Ok(()), "{url}");
         }
     }
 }
