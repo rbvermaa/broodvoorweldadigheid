@@ -243,10 +243,10 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
 
 The server logs in as `bvw_server`, which may only read and write rows in the shop's
 tables (ADR 0075). `postgres` stays the owner: the migrate job, backups and restores use
-it. Nothing to set up by hand after `make images`: the next `make up` (or any other stack
-target) writes `deploy/secrets/server-db-password` and `deploy/secrets/server-database.env`
-when they are missing, and the migrate job creates the role, sets its password and gives it
-its rights on every start.
+it. Nothing to set up by hand after `make images`: the next `make up` writes
+`deploy/secrets/server-db-password` and `deploy/secrets/server-database.env` when they are
+missing, and the migrate job creates the role, sets its password and gives it its rights on
+every start.
 
 - [ ] **to do** After `make up PROD=1`, check that the server uses its own login and that
   it has no extra rights:

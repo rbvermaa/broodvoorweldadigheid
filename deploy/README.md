@@ -23,11 +23,11 @@ shop's tables; it cannot create or change tables, read other schemas or run prog
 | `server-db-password`, `server-database.env` | the migrate job, which creates `bvw_server` and sets its password; the server |
 
 `dev-secrets` writes all of them. A secrets directory from before `bvw_server` gets the
-two `server-*` files on the next stack target (`make up`, `down`, `backup`, …; run
-`make images` first): it runs `cli dev-secrets --add-missing` from
-the `bvw-backup` image, which only adds missing files and never reads the others. Every
-start of the migrate job then creates or repairs the role and gives it its rights on every
-table, also on tables a new migration adds. A restore gives them again.
+two `server-*` files on the next `make up`, `make staff-*` or `make restore-local` (run
+`make images` first; backups and `make down` work without the files). It runs
+`cli dev-secrets --add-missing` from the `bvw-backup` image, which only adds missing files
+and never reads the others. Every start of the migrate job then creates or repairs the role
+and gives it its rights on every table, also on tables a new migration adds. A restore gives them again.
 
 Ports bind to 127.0.0.1; `make up LAN=1` binds them on 0.0.0.0. `make up` uses the
 subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW_SUBNET` and

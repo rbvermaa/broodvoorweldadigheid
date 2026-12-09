@@ -218,9 +218,10 @@ up: server-login ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (def
 	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: $(SECRETS_DIR)/mollie-api-key is missing or empty; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
 	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
 
-# The server's own database login (ADR 0075). Compose needs both files to load the project,
-# so every stack target adds them to a secrets directory from before it. The cli in the backup
-# image writes them as the calling user, without network, and never reads the files already there.
+# The server's own database login (ADR 0075): the targets that start the server or the migrate
+# service add the two files to a secrets directory from before it. Backups and down do not
+# need them, so they keep working with an older backup image. The cli in the backup image
+# writes them as the calling user, without network, and never reads the files already there.
 server-login:
 	@if [ -e $(SECRETS_DIR)/database.env ] && [ ! -e $(SECRETS_DIR)/server-database.env ]; then \
 		docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
@@ -229,15 +230,15 @@ server-login:
 			|| { echo "server-login: could not add the server's database login to $(SECRETS_DIR); run make images first, then try again (ADR 0075)" >&2; exit 1; }; \
 	fi
 
-down: server-login ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
+down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
 	$(COMPOSE) down --remove-orphans
 
-backup: server-login ## Back up the running stack (database) to BVW_BACKUP_DIR and thin out old runs; skips a stopped stack
+backup: ## Back up the running stack (database) to BVW_BACKUP_DIR and thin out old runs; skips a stopped stack
 	@echo "== $$(date '+%F %T') make backup, stack $(COMPOSE_PROJECT)"
 	@if $(STACK_RUNNING); then $(MAKE) --no-print-directory backup-now; \
 	else echo "stack $(COMPOSE_PROJECT) is not running; no backup"; fi
 
-backup-now: server-login backup-password
+backup-now: backup-password
 	$(BACKUP_CLI) run $(BACKUP_REPO_ARGS)
 	$(BACKUP_CLI) prune $(BACKUP_REPO_ARGS) $(BACKUP_KEEP)
 
@@ -253,7 +254,7 @@ backup-password:
 			"the backups there. Copy that one to $(SECRETS_DIR)/ to use them." >&2; exit 1; \
 	fi
 
-backup-list: server-login ## List the backup runs in BVW_BACKUP_DIR, newest first
+backup-list: ## List the backup runs in BVW_BACKUP_DIR, newest first
 	@$(BACKUP_CLI) list $(BACKUP_REPO_ARGS)
 
 restore-local: server-login ## Replace the running stack's database with backup run SNAPSHOT (default latest); needs CONFIRM=yes
@@ -307,7 +308,7 @@ staff-passkey-reset: server-login ## Remove all passkeys of staff member ID (los
 	@test -n "$$ID" || { echo "usage: make staff-passkey-reset ID=1"; exit 2; }
 	STAFF_ID="$$ID" $(COMPOSE) run --rm --no-deps -e STAFF_ID migrate staff passkey-reset
 
-mail-test: server-login ## Send one test email through the relay the stack uses: TO=you@example.org (docs/go-live.md)
+mail-test: ## Send one test email through the relay the stack uses: TO=you@example.org (docs/go-live.md)
 	@test -n "$$TO" || { echo "usage: make mail-test TO=you@example.org"; exit 2; }
 	MAIL_TEST_TO="$$TO" $(COMPOSE) run --rm --no-deps -e MAIL_TEST_TO mail
 

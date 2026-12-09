@@ -92,8 +92,10 @@ services:
       AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
       AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
     env_file:
-      # bvw_server, which may only read and write rows (ADR 0075).
-      - ${BVW_SECRETS_DIR:-./secrets}/server-database.env
+      # bvw_server, which may only read and write rows (ADR 0075). Optional only so that Compose
+      # loads a secrets directory from before it (make backup, down); make up adds it first.
+      - path: ${BVW_SECRETS_DIR:-./secrets}/server-database.env
+        required: false
       # Optional API keys for reading recipe photos (ADR 0061, deploy/README.md).
       - path: ${BVW_SECRETS_DIR:-./secrets}/ai.env
         required: false
