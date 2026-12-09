@@ -66,6 +66,9 @@ async fn the_cleanup_deletes_expired_logins_and_sent_account_deleted_emails(pool
             old_emails: 0,
             votes: 0,
             old_votes: 0,
+            subscribers: 0,
+            unpaid_customers: 0,
+            unpaid_orders: 0,
         }
     );
     assert_eq!(

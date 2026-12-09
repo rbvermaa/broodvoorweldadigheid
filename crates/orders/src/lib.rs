@@ -19,6 +19,7 @@ mod payment;
 mod pickup;
 pub mod privacy;
 mod refunds;
+pub mod retention;
 mod source;
 
 pub use cart::{Cart, CartError, CartLine, PricedLine};

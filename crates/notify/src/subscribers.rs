@@ -11,7 +11,7 @@ use crate::outbox::{self, OutboxError};
 use crate::token::{new_token, token_hash};
 
 /// How long a confirmation link works.
-pub const CONFIRM_VALID: SignedDuration = SignedDuration::from_hours(7 * 24);
+pub const CONFIRM_VALID: SignedDuration = domain::retention::UNCONFIRMED;
 /// A new confirmation email for the same address goes out at most this often.
 pub const RESEND_AFTER: SignedDuration = SignedDuration::from_mins(5);
 const MAX_EMAIL_LEN: usize = 254;
@@ -428,6 +428,26 @@ pub async fn forget(conn: &mut PgConnection, email: &str) -> Result<(), Subscrib
     withdraw_alerts(&mut tx, email).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Deletes sign-ups that were never confirmed once their confirmation link ran out, after
+/// [`CONFIRM_VALID`] (F12), with their unsubscribe tokens. Returns how many.
+///
+/// # Errors
+/// [`SubscriberError::Db`].
+pub async fn delete_unconfirmed(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+) -> Result<u64, SubscriberError> {
+    Ok(sqlx::query!(
+        "DELETE FROM subscriber WHERE confirmed_at IS NULL
+            AND (confirm_expires_at IS NULL
+                OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+        micros(clock.now()),
+    )
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 /// A separate statement after the change to the subscriber row, so it sees alerts that a

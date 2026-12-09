@@ -18,4 +18,6 @@ pub enum Error {
     Staff(#[from] auth::staff::Error),
     #[error(transparent)]
     Polls(#[from] notify::polls::PollError),
+    #[error(transparent)]
+    Subscribers(#[from] notify::subscribers::SubscriberError),
 }

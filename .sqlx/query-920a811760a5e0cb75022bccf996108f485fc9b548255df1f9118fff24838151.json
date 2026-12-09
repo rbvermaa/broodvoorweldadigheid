@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id FROM customer c\n        WHERE c.erased_at IS NULL AND NOT c.marketing_consent\n            AND ($3::bigint IS NULL OR c.id = $3)\n            AND EXISTS (SELECT 1 FROM \"order\" o WHERE o.customer_id = c.id)\n            AND NOT EXISTS (\n                SELECT 1 FROM \"order\" o\n                WHERE o.customer_id = c.id AND NOT (\n                    o.payment_mode = 'online' AND o.status = 'cancelled'\n                    AND o.paid_at IS NULL AND o.manual_invoice_id IS NULL\n                    AND o.hold_expires_at\n                        <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n                    AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id\n                        AND (p.status IN ('paid', 'authorized') OR p.refund_due))\n                    AND NOT EXISTS (SELECT 1 FROM donation_allocation a\n                        WHERE a.order_id = o.id)\n                )\n            )\n            AND NOT EXISTS (SELECT 1 FROM customer_login l WHERE l.customer_id = c.id)\n            AND NOT EXISTS (SELECT 1 FROM business_account b WHERE b.customer_id = c.id)\n            AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'business_account'\n                AND (a.after ->> 'customer_id')::bigint = c.id)\n            AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE lower(s.email) = lower(c.email)\n                AND s.confirmed_at IS NOT NULL AND s.unsubscribed_at IS NULL)\n        ORDER BY c.id\n        LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "customer",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "920a811760a5e0cb75022bccf996108f485fc9b548255df1f9118fff24838151"
+}
