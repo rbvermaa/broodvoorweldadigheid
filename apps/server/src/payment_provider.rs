@@ -46,12 +46,14 @@ pub enum ProviderError {
     Config(#[from] ConfigError),
 }
 
-/// The Mollie client when `MOLLIE_API_KEY_FILE` is set, else [`Unconfigured`].
+/// The Mollie client when `MOLLIE_API_KEY_FILE` is set, else [`Unconfigured`] on a local
+/// site.
 ///
 /// # Errors
 /// [`ProviderError::Setup`] for an unreadable key, a bad base URL or missing root
-/// certificates; [`ProviderError::Config`] for a `test_` key on a live site.
+/// certificates; [`ProviderError::Config`] for a live site without a key or with a `test_` key.
 pub fn from_config(config: &Config) -> Result<Arc<dyn PaymentProvider>, ProviderError> {
+    config.check_mollie_key_set()?;
     let Some(api_key_file) = &config.mollie_api_key_file else {
         tracing::warn!("MOLLIE_API_KEY_FILE is not set; checkout cannot take payments");
         return Ok(Arc::new(Unconfigured));
@@ -134,8 +136,29 @@ mod tests {
     }
 
     #[test]
-    fn no_key_file_starts_without_payments_and_a_bad_one_is_refused() {
-        assert!(from_config(&config(LIVE, None)).is_ok());
+    fn without_a_key_file_a_local_site_starts_without_payments_and_a_live_one_is_refused() {
+        for local in [
+            "https://localhost:8443",
+            "https://broodvoorweldadigheid.test",
+        ] {
+            assert!(from_config(&config(local, None)).is_ok(), "{local}");
+        }
+        let error = from_config(&config(LIVE, None)).err().expect("refused");
+        assert!(
+            matches!(
+                &error,
+                ProviderError::Config(ConfigError::NoMollieKeyOnLiveSite(url)) if url == LIVE
+            ),
+            "{error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "MOLLIE_API_KEY_FILE is not set, but PUBLIC_URL https://broodvoorweldadigheid.nl is not a local address; it must name a file holding the live_ key"
+        );
+    }
+
+    #[test]
+    fn a_bad_key_file_is_refused() {
         let missing = std::env::temp_dir().join("bvw-payment-provider-no-such-file");
         assert!(matches!(
             from_config(&config(LIVE, Some(&missing))),
