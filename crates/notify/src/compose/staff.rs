@@ -1,7 +1,10 @@
-//! Emails to staff: a sign-in link (F13, ADR 0062) and passkey changes (ADR 0063). Staff
-//! read English, so the server composes them with the English translator (ADR 0060).
+//! Emails to staff: a sign-in link (F13, ADR 0062), passkey changes (ADR 0063) and a
+//! payment that has to go back (ADR 0012). Staff read English, so the server composes them
+//! with the English translator (ADR 0060).
 
-use super::{ComposeError, Composer, LoginLink, Parts, PasskeyChange, PasskeyChanged, https};
+use super::{
+    ComposeError, Composer, LoginLink, Parts, PasskeyChange, PasskeyChanged, RefundDueNotice, https,
+};
 use crate::content::{Block, Link};
 use crate::email::{Email, EmailKind};
 
@@ -86,6 +89,49 @@ impl Composer<'_> {
         self.frame(
             EmailKind::StaffPasskeyChanged,
             &change.to,
+            parts,
+            company.to_owned(),
+            "email-staff-login-signoff",
+        )
+    }
+}
+
+impl Composer<'_> {
+    /// To the bakery's contact address when a payment is marked refund due, so the owner
+    /// refunds it from the order page.
+    ///
+    /// # Errors
+    /// See [`Composer::staff_login_link`]; also an amount of zero or less.
+    pub fn staff_refund_due(&self, notice: &RefundDueNotice) -> Result<Email, ComposeError> {
+        let company = self.company.name.trim();
+        if company.is_empty() {
+            return Err(ComposeError::Company);
+        }
+        if notice.amount <= domain::Money::ZERO {
+            return Err(ComposeError::Refund(notice.amount.cents()));
+        }
+        let args = [
+            ("number", notice.order_number.clone()),
+            ("amount", self.i18n.money(notice.amount.cents())),
+        ];
+        let parts = Parts {
+            subject: self.t("email-staff-refund-due-subject", &args)?,
+            heading: self.t("email-staff-refund-due-heading", &[])?,
+            greeting: self.t("email-staff-login-greeting", &[])?,
+            blocks: vec![
+                Block::Paragraph(self.t("email-staff-refund-due-text", &args)?),
+                Block::Paragraph(self.t(&notice.reason, &[])?),
+                Block::Paragraph(self.t("email-staff-refund-due-action", &[])?),
+                Block::Button(Link {
+                    label: self.t("email-staff-refund-due-button", &[])?,
+                    url: https(&notice.order_url)?,
+                }),
+            ],
+            unsubscribe: None,
+        };
+        self.frame(
+            EmailKind::StaffRefundDue,
+            &notice.to,
             parts,
             company.to_owned(),
             "email-staff-login-signoff",

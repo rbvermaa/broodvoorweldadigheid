@@ -65,7 +65,8 @@ permissions! {
     Privacy => [Owner],
     /// Production list, recipes, batches, labels, logboek.
     Production => [Owner, Baker],
-    /// Cancelling a paid order with its refund, retrying a refund (F6, ADR 0028).
+    /// Cancelling a paid order with its refund, retrying a refund, refunding a payment the
+    /// order could not take (F6, ADR 0012, ADR 0028).
     Refund => [Owner, Baker],
     /// Company settings, such as switching the public donation page on (F11d, ADR 0040).
     Settings => [Owner],

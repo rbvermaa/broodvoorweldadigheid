@@ -323,6 +323,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "retry_refund",
         Hub,
     ),
+    (
+        "orders.rs",
+        "/staff/orders/{id}/payments/{payment}/refund",
+        "refund_payment",
+        Hub,
+    ),
     ("own_name.rs", "PATH", "save", Settings),
     (
         "payouts.rs",

@@ -54,9 +54,16 @@ struct Shop {
 
 /// Wednesday 28 October 2026, before the deadline of Saturday's drop.
 fn shop(pool: PgPool) -> Shop {
+    shop_with_contact(pool, None)
+}
+
+/// The bakery's contact address is `contact` (`BAKERY_CONTACT_EMAIL`).
+fn shop_with_contact(pool: PgPool, contact: Option<&str>) -> Shop {
+    let contact = contact.map(str::to_owned);
     let config = Config::from_lookup(|key| match key {
         "DATABASE_URL" => Some("postgres://unused/db".to_string()),
         "PUBLIC_URL" => Some(PUBLIC_URL.to_string()),
+        "BAKERY_CONTACT_EMAIL" => contact.clone(),
         _ => None,
     })
     .unwrap();
@@ -1246,6 +1253,85 @@ async fn a_closed_payment_tab_is_paid_again_and_the_first_paying_late_goes_back(
     assert_eq!(order.id, after.id);
 }
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn paying_twice_after_paying_again_tells_the_bakery_once_and_says_when_it_went_back(
+    pool: PgPool,
+) {
+    let shop = shop_with_contact(pool, Some("bakkerij@bakkerij.test"));
+    let (browser, _, order, page) = ordered_one(&shop).await;
+    shop.clock.advance(orders::OPEN_GRACE);
+    pay_again(&browser, &page).await;
+    shop.mollie.pay(&fake(2));
+    report(&shop, 2).await;
+    shop.mollie.pay(&fake(1));
+    shop.clock.advance(SignedDuration::from_secs(30));
+    let due = browser.get(&page).await;
+    assert!(
+        due.body.contains(&dutch("order-status-paid-twice")),
+        "{}",
+        due.body
+    );
+    report(&shop, 1).await;
+    let notices: Vec<Queued> = outbox(&shop.pool)
+        .await
+        .into_iter()
+        .filter(|q| q.kind == "staff_refund_due")
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].to_address, "bakkerij@bakkerij.test");
+    assert!(notices[0].text_body.contains(&order.number.to_string()));
+
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let listed = orders::to_do(&mut conn, domain::Clock::now(shop.clock.as_ref()))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].order_id, order.id);
+    assert_eq!(listed[0].reason, Some(RefundReason::PaidTwice));
+    let surplus = domain::PaymentId::new(
+        sqlx::query_scalar("SELECT id FROM payment WHERE provider_payment_id = 'tr_fake1'")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap(),
+    );
+    let refund = orders::refund_due_payment(
+        &mut conn,
+        shop.clock.as_ref(),
+        order.id,
+        surplus,
+        domain::StaffUserId::new(1),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert!(
+        browser
+            .get(&page)
+            .await
+            .body
+            .contains(&dutch("order-status-paid-twice")),
+        "asked for, not done yet"
+    );
+    let mut conn = shop.pool.acquire().await.unwrap();
+    orders::issue(
+        &mut conn,
+        shop.mollie.as_ref(),
+        shop.clock.as_ref(),
+        refund.id,
+        "Terugbetaling",
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let back = browser.get(&page).await;
+    assert!(
+        back.body
+            .contains(&dutch("order-status-paid-twice-refunded")),
+        "{}",
+        back.body
+    );
+    assert!(!back.body.contains(&dutch("order-status-paid-twice")));
+}
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_late_report_that_the_first_payment_failed_changes_nothing(pool: PgPool) {
     let shop = shop(pool);

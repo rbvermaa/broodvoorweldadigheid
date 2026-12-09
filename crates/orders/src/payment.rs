@@ -68,7 +68,7 @@ impl RefundReason {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
         Self::ALL
             .into_iter()
             .find(|r| r.as_str() == text)
@@ -429,6 +429,8 @@ pub async fn refunds_due(conn: &mut PgConnection) -> Result<Vec<Payment>, Error>
         r#"SELECT id, order_id, provider_payment_id, amount_cents, refunded_cents, refund_reason,
             (extract(epoch FROM received_at) * 1000000)::bigint AS "received_at_us!"
         FROM payment WHERE refund_due AND refunded_cents < amount_cents
+            AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = payment.id
+                AND r.status = 'done')
         ORDER BY received_at, id"#,
     )
     .fetch_all(conn)

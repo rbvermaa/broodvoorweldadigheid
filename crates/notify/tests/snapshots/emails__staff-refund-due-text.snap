@@ -1,0 +1,23 @@
+---
+source: crates/notify/tests/emails.rs
+expression: "format!(\"To: {}\\nSubject: {}\\n\\n{}\", email.to, email.subject, email.text)"
+---
+To: bakker@broodvoorweldadigheid.nl
+Subject: Refund to do: order 2026-0042, €12.50
+
+A payment has to go back
+
+Hi,
+
+Order 2026-0042 received a payment of €12.50 that has to go back to the customer.
+
+Paid twice for the same order.
+
+Refund it from the order page. The customer gets an email once the refund is done.
+
+Open the order: https://broodvoorweldadigheid.nl/staff/orders/42
+
+See you in the bakery
+
+-- 
+Brood voor Weldadigheid

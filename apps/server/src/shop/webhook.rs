@@ -4,9 +4,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use domain::{OrderId, PaymentError, PaymentStatus, ProviderPaymentId};
 use jobs::order_emails;
+use notify::RefundDueNotice;
 use orders::{Error as OrderError, OrderStatus, PaidOutcome, PaymentReceived};
 use sqlx::{Acquire, PgConnection};
 
+use crate::backoffice::orders::{order_path, reason_message};
 use crate::state::AppState;
 
 /// What a payment report led to.
@@ -128,6 +130,7 @@ async fn paid(
         Err(err) => return order_failure(err, id, order),
     };
     let mut email_tx = tx.begin().await.map_err(|err| TryAgain(err.to_string()))?;
+    let mut notice = None;
     let (settled, email) = match outcome {
         PaidOutcome::Paid { saved, .. } => (
             Settled::Paid,
@@ -155,6 +158,15 @@ async fn paid(
                 reason = reason.as_str(),
                 "payment recorded, refund due"
             );
+            if !repeated {
+                notice = Some(RefundDueNotice {
+                    to: String::new(),
+                    order_number: refused.number.to_string(),
+                    amount: payment.amount,
+                    reason: reason_message(reason).to_owned(),
+                    order_url: format!("{}{}", state.config.public_url, order_path(refused.id)),
+                });
+            }
             let cancelled = matches!(
                 refused.status,
                 OrderStatus::Cancelled | OrderStatus::Refunded
@@ -182,8 +194,45 @@ async fn paid(
             .await
             .map_err(|err| TryAgain(err.to_string()))?;
     }
+    if let Some(notice) = notice {
+        tell_the_bakery(state, &mut tx, notice, id).await?;
+    }
     tx.commit().await.map_err(|err| TryAgain(err.to_string()))?;
     Ok(settled)
+}
+
+/// Queues the notice of a payment that has to go back to the bakery's contact address,
+/// once per payment, in a savepoint of `tx`: when it fails, it is logged and the payment is
+/// recorded anyway.
+async fn tell_the_bakery(
+    state: &AppState,
+    tx: &mut PgConnection,
+    notice: RefundDueNotice,
+    id: &ProviderPaymentId,
+) -> Result<(), TryAgain> {
+    let Some(to) = state.config.contact_email.clone() else {
+        tracing::warn!(payment = %id, "refund due, but BAKERY_CONTACT_EMAIL is not set");
+        return Ok(());
+    };
+    let notice = RefundDueNotice { to, ..notice };
+    let mut notice_tx = tx.begin().await.map_err(|err| TryAgain(err.to_string()))?;
+    let key = format!("refund-due-staff:{id}");
+    match notify::staff::queue_refund_due(
+        &mut notice_tx,
+        &state.staff_i18n,
+        state.clock.as_ref(),
+        &notice,
+        &key,
+    )
+    .await
+    {
+        Ok(()) => notice_tx.commit().await,
+        Err(error) => {
+            tracing::error!(payment = %id, %error, "refund due without its notice to the bakery");
+            notice_tx.rollback().await
+        }
+    }
+    .map_err(|err| TryAgain(err.to_string()))
 }
 
 /// `POST /webhooks/mollie`. 400 for a body without a valid payment id; 503 when Mollie
