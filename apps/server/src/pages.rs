@@ -35,6 +35,7 @@ impl<T: Whole + ?Sized> Whole for &T {
 
 tokio::task_local! {
     static SIGNED_IN: bool;
+    static BASKET: Option<BasketLink>;
     static DONATIONS_LINK: bool;
     static DROP_ALERTS: Shown;
     static REQUEST_PATH: String;
@@ -66,15 +67,31 @@ pub fn note_staff_role(role: Role) {
     STAFF_ROLE.try_with(|cell| cell.set(Some(role))).ok();
 }
 
-/// Tells the pages of this request whether a customer is signed in, for the site header.
-/// Only the session key is read, not the login row: a login that ended shows "Mijn
-/// bestellingen", which then sends to the login page.
-pub async fn header_login(session: Session, request: Request, next: Next) -> Response {
+/// Tells the pages of this request whether a customer is signed in and what the basket
+/// holds, for the site header. Only the session is read, not the login row: a login that
+/// ended shows "Mijn bestellingen", which then sends to the login page. A visitor without
+/// a session cookie costs no database read.
+pub async fn header_session(session: Session, request: Request, next: Next) -> Response {
     let signed_in = session
         .get::<String>(CUSTOMER_KEY)
         .await
         .is_ok_and(|login| login.is_some());
-    SIGNED_IN.scope(signed_in, next.run(request)).await
+    let basket = crate::shop::session_basket(&session)
+        .await
+        .map(|(day, pieces)| BasketLink {
+            href: format!("{}#mandje", crate::shop::drop_path(day)),
+            pieces,
+        });
+    SIGNED_IN
+        .scope(signed_in, BASKET.scope(basket, next.run(request)))
+        .await
+}
+
+/// The shop menu's link to the basket: the pieces in it, and where it is.
+#[derive(Clone)]
+pub struct BasketLink {
+    pub href: String,
+    pub pieces: i64,
 }
 
 /// Tells the pages of this request whether the footer links to the public donation page
@@ -134,7 +151,7 @@ pub struct Layout<'a> {
     path: String,
     staff_nav_compact: bool,
     staff_role: Option<Role>,
-    basket: &'static str,
+    basket: Option<BasketLink>,
     shown_at: i64,
 }
 
@@ -151,7 +168,7 @@ impl<'a> Layout<'a> {
                 .try_with(|compact| *compact)
                 .unwrap_or(false),
             staff_role: STAFF_ROLE.try_with(Cell::get).ok().flatten(),
-            basket: "",
+            basket: BASKET.try_with(Clone::clone).ok().flatten(),
             shown_at: state.clock.now().as_microsecond(),
         }
     }
@@ -172,10 +189,22 @@ impl<'a> Layout<'a> {
         self
     }
 
-    /// For the page with the cart: the shop menu then links to it at `href`.
+    /// For a page with the cart on it: the shop menu then links to it and counts its
+    /// `pieces`.
     #[must_use]
-    pub fn with_basket(mut self, href: &'static str) -> Self {
-        self.basket = href;
+    pub fn with_basket(mut self, pieces: i64) -> Self {
+        self.basket = Some(BasketLink {
+            href: "#mandje".to_string(),
+            pieces,
+        });
+        self
+    }
+
+    /// For a page that knows the basket better than the session did when the request came
+    /// in: `None` leaves the link out.
+    #[must_use]
+    pub fn with_basket_link(mut self, link: Option<BasketLink>) -> Self {
+        self.basket = link;
         self
     }
 
@@ -280,9 +309,9 @@ impl<'a> Layout<'a> {
         self.signed_in
     }
 
-    /// Where the shop menu's basket link goes; empty on a page without a cart.
-    pub fn basket(&self) -> &'static str {
-        self.basket
+    /// The shop menu's basket link; `None` while there is no basket to go to.
+    pub fn basket(&self) -> Option<&BasketLink> {
+        self.basket.as_ref()
     }
 
     /// Whether the footer links to the public donation page.

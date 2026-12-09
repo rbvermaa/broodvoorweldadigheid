@@ -6,7 +6,7 @@ use i18n::{Amsterdam, FluentArgs, Translator};
 use orders::{OrderStatus, PaymentMode};
 use serde_json::{Value, json};
 
-use crate::needs::{build_name, dough_name, loss_note};
+use crate::needs::{build_name, dough_name, loss_note, need_name, need_note};
 use crate::{Error, IngredientNeeds, PickupList, PickupOrder, ProductionList, weight};
 
 fn count(t: &Translator, n: u64) -> String {
@@ -134,10 +134,14 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
 pub(crate) fn needs(needs: &IngredientNeeds, t: &Translator) -> Result<Value, Error> {
     let mut ingredients = Vec::with_capacity(needs.ingredients.len());
     for need in &needs.ingredients {
-        ingredients.push(json!({
-            "name": need.ingredient.name,
+        let mut line = json!({
+            "name": need_name(t, need)?,
             "amount": weight(t, need.grams)?,
-        }));
+        });
+        if let Some(note) = need_note(t, need)? {
+            line["note"] = Value::String(note);
+        }
+        ingredients.push(line);
     }
     let mut doughs = Vec::with_capacity(needs.doughs.len());
     for dough in &needs.doughs {

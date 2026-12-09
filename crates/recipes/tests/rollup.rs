@@ -55,6 +55,7 @@ fn known(id: i64, name: &str, label: &str, allergens: &[Allergen]) -> Ingredient
         label_name: label.to_owned(),
         role: IngredientRole::Other,
         hydration: None,
+        starter_flour: None,
         supplier_name: String::new(),
         allergens: allergens.iter().copied().collect(),
     }
@@ -233,6 +234,7 @@ fn ingredients_strategy() -> impl Strategy<Value = HashMap<IngredientId, Ingredi
                     label_name: format!("naam {}", id % 4),
                     role: IngredientRole::Other,
                     hydration: None,
+                    starter_flour: None,
                     supplier_name: String::new(),
                     allergens,
                 })

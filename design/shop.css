@@ -149,6 +149,19 @@
   text-decoration: none;
 }
 
+.shop-page .site-nav .site-nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--size-icon);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--color-shop-paper);
+  color: var(--color-shop-ink);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Footer: the logo on a peach disc, the hashtag, the links. */
 .shop-page .site-footer {
   display: flex;

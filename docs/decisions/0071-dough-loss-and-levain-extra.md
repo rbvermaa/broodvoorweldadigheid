@@ -40,12 +40,28 @@ the loss; the cost per good piece goes up with it. The standard cost has no loss
 in the variance the loss shows as yield: dough that did not become pieces. The kept
 starter is not in any cost. Unknown prices stay unknown.
 
+**Starter flour** (added 2026-12-09). A starter entered as one ingredient (role starter,
+with a hydration) hid its flour: 20 loaves of 900 g at 100/72/2/20 need 9,278 g flour and
+1,856 g starter, and the 928 g of flour in that starter was bought nowhere.
+
+| Choice | Why |
+|---|---|
+| The starter ingredient can name the flour it is fed with (`ingredient.starter_flour_id`, optional, only on a starter, not itself, a flour role; field "Fed with" on its page). Saving it changes no formula, so a frozen version or batch does not stop it. A flour a starter is fed with cannot stop being a flour; a starter that stops being one loses its flour; deleting the flour clears it | It sits next to the hydration it is split by. Nothing changes until the baker sets it |
+| The shopping list (screen, PDF, CSV) buys such a starter as that flour and water: per dough its grams split by its hydration with the apportioning of `IngredientRef::flour_and_water`, so flour + water = the starter's grams exactly. The flour goes on that flour's line with a note ("includes 928 g for 1.856 kg Desem"); the water on a line of its own, "Water for Desem", last on the list; the starter line goes | The list still adds up to the doughs. The starter's water gets its own line because nothing says which water ingredient it is; a starter is not bought, so its line would only double the flour |
+| Dough, batch page and weigh sheet are unchanged: they still weigh "starter 1,856 g". Dough loss scales the starter, so its flour with it. A starter ingredient has no build extra | The split is a view for buying, not a change to the formula |
+| **Costing**: an ingredient without a price of its own gets one (`cost::Fallbacks`): water €0, and a starter fed with a flour that flour's price spread over the starter, price × 100 ÷ (100 + hydration) per gram as an exact fraction. A price entered for the ingredient itself always wins; a starter whose flour has no price stays unknown, and so does every other ingredient without a price. The costing pages say "Water, free unless you enter a price" and "From the flour it's fed with" instead of the price as entered | Water no longer makes a recipe's cost unknown. Because an entered price wins, a batch or standard cost that was known never changes; one that was unknown only for water or a fed starter becomes known, for old dates too. The cost history includes the price days of a starter's flour |
+| The starter keeps its own allergens and approval. Its page warns when the flour has allergens the starter does not list; nothing changes the roll-up or an approval by itself | Allergens are never changed without the approval flow |
+
 Open:
 
 - The standard cost per piece, the margin and the cost history (ADR 0045, ADR 0059) do not
   include the loss. Adding it means a loss per date in the cost history.
-- A starter that is one ingredient, not a sub-recipe, has no build extra and is not split
-  into flour and water on the shopping list.
+- A starter with a price entered once keeps it, since prices are never deleted; it is not
+  priced from its flour then.
+- The link to the flour is today's, not dated: choosing another flour, or none, moves the
+  derived price of old batches and of the cost history with it. Only entered prices are
+  history.
+- A fed starter whose flour has no price is listed as missing under the starter's name.
 - Extras are still not refused after mixing (ADR 0042), so a spare added late shows as in
   no batch.
 - Two versions of one preferment on the same Bread Drop (a batch on the old version, a

@@ -24,7 +24,7 @@ pub struct Config {
     /// Where customers reach the shop, without a trailing slash. Mollie sends customers
     /// back and posts webhooks here, links in emails use it, and the iCal UIDs use its host.
     pub public_url: String,
-    /// Without it the shop shows drops but cannot take payments.
+    /// Without it a local shop shows drops but cannot take payments; a live one does not start.
     pub mollie_api_key_file: Option<PathBuf>,
     /// Mollie's API base URL; tests point it at a local mock.
     pub mollie_api_url: Option<String>,
@@ -75,6 +75,10 @@ pub enum ConfigError {
         "MOLLIE_API_KEY_FILE holds a test_ key, but PUBLIC_URL {0} is not a local address; use the live_ key"
     )]
     MollieTestKeyOnLiveSite(String),
+    #[error(
+        "MOLLIE_API_KEY_FILE is not set, but PUBLIC_URL {0} is not a local address; it must name a file holding the live_ key"
+    )]
+    NoMollieKeyOnLiveSite(String),
 }
 
 impl std::fmt::Debug for Config {
@@ -211,6 +215,15 @@ impl Config {
             return Err(ConfigError::MollieTestKeyOnLiveSite(
                 self.public_url.clone(),
             ));
+        }
+        Ok(())
+    }
+
+    /// # Errors
+    /// [`ConfigError::NoMollieKeyOnLiveSite`] for a live site without `MOLLIE_API_KEY_FILE`.
+    pub fn check_mollie_key_set(&self) -> Result<(), ConfigError> {
+        if self.mollie_api_key_file.is_none() && self.is_live() {
+            return Err(ConfigError::NoMollieKeyOnLiveSite(self.public_url.clone()));
         }
         Ok(())
     }
@@ -740,6 +753,35 @@ mod tests {
             let local = Config::from_lookup(lookup(&[DB, ("PUBLIC_URL", url)])).expect(url);
             assert_eq!(local.check_mollie_mode(true), Ok(()), "{url}");
             assert_eq!(local.check_mollie_mode(false), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_live_site_refuses_to_start_without_a_mollie_key() {
+        const KEY: (&str, &str) = ("MOLLIE_API_KEY_FILE", "/run/secrets/mollie_api_key");
+        let check = |vars: &[(&str, &str)]| {
+            Config::from_lookup(lookup(vars))
+                .expect("config")
+                .check_mollie_key_set()
+        };
+        assert_eq!(
+            check(&[DB, LIVE]),
+            Err(ConfigError::NoMollieKeyOnLiveSite(LIVE.1.to_string()))
+        );
+        assert_eq!(
+            check(&[DB, LIVE, ("MOLLIE_API_KEY_FILE", "")]),
+            Err(ConfigError::NoMollieKeyOnLiveSite(LIVE.1.to_string()))
+        );
+        assert_eq!(
+            check(&[DB]),
+            Err(ConfigError::NoMollieKeyOnLiveSite(
+                DEFAULT_PUBLIC_URL.to_string()
+            ))
+        );
+        assert_eq!(check(&[DB, LIVE, KEY]), Ok(()));
+        for url in LOCAL_URLS {
+            assert_eq!(check(&[DB, ("PUBLIC_URL", url)]), Ok(()), "{url}");
+            assert_eq!(check(&[DB, ("PUBLIC_URL", url), KEY]), Ok(()), "{url}");
         }
     }
 }

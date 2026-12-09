@@ -141,6 +141,7 @@ async fn gallery_shows_every_component_and_state() {
         "<td class=\"table-edge-warn\">",
         "<td class=\"table-edge-alert\">",
         "<div class=\"card\">",
+        "<details class=\"disclosure\">\n<summary class=\"disclosure-summary\">",
     ] {
         assert!(html.contains(needle), "{needle} missing");
     }
@@ -172,6 +173,7 @@ async fn components_escape_user_text() {
     let tile = Tile {
         layout: Layout::new(&state),
         product: Product {
+            id: 1,
             name: "<script>alert(\"x\")</script>".to_string(),
             description: "Brood & \"boter\"".to_string(),
             price_cents: 450,
@@ -180,6 +182,7 @@ async fn components_escape_user_text() {
             sold_out: false,
             remaining: None,
             order: None,
+            feedback: None,
         },
     }
     .render()

@@ -55,3 +55,15 @@ above 100% on the new version, with the usual warning. Any batch status can be p
 also before mixing (owner, 2026-11-25). The batch page shows the button when a line differs from the
 recipe, and a link to the version once promoted. Production permission, as every batch
 screen.
+
+**Formula check (F14a, amended 2026-12-09).** A baker's review: a batch that adds 20% rye
+to a 100/75/2 recipe without lowering the wheat has 120% flour, so its real hydration is
+62.5% and its salt 1.67%, and the page said nothing.
+
+| Choice | Why |
+|---|---|
+| The batch page shows main flour, total flour with starters and preferments (when the batch or its recipe has any), hydration, salt as % of the main flour and, with a starter or preferment, salt as % of all flour. Each next to the recipe's value, or "Same". `recipes::health::of` uses `Formula::analysis`, the recipe footer's calculation; the recipe's values come from the batch lines at their base percentages (`production::batches::base_formula`) | The baker sees the drift ("hydration 62.5%, recipe 75%"), from the same numbers as the recipe page |
+| Salt is an ingredient of role other whose name says salt ("zout", "zeezout", "salt", "fleur de sel"; not "gezouten boter"), as the wholegrain share is guessed from names | No salt role exists, and adding one means a migration and a role change on every recipe. A salt not recognised only leaves the salt rows out |
+| A batch whose own flour lines are not 100% gets a warning in plain words; it does not block. Before mixing it offers "Bring flour to 100%": one chosen flour line takes or gives the difference (`flour_to_hundred`), refused when that line has too little | It is the baker's dough. The fix changes one line, as a baker would |
+| Adding an ingredient has "Take it from": a flour added at p% lowers the chosen flour line by p% in the same transaction (`add_line_from`), both changes audited with the reason. Only a flour can take from a flour | Adding rye and forgetting the wheat is the common mistake; the add step is where to catch it |
+| A mixed batch, or one on a finished day, shows the figures and the warning, without either form | ADR 0042: mixed locks the batch |

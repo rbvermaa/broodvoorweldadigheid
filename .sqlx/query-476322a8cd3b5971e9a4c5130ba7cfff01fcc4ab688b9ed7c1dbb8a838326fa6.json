@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens\n        FROM ingredient ORDER BY lower(name), id",
+  "query": "UPDATE ingredient SET starter_flour_id = $2 WHERE id = $1\n        RETURNING id, name, label_name, role, starter_hydration_x1000, starter_flour_id,\n            supplier_name, allergens",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "starter_flour_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ingredient",
+            "name": "starter_flour_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "supplier_name",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "allergens",
         "type_info": "TextArray",
         "origin": {
@@ -82,7 +93,10 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -90,9 +104,10 @@
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "0031d3d2a6b97d7070e418d20e9c2f96a368643df43ddbeeecdcc849903b2e14"
+  "hash": "476322a8cd3b5971e9a4c5130ba7cfff01fcc4ab688b9ed7c1dbb8a838326fa6"
 }

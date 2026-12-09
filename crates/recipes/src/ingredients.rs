@@ -6,8 +6,10 @@ use domain::{Allergen, IngredientId, RecipeId, RecipeVersionId};
 use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
+use crate::cost::Fallbacks;
 use crate::error::unique;
-use crate::formula::{IngredientRole, MAX_STARTER_HYDRATION, Pct};
+use crate::formula::{IngredientRef, IngredientRole, MAX_STARTER_HYDRATION, Pct};
+use crate::needs::StarterFlours;
 use crate::recipes::{formula, lock_graph, set_pcts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +32,9 @@ pub struct Ingredient {
     pub role: IngredientRole,
     /// Water per 100 g of flour of a starter; `None` for other roles.
     pub hydration: Option<Pct>,
+    /// The flour a starter is fed with, for buying and costing; `None` for other roles
+    /// (ADR 0071). Saved with [`set_starter_flour`].
+    pub starter_flour: Option<IngredientId>,
     pub supplier_name: String,
     pub allergens: BTreeSet<Allergen>,
 }
@@ -64,6 +69,7 @@ struct Row {
     label_name: String,
     role: String,
     starter_hydration_x1000: Option<i32>,
+    starter_flour_id: Option<i64>,
     supplier_name: String,
     allergens: Vec<String>,
 }
@@ -96,6 +102,7 @@ impl TryFrom<Row> for Ingredient {
                         .map_err(|_| Error::Corrupt("negative hydration".to_owned()))
                 })
                 .transpose()?,
+            starter_flour: row.starter_flour_id.map(IngredientId::new),
             supplier_name: row.supplier_name,
             allergens: allergens_from_db(&row.allergens)?,
         })
@@ -130,7 +137,8 @@ pub async fn create(conn: &mut PgConnection, input: &IngredientInput) -> Result<
         r#"INSERT INTO ingredient
             (name, label_name, role, starter_hydration_x1000, supplier_name, allergens)
         VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens"#,
+        RETURNING id, name, label_name, role, starter_hydration_x1000, starter_flour_id,
+            supplier_name, allergens"#,
         input.name.trim(),
         input.label_name.trim(),
         input.role.code(),
@@ -147,10 +155,12 @@ pub async fn create(conn: &mut PgConnection, input: &IngredientInput) -> Result<
 /// A frozen recipe version or a batch keeps its hydration, so the role of an ingredient
 /// it uses, or a starter's hydration, cannot change. When a starter is involved, every draft that
 /// uses the ingredient and has no flour lines of its own keeps its grams and total flour
-/// ([`crate::Formula::rebased`], ADR 0053).
+/// ([`crate::Formula::rebased`], ADR 0053). A flour that a starter is fed with stays a
+/// flour; an ingredient that stops being a starter loses its flour.
 ///
 /// # Errors
-/// [`Error::NotFound`], [`Error::Invalid`], [`Error::Duplicate`] or [`Error::InUse`].
+/// [`Error::NotFound`], [`Error::Invalid`] (`starter_flour` for a flour a starter is fed
+/// with), [`Error::Duplicate`] or [`Error::InUse`].
 pub async fn update(
     conn: &mut PgConnection,
     id: IngredientId,
@@ -183,6 +193,17 @@ pub async fn change(
     let current = get(&mut tx, id).await?;
     let input = &edit(&current);
     let hydration = validate(input)?;
+    if current.role == IngredientRole::Flour && input.role != IngredientRole::Flour {
+        let feeds = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM ingredient WHERE starter_flour_id = $1) AS "feeds!""#,
+            id.get(),
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if feeds {
+            return Err(Error::Invalid("starter_flour"));
+        }
+    }
     let counts_differently = current.role != input.role || current.hydration != hydration;
     let mut drafts = Vec::new();
     if counts_differently {
@@ -208,9 +229,11 @@ pub async fn change(
     let updated = sqlx::query_as!(
         Row,
         r#"UPDATE ingredient SET name = $2, label_name = $3, role = $4,
-            starter_hydration_x1000 = $5, supplier_name = $6, allergens = $7
+            starter_hydration_x1000 = $5, supplier_name = $6, allergens = $7,
+            starter_flour_id = CASE WHEN $4 = 'starter' THEN starter_flour_id END
         WHERE id = $1
-        RETURNING id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens"#,
+        RETURNING id, name, label_name, role, starter_hydration_x1000, starter_flour_id,
+            supplier_name, allergens"#,
         id.get(),
         input.name.trim(),
         input.label_name.trim(),
@@ -343,7 +366,8 @@ pub async fn delete(conn: &mut PgConnection, id: IngredientId) -> Result<(), Err
 pub async fn get(conn: &mut PgConnection, id: IngredientId) -> Result<Ingredient, Error> {
     sqlx::query_as!(
         Row,
-        r#"SELECT id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens
+        r#"SELECT id, name, label_name, role, starter_hydration_x1000, starter_flour_id,
+            supplier_name, allergens
         FROM ingredient WHERE id = $1"#,
         id.get(),
     )
@@ -360,7 +384,8 @@ pub async fn get(conn: &mut PgConnection, id: IngredientId) -> Result<Ingredient
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<Ingredient>, Error> {
     sqlx::query_as!(
         Row,
-        r#"SELECT id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens
+        r#"SELECT id, name, label_name, role, starter_hydration_x1000, starter_flour_id,
+            supplier_name, allergens
         FROM ingredient ORDER BY lower(name), id"#,
     )
     .fetch_all(conn)
@@ -368,4 +393,105 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<Ingredient>, Error> {
     .into_iter()
     .map(Ingredient::try_from)
     .collect()
+}
+
+/// Sets or clears the flour a starter is fed with (ADR 0071). It changes no formula, so
+/// a frozen version or a batch that uses the starter does not stop it.
+///
+/// # Errors
+/// [`Error::NotFound`]; [`Error::Invalid`] (`starter_flour`) when the ingredient is not a
+/// starter, or `flour` is not another ingredient with the flour role.
+pub async fn set_starter_flour(
+    conn: &mut PgConnection,
+    id: IngredientId,
+    flour: Option<IngredientId>,
+) -> Result<Ingredient, Error> {
+    let mut tx = conn.begin().await?;
+    // The same lock as `change`, so a flour cannot stop being one while it is chosen.
+    lock_graph(&mut tx).await?;
+    let current = get(&mut tx, id).await?;
+    if let Some(flour) = flour {
+        let is_flour = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM ingredient WHERE id = $1 AND role = 'flour') AS "flour!""#,
+            flour.get(),
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if current.role != IngredientRole::Starter || flour == id || !is_flour {
+            return Err(Error::Invalid("starter_flour"));
+        }
+    }
+    let updated = sqlx::query_as!(
+        Row,
+        r#"UPDATE ingredient SET starter_flour_id = $2 WHERE id = $1
+        RETURNING id, name, label_name, role, starter_hydration_x1000, starter_flour_id,
+            supplier_name, allergens"#,
+        id.get(),
+        flour.map(IngredientId::get),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()?;
+    tx.commit().await?;
+    Ok(updated)
+}
+
+/// Every starter fed with a flour, with that flour ([`crate::needs::buying_list`]).
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn starter_flours(conn: &mut PgConnection) -> Result<StarterFlours, Error> {
+    sqlx::query!(
+        r#"SELECT s.id AS starter, f.id, f.name, f.role
+        FROM ingredient s JOIN ingredient f ON f.id = s.starter_flour_id"#,
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok((
+            IngredientId::new(row.starter),
+            IngredientRef {
+                id: IngredientId::new(row.id),
+                name: row.name,
+                role: row.role.parse()?,
+                hydration: None,
+            },
+        ))
+    })
+    .collect()
+}
+
+/// How ingredients without a price of their own are priced: every water, and every
+/// starter fed with a flour.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn fallbacks(conn: &mut PgConnection) -> Result<Fallbacks, Error> {
+    let mut fallbacks = Fallbacks::default();
+    for row in sqlx::query!(
+        r#"SELECT id, role, starter_flour_id, starter_hydration_x1000 FROM ingredient
+        WHERE role = 'water' OR starter_flour_id IS NOT NULL"#,
+    )
+    .fetch_all(conn)
+    .await?
+    {
+        let id = IngredientId::new(row.id);
+        match (row.starter_flour_id, row.starter_hydration_x1000) {
+            (Some(flour), Some(hydration)) => {
+                let hydration = u32::try_from(hydration)
+                    .map_err(|_| Error::Corrupt("negative hydration".to_owned()))?;
+                fallbacks.starters.insert(
+                    id,
+                    (IngredientId::new(flour), Pct::from_thousandths(hydration)),
+                );
+            }
+            _ if row.role == IngredientRole::Water.code() => {
+                fallbacks.water.insert(id);
+            }
+            _ => {}
+        }
+    }
+    Ok(fallbacks)
 }

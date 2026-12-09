@@ -1,0 +1,12 @@
+# The Mollie API key (docs/go-live.md, ADR 0070). `make` adds this file when
+# secrets/mollie-api-key exists. The key reaches the server only as a file.
+services:
+  server:
+    environment:
+      MOLLIE_API_KEY_FILE: /run/secrets/mollie_api_key
+    secrets:
+      - mollie_api_key
+
+secrets:
+  mollie_api_key:
+    file: ${BVW_SECRETS_DIR:-./secrets}/mollie-api-key

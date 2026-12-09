@@ -2014,8 +2014,31 @@
   align-self: flex-start;
 }
 
-/* Pickup list (F8): how many orders are picked up, a picked-up order muted, and buttons
-   a finger can hit at the counter. */
+/* A disclosure: cards folded away under one summary row, such as a Bread Drop's
+   promotion texts. */
+.staff-shell .disclosure {
+  margin: var(--space-5) 0 var(--space-4);
+}
+
+.staff-shell .disclosure-summary {
+  min-height: var(--size-target);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-frame);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.staff-shell .disclosure-summary:hover {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .disclosure[open] > .disclosure-summary {
+  margin: 0 0 var(--space-4);
+}
+
+/* Pickup list (F8): how many orders are picked up and a picked-up order muted. */
 .staff-shell .pickup-progress {
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-lg);
@@ -2040,8 +2063,21 @@
   color: var(--color-staff-text-muted);
 }
 
+/* On a touch screen every control is at least size.target high, as in the shop; with a
+   mouse the denser sizes above stay. Kept last so it wins over them. */
 @media (pointer: coarse) {
-  .staff-shell .pickup-actions .button {
+  .staff-shell :is(.button, .button-small, .field-input, .table .field-input, .link-row a, .segmented-item, .chip, .toast-action),
+  .staff-rail .staff-nav-link {
     min-height: var(--size-target);
+  }
+
+  .staff-shell .toast-close,
+  .staff-rail-toggle {
+    width: var(--size-target);
+    height: var(--size-target);
+  }
+
+  .staff-shell .import-row :is(.import-grams, .import-pct) {
+    line-height: var(--size-target);
   }
 }

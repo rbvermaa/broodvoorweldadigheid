@@ -364,12 +364,14 @@ pub async fn ingredient_needs(
     let (basis, Plan { doughs, missing }) =
         doughs(&mut tx, &list.day, &list.products, clock).await?;
     let builds = builds(&mut tx, doughs.iter().map(|d| d.preferments.as_slice())).await?;
+    let flours = recipes::ingredients::starter_flours(&mut tx).await?;
     tx.commit().await?;
-    let ingredients = recipes::shopping_list(
+    let ingredients = recipes::buying_list(
         doughs
             .iter()
             .map(|d| &d.grams)
             .chain(builds.iter().map(|b| &b.keep)),
+        &flours,
     );
     Ok(IngredientNeeds {
         day: list.day,
@@ -409,6 +411,40 @@ pub fn loss_note(t: &Translator, dough: &Dough) -> Result<Option<String>, Error>
     args.set("pct", loss_text(t, dough.loss));
     args.set("total", weight(t, dough.grams.total())?);
     Ok(Some(t.t("needs-dough-loss", Some(&args))?))
+}
+
+/// A shopping list line's name: the ingredient's, or `Water for Desem` for the water of a
+/// starter bought as its flour and water (ADR 0071).
+///
+/// # Errors
+/// [`Error::I18n`].
+pub fn need_name(t: &Translator, need: &Need) -> Result<String, Error> {
+    if !need.starter_water {
+        return Ok(need.ingredient.name.clone());
+    }
+    let mut args = FluentArgs::new();
+    args.set("starter", need.ingredient.name.as_str());
+    Ok(t.t("needs-starter-water", Some(&args))?)
+}
+
+/// What a flour's line holds for the starters fed with it, in words: `includes 928 g for
+/// 1.856 kg Desem`. `None` for a line without starters.
+///
+/// # Errors
+/// [`Error::I18n`].
+pub fn need_note(t: &Translator, need: &Need) -> Result<Option<String>, Error> {
+    if need.starters.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = Vec::with_capacity(need.starters.len());
+    for (starter, starter_g, flour_g) in &need.starters {
+        let mut args = FluentArgs::new();
+        args.set("flour", weight(t, *flour_g)?);
+        args.set("total", weight(t, *starter_g)?);
+        args.set("starter", starter.name.as_str());
+        parts.push(t.t("needs-starter-flour", Some(&args))?);
+    }
+    Ok(Some(parts.join("; ")))
 }
 
 /// A preferment's name: its recipe and version.
@@ -490,7 +526,7 @@ pub fn ingredient_needs_csv(needs: &IngredientNeeds, t: &Translator) -> Result<S
     for need in &needs.ingredients {
         writer
             .write_record([
-                spreadsheet_text(&need.ingredient.name),
+                spreadsheet_text(&need_name(t, need)?),
                 need.grams.to_string(),
             ])
             .map_err(csv_error)?;

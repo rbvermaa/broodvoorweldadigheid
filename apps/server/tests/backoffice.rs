@@ -4368,7 +4368,7 @@ async fn picked_up_orders_look_done_and_sort_after_the_open_ones(pool: PgPool) {
         "<span class=\"pill\">{}</span>",
         english("pickup-list-status-paid")
     ));
-    before.shows("class=\"pickup-actions\"");
+    before.shows("hx-disabled-elt=\"find button[type=submit]\"");
 
     let n = c.anna.id.get();
     let ticked = counter
@@ -6107,7 +6107,147 @@ async fn bake_day_page_is_titled_bread_drop_and_its_date(pool: PgPool) {
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let page = owner.get(&format!("/staff/bake-days/{}", day.get())).await;
     page.shows("<title>Bread Drop Saturday 5 December 2026 ·");
-    page.shows("<h1>Bread Drop Saturday 5 December 2026</h1>");
+    page.shows("<h1 id=\"detail-titel\">Bread Drop Saturday 5 December 2026</h1>");
+}
+
+/// Every form action and htmx request target on `page`, with its attribute.
+fn form_targets(page: &Reply) -> std::collections::BTreeSet<String> {
+    let mut targets = std::collections::BTreeSet::new();
+    for attribute in [" action=\"", " hx-post=\"", " hx-get=\""] {
+        for (at, _) in page.text.match_indices(attribute) {
+            let rest = &page.text[at + attribute.len()..];
+            let end = rest.find('"').expect("closing quote");
+            targets.insert(format!("{}{}", attribute.trim(), &rest[..end]));
+        }
+    }
+    targets
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bread_drop_page_puts_the_range_first_and_the_promotion_last(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/bake-days/{}", paid.day.get());
+    let h2 = |id: &str| format!(">{}</h2>", english(id));
+
+    let page = owner.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows("<a class=\"detail-back\" href=\"/staff/bake-days\">");
+    page.shows("<h1 id=\"detail-titel\">Bread Drop Saturday 5 December 2026</h1>");
+    page.shows(&format!(
+        "<span class=\"pill pill-ok\">{}</span>",
+        english("day-status-open")
+    ));
+    page.shows(&format!(
+        "<a href=\"{path}/orders\">{}</a>",
+        english_count("day-orders-link", 1)
+    ));
+    let mut markers = vec![
+        "class=\"detail-header\"".to_owned(),
+        english("day-close"),
+        format!("href=\"{path}/orders\""),
+        "<h2 id=\"aanbod-titel\">".to_owned(),
+        h2("day-schedule"),
+        h2("day-slots"),
+        h2("day-charity"),
+        "<h2 id=\"betaald\">".to_owned(),
+        "<details class=\"disclosure\">".to_owned(),
+        "<h2 id=\"nieuwsbrief-mail\">".to_owned(),
+    ];
+    if cfg!(feature = "ai") {
+        markers.push("<h2 id=\"instagram\">".to_owned());
+    }
+    markers.push("</details>".to_owned());
+    markers.push(h2("day-copy-title"));
+    let order: Vec<usize> = markers.iter().map(|m| position(&page, m)).collect();
+    assert!(order.is_sorted(), "{order:?}");
+
+    let mine = baker.get(&path).await;
+    assert_eq!(mine.status, StatusCode::OK, "{}", mine.text);
+    mine.lacks("<h2 id=\"betaald\">");
+    mine.shows("<h2 id=\"nieuwsbrief-mail\">");
+    mine.shows(&format!("href=\"{path}/orders\""));
+    drop_alerts(&pool, true).await;
+    let alerting = baker.get(&path).await;
+    alerting.lacks("<h2 id=\"nieuwsbrief-mail\">");
+    if cfg!(feature = "ai") {
+        mine.shows("<h2 id=\"instagram\">");
+        alerting.shows("<details class=\"disclosure\">");
+        alerting.shows("<h2 id=\"instagram\">");
+    } else {
+        alerting.lacks("<details class=\"disclosure\"");
+    }
+
+    sqlx::query(
+        r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, channel, payment_mode, status, total_cents, created_at)
+        SELECT number_year, number_seq + 1000, customer_id, customer_name, bake_day_id,
+            pickup_slot_id, 'manual', 'on_account', 'confirmed', 650, created_at
+        FROM "order" WHERE id = $1"#,
+    )
+    .bind(paid.order.id.get())
+    .execute(&pool)
+    .await
+    .expect("order on account");
+    owner.get(&path).await.shows(&format!(
+        "<a href=\"{path}/orders\">{}</a>",
+        english_count("day-orders-link", 2)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_bread_drop_page_keeps_every_form_and_link(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let path = format!("/staff/bake-days/{}", paid.day.get());
+    let page = owner.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    let targets = form_targets(&page);
+    for link in [
+        "extras",
+        "batches",
+        "production",
+        "ingredients",
+        "pickup-list",
+    ] {
+        page.shows(&format!("href=\"{path}/{link}\""));
+    }
+    page.shows(&format!(
+        "href=\"/staff/bake-days/{}/cancel",
+        paid.day.get()
+    ));
+    page.shows("href=\"/staff/reports/average-paid?van=2026-12-05&tot=2026-12-05\"");
+    page.shows("href=\"/staff/reports/donations?van=2026-12-05&tot=2026-12-05\"");
+    let mut expected: std::collections::BTreeSet<String> =
+        ["action=\"/staff/zoeken", "hx-get=\"/staff/zoeken"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    for (attribute, suffix) in [
+        ("action", "charity"),
+        ("action", "close"),
+        ("action", "copy"),
+        ("action", "range"),
+        ("action", "range/1"),
+        ("action", "range/1/remove"),
+        ("action", "repeat"),
+        ("action", "schedule"),
+        ("action", "slots"),
+        ("action", "slots/1"),
+        ("action", "slots/2"),
+        ("action", "slots/2/remove"),
+        ("hx-post", "close"),
+        ("hx-post", "range/1"),
+        ("hx-post", "range/1/remove"),
+        ("hx-post", "slots/1"),
+        ("hx-post", "slots/2/remove"),
+    ] {
+        expected.insert(format!("{attribute}=\"{path}/{suffix}"));
+    }
+    assert_eq!(targets, expected);
 }
 
 fn added(name: &str) -> String {
@@ -7804,6 +7944,7 @@ mod instagram {
             "id=\"instagram-latest\" hx-get=\"{path}\" hx-trigger=\"every 2s\" \
              hx-select=\"#instagram-latest\""
         ));
+        waiting.shows("<details class=\"disclosure\" open>");
 
         baker
             .post(&format!("{path}/instagram"), &[])
@@ -7814,6 +7955,7 @@ mod instagram {
         app.clock.advance(jiff::SignedDuration::from_hours(1));
         let stale = sign_in(&app, &staff(&pool, "Bakker Bea", Role::Baker).await).await;
         let lost = stale.get(&path).await;
+        lost.shows("<details class=\"disclosure\" open>");
         lost.shows(&english("instagram-failed"));
         lost.shows(&english("instagram-interrupted"));
         lost.lacks("hx-trigger=\"every 2s\"");
@@ -8021,4 +8163,140 @@ mod instagram {
             StatusCode::FORBIDDEN
         );
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_fed_with_a_flour_is_bought_and_priced_as_that_flour(pool: PgPool) {
+    use recipes::prices::{self, NewPrice};
+    use recipes::{
+        DraftInput, IngredientInput, IngredientRole, LineInput, LinePart, Pct, RecipeInput,
+        RecipeKind, ingredients, recipes as store,
+    };
+
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    let bread = paid.order.lines[0].product_id;
+    let mut conn = pool.acquire().await.expect("conn");
+    extras::add(
+        &mut conn,
+        paid.day,
+        bread,
+        &ExtraInput {
+            qty: 3,
+            purpose: Purpose::Freezer,
+            note: None,
+        },
+        &bakedays::NoOrders,
+    )
+    .await
+    .expect("extra");
+    let mut ingredient = async |name: &str, role, hydration| {
+        ingredients::create(
+            &mut conn,
+            &IngredientInput {
+                name: name.to_owned(),
+                label_name: String::new(),
+                role,
+                hydration,
+                supplier_name: String::new(),
+                allergens: std::collections::BTreeSet::new(),
+            },
+        )
+        .await
+        .expect("ingredient")
+        .id
+    };
+    let flour = ingredient("Tarwebloem", IngredientRole::Flour, None).await;
+    let water = ingredient("Water", IngredientRole::Water, None).await;
+    let starter = ingredient(
+        "Desem",
+        IngredientRole::Starter,
+        Some(Pct::from_thousandths(100_000)),
+    )
+    .await;
+    let (recipe, version) = store::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Wit".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .expect("recipe");
+    let line = |percent: u32, id| LineInput {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: LinePart::Ingredient(id),
+    };
+    store::save_draft(
+        &mut conn,
+        version.id,
+        &DraftInput {
+            lines: vec![line(100, flour), line(72, water), line(20, starter)],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("lines");
+    store::link_product(&mut conn, recipe.id, bread)
+        .await
+        .expect("link");
+    ingredients::set_starter_flour(&mut conn, starter, Some(flour))
+        .await
+        .expect("fed with");
+    prices::add(
+        &mut conn,
+        app.clock.as_ref(),
+        &NewPrice {
+            ingredient_id: flour,
+            price: recipes::cost::UnitPrice::per_kg(Money::from_cents(100)),
+            valid_from: date(2026, 1, 1),
+            by: None,
+        },
+    )
+    .await
+    .expect("price");
+    drop(conn);
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/bake-days/{}/ingredients", paid.day.get());
+    // 5 × 900 g = 4500 g at 192%: flour 2344 g, water 1687 g, starter 469 g, which is
+    // 235 g flour and 234 g water.
+    let page = baker.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    let note = english_with(
+        "needs-starter-flour",
+        &[("flour", "235 g"), ("total", "469 g"), ("starter", "Desem")],
+    );
+    page.shows(&english("needs-starter-column"));
+    page.shows(&format!(
+        "<td>Tarwebloem</td><td>{note}</td><td class=\"table-number\">2.579 kg</td>"
+    ));
+    page.shows("<td>Water</td><td></td><td class=\"table-number\">1.687 kg</td>");
+    page.shows(&format!(
+        "<td>{}</td><td></td><td class=\"table-number\">234 g</td>",
+        english_with("needs-starter-water", &[("starter", "Desem")])
+    ));
+    page.shows("4.500 kg");
+
+    let csv = baker.get(&format!("{path}/csv")).await;
+    assert!(
+        csv.text
+            .contains("Tarwebloem;2579\r\nWater;1687\r\nWater for Desem;234\r\n"),
+        "{}",
+        csv.text
+    );
+
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let cost = owner
+        .get(&format!("/staff/costing/products/{}", bread.get()))
+        .await;
+    assert_eq!(cost.status, StatusCode::OK, "{}", cost.text);
+    cost.shows(&english("costing-price-from-flour"));
+    cost.shows(&english("costing-price-water"));
+    cost.lacks(&english("costing-no-price"));
+    let overview = owner.get("/staff/costing").await;
+    assert_eq!(overview.status, StatusCode::OK, "{}", overview.text);
+    overview.shows(&english("costing-price-from-flour"));
+    overview.shows(&english("costing-price-water"));
 }

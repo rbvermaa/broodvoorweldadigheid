@@ -14,7 +14,8 @@ use jiff::ToSpan;
 use production::costing::{self, BatchCost};
 use recipes::IngredientRole;
 use recipes::cost::{
-    CostError, CostLine, DoughCost, PieceCost, STANDARD_PIECES, UnitPrice, Variance, round_div,
+    CostError, CostLine, DoughCost, PieceCost, PriceSource, STANDARD_PIECES, UnitPrice, Variance,
+    round_div,
 };
 use recipes::history::{self, CostChange, CostEvent};
 use recipes::margin::{self, Health, Margin, ProductMargin};
@@ -94,7 +95,8 @@ pub(super) fn per_gram(price: UnitPrice) -> String {
     format!("€{}", crate::backoffice::decimal(millicents, 5))
 }
 
-/// The price as entered, per kilo and per gram; "no price" and two empty cells without.
+/// The price as entered, or where a filled-in price comes from, then per kilo and per gram;
+/// "no price" and two empty cells without.
 fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
     price.map_or_else(
         || {
@@ -109,7 +111,11 @@ fn price_cells(state: &AppState, price: Option<UnitPrice>) -> [Cell; 3] {
         },
         |p| {
             [
-                Cell::text(as_entered(state, p)),
+                Cell::text(match p.source() {
+                    PriceSource::Entered => as_entered(state, p),
+                    PriceSource::Water => t(state, "costing-price-water"),
+                    PriceSource::Flour(_) => t(state, "costing-price-from-flour"),
+                }),
                 Cell::number(money(p.per_kg_cents())),
                 Cell::number(per_gram(p)),
             ]
@@ -344,6 +350,9 @@ async fn overview(
         let valid = prices::valid_on(&mut conn, today)
             .await
             .map_err(|e| fail(&state, &e))?;
+        let filled = prices::prices_on(&mut conn, today)
+            .await
+            .map_err(|e| fail(&state, &e))?;
         let products = products::list_all(&mut conn)
             .await
             .map_err(|e| fail(&state, &e))?;
@@ -382,7 +391,7 @@ async fn overview(
                     let price = valid.get(&i.id);
                     [Cell::link(i.name.clone(), ingredient_path(i.id))]
                         .into_iter()
-                        .chain(price_cells(&state, price.map(|p| p.price)))
+                        .chain(price_cells(&state, filled.get(&i.id).copied()))
                         .chain([Cell::date(price.map_or_else(String::new, |p| {
                             state.staff_i18n.compact_date(p.valid_from)
                         }))])

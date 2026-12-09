@@ -25,6 +25,9 @@ const RECIPE_DOUGH_PER_PIECE: i64 = 20_261_216_000_100;
 /// The same for the dough loss and build extra (ADR 0071): the recipe store and the batches
 /// read its columns, and it only adds columns, a wider purpose check and a trigger.
 const DOUGH_LOSS: i64 = 20_261_224_007_100;
+/// The same for the flour a starter is fed with (ADR 0071): the ingredient store reads its
+/// column, and it only adds a nullable column with its checks and an index.
+const STARTER_FLOUR: i64 = 20_261_224_007_300;
 const BAKER: Actor = Actor::Staff(StaffUserId::new(3));
 const WEIGHTS: [u64; 4] = [1, 777, 9_000, 123_457];
 
@@ -214,7 +217,7 @@ async fn old_way_versions_and_batches_keep_their_grams_and_new_way_drafts_their_
                 .iter()
                 .filter(|m| {
                     m.version < MIGRATION
-                        || [RECIPE_DOUGH_PER_PIECE, DOUGH_LOSS].contains(&m.version)
+                        || [RECIPE_DOUGH_PER_PIECE, DOUGH_LOSS, STARTER_FLOUR].contains(&m.version)
                 })
                 .cloned()
                 .collect(),

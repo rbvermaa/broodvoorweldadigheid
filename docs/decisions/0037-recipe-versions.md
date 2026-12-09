@@ -145,3 +145,15 @@ Follow-ups (review, 2026-12-06): a native GET submit of the scale form ("Show" o
 time, Enter, noscript) drops `versie`, so it shows the version in use again; the aside's
 wholegrain card always reads the version in use; a scale or start update does not refresh
 the shown version's heading and notice.
+
+**Tenths of a gram (F14, F14a, amended 2026-12-09).** A baker's review: one 900 g test loaf
+with 0.1% yeast needs 0.51 g, and the whole-gram split showed 1 g; other small lines showed
+0 g.
+
+| Choice | Why |
+|---|---|
+| Scaling, storage and every sum stay in whole grams with the rounding rule above. Only what a line shows changes | Shopping lists, costing, builds and the property tests rely on whole grams that add up to the dough weight exactly. Changing the unit of the whole pipeline buys nothing at batch scale |
+| A line whose exact share is under 20 g (`recipes::fine::FINE_BELOW_G`) shows in tenths of a gram, rounded half up; from 20 g on it shows its whole grams as before. The exact share is the dough weight times the line's percentage over its level's line sum, through every sub-recipe level, in micrograms (`recipes::fine::exact`) | Under 20 g a gram is 5% or more of the line; above it a gram is noise. Working from the percentages, not from the rounded grams, gives 0.5 g for the yeast instead of 1.0 g |
+| A line above 0% never shows 0: under 0.05 g it shows "< 0.1"; the recipe table warns on that line instead of at 0 whole grams | A 0 tells the baker to leave it out |
+| Where: the batch page (lines, sub-recipe lines and the totals per ingredient) and the recipe table's read-only cells (lines when not editing, sub-recipe lines). The gram inputs of the editor, the footer, the preferment builds, the shopping list, costing and PDFs keep whole grams | The batch page is the weigh sheet. Inputs take whole grams |
+| The dough weight in the caption and footer stays the whole-gram total; the batch page says so under the lines when a line shows tenths | The tenths may add up to a few tenths more or less than the dough weight; the total is what was planned |

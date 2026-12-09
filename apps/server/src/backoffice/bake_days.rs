@@ -23,6 +23,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jobs::order_emails;
 use orders::Orders;
+use orders::manage::{self, OrderFilter};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -35,7 +36,7 @@ use super::{
     is_htmx, layout, not_found, path_id, redirect, require, saved, saved_to_list, t, t_count,
     t_with,
 };
-use crate::components::{Cell, SelectOption, Table};
+use crate::components::{Cell, Pill, SelectOption, Table};
 use crate::pages::{self, Layout};
 use crate::staff::Staff;
 use crate::state::AppState;
@@ -172,6 +173,14 @@ pub const fn status_message(status: BakeDayStatus) -> &'static str {
         BakeDayStatus::Closed => "day-status-closed",
         BakeDayStatus::Cancelled => "day-status-cancelled",
         BakeDayStatus::Done => "day-status-done",
+    }
+}
+
+const fn status_tone(status: BakeDayStatus) -> &'static str {
+    match status {
+        BakeDayStatus::Open => "ok",
+        BakeDayStatus::Cancelled => "alert",
+        BakeDayStatus::Draft | BakeDayStatus::Closed | BakeDayStatus::Done => "",
     }
 }
 
@@ -576,7 +585,9 @@ struct DayPage<'a> {
     layout: Layout<'a>,
     heading: String,
     path: String,
-    status: String,
+    chips: Vec<Pill>,
+    /// "Orders (n)", for staff who may see the orders.
+    orders: Option<String>,
     editable: bool,
     saved: bool,
     alerts: Vec<String>,
@@ -593,6 +604,8 @@ struct DayPage<'a> {
     paid: Option<super::reports::PaidCard>,
     newsletter: Option<super::drop_mail::Card>,
     instagram: Option<super::instagram::Card>,
+    /// The promotion cards start open while a post is being written or just failed.
+    promo_open: bool,
 }
 
 /// What the page needs beyond the day itself: the posted form values and the refusal, if
@@ -891,6 +904,18 @@ async fn render_day(
     let paid = super::reports::paid_card(state, staff, &mut conn, day).await?;
     let newsletter = super::drop_mail::card(state, &mut conn, day).await?;
     let instagram = super::instagram::card(state, &mut conn, day).await?;
+    let orders = if staff.0.role.can(Permission::ViewOrders) {
+        let all = manage::day_orders(&mut conn, day.id, &OrderFilter::default())
+            .await
+            .map_err(|e| fail(state, &e))?;
+        Some(t_count(
+            state,
+            "day-orders-link",
+            u32::try_from(all.len()).unwrap_or(u32::MAX),
+        ))
+    } else {
+        None
+    };
     drop(conn);
 
     let forms = answer.forms.unwrap_or_else(|| DayForms::of(day));
@@ -954,7 +979,11 @@ async fn render_day(
         &DayPage {
             layout: layout(state, session).await?,
             heading: t_with(state, "day-heading", &[("date", date.clone())]),
-            status: t(state, status_message(day.status)),
+            chips: vec![Pill {
+                text: t(state, status_message(day.status)),
+                tone: status_tone(day.status),
+            }],
+            orders,
             editable: !day.status.is_final(),
             saved: answer.saved,
             alerts,
@@ -971,6 +1000,9 @@ async fn render_day(
                 .then(|| super::sick_day::cancel_path(day.id)),
             paid,
             newsletter,
+            promo_open: instagram
+                .as_ref()
+                .is_some_and(|card| card.writing || !card.failed.is_empty()),
             instagram,
             path,
         },

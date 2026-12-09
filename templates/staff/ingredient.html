@@ -9,7 +9,9 @@
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 {% call ing::field("name") %}{% endcall %}
 {% call ing::field("role") %}{% endcall %}
+{% call ing::starter_flour(false) %}{% endcall %}
 {% call ing::field("allergens") %}{% endcall %}
+{% call ing::flour_warning(false) %}{% endcall %}
 {% call ing::field("supplier") %}{% endcall %}
 {% call ing::field("label_name") %}{% endcall %}
 <div class="detail-quiet">

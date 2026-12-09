@@ -184,16 +184,19 @@ pub async fn valid_on(
     .collect()
 }
 
-/// [`valid_on`] as the prices costing works with.
+/// [`valid_on`] as the prices costing works with, with water and starters fed with a flour
+/// priced where they have no price of their own ([`crate::cost::Fallbacks`]).
 ///
 /// # Errors
 /// As [`valid_on`].
 pub async fn prices_on(conn: &mut PgConnection, date: Date) -> Result<Prices, Error> {
-    Ok(valid_on(conn, date)
+    let mut prices: Prices = valid_on(conn, date)
         .await?
         .into_iter()
         .map(|(id, price)| (id, price.price))
-        .collect())
+        .collect();
+    crate::ingredients::fallbacks(conn).await?.fill(&mut prices);
+    Ok(prices)
 }
 
 /// Why a product has no standard cost.

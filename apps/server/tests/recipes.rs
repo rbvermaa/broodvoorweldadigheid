@@ -109,6 +109,7 @@ fn decode(html: &str) -> String {
         .replace("&#39;", "'")
         .replace("&quot;", "\"")
         .replace("&lt;", "<")
+        .replace("&#60;", "<")
         .replace("&gt;", ">")
         .replace("&#38;", "&")
         .replace("&amp;", "&")
@@ -1274,8 +1275,11 @@ async fn warnings_sit_on_the_line_they_are_about(pool: PgPool) {
         )
         .await
         .shows(&english("recipe-flour-only"));
-    let tiny = baker.get(&format!("{version}?gewicht=10")).await;
+    let tiny = baker.get(&format!("{version}/edit?gewicht=10")).await;
     tiny.shows(&english("recipe-warning-zero"));
+    let tiny = baker.get(&format!("{version}?gewicht=1")).await;
+    tiny.shows(&english("recipe-warning-under-tenth"));
+    tiny.shows(&english("recipe-under-tenth"));
     let (empty, empty_v1) = recipe(&pool, "Leeg", RecipeKind::Dough).await;
     baker
         .get(&version_path(empty, empty_v1))
@@ -3804,4 +3808,190 @@ async fn the_recipe_page_shows_the_version_in_use(pool: PgPool) {
         .get(&page_path)
         .await
         .shows(&english_with("recipe-lines-caption", &[("grams", "885")]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_names_its_flour_and_warns_about_its_allergens(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    {
+        let mut conn = pool.acquire().await.expect("conn");
+        ingredients::change(&mut conn, k.flour, |current| IngredientInput {
+            allergens: BTreeSet::from([Allergen::CerealsContainingGluten, Allergen::SesameSeeds]),
+            ..current.input()
+        })
+        .await
+        .expect("flour allergens");
+    }
+
+    let page = baker.get(&ingredient_page(k.salt)).await;
+    page.shows("<div id=\"starter-flour\"></div>");
+    page.lacks(&field_path(k.salt, "starter_flour"));
+
+    let starter = baker
+        .htmx_post(
+            &field_path(k.salt, "role"),
+            &[("role", "starter"), ("hydration", "100")],
+        )
+        .await;
+    assert_eq!(starter.status, StatusCode::OK, "{}", starter.text);
+    starter.shows("<div id=\"starter-flour\" hx-swap-oob=\"true\">");
+    starter.shows(&format!(
+        "action=\"{}\"",
+        field_path(k.salt, "starter_flour")
+    ));
+    starter.shows(&format!(
+        "<option value=\"{}\">Tarwebloem</option>",
+        k.flour.get()
+    ));
+    starter.lacks(&format!(
+        "<option value=\"{}\">Water</option>",
+        k.water.get()
+    ));
+
+    let fed = baker
+        .htmx_post(
+            &field_path(k.salt, "starter_flour"),
+            &[("starter_flour", &k.flour.get().to_string())],
+        )
+        .await;
+    assert_eq!(fed.status, StatusCode::OK, "{}", fed.text);
+    fed.shows(&format!(
+        "<option value=\"{}\" selected>Tarwebloem</option>",
+        k.flour.get()
+    ));
+    let warning = english_with(
+        "ingredient-starter-flour-allergens",
+        &[
+            ("flour", "Tarwebloem"),
+            (
+                "allergens",
+                &[
+                    english("allergen-cereals_containing_gluten"),
+                    english("allergen-sesame_seeds"),
+                ]
+                .join(", "),
+            ),
+        ],
+    );
+    fed.shows(&warning);
+    fed.shows("<div id=\"starter-flour-warning\" hx-swap-oob=\"true\">");
+    assert_eq!(
+        stored_ingredient(&pool, k.salt).await.starter_flour,
+        Some(k.flour)
+    );
+    let page = baker.get(&ingredient_page(k.salt)).await;
+    page.shows(&warning);
+    let wetter = baker
+        .htmx_post(
+            &field_path(k.salt, "role"),
+            &[("role", "starter"), ("hydration", "90")],
+        )
+        .await;
+    assert_eq!(wetter.status, StatusCode::OK, "{}", wetter.text);
+    wetter.lacks("<div id=\"starter-flour\" hx-swap-oob");
+    wetter.shows(&warning);
+
+    let ticked = baker
+        .htmx_post(
+            &field_path(k.salt, "allergens"),
+            &[("allergen_cereals_containing_gluten", "ja")],
+        )
+        .await;
+    assert_eq!(ticked.status, StatusCode::OK, "{}", ticked.text);
+    ticked.shows(&english_with(
+        "ingredient-starter-flour-allergens",
+        &[
+            ("flour", "Tarwebloem"),
+            ("allergens", &english("allergen-sesame_seeds")),
+        ],
+    ));
+    let salt = stored_ingredient(&pool, k.salt).await;
+    assert_eq!(
+        salt.allergens,
+        BTreeSet::from([Allergen::CerealsContainingGluten]),
+        "the starter keeps its own allergens"
+    );
+    let all = baker
+        .htmx_post(
+            &field_path(k.salt, "allergens"),
+            &[
+                ("allergen_cereals_containing_gluten", "ja"),
+                ("allergen_sesame_seeds", "ja"),
+            ],
+        )
+        .await;
+    all.shows("<div id=\"starter-flour-warning\" hx-swap-oob=\"true\"></div>");
+
+    let water = baker
+        .htmx_post(
+            &field_path(k.salt, "starter_flour"),
+            &[("starter_flour", &k.water.get().to_string())],
+        )
+        .await;
+    assert_eq!(
+        water.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        water.text
+    );
+    water.shows(&english("ingredient-error-starter-flour"));
+    assert_eq!(
+        stored_ingredient(&pool, k.salt).await.starter_flour,
+        Some(k.flour)
+    );
+
+    let no_longer_flour = baker
+        .htmx_post(&field_path(k.flour, "role"), &[("role", "other")])
+        .await;
+    assert_eq!(
+        no_longer_flour.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        no_longer_flour.text
+    );
+    no_longer_flour.shows(&english("ingredient-error-role-starter-flour"));
+
+    let cleared = baker
+        .htmx_post(
+            &field_path(k.salt, "starter_flour"),
+            &[("starter_flour", "")],
+        )
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(stored_ingredient(&pool, k.salt).await.starter_flour, None);
+
+    baker
+        .htmx_post(
+            &field_path(k.salt, "starter_flour"),
+            &[("starter_flour", &k.flour.get().to_string())],
+        )
+        .await;
+    let other = baker
+        .htmx_post(&field_path(k.salt, "role"), &[("role", "other")])
+        .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    other.shows("<div id=\"starter-flour\" hx-swap-oob=\"true\"></div>");
+    other.shows("<div id=\"starter-flour-warning\" hx-swap-oob=\"true\"></div>");
+    assert_eq!(stored_ingredient(&pool, k.salt).await.starter_flour, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn small_lines_show_in_tenths_of_a_gram(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, k.dough_v1);
+    // 90 g over 177%: flour 45.8, water 33.1, salt 1.02, levain 10.2 of 5.1 flour and water.
+    let page = baker.get(&format!("{version}?gewicht=90&open=3")).await;
+    let cell = |grams: &str| format!("<td class=\"recipe-grams\">{grams}</td>");
+    for shown in ["46", "33", "1.0", "10.2", "5.1"] {
+        page.shows(&cell(shown));
+    }
+    page.lacks(&cell("1"));
+    page.lacks(&cell("10"));
+    page.shows(&cell("90"));
+    page.lacks(&english("recipe-warning-under-tenth"));
 }

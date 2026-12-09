@@ -21,8 +21,22 @@
 {%- for message in messages %}
 {% call fb::alert(message.kind, message.text) %}{% endcall %}
 {%- endfor %}
+{% if let Some(health) = health %}{% call tb::table(health) %}{% endcall %}{% endif %}
+{% if !flour_warning.is_empty() %}
+{% call fb::alert("warning", flour_warning) %}{% endcall %}
+{% if !flour_lines.is_empty() %}
+<form method="post" action="{{ flour_action }}">
+{% call s::csrf() %}{% endcall %}
+{% call l::form_grid() %}
+{% call f::select("from", layout.t("batch-flour-from")?, flour_lines, hint = layout.t("batch-flour-from-hint")?, required = true) %}{% endcall %}
+{% call b::button(layout.t("batch-flour-fix")?, variant = "secondary", kind = "submit") %}{% endcall %}
+{% endcall %}
+</form>
+{% endif %}
+{% endif %}
 {% if !dough_note.is_empty() %}<p>{{ dough_note }}</p>{% endif %}
 {% if let Some(lines) = lines %}{% call tb::table(lines) %}{% endcall %}{% endif %}
+{% if fine %}<p class="field-hint">{{ layout.t("batch-fine-note")? }}</p>{% endif %}
 {% if let Some(totals) = totals %}{% call tb::table(totals) %}{% endcall %}{% endif %}
 {% if let Some(builds) = builds %}
 {% call tb::table(builds) %}{% endcall %}
@@ -56,6 +70,7 @@
 {% call l::form_grid() %}
 {% call f::select("ingredient", layout.t("batch-add-ingredient")?, ingredients, error = add_errors.get("ingredient"), required = true) %}{% endcall %}
 {% call f::field("text", "add_pct", layout.t("batch-add-pct")?, value = add.pct, error = add_errors.get("add_pct"), required = true) %}{% endcall %}
+{% call f::select("take_from", layout.t("batch-add-from")?, take_from, hint = layout.t("batch-add-from-hint")?, error = add_errors.get("take_from")) %}{% endcall %}
 {% call f::field("text", "add_reason", layout.t("batch-reason")?, value = add.reason, hint = layout.t("batch-reason-hint")?, error = add_errors.get("add_reason")) %}{% endcall %}
 {% call b::button(layout.t("batch-add")?, variant = "secondary", kind = "submit") %}{% endcall %}
 {% endcall %}

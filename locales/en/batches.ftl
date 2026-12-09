@@ -74,6 +74,33 @@ batch-add = Add
 batch-add-error-ingredient = Choose an ingredient.
 batch-add-error-pct = Enter a percentage above 0 and up to 1000.
 batch-add-error-full = This batch already has the maximum number of lines.
+# $name: Tarwebloem, $pct: 100%
+batch-flour-option = { $name } ({ $pct })
+batch-add-from = Take it from
+batch-add-from-none = Nothing: add on top
+batch-add-from-hint = For a flour: lower this flour by the same percentage, so flour stays at 100%.
+batch-add-error-from = Only a flour can take its share from another flour.
+# $name: Tarwebloem, $pct: 10%
+batch-add-error-short = { $name } has only { $pct }. Choose a lower percentage or another flour.
+batch-health-caption = Formula check
+batch-health-figure = Figure
+batch-health-same = Same
+batch-health-main-flour = Main dough flour
+batch-health-total-flour = Total flour incl. starter/preferment
+batch-health-hydration = Hydration
+batch-health-salt-main = Salt, % of main dough flour
+batch-health-salt-all = Salt, % of all flour incl. starter
+# $pct: 120%
+batch-flour-over = The flour in this batch adds up to { $pct }, not 100%. Every other line is a percentage of 100% flour and the dough weight stays the same, so this dough is drier and less salty than its percentages say. Keep it if you mean it, or let one flour give up the extra.
+# $pct: 90%
+batch-flour-under = The flour in this batch adds up to { $pct }, not 100%. Every other line is a percentage of 100% flour and the dough weight stays the same, so this dough is wetter and saltier than its percentages say. Keep it if you mean it, or let one flour make up the difference.
+batch-flour-from = Flour to change
+batch-flour-from-hint = Only this flour changes, so the flour adds up to 100% again.
+batch-flour-fix = Bring flour to 100%
+batch-flour-choose = Choose a flour of this batch.
+# $name: Roggemeel, $pct: 10%
+batch-flour-short = { $name } has only { $pct }. Choose another flour, or adjust the lines by hand.
+batch-fine-note = Lines under 20 g show to 0.1 g: weigh them on a fine scale. The dough weight above stays the total.
 batch-mix = Mark as mixed
 # $code: 261205-2
 batch-mix-text = Once mixed, the lines and pieces of batch { $code } are fixed. You can’t change them afterwards.
