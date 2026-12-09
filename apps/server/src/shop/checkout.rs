@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 
 use askama::Template;
-use axum::extract::{Form, Path, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Form, Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use bakedays::calendar::PublicDrop;
 use bakedays::{BakeDayStatus, PublicStatus, days};
@@ -11,7 +12,8 @@ use domain::{
 };
 use i18n::{Amsterdam, FluentArgs};
 use orders::donations::{self, DonationChoice};
-use orders::{Cart, CustomerInput, Error as OrderError, Order, OrderStatus, OrderedBy};
+use orders::limits::SHOP_MAX_QTY;
+use orders::{Cart, CartError, CustomerInput, Error as OrderError, Order, OrderStatus};
 use sqlx::{Acquire, PgConnection};
 use tower_sessions::Session;
 
@@ -20,6 +22,7 @@ use super::{
 };
 use crate::components::{self, Message, PickupWindow, SelectOption};
 use crate::pages::{self, Layout};
+use crate::rate_limit::ClientIp;
 use crate::state::AppState;
 
 #[derive(Template)]
@@ -383,6 +386,22 @@ async fn refusal(
                 text: text(state, "checkout-error-capacity", Some(&args)),
             });
         }
+        OrderError::Cart(CartError::TooMany(_)) => {
+            let mut args = FluentArgs::new();
+            args.set("max", SHOP_MAX_QTY);
+            return Some(Message {
+                kind: "error",
+                text: text(state, "cart-error-qty", Some(&args)),
+            });
+        }
+        OrderError::TooManyHolds => {
+            let mut args = FluentArgs::new();
+            args.set("minutes", orders::HOLD.as_mins());
+            return Some(Message {
+                kind: "error",
+                text: text(state, "checkout-error-holds", Some(&args)),
+            });
+        }
         OrderError::Cart(_) => return Some(error_text("checkout-error-unavailable")),
         OrderError::FreeOrder => return Some(error_text("checkout-error-free")),
         _ => return Some(error_text("checkout-error-closed")),
@@ -472,15 +491,10 @@ async fn place(
     (cart, customer, slot): (&Cart, &CustomerInput, PickupSlotId),
     old: Option<OrderId>,
     choice: DonationChoice,
+    client: IpAddr,
 ) -> Result<Order, OrderError> {
     let mut tx = conn.begin().await?;
-    let order = match old {
-        Some(old) => {
-            orders::checkout_replacing(&mut tx, clock, cart, customer, slot, OrderedBy::Guest, old)
-                .await?
-        }
-        None => orders::checkout(&mut tx, clock, cart, customer, slot, OrderedBy::Guest).await?,
-    };
+    let order = orders::checkout_in_shop(&mut tx, clock, cart, customer, slot, old, client).await?;
     donations::choose_at_checkout(&mut tx, order.id, choice).await?;
     tx.commit().await?;
     Ok(order)
@@ -492,6 +506,8 @@ pub async fn submit(
     State(state): State<AppState>,
     Path(id): Path<i64>,
     session: Session,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Form(raw): Form<HashMap<String, String>>,
 ) -> Response {
     let day = BakeDayId::new(id);
@@ -594,6 +610,10 @@ pub async fn submit(
         (&cart, &customer, slot),
         unpaid.as_ref().map(|old| old.id),
         choice,
+        ClientIp {
+            trusted_proxy: state.config.trusted_proxy,
+        }
+        .quota_key(peer.ip(), &headers),
     )
     .await;
     let order = match placed {

@@ -5,6 +5,7 @@ mod common;
 mod customer_orders;
 mod donations;
 mod holds;
+mod limits;
 mod manage;
 mod on_account;
 mod payment;

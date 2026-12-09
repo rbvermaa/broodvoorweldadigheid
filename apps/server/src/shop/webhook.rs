@@ -18,7 +18,7 @@ pub enum Settled {
     RefundDue,
     /// A status other than paid was recorded or was already known.
     Status(PaymentStatus),
-    /// Nothing to do: the provider or our database does not know the payment's order.
+    /// Nothing to do: we or the provider do not know the payment or its order.
     Ignored,
 }
 
@@ -27,12 +27,27 @@ pub enum Settled {
 #[error("{0}")]
 pub struct TryAgain(String);
 
-/// Fetches the payment from the provider and records what it says (F5). Never acts on
+/// Fetches a payment we started from the provider and records what it says (F5). A payment
+/// id that is not in our records is ignored without asking the provider: checkout records
+/// the payment before it hands out the pay link, so nobody can have paid it. Never acts on
 /// anything but the provider's own answer. Safe to repeat: a known report changes nothing.
 ///
 /// # Errors
 /// [`TryAgain`] when the provider or the database is unavailable.
 pub async fn settle(state: &AppState, id: &ProviderPaymentId) -> Result<Settled, TryAgain> {
+    let known = {
+        let mut conn = state
+            .pool
+            .acquire()
+            .await
+            .map_err(|err| TryAgain(err.to_string()))?;
+        orders::payment_order(&mut conn, id.as_str())
+            .await
+            .map_err(|err| TryAgain(err.to_string()))?
+    };
+    if known.is_none() {
+        return Ok(Settled::Ignored);
+    }
     let payment = match state.payments.get_payment(id).await {
         Ok(payment) => payment,
         Err(PaymentError::NotFound) => {

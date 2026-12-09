@@ -40,6 +40,7 @@ fn state(pool: PgPool, contact_email: Option<&str>) -> AppState {
     let config = Config::from_lookup(|key| match key {
         "DATABASE_URL" => Some("postgres://unused/db".to_owned()),
         "BAKERY_CONTACT_EMAIL" => contact_email.map(str::to_owned),
+        "PUBLIC_URL" => Some("https://broodvoorweldadigheid.test".to_owned()),
         _ => None,
     })
     .expect("config");

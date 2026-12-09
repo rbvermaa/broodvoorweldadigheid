@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM order_hold_client c USING \"order\" o\n        WHERE o.id = c.order_id\n            AND (o.status <> 'pending_payment'\n                OR o.hold_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26498d6673c8167c93a916a8225f912bf83da58570e1a6d1e1b3adf1141866e2"
+}

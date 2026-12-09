@@ -115,7 +115,12 @@ pub fn router(state: AppState) -> Router {
     shell(
         routes,
         Some(checkout.merge(login).merge(staff_login)),
-        shop::webhook_routes(),
+        rate_limit::apply(
+            shop::webhook_routes(),
+            &state,
+            shop::WEBHOOK_PERIOD,
+            shop::WEBHOOK_BURST,
+        ),
         state.clone(),
     )
     .merge(alerts::one_click_routes(state))
