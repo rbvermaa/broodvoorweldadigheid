@@ -34,6 +34,7 @@ Open:
 - Not checked against Mollie: whether it replays an error answer for an idempotency key.
   If it does, a failed create blocks that attempt until the key expires (one hour), as
   the single key per order did before.
-- A `paid_twice` payment is marked refund due but not refunded automatically (ADR 0028,
-  follow-ups), and the refund table refuses a refund on it, so today staff refund it in
-  Mollie's dashboard. The back office order page shows it as refund due.
+- A `paid_twice` payment is marked refund due and not refunded automatically. Staff refund
+  it from the order page, the bakery and the customer get an email, and Today lists it
+  until it is done (ADR 0012, "Refunding a payment that has to go back"). The status page
+  then says "Het dubbele bedrag hebben we teruggestort."

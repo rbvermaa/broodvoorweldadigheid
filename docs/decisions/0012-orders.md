@@ -128,6 +128,7 @@ likely.
 | Today gets a "Refunds to do" card for `Refund`: refund due payments without a refund, and refunds that failed or are still `requested` ten minutes after they were asked for (`orders::UNSENT_AFTER`), with order, amount, why, state and how long it waits. It counts towards "things need attention" and is absent when the list is empty | Failed refunds were invisible outside the order page. A refund just asked for is on its way, so it is not listed |
 | Marking a payment refund due queues one English email to `BAKERY_CONTACT_EMAIL` (dedupe key `refund-due-staff:<payment>`) in a savepoint of the webhook's transaction, with the order number, amount, reason and a link to the order. Without a contact address it is logged and skipped | The owner runs the shop alone and must hear about money that is not theirs. A failed email never blocks recording the payment |
 | When a refund of a refund due payment is done, the customer gets one Dutch email (dedupe key `refund-done:<refund>`) saying the double, or unused, amount was paid back, and that it can take a few working days. Nothing new is sent at the moment of marking | No promise of a time before a person pressed the button. A payment for a cancelled order still gets the existing cancellation email with "We storten … terug" (ADR 0028) |
+| The order status page of a paid order says "Het dubbele bedrag hebben we teruggestort." once every payment it took twice has a done refund, and "betalen we terug" before | Same words as the email, and no promise once it is done |
 
 Open:
 
@@ -140,5 +141,3 @@ Open:
   outbox forgot its dedupe key.
 - A refund due payment that Mollie reports partly refunded (`refunded_cents`, which nothing
   writes yet) gets no button; the rest is refunded in the dashboard.
-- The order status page from ADR 0074 still says "Het dubbele bedrag betalen we terug"
-  after the refund.
