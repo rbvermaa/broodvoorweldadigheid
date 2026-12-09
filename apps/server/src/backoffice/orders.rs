@@ -25,7 +25,7 @@ use super::bake_days::{self, alert_fragment, day_path, status_message};
 use super::form::Fields;
 use super::{
     Flash, Outcome, Rejection, Search, SearchBox, Step, fail, invalid_status, is_htmx, layout,
-    not_found, path_id, require, saved, t, t_with,
+    not_found, path_id, require, saved, sliced_name, t, t_with,
 };
 use crate::components::{Cell, SelectOption, Table};
 use crate::pages::{self, Layout};
@@ -555,6 +555,9 @@ async fn render(
     if let Some(phone) = &order.customer_phone {
         facts.push((t(state, "staff-order-phone"), Cell::text(phone.clone())));
     }
+    if let Some(note) = &order.note {
+        facts.push((t(state, "staff-order-note"), Cell::text(note.clone())));
+    }
     facts.push((t(state, "staff-order-pickup"), Cell::text(pickup)));
     facts.push((
         t(state, "staff-order-total"),
@@ -575,7 +578,7 @@ async fn render(
             .zip(&details.products)
             .map(|(line, name)| {
                 vec![
-                    Cell::text(name.clone()),
+                    Cell::text(sliced_name(state, name, line.sliced)),
                     Cell::number(line.qty.to_string()),
                     Cell::number(crate::backoffice::money(line.unit_price.cents())),
                 ]

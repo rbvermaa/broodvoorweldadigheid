@@ -31,11 +31,13 @@ pub enum CartError {
     },
 }
 
-/// Pieces of one product, and the price the customer chose if it is pay what you want.
+/// Pieces of one product, the price the customer chose if it is pay what you want, and
+/// whether they want all of them sliced. One line per product keeps capacity per product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CartLine {
     pub qty: u32,
     pub chosen_price: Option<Money>,
+    pub sliced: bool,
 }
 
 /// What a customer intends to order for one bake day. Kept in the session, so it is
@@ -59,6 +61,8 @@ struct LineRepr {
     qty: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chosen_price_cents: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sliced: bool,
 }
 
 impl From<Cart> for CartRepr {
@@ -72,6 +76,7 @@ impl From<Cart> for CartRepr {
                     product: product.get(),
                     qty: line.qty,
                     chosen_price_cents: line.chosen_price.map(Money::cents),
+                    sliced: line.sliced,
                 })
                 .collect(),
         }
@@ -93,6 +98,7 @@ impl TryFrom<CartRepr> for Cart {
                 line.qty,
                 line.chosen_price_cents.map(Money::from_cents),
             )?;
+            cart.set_sliced(product, line.sliced);
         }
         Ok(cart)
     }
@@ -106,6 +112,7 @@ pub struct PricedLine {
     pub unit_price: Money,
     pub suggested_price: Option<Money>,
     pub vat_rate: VatRate,
+    pub sliced: bool,
 }
 
 impl PricedLine {
@@ -143,7 +150,7 @@ impl Cart {
     }
 
     /// Sets the pieces of a product; zero removes it. The chosen price is checked at
-    /// [`Cart::price`], against the catalog of that moment.
+    /// [`Cart::price`], against the catalog of that moment. A line keeps its slicing wish.
     ///
     /// # Errors
     /// [`CartError::TooMany`] above [`MAX_QTY`].
@@ -159,9 +166,26 @@ impl Cart {
         if qty == 0 {
             self.lines.remove(&product);
         } else {
-            self.lines.insert(product, CartLine { qty, chosen_price });
+            let sliced = self.lines.get(&product).is_some_and(|line| line.sliced);
+            self.lines.insert(
+                product,
+                CartLine {
+                    qty,
+                    chosen_price,
+                    sliced,
+                },
+            );
         }
         Ok(())
+    }
+
+    /// Asks to slice every piece of `product`, or none. Whether the product can be sliced
+    /// is checked at [`Cart::price`]. Returns false when the product is not in the cart.
+    pub fn set_sliced(&mut self, product: ProductId, sliced: bool) -> bool {
+        self.lines
+            .get_mut(&product)
+            .map(|line| line.sliced = sliced)
+            .is_some()
     }
 
     #[must_use]
@@ -184,7 +208,8 @@ impl Cart {
     /// day's `range`: each product must be active, sold online, on the range and have
     /// approved allergen data, and the kitchen-wide may-contain list must be approved. A
     /// pay-what-you-want price must lie within the product's minimum and maximum; without
-    /// a choice it is the suggested price (F4b).
+    /// a choice it is the suggested price (F4b). A slicing wish for a product the baker
+    /// does not slice is dropped.
     ///
     /// # Errors
     /// The first [`CartError`] found, by product id.
@@ -232,6 +257,7 @@ impl Cart {
                     unit_price,
                     suggested_price,
                     vat_rate: product.vat_rate,
+                    sliced: line.sliced && product.sliceable,
                 })
             })
             .collect()
@@ -278,6 +304,7 @@ mod tests {
             sold_online: true,
             estimated_cost: None,
             active: true,
+            sliceable: false,
         }
     }
 
@@ -339,21 +366,24 @@ mod tests {
                     qty: 2,
                     unit_price: eur(450),
                     suggested_price: None,
-                    vat_rate: VatRate::Nine
+                    vat_rate: VatRate::Nine,
+                    sliced: false,
                 },
                 PricedLine {
                     product_id: DONATION_LOAF,
                     qty: 1,
                     unit_price: eur(1000),
                     suggested_price: Some(eur(600)),
-                    vat_rate: VatRate::Nine
+                    vat_rate: VatRate::Nine,
+                    sliced: false,
                 },
                 PricedLine {
                     product_id: COOKIES,
                     qty: 1,
                     unit_price: eur(395),
                     suggested_price: None,
-                    vat_rate: VatRate::TwentyOne
+                    vat_rate: VatRate::TwentyOne,
+                    sliced: false,
                 },
             ]
         );
@@ -443,7 +473,8 @@ mod tests {
                 BREAD,
                 CartLine {
                     qty: MAX_QTY,
-                    chosen_price: None
+                    chosen_price: None,
+                    sliced: false
                 }
             )]
         );
@@ -462,6 +493,66 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Cart>(&json).unwrap(), cart);
         assert_eq!(cart.products(), [DONATION_LOAF, COOKIES]);
+    }
+
+    #[test]
+    fn a_line_keeps_its_slicing_wish_when_its_pieces_change() {
+        let mut cart = cart(&[(BREAD, 2, None)]);
+        assert!(cart.set_sliced(BREAD, true));
+        assert!(!cart.set_sliced(COOKIES, true));
+        cart.set(BREAD, 3, None).unwrap();
+        assert_eq!(
+            cart.lines().collect::<Vec<_>>(),
+            [(
+                BREAD,
+                CartLine {
+                    qty: 3,
+                    chosen_price: None,
+                    sliced: true
+                }
+            )]
+        );
+        assert_eq!(cart.products(), [BREAD]);
+        cart.set(BREAD, 0, None).unwrap();
+        cart.set(BREAD, 1, None).unwrap();
+        assert!(!cart.lines().next().unwrap().1.sliced);
+    }
+
+    #[test]
+    fn slicing_counts_only_for_a_product_the_baker_slices() {
+        let mut catalog = catalog();
+        catalog[0].sliceable = true;
+        let mut wish = cart(&[(BREAD, 2, None), (COOKIES, 1, None)]);
+        wish.set_sliced(BREAD, true);
+        wish.set_sliced(COOKIES, true);
+        let priced = wish.price(&catalog, &range(), &kitchen()).unwrap();
+        assert_eq!(
+            priced
+                .iter()
+                .map(|l| (l.product_id, l.qty, l.sliced))
+                .collect::<Vec<_>>(),
+            [(BREAD, 2, true), (COOKIES, 1, false)]
+        );
+        let unsliced = cart(&[(BREAD, 2, None), (COOKIES, 1, None)])
+            .price(&catalog, &range(), &kitchen())
+            .unwrap();
+        assert_eq!(
+            totals(&priced).unwrap(),
+            totals(&unsliced).unwrap(),
+            "slicing costs nothing"
+        );
+    }
+
+    #[test]
+    fn a_sliced_line_round_trips_through_json() {
+        let mut cart = cart(&[(BREAD, 1, None), (COOKIES, 1, None)]);
+        cart.set_sliced(BREAD, true);
+        let json = serde_json::to_string(&cart).unwrap();
+        assert_eq!(
+            json,
+            r#"{"bake_day":7,"lines":[{"product":1,"qty":1,"sliced":true},{"product":3,"qty":1}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Cart>(&json).unwrap(), cart);
     }
 
     #[test]

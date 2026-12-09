@@ -62,6 +62,8 @@ pub struct OrderRecord {
     pub name: String,
     pub phone: Option<String>,
     pub marketing_opt_in: bool,
+    /// The note to the baker typed with the order.
+    pub note: Option<String>,
     pub total_cents: i64,
     pub created_at: String,
     pub paid_at: Option<String>,
@@ -224,7 +226,7 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
     let mut orders = Vec::new();
     for row in sqlx::query!(
         r#"SELECT o.id, o.number_year, o.number_seq, d.date::text AS "bake_day!", o.status,
-            o.customer_name, o.customer_phone, o.marketing_opt_in, o.total_cents,
+            o.customer_name, o.customer_phone, o.marketing_opt_in, o.note, o.total_cents,
             (extract(epoch FROM o.created_at) * 1000000)::bigint AS "created_us!",
             (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us,
             (SELECT c.client FROM order_hold_client c WHERE c.order_id = o.id) AS client_address
@@ -247,6 +249,7 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
             name: row.customer_name,
             phone: row.customer_phone,
             marketing_opt_in: row.marketing_opt_in,
+            note: row.note,
             total_cents: row.total_cents,
             created_at: time(row.created_us)?,
             paid_at: maybe_time(row.paid_us)?,
@@ -385,7 +388,7 @@ pub async fn set_marketing_consent(
 /// Erases `customer`, unless an order still waits for payment or for the end of its
 /// pickup window, or they are a business customer. Their orders keep everything the
 /// bookkeeping and the charity reports need, with the name blanked and the phone number,
-/// marketing wish and status link removed. Saved donations stay saved, with a choose link
+/// note, marketing wish and status link removed. Saved donations stay saved, with a choose link
 /// nobody holds, so they move to the next drop's charity on their date. Login links and
 /// logins are deleted, which signs every browser out. The customer row stays, for the
 /// orders that point at it, without anything that identifies them.
@@ -453,7 +456,8 @@ pub async fn erase(
     }
     sqlx::query!(
         r#"UPDATE "order" SET customer_name = $2, customer_phone = NULL,
-            marketing_opt_in = false, status_token = gen_random_uuid()
+            marketing_opt_in = false, note = NULL,
+            status_token = gen_random_uuid()
         WHERE customer_id = $1"#,
         id,
         ERASED_NAME,

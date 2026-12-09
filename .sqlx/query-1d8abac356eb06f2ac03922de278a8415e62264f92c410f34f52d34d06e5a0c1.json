@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.number_year, o.number_seq, d.date::text AS \"bake_day!\", o.status,\n            o.customer_name, o.customer_phone, o.marketing_opt_in, o.total_cents,\n            (extract(epoch FROM o.created_at) * 1000000)::bigint AS \"created_us!\",\n            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us,\n            (SELECT c.client FROM order_hold_client c WHERE c.order_id = o.id) AS client_address\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.customer_id = $1\n        ORDER BY o.created_at, o.id",
+  "query": "SELECT o.id, o.number_year, o.number_seq, d.date::text AS \"bake_day!\", o.status,\n            o.customer_name, o.customer_phone, o.marketing_opt_in, o.note, o.total_cents,\n            (extract(epoch FROM o.created_at) * 1000000)::bigint AS \"created_us!\",\n            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us,\n            (SELECT c.client FROM order_hold_client c WHERE c.order_id = o.id) AS client_address\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.customer_id = $1\n        ORDER BY o.created_at, o.id",
   "describe": {
     "columns": [
       {
@@ -88,6 +88,17 @@
       },
       {
         "ordinal": 8,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "total_cents",
         "type_info": "Int8",
         "origin": {
@@ -98,19 +109,19 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "paid_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "client_address",
         "type_info": "Text",
         "origin": "Expression"
@@ -130,11 +141,12 @@
       false,
       true,
       false,
+      true,
       false,
       null,
       null,
       null
     ]
   },
-  "hash": "8b582d5901f105fcd410bb49f2fe749124732a95e12ad9bfca5ff36c783eba92"
+  "hash": "1d8abac356eb06f2ac03922de278a8415e62264f92c410f34f52d34d06e5a0c1"
 }

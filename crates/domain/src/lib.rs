@@ -7,6 +7,7 @@ mod dough;
 pub mod dough_temp;
 mod ids;
 mod money;
+mod note;
 mod payment;
 mod pwyw;
 pub mod retention;
@@ -21,6 +22,7 @@ pub use dough::DoughLoss;
 pub use dough_temp::{DoughTarget, Friction};
 pub use ids::*;
 pub use money::{Money, MoneyError};
+pub use note::{NoteTooLong, OrderNote};
 pub use payment::{
     CreatedPayment, CreatedRefund, FeeCursor, FeeKind, FeePage, IdempotencyKey, InvalidToken,
     NewPayment, PaymentError, PaymentFee, PaymentMethod, PaymentProvider, PaymentSnapshot,

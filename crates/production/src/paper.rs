@@ -47,9 +47,9 @@ pub(crate) fn production(list: &ProductionList, t: &Translator) -> Result<Value,
             for purpose in Purpose::ALL {
                 sum.add(purpose, p.extras.get(purpose));
             }
-            json!({ "name": p.name, "cells": row(p.ordered, &p.extras, p.to_bake()) })
+            Ok(json!({ "name": p.label(t)?, "cells": row(p.ordered, &p.extras, p.to_bake()) }))
         })
-        .collect();
+        .collect::<Result<_, Error>>()?;
     Ok(json!({
         "lang": t.locale().lang(),
         "title": t.t("production-title", None)?,
@@ -91,12 +91,9 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
         for order in &slot.orders {
             let mut lines = Vec::with_capacity(order.lines.len());
             for line in &order.lines {
-                let mut args = FluentArgs::new();
-                args.set("qty", count(t, u64::from(line.qty)));
-                args.set("product", line.name.as_str());
-                lines.push(t.t("pickup-list-line", Some(&args))?);
+                lines.push(crate::pickup::line_text(t, line)?);
             }
-            orders.push(json!({
+            let mut entry = json!({
                 "number": order.number.to_string(),
                 "name": if order.customer_erased {
                     t.t("customer-erased", None)?
@@ -108,7 +105,13 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
                 "status": status_label(t, order)?,
                 "picked_up": order.picked_up,
                 "lines": lines,
-            }));
+            });
+            if let Some(note) = &order.note {
+                let mut args = FluentArgs::new();
+                args.set("note", note.clone());
+                entry["note"] = Value::String(t.t("pickup-list-note", Some(&args))?);
+            }
+            orders.push(entry);
         }
         slots.push(json!({
             "heading": t.t("pickup-list-slot", Some(&args))?,

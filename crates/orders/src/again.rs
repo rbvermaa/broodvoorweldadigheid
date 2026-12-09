@@ -46,6 +46,8 @@ pub struct Line {
     pub product_id: ProductId,
     pub qty: u32,
     pub price: Price,
+    /// Sliced last time, and the baker still slices it.
+    pub sliced: bool,
 }
 
 /// Why a product of the earlier order is left out.
@@ -167,6 +169,7 @@ pub fn plan(earlier: &[OrderLine], offer: &Offer<'_>) -> Plan {
             product_id,
             qty,
             price,
+            sliced: line.sliced && product.sliceable,
         });
     }
     plan
@@ -406,6 +409,7 @@ mod tests {
             sold_online: true,
             estimated_cost: None,
             active: true,
+            sliceable: false,
         }
     }
 
@@ -428,6 +432,7 @@ mod tests {
             unit_price: eur(paid),
             suggested_price: suggested.map(eur),
             vat_rate: VatRate::Nine,
+            sliced: false,
         }
     }
 
@@ -494,11 +499,13 @@ mod tests {
                         product_id: LANDBROOD,
                         qty: 2,
                         price: Price::Own(eur(800)),
+                        sliced: false,
                     },
                     Line {
                         product_id: ROZIJNEN,
                         qty: 1,
                         price: Price::Fixed,
+                        sliced: false,
                     },
                 ],
                 skipped: vec![],
@@ -507,6 +514,26 @@ mod tests {
         );
         assert_eq!(plan.lines[0].price.chosen(), Some(eur(800)));
         assert_eq!(plan.lines[1].price.chosen(), None);
+    }
+
+    #[test]
+    fn sliced_comes_back_only_while_the_baker_still_slices_it() {
+        let mut shop = Shop::new();
+        shop.products[0].sliceable = true;
+        let sliced = |product_id, paid, suggested| OrderLine {
+            sliced: true,
+            ..line(product_id, 1, paid, suggested)
+        };
+        let plan = shop.plan(&[
+            sliced(LANDBROOD, 600, Some(600)),
+            sliced(ROZIJNEN, 450, None),
+        ]);
+        let slicing: Vec<_> = plan
+            .lines
+            .iter()
+            .map(|l| (l.product_id, l.sliced))
+            .collect();
+        assert_eq!(slicing, [(LANDBROOD, true), (ROZIJNEN, false)]);
     }
 
     #[test]

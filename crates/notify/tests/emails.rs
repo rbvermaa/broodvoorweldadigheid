@@ -56,6 +56,7 @@ fn line(product: &str, qty: u32, cents: i64, vat_rate: VatRate, pwyw: bool) -> O
         unit_price: Money::from_cents(cents),
         vat_rate,
         pay_what_you_want: pwyw,
+        sliced: false,
     }
 }
 
@@ -78,6 +79,7 @@ fn confirmation(donation: Donation) -> OrderConfirmation {
         status_url:
             "https://broodvoorweldadigheid.nl/bestelling/0b5e7c2a-1111-4222-8333-944455556666"
                 .to_owned(),
+        note: None,
     }
 }
 
@@ -153,6 +155,35 @@ fn order_confirmation_for_a_normal_sale_has_no_donation_text() {
         assert!(!part.contains("gaat naar"), "{part}");
     }
     snapshot("order-confirmation-normal-sale", &email);
+}
+
+#[test]
+fn order_confirmation_shows_the_note_and_the_sliced_lines_as_text() {
+    let mut order = confirmation(Donation::NormalSale);
+    order.lines[0].sliced = true;
+    order.note = Some("Graag <b>gesneden</b> & ophalen door Piet\nIk kom iets later".to_owned());
+    let email = compose(|c| c.order_confirmation(&order));
+    assert!(
+        email.text.contains("2 × Desem wit, gesneden"),
+        "{}",
+        email.text
+    );
+    assert!(
+        email
+            .text
+            .contains("> Graag <b>gesneden</b> & ophalen door Piet\n> Ik kom iets later"),
+        "{}",
+        email.text
+    );
+    assert!(
+        email
+            .html
+            .contains("Graag &#60;b&#62;gesneden&#60;/b&#62; &#38; ophalen door Piet"),
+        "{}",
+        email.html
+    );
+    assert!(!email.html.contains("<b>gesneden"), "{}", email.html);
+    snapshot("order-confirmation-note", &email);
 }
 
 #[test]

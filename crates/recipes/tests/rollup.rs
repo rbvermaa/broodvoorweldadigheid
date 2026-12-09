@@ -611,6 +611,7 @@ async fn a_hand_edit_of_computed_values_drops_the_list(mut conn: PoolConnection<
         sold_online: true,
         estimated_cost: None,
         active: true,
+        sliceable: false,
     };
     let same = products::update(&mut conn, k.bread, &input).await.unwrap();
     assert!(same.approval.is_some(), "saving the same values keeps all");

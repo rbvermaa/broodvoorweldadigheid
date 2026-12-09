@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name_nl, description_nl, photo_path, price_incl_cents, vat_rate,\n            pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,\n            dough_g_per_piece, freezer_days, allergens,\n            ingredient_text, allergens_approved_by,\n            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS allergens_approved_at_us,\n            allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,\n            ingredient_depth,\n            recipe_id IS NOT NULL AS \"has_recipe!\",\n            packaged, sold_online, estimated_cost_cents, active\n        FROM product ORDER BY name_nl, id",
+  "query": "UPDATE product SET\n            allergens_approved_by = $2,\n            allergens_approved_at = timestamptz 'epoch' + $3::bigint * interval '1 microsecond'\n        WHERE id = $1 AND allergens @> $4 AND allergens <@ $4\n            AND ingredient_text = $5 AND allergens_recipe_rev = $6\n            AND NOT ($7 AND recipe_id IS NOT NULL)\n        RETURNING id, name_nl, description_nl, photo_path, price_incl_cents, vat_rate,\n            pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,\n            dough_g_per_piece, freezer_days, allergens,\n            ingredient_text, allergens_approved_by,\n            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS allergens_approved_at_us,\n            allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,\n            ingredient_depth,\n            recipe_id IS NOT NULL AS \"has_recipe!\",\n            packaged, sold_online, estimated_cost_cents, active, sliceable",
   "describe": {
     "columns": [
       {
@@ -278,10 +278,29 @@
             "name": "active"
           }
         }
+      },
+      {
+        "ordinal": 26,
+        "name": "sliceable",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "sliceable"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "TextArray",
+        "Text",
+        "Int8",
+        "Bool"
+      ]
     },
     "nullable": [
       false,
@@ -309,8 +328,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "dd37f896b6a3378cd073fa1e29ed03b9ffe5ef7d60dd03817284e4f0d4b86d90"
+  "hash": "d4d2ee7d808e97a856cabc001dff4a46b88b9e5468cb80a70e419ff322ffae40"
 }

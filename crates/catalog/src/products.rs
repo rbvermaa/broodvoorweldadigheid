@@ -76,6 +76,8 @@ pub struct ProductInput {
     pub sold_online: bool,
     pub estimated_cost: Option<Money>,
     pub active: bool,
+    /// The baker offers to slice it; the shop then lets the customer ask for that.
+    pub sliceable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +107,8 @@ pub struct Product {
     pub sold_online: bool,
     pub estimated_cost: Option<Money>,
     pub active: bool,
+    /// The baker offers to slice it; the shop then lets the customer ask for that.
+    pub sliceable: bool,
 }
 
 /// What a customer sees of a product's allergens (F10): what it contains, and the
@@ -162,6 +166,7 @@ impl Product {
             sold_online: self.sold_online,
             estimated_cost: self.estimated_cost,
             active: self.active,
+            sliceable: self.sliceable,
         }
     }
 }
@@ -193,6 +198,7 @@ struct Row {
     sold_online: bool,
     estimated_cost_cents: Option<i64>,
     active: bool,
+    sliceable: bool,
 }
 
 pub(crate) fn allergens_from_db(codes: &[String]) -> Result<BTreeSet<Allergen>, Error> {
@@ -266,6 +272,7 @@ impl TryFrom<Row> for Product {
             sold_online: row.sold_online,
             estimated_cost: row.estimated_cost_cents.map(Money::from_cents),
             active: row.active,
+            sliceable: row.sliceable,
         })
     }
 }
@@ -319,8 +326,8 @@ pub async fn create(conn: &mut PgConnection, input: &ProductInput) -> Result<Pro
             name_nl, description_nl, photo_path, price_incl_cents, vat_rate,
             pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,
             dough_g_per_piece, freezer_days, allergens,
-            ingredient_text, packaged, sold_online, estimated_cost_cents, active
-        ) VALUES ($1, $2, $3, $4, $5::bigint, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            ingredient_text, packaged, sold_online, estimated_cost_cents, active, sliceable
+        ) VALUES ($1, $2, $3, $4, $5::bigint, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         RETURNING id, name_nl, description_nl, photo_path, price_incl_cents, vat_rate,
             pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,
             dough_g_per_piece, freezer_days, allergens,
@@ -329,7 +336,7 @@ pub async fn create(conn: &mut PgConnection, input: &ProductInput) -> Result<Pro
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active"#,
+            packaged, sold_online, estimated_cost_cents, active, sliceable"#,
         input.name_nl.trim(),
         input.description_nl,
         input.photo_path,
@@ -347,6 +354,7 @@ pub async fn create(conn: &mut PgConnection, input: &ProductInput) -> Result<Pro
         input.sold_online,
         input.estimated_cost.map(Money::cents),
         input.active,
+        input.sliceable,
     )
     .fetch_one(conn)
     .await?;
@@ -372,6 +380,7 @@ pub async fn update(
             unit_weight_g = $10, dough_g_per_piece = $11, freezer_days = $12,
             allergens = $13, ingredient_text = $14,
             packaged = $15, sold_online = $16, estimated_cost_cents = $17, active = $18,
+            sliceable = $19,
             ingredient_names = CASE WHEN allergens @> $13 AND allergens <@ $13
                 AND ingredient_text = $14 THEN ingredient_names END,
             ingredient_emphasis = CASE WHEN allergens @> $13 AND allergens <@ $13
@@ -387,7 +396,7 @@ pub async fn update(
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active"#,
+            packaged, sold_online, estimated_cost_cents, active, sliceable"#,
         id.get(),
         input.name_nl.trim(),
         input.description_nl,
@@ -406,6 +415,7 @@ pub async fn update(
         input.sold_online,
         input.estimated_cost.map(Money::cents),
         input.active,
+        input.sliceable,
     )
     .fetch_optional(conn)
     .await?
@@ -521,7 +531,7 @@ async fn approve_stored(
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active"#,
+            packaged, sold_online, estimated_cost_cents, active, sliceable"#,
         id.get(),
         by.get(),
         db::time::to_micros(now),
@@ -635,7 +645,7 @@ pub async fn get(conn: &mut PgConnection, id: ProductId) -> Result<Product, Erro
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active
+            packaged, sold_online, estimated_cost_cents, active, sliceable
         FROM product WHERE id = $1"#,
         id.get(),
     )
@@ -660,7 +670,7 @@ pub async fn list_active(conn: &mut PgConnection) -> Result<Vec<Product>, Error>
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active
+            packaged, sold_online, estimated_cost_cents, active, sliceable
         FROM product WHERE active ORDER BY name_nl, id"#,
     )
     .fetch_all(conn)
@@ -685,7 +695,7 @@ pub async fn list_all(conn: &mut PgConnection) -> Result<Vec<Product>, Error> {
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active
+            packaged, sold_online, estimated_cost_cents, active, sliceable
         FROM product ORDER BY name_nl, id"#,
     )
     .fetch_all(conn)
@@ -710,7 +720,7 @@ pub async fn list_sold_online(conn: &mut PgConnection) -> Result<Vec<Product>, E
             allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,
             ingredient_depth,
             recipe_id IS NOT NULL AS "has_recipe!",
-            packaged, sold_online, estimated_cost_cents, active
+            packaged, sold_online, estimated_cost_cents, active, sliceable
         FROM product WHERE active AND sold_online ORDER BY name_nl, id"#,
     )
     .fetch_all(conn)

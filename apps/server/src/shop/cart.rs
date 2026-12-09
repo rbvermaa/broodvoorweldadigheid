@@ -91,6 +91,7 @@ pub(crate) fn view(
     let mut rows = Vec::new();
     let mut summary = Vec::new();
     let mut removes = Vec::new();
+    let mut slices = Vec::new();
     let mut total: i64 = 0;
     for (product_id, line) in cart
         .filter(|c| c.bake_day() == day)
@@ -112,14 +113,16 @@ pub(crate) fn view(
         } else {
             Cell::text(t.t("cart-line-unavailable", None)?)
         };
+        let sliced = line.sliced && product.sliceable;
+        let name = super::line_name(t, &product.name_nl, sliced)?;
         summary.push(super::summary_line(
             t,
             line.qty,
-            &product.name_nl,
+            &name,
             amount_cell.text.clone(),
         )?);
         rows.push(vec![
-            Cell::text(product.name_nl.clone()),
+            Cell::text(name),
             Cell::number(line.qty.to_string()),
             amount_cell,
         ]);
@@ -129,6 +132,13 @@ pub(crate) fn view(
             product_id: product_id.get(),
             label: t.t("cart-remove", Some(&args))?,
         });
+        if product.sliceable && orderable {
+            slices.push(components::CartSlice {
+                product_id: product_id.get(),
+                sliced,
+                label: t.t("cart-sliced", Some(&args))?,
+            });
+        }
     }
     let checkout = if can_check_out && !rows.is_empty() {
         format!("{}/afrekenen", drop_path(day))
@@ -150,6 +160,7 @@ pub(crate) fn view(
         summary,
         total_cents: total,
         removes,
+        slices,
         checkout,
         message,
     })
@@ -166,10 +177,12 @@ pub(crate) struct Change {
     pub product: ProductId,
     pub qty: u32,
     pub price: Option<Money>,
+    pub sliced: bool,
 }
 
-/// The pieces and price typed for `product`; an unreadable count is above every maximum.
-fn typed(form: &HashMap<String, String>, product: ProductId) -> (u32, Option<Money>) {
+/// The pieces, price and slicing typed for `product`; an unreadable count is above every
+/// maximum.
+fn typed(form: &HashMap<String, String>, product: ProductId) -> (u32, Option<Money>, bool) {
     let qty = form
         .get(&format!("aantal-{}", product.get()))
         .map_or("", |q| q.trim())
@@ -178,7 +191,7 @@ fn typed(form: &HashMap<String, String>, product: ProductId) -> (u32, Option<Mon
     let chosen = form
         .get(&format!("prijs-{}", product.get()))
         .and_then(|raw| parse_euros(raw));
-    (qty, chosen)
+    (qty, chosen, sliced_box(form, product))
 }
 
 /// Checks one add, change or remove typed into a product's form. `Err` holds the Dutch
@@ -190,13 +203,14 @@ async fn check(
     product: ProductId,
     form: &HashMap<String, String>,
 ) -> Result<Result<Change, String>, Box<Response>> {
-    let (qty, chosen) = typed(form, product);
-    check_line(conn, state, drop, product, qty, chosen).await
+    let (qty, chosen, sliced) = typed(form, product);
+    check_line(conn, state, drop, product, qty, chosen, sliced).await
 }
 
 /// Checks `qty` pieces of `product` at the `chosen` price against the drop's menu and
-/// stock; the price counts only for a pay-what-you-want product, which needs one. `Err`
-/// holds the Dutch message for the customer.
+/// stock; the price counts only for a pay-what-you-want product, which needs one. The
+/// wish to have it `sliced` counts only for a product the baker slices. `Err` holds the
+/// Dutch message for the customer.
 pub(crate) async fn check_line(
     conn: &mut PgConnection,
     state: &AppState,
@@ -204,6 +218,7 @@ pub(crate) async fn check_line(
     product: ProductId,
     qty: u32,
     chosen: Option<Money>,
+    sliced: bool,
 ) -> Result<Result<Change, String>, Box<Response>> {
     let t = &state.i18n;
     let msg = |id: &str, args: Option<&FluentArgs<'_>>| {
@@ -222,6 +237,7 @@ pub(crate) async fn check_line(
             product,
             qty: 0,
             price: None,
+            sliced: false,
         }));
     }
     if drop.status != PublicStatus::Open {
@@ -278,6 +294,49 @@ pub(crate) async fn check_line(
         product,
         qty,
         price,
+        sliced: sliced && catalog.sliceable,
+    }))
+}
+
+/// Slicing on or off for a line, from its box in the basket: the line keeps its pieces and
+/// price. `Err` holds the Dutch message for the customer.
+async fn check_slice(
+    conn: &mut PgConnection,
+    state: &AppState,
+    drop: &PublicDrop,
+    cart: Option<&Cart>,
+    product: ProductId,
+    form: &HashMap<String, String>,
+) -> Result<Result<Change, String>, Box<Response>> {
+    let msg = |id: &str| {
+        state
+            .i18n
+            .t(id, None)
+            .map_err(|err| Box::new(server_error(state, "missing text", &err)))
+    };
+    let Some(line) = cart
+        .filter(|c| c.bake_day() == drop.bake_day_id)
+        .and_then(|c| c.lines().find(|(id, _)| *id == product))
+        .map(|(_, line)| line)
+    else {
+        return Ok(Err(msg("cart-error-unavailable")?));
+    };
+    if drop.status != PublicStatus::Open {
+        return Ok(Err(msg("cart-error-closed")?));
+    }
+    let sliceable = load_products(conn, [product])
+        .await
+        .map_err(|err| Box::new(server_error(state, "cannot load products", &err)))?
+        .find(product)
+        .is_some_and(|p| p.sliceable);
+    let wanted = form
+        .get(&format!("mandje-gesneden-{}", product.get()))
+        .is_some_and(|value| value == "ja");
+    Ok(Ok(Change {
+        product,
+        qty: line.qty,
+        price: line.chosen_price,
+        sliced: wanted && sliceable,
     }))
 }
 
@@ -292,7 +351,11 @@ fn change_text(before: Option<CartLine>, change: &Change, replaced: bool) -> &'s
     } else {
         match before {
             None => "cart-added",
-            Some(line) if line.qty == change.qty && line.chosen_price == change.price => {
+            Some(line)
+                if line.qty == change.qty
+                    && line.chosen_price == change.price
+                    && line.sliced == change.sliced =>
+            {
                 "cart-unchanged"
             }
             Some(_) => "cart-updated",
@@ -330,11 +393,16 @@ pub async fn update(
         Ok(None) => return pages::error(&state, StatusCode::NOT_FOUND),
         Err(err) => return server_error(&state, "cannot load the drop", &err),
     };
-    let checked = match check(&mut conn, &state, &drop, product, &form).await {
+    let mut cart = session_cart(&session).await;
+    let checked = if form.contains_key("snijden") {
+        check_slice(&mut conn, &state, &drop, cart.as_ref(), product, &form).await
+    } else {
+        check(&mut conn, &state, &drop, product, &form).await
+    };
+    let checked = match checked {
         Ok(checked) => checked,
         Err(response) => return *response,
     };
-    let mut cart = session_cart(&session).await;
     let message = match checked {
         Err(text) => error(text),
         Ok(change) => {
@@ -353,10 +421,11 @@ pub async fn update(
                 }
                 None => Cart::new(day),
             };
-            if next.bake_day() == day
-                && let Err(err) = next.set(change.product, change.qty, change.price)
-            {
-                return server_error(&state, "cart refused a checked quantity", &err);
+            if next.bake_day() == day {
+                if let Err(err) = next.set(change.product, change.qty, change.price) {
+                    return server_error(&state, "cart refused a checked quantity", &err);
+                }
+                next.set_sliced(change.product, change.sliced);
             }
             if let Err(err) = save_cart(&session, &next).await {
                 return server_error(&state, "cannot save the cart", &err);
@@ -379,6 +448,7 @@ pub async fn update(
             .cloned()
             .unwrap_or_default(),
         price: form.get(&format!("prijs-{}", product.get())).cloned(),
+        sliced: sliced_box(&form, product),
         message,
     };
     let failed = answer.message.kind == "error";
@@ -456,4 +526,10 @@ pub async fn update(
         ),
         Err(err) => server_error(&state, "cannot build the cart", &err),
     }
+}
+
+/// Whether the "Gesneden" box of `product` was ticked.
+fn sliced_box(form: &HashMap<String, String>, product: ProductId) -> bool {
+    form.get(&format!("gesneden-{}", product.get()))
+        .is_some_and(|value| value == "ja")
 }

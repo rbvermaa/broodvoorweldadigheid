@@ -9,6 +9,8 @@ production-extra-spare = Reserve
 production-extra-other = Overig
 production-to-bake = Bakken
 production-sum = Totaal
+# $n is preformatted: 3
+production-sliced = { $product } (waarvan { $n } snijden)
 production-empty = Nog niets te bakken.
 
 pickup-list-title = Ophaallijst
@@ -22,6 +24,8 @@ pickup-list-done = Opgehaald
 pickup-list-empty = Geen bestellingen.
 # $qty is preformatted: 2
 pickup-list-line = { $qty }× { $product }
+pickup-list-line-sliced = { $qty }× { $product }, gesneden
+pickup-list-note = Opmerking: { $note }
 pickup-list-status-paid = Betaald
 pickup-list-status-confirmed = Bevestigd
 pickup-list-status-on-account = Op rekening

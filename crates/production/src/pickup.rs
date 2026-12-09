@@ -14,6 +14,7 @@ pub struct PickupLine {
     pub product_id: ProductId,
     pub name: String,
     pub qty: u32,
+    pub sliced: bool,
 }
 
 /// An order to hand out, with the name and phone entered for it.
@@ -28,6 +29,8 @@ pub struct PickupOrder {
     pub status: OrderStatus,
     pub payment_mode: PaymentMode,
     pub picked_up: bool,
+    /// The customer's note to the baker.
+    pub note: Option<String>,
     pub lines: Vec<PickupLine>,
 }
 
@@ -87,6 +90,7 @@ pub async fn pickup_list(conn: &mut PgConnection, day: BakeDayId) -> Result<Pick
                 product_id: line.product_id,
                 name,
                 qty: line.qty,
+                sliced: line.sliced,
             });
         }
         let slot = slots
@@ -107,6 +111,7 @@ pub async fn pickup_list(conn: &mut PgConnection, day: BakeDayId) -> Result<Pick
             status: order.status,
             payment_mode: order.payment_mode,
             picked_up: order.status == OrderStatus::PickedUp,
+            note: order.note,
             lines,
         });
     }
@@ -137,4 +142,20 @@ pub(crate) fn sort_orders(orders: &mut [PickupOrder]) {
 pub fn pickup_pdf(list: &PickupList, t: &Translator) -> Result<Vec<u8>, Error> {
     let data = paper::pickup(list, t)?;
     pdf::render(&pdf::PICKUP, &data, format!("pickup-{}", list.day.date))
+}
+
+/// A line of an order to hand out, as text: `2× Desem`, and `, sliced` when it is.
+///
+/// # Errors
+/// [`Error::I18n`].
+pub fn line_text(t: &Translator, line: &PickupLine) -> Result<String, Error> {
+    let mut args = i18n::FluentArgs::new();
+    args.set("qty", t.decimal(i64::from(line.qty), 0));
+    args.set("product", line.name.as_str());
+    let id = if line.sliced {
+        "pickup-list-line-sliced"
+    } else {
+        "pickup-list-line"
+    };
+    Ok(t.t(id, Some(&args))?)
 }

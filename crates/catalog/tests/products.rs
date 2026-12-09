@@ -56,6 +56,7 @@ fn sourdough() -> ProductInput {
         sold_online: true,
         estimated_cost: Some(eur(140)),
         active: true,
+        sliceable: false,
     }
 }
 
@@ -240,6 +241,24 @@ async fn update_replaces_fields(mut conn: PoolConnection<Postgres>) {
     assert!(!updated.sold_online);
     assert_eq!(updated.estimated_cost, None);
     assert_eq!(products::get(&mut conn, product.id).await.unwrap(), updated);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn slicing_is_off_until_the_baker_offers_it(mut conn: PoolConnection<Postgres>) {
+    let product = products::create(&mut conn, &sourdough()).await.unwrap();
+    assert!(!product.sliceable);
+    let sliced = products::update(
+        &mut conn,
+        product.id,
+        &ProductInput {
+            sliceable: true,
+            ..sourdough()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(sliced.sliceable);
+    assert_eq!(products::get(&mut conn, product.id).await.unwrap(), sliced);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

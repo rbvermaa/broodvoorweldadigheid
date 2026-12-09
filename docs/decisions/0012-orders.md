@@ -141,3 +141,13 @@ Open:
   mails again, also after the outbox forgot its dedupe key.
 - A refund due payment that Mollie reports partly refunded (`refunded_cents`, which nothing
   writes yet) gets no button; the rest is refunded in the dashboard.
+
+## Order note and slicing (added 2026-12-09)
+
+| Choice | Why |
+|---|---|
+| At checkout the customer can leave one plain-text note for the baker (`order.note`), at most 300 characters after trimming, counted on the server. Line breaks are kept, other control characters become spaces, and an empty note is stored as `NULL`. A database check enforces the same limit | Covers who picks up, a later arrival, or a wish we have no field for. Plain text only: no links are made, and every page, the email and the pickup paper escape it |
+| The note shows on the customer's order page, in the confirmation email, on the staff order page and on the pickup list card and PDF | The four places where someone acts on it |
+| The customer's erase and the job that blanks unpaid orders after `retention::UNPAID_ORDER` clear the note together with the name and phone number. The data export includes it. The privacy page says so | It may hold personal data. Copies in the email outbox are kept as long as any other email (`retention::SENT_EMAIL`) |
+| A product can be offered sliced (`product.sliceable`, off by default, set on the product page). A cart line and an order line carry one `sliced` flag. The shop tile and the basket line show a "Gesneden" box only for such products; a forged flag for another product is dropped when the cart is priced | The cart, stock locks and order lines are all per product. One flag per line keeps stock counts and the lock order of ADR 0008 unchanged. Half sliced, half whole of one bread is not possible; the note covers that |
+| Slicing costs nothing extra. The production list says how many of each product to slice; the pickup list, both order pages and the email name sliced lines | No price rules to keep in sync with the cart |

@@ -340,3 +340,16 @@ pub fn decimal(scaled: i64, fraction_digits: usize) -> String {
 pub fn money(cents: i64) -> String {
     Locale::English.money(cents)
 }
+
+/// A product's name on an order line, with "sliced" when every piece is to be sliced.
+pub fn sliced_name(state: &AppState, name: &str, sliced: bool) -> String {
+    if sliced {
+        t_with(
+            state,
+            "staff-order-line-sliced",
+            &[("product", name.to_owned())],
+        )
+    } else {
+        name.to_owned()
+    }
+}

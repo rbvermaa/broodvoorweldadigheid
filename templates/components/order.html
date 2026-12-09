@@ -50,3 +50,8 @@
 {%- endfor %}
 </ul>
 {% endmacro %}
+
+{# The customer's note to the baker: `lines` are its lines, as text, each escaped. #}
+{% macro note(label, lines) %}
+<p><strong>{{ label }}</strong><br>{% for line in lines.iter() %}{{ line }}{% if !loop.last %}<br>{% endif %}{% endfor %}</p>
+{% endmacro %}

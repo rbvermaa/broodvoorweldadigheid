@@ -27,6 +27,7 @@ fn cookies() -> ProductInput {
         sold_online: false,
         estimated_cost: None,
         active: true,
+        sliceable: false,
     }
 }
 

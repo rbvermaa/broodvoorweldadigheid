@@ -331,3 +331,18 @@ pub(crate) fn summary_line(
         amount,
     })
 }
+
+/// A product's name on a line of a basket or order, with "gesneden" when every piece is to
+/// be sliced.
+pub(crate) fn line_name(
+    t: &i18n::Translator,
+    name: &str,
+    sliced: bool,
+) -> Result<String, i18n::I18nError> {
+    if !sliced {
+        return Ok(name.to_owned());
+    }
+    let mut args = i18n::FluentArgs::new();
+    args.set("product", name);
+    t.t("order-line-sliced", Some(&args))
+}

@@ -32,6 +32,7 @@ fn production_list() -> ProductionList {
                 product_id: ProductId::new(1),
                 name: "Desem".to_owned(),
                 ordered: 1_204,
+                sliced: 0,
                 extras: Extras {
                     freezer: 6,
                     sumup: 0,
@@ -44,6 +45,7 @@ fn production_list() -> ProductionList {
                 product_id: ProductId::new(2),
                 name: "Granola".to_owned(),
                 ordered: 0,
+                sliced: 0,
                 extras: Extras {
                     sumup: 12,
                     other: 1,
@@ -70,6 +72,7 @@ fn order(
         status,
         payment_mode: PaymentMode::Online,
         picked_up: status == OrderStatus::PickedUp,
+        note: None,
         lines: lines
             .iter()
             .enumerate()
@@ -77,6 +80,7 @@ fn order(
                 product_id: ProductId::new(i64::try_from(i).unwrap() + 1),
                 name: (*product).to_owned(),
                 qty: *qty,
+                sliced: false,
             })
             .collect(),
     }
@@ -666,4 +670,39 @@ fn a_starter_without_a_flour_reads_as_before() {
         csv,
         "\u{feff}Ingredient;Grams\r\nDesem;1856\r\nTarwebloem;9278\r\nWater;6680\r\nZeezout;186\r\n"
     );
+}
+
+#[test]
+fn a_note_and_a_sliced_line_are_on_the_pickup_paper_as_text() {
+    let mut list = pickup_list();
+    let order = &mut list.slots[0].orders[0];
+    order.lines[0].sliced = true;
+    order.note = Some("Ophalen door *Piet* #read(\"/a\")".to_owned());
+    let data = paper::pickup(&list, &english()).unwrap();
+    let printed = &data["slots"][0]["orders"][0];
+    assert_eq!(printed["lines"][0], "2× Desem, sliced");
+    assert_eq!(printed["note"], "Note: Ophalen door *Piet* #read(\"/a\")");
+    assert!(data["slots"][0]["orders"][1].get("note").is_none());
+    let (document, warnings) = pdf::layout(&pdf::PICKUP, &data).unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    let text = pdf::text(&document);
+    assert!(text.contains("2× Desem, sliced"), "{text}");
+    assert!(text.contains("Note: Ophalen door *Piet*"), "{text}");
+    assert!(text.contains("#read(\"/a\")"), "{text}");
+}
+
+#[test]
+fn the_production_list_says_how_many_to_slice() {
+    let mut list = production_list();
+    list.products[0].sliced = 3;
+    let data = paper::production(&list, &english()).unwrap();
+    assert_eq!(data["products"][0]["name"], "Desem (3 to slice)");
+    assert_eq!(data["products"][1]["name"], "Granola");
+    assert_eq!(
+        list.products[0].label(&dutch()).unwrap(),
+        "Desem (waarvan 3 snijden)"
+    );
+    let (document, warnings) = pdf::layout(&pdf::PRODUCTION, &data).unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    assert!(pdf::text(&document).contains("Desem (3 to slice)"));
 }

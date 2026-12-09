@@ -2,7 +2,7 @@ use std::net::IpAddr;
 
 use bakedays::{BakeDayStatus, range};
 use db::time::{from_micros, to_micros};
-use domain::{BakeDayId, Clock, OrderId, PickupSlotId, StaffUserId, in_bakery_time};
+use domain::{BakeDayId, Clock, OrderId, OrderNote, PickupSlotId, StaffUserId, in_bakery_time};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{Acquire, PgConnection};
 
@@ -152,14 +152,15 @@ async fn insert_lines(
     for line in lines {
         sqlx::query!(
             "INSERT INTO order_line
-                (order_id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate)
-            VALUES ($1, $2, $3, $4, $5, $6)",
+                (order_id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate, sliced)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)",
             order,
             line.product_id.get(),
             i32::try_from(line.qty).map_err(|_| Error::Invalid("quantity"))?,
             line.unit_price.cents(),
             line.suggested_price.map(domain::Money::cents),
             vat_to_db(line.vat_rate),
+            line.sliced,
         )
         .execute(&mut *conn)
         .await?;
@@ -201,15 +202,27 @@ pub async fn checkout(
         Mode::Online {
             replaces: None,
             shop: None,
+            note: None,
         },
     )
     .await
 }
 
+/// What a web shop checkout brings besides the cart, the customer and the slot.
+#[derive(Debug, Clone, Copy)]
+pub struct InShop<'a> {
+    /// A pending order of the same bake day that this one replaces.
+    pub replaces: Option<OrderId>,
+    /// Where the order is placed from; stored with the order until its hold ends.
+    pub client: IpAddr,
+    /// The customer's note to the baker.
+    pub note: Option<&'a OrderNote>,
+}
+
 /// [`checkout`] or [`checkout_replacing`] for a guest in the web shop, within the shop's
 /// limits ([`crate::limits`]): at most [`limits::SHOP_MAX_QTY`] pieces per line, and no
-/// further hold while the email address or `client` already has its share of orders
-/// waiting for payment. `client` is stored with the order until its hold ends.
+/// further hold while the email address or the client already has its share of orders
+/// waiting for payment.
 ///
 /// # Errors
 /// Those of [`checkout_replacing`]; [`CartError::TooMany`](cart::CartError::TooMany) and
@@ -220,8 +233,7 @@ pub async fn checkout_in_shop(
     cart: &Cart,
     customer: &CustomerInput,
     slot: PickupSlotId,
-    replaces: Option<OrderId>,
-    client: IpAddr,
+    shop: InShop<'_>,
 ) -> Result<Order, Error> {
     limits::ensure_shop_qty(cart)?;
     place(
@@ -232,8 +244,9 @@ pub async fn checkout_in_shop(
         slot,
         OrderedBy::Guest,
         Mode::Online {
-            replaces,
-            shop: Some(client),
+            replaces: shop.replaces,
+            shop: Some(shop.client),
+            note: shop.note,
         },
     )
     .await
@@ -266,6 +279,7 @@ pub async fn checkout_replacing(
         Mode::Online {
             replaces: Some(replaces),
             shop: None,
+            note: None,
         },
     )
     .await
@@ -313,12 +327,13 @@ pub fn check_customer(customer: &CustomerInput) -> Result<(), Error> {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Mode {
+enum Mode<'a> {
     /// Waits for payment within its hold; replaces the given pending order, if any.
     /// `shop` is the client address of a checkout bound by the shop's hold limits.
     Online {
         replaces: Option<OrderId>,
         shop: Option<IpAddr>,
+        note: Option<&'a OrderNote>,
     },
     OnAccount,
 }
@@ -330,7 +345,7 @@ async fn place(
     customer: &CustomerInput,
     slot: PickupSlotId,
     ordered_by: OrderedBy,
-    mode: Mode,
+    mode: Mode<'_>,
 ) -> Result<Order, Error> {
     let now = clock.now();
     let channel = ordered_by.channel();
@@ -343,9 +358,13 @@ async fn place(
     let facts = lock_day(&mut tx, day).await?;
     ensure_orderable(&facts, channel, now)?;
     let products = cart.products();
-    let (replaces, shop) = match mode {
-        Mode::Online { replaces, shop } => (replaces, shop),
-        Mode::OnAccount => (None, None),
+    let (replaces, shop, note) = match mode {
+        Mode::Online {
+            replaces,
+            shop,
+            note,
+        } => (replaces, shop, note),
+        Mode::OnAccount => (None, None, None),
     };
     let replaced = match replaces {
         Some(id) => Some(order::get(&mut tx, id).await?),
@@ -442,10 +461,10 @@ async fn place(
     let id = sqlx::query_scalar!(
         r#"INSERT INTO "order" (number_year, number_seq, customer_id, customer_name,
             customer_phone, marketing_opt_in, bake_day_id, pickup_slot_id, channel,
-            payment_mode, status, total_cents, hold_expires_at, created_at)
+            payment_mode, status, total_cents, hold_expires_at, created_at, note)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
             timestamptz 'epoch' + $13::bigint * interval '1 microsecond',
-            timestamptz 'epoch' + $14::bigint * interval '1 microsecond')
+            timestamptz 'epoch' + $14::bigint * interval '1 microsecond', $15)
         RETURNING id"#,
         year,
         seq,
@@ -461,6 +480,7 @@ async fn place(
         total.cents(),
         hold_expires_at.map(to_micros),
         to_micros(now),
+        note.map(OrderNote::as_str),
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -491,9 +511,9 @@ async fn place(
 }
 
 /// Whether checking out `cart` for `customer` and `slot` now would place `order` again:
-/// the same lines at the same prices, email, name, phone, pickup slot and marketing wish.
-/// Details or a cart that checkout would refuse count as different. A display read
-/// without locks; checkout decides under its own.
+/// the same lines at the same prices and slicing, email, name, phone, pickup slot, marketing
+/// wish and note. Details or a cart that checkout would refuse count as different. A
+/// display read without locks; checkout decides under its own.
 ///
 /// # Errors
 /// [`Error::Db`], [`Error::Catalog`] or [`Error::BakeDays`].
@@ -503,6 +523,7 @@ pub async fn same_as_order(
     cart: &Cart,
     customer: &CustomerInput,
     slot: PickupSlotId,
+    note: Option<&OrderNote>,
 ) -> Result<bool, Error> {
     let Ok(details) = customer::validate(customer) else {
         return Ok(false);
@@ -512,6 +533,7 @@ pub async fn same_as_order(
         || order.customer_name != details.name
         || order.customer_phone != details.phone
         || order.marketing_opt_in != customer.marketing_opt_in
+        || order.note.as_deref() != note.map(OrderNote::as_str)
     {
         return Ok(false);
     }
@@ -543,6 +565,7 @@ pub async fn same_as_order(
                 placed.product_id == line.product_id
                     && placed.qty == line.qty
                     && placed.unit_price == line.unit_price
+                    && placed.sliced == line.sliced
             })
         }))
 }

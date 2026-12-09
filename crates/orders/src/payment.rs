@@ -758,6 +758,7 @@ mod tests {
             hold_expires_at: Some(ts("2026-10-28T12:15:00Z")),
             paid_at: paid.then(|| ts("2026-10-28T12:05:00Z")),
             created_at: ts("2026-10-28T12:00:00Z"),
+            note: None,
             lines: Vec::new(),
         }
     }

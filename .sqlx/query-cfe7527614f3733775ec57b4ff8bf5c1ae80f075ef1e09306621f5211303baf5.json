@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, number_year, number_seq, customer_id, customer_name, customer_phone,\n            (SELECT erased_at IS NOT NULL FROM customer c WHERE c.id = \"order\".customer_id)\n                AS \"customer_erased!\",\n            marketing_opt_in, bake_day_id, pickup_slot_id,\n            channel, payment_mode, status, cancel_reason, total_cents,\n            (extract(epoch FROM hold_expires_at) * 1000000)::bigint AS hold_expires_at_us,\n            (extract(epoch FROM paid_at) * 1000000)::bigint AS paid_at_us,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at_us!\"\n        FROM \"order\" WHERE id = $1",
+  "query": "SELECT id, number_year, number_seq, customer_id, customer_name, customer_phone,\n            (SELECT erased_at IS NOT NULL FROM customer c WHERE c.id = \"order\".customer_id)\n                AS \"customer_erased!\",\n            marketing_opt_in, bake_day_id, pickup_slot_id,\n            channel, payment_mode, status, cancel_reason, total_cents,\n            (extract(epoch FROM hold_expires_at) * 1000000)::bigint AS hold_expires_at_us,\n            (extract(epoch FROM paid_at) * 1000000)::bigint AS paid_at_us,\n            (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at_us!\", note\n        FROM \"order\"\n        WHERE bake_day_id = $1 AND status IN ('paid', 'confirmed', 'picked_up')\n        ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -180,6 +180,17 @@
         "name": "created_at_us!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "note"
+          }
+        }
       }
     ],
     "parameters": {
@@ -205,8 +216,9 @@
       false,
       null,
       null,
-      null
+      null,
+      true
     ]
   },
-  "hash": "5a64932ce6a375a09ba9fbb87a0958d8158c587cdfb6eee7dc072832bf0e6055"
+  "hash": "cfe7527614f3733775ec57b4ff8bf5c1ae80f075ef1e09306621f5211303baf5"
 }

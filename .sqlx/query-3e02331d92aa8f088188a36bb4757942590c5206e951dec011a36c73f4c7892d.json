@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE \"order\" SET customer_name = $2, customer_phone = NULL,\n            marketing_opt_in = false, note = NULL,\n            status_token = gen_random_uuid()\n        WHERE customer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e02331d92aa8f088188a36bb4757942590c5206e951dec011a36c73f4c7892d"
+}

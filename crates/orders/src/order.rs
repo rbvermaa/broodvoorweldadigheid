@@ -99,6 +99,8 @@ pub struct OrderLine {
     pub unit_price: Money,
     pub suggested_price: Option<Money>,
     pub vat_rate: VatRate,
+    /// Every piece of the line is to be sliced.
+    pub sliced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +125,8 @@ pub struct Order {
     pub hold_expires_at: Option<Timestamp>,
     pub paid_at: Option<Timestamp>,
     pub created_at: Timestamp,
+    /// The customer's note to the baker; personal data, cleared with the name (F12).
+    pub note: Option<String>,
     pub lines: Vec<OrderLine>,
 }
 
@@ -169,6 +173,7 @@ struct Row {
     hold_expires_at_us: Option<i64>,
     paid_at_us: Option<i64>,
     created_at_us: i64,
+    note: Option<String>,
 }
 
 struct LineRow {
@@ -178,6 +183,7 @@ struct LineRow {
     unit_price_cents: i64,
     suggested_price_cents: Option<i64>,
     vat_rate: i16,
+    sliced: bool,
 }
 
 fn line_from_row(row: LineRow) -> Result<OrderLine, Error> {
@@ -188,6 +194,7 @@ fn line_from_row(row: LineRow) -> Result<OrderLine, Error> {
         unit_price: Money::from_cents(row.unit_price_cents),
         suggested_price: row.suggested_price_cents.map(Money::from_cents),
         vat_rate: VatRate::try_from(row.vat_rate).map_err(|e| Error::Corrupt(e.to_string()))?,
+        sliced: row.sliced,
     })
 }
 
@@ -217,6 +224,7 @@ fn order_from_row(row: Row, lines: Vec<OrderLine>) -> Result<Order, Error> {
         hold_expires_at: row.hold_expires_at_us.map(from_micros).transpose()?,
         paid_at: row.paid_at_us.map(from_micros).transpose()?,
         created_at: from_micros(row.created_at_us)?,
+        note: row.note,
         lines,
     })
 }
@@ -235,7 +243,7 @@ pub async fn get(conn: &mut PgConnection, id: OrderId) -> Result<Order, Error> {
             channel, payment_mode, status, cancel_reason, total_cents,
             (extract(epoch FROM hold_expires_at) * 1000000)::bigint AS hold_expires_at_us,
             (extract(epoch FROM paid_at) * 1000000)::bigint AS paid_at_us,
-            (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at_us!"
+            (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at_us!", note
         FROM "order" WHERE id = $1"#,
         id.get(),
     )
@@ -244,7 +252,7 @@ pub async fn get(conn: &mut PgConnection, id: OrderId) -> Result<Order, Error> {
     .ok_or(Error::NotFound)?;
     let lines = sqlx::query_as!(
         LineRow,
-        "SELECT id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate
+        "SELECT id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate, sliced
         FROM order_line WHERE order_id = $1 ORDER BY id",
         id.get(),
     )
@@ -271,7 +279,7 @@ pub async fn list_firm(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<Or
             channel, payment_mode, status, cancel_reason, total_cents,
             (extract(epoch FROM hold_expires_at) * 1000000)::bigint AS hold_expires_at_us,
             (extract(epoch FROM paid_at) * 1000000)::bigint AS paid_at_us,
-            (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at_us!"
+            (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at_us!", note
         FROM "order"
         WHERE bake_day_id = $1 AND status IN ('paid', 'confirmed', 'picked_up')
         ORDER BY id"#,
@@ -282,7 +290,8 @@ pub async fn list_firm(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<Or
     let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
     let mut lines: BTreeMap<i64, Vec<OrderLine>> = BTreeMap::new();
     for row in sqlx::query!(
-        "SELECT id, order_id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate
+        "SELECT id, order_id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate,
+            sliced
         FROM order_line WHERE order_id = ANY($1) ORDER BY order_id, id",
         &ids,
     )
@@ -296,6 +305,7 @@ pub async fn list_firm(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<Or
             unit_price_cents: row.unit_price_cents,
             suggested_price_cents: row.suggested_price_cents,
             vat_rate: row.vat_rate,
+            sliced: row.sliced,
         })?;
         lines.entry(row.order_id).or_default().push(line);
     }
@@ -459,6 +469,7 @@ mod tests {
             unit_price_cents: 450,
             suggested_price_cents: None,
             vat_rate,
+            sliced: false,
         };
         assert!(matches!(line_from_row(row(-1, 9)), Err(Error::Corrupt(_))));
         assert!(matches!(line_from_row(row(1, 6)), Err(Error::Corrupt(_))));

@@ -345,6 +345,7 @@ fn sourdough() -> ProductInput {
         sold_online: true,
         estimated_cost: None,
         active: true,
+        sliceable: false,
     }
 }
 
@@ -8672,4 +8673,73 @@ mod refund_due {
                 .expect("outbox");
         assert_eq!(queued, 0);
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_baker_offers_slicing_on_the_product_page(pool: PgPool) {
+    let app = app(pool.clone());
+    let id = product(&pool).await.get();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let page = baker.get(&format!("/staff/products/{id}")).await;
+    page.shows(&english("product-sliceable"));
+    page.shows("id=\"sliceable\" name=\"sliceable\" value=\"ja\">");
+    assert!(!stored_product(&pool, id).await.sliceable);
+
+    let reply = baker
+        .htmx(&product_field(id, "sliceable"), &[("sliceable", "ja")])
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    reply.shows("id=\"sliceable\" name=\"sliceable\" value=\"ja\" checked>");
+    assert!(stored_product(&pool, id).await.sliceable);
+    baker.htmx(&product_field(id, "sliceable"), &[]).await;
+    assert!(!stored_product(&pool, id).await.sliceable);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_see_the_note_and_what_to_slice_escaped(pool: PgPool) {
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    sqlx::query(r#"UPDATE "order" SET note = $2 WHERE id = $1"#)
+        .bind(paid.order.id.get())
+        .bind("<b>Piet</b> haalt op & ik kom iets later")
+        .execute(&pool)
+        .await
+        .expect("note");
+    sqlx::query("UPDATE order_line SET sliced = true WHERE order_id = $1")
+        .bind(paid.order.id.get())
+        .execute(&pool)
+        .await
+        .expect("sliced");
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let escaped = "&#60;b&#62;Piet&#60;/b&#62; haalt op";
+    let note = english_with("pickup-list-note", &[("note", "x")]);
+    let note_label = note.trim_end_matches('x');
+
+    let order = counter
+        .get(&format!("/staff/orders/{}", paid.order.id.get()))
+        .await;
+    assert_eq!(order.status, StatusCode::OK, "{}", order.text);
+    order.shows(&format!(
+        "<dt>{}</dt><dd>{escaped}",
+        english("staff-order-note")
+    ));
+    order.shows("Desembrood wit, sliced");
+    order.lacks("<b>Piet");
+
+    let list = format!("/staff/bake-days/{}/pickup-list", paid.day.get());
+    let pickup = counter.get(&list).await;
+    pickup.shows("2× Desembrood wit, sliced");
+    pickup.shows(&format!("{note_label}{escaped}"));
+    pickup.lacks("<b>Piet");
+    let pdf = counter.get(&format!("{list}/pdf")).await;
+    assert_eq!(pdf.status, StatusCode::OK);
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let production = baker
+        .get(&format!("/staff/bake-days/{}/production", paid.day.get()))
+        .await;
+    production.shows(&english_with(
+        "production-sliced",
+        &[("product", "Desembrood wit"), ("n", "2")],
+    ));
 }

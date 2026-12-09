@@ -41,7 +41,11 @@
             let name = if o.erased { emph(o.name) } else { strong(o.name) }
             if o.phone == "" { name } else { stack(spacing: 4pt, name, o.phone) }
           },
-          stack(spacing: 4pt, ..o.lines),
+          {
+            let items = o.lines
+            if "note" in o { items.push(emph(o.note)) }
+            stack(spacing: 4pt, ..items)
+          },
           o.status,
         ))
         .flatten(),

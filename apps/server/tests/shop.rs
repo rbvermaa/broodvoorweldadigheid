@@ -121,9 +121,23 @@ async fn send(app: &Router, mut request: Request<Body>) -> Reply {
 fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
-        .map(|(k, v)| format!("{k}={}", v.replace('@', "%40").replace(' ', "+")))
+        .map(|(k, v)| format!("{k}={}", form_value(v)))
         .collect::<Vec<_>>()
         .join("&")
+}
+
+fn form_value(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b' ' => out.push('+'),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b',' => {
+                out.push(char::from(byte));
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 impl<'a> Browser<'a> {
@@ -1689,12 +1703,34 @@ async fn removing_from_another_drop_keeps_the_cart(pool: PgPool) {
     .await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, first.day, bread, None).await;
+    sliceable(&mut conn, bread).await;
     on_range(&mut conn, second.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", first.day.get())).await;
-    browser.add(first.day, bread, "2", None).await;
+    let id = bread.get().to_string();
+    let sliced = format!("gesneden-{id}");
+    browser
+        .post(
+            &format!("/drops/{}/mandje", first.day.get()),
+            &[
+                ("product", id.as_str()),
+                (&format!("aantal-{id}"), "2"),
+                (sliced.as_str(), "ja"),
+            ],
+            true,
+            true,
+        )
+        .await;
     browser.add(second.day, bread, "0", None).await;
     let page = browser.get(&format!("/drops/{}", first.day.get())).await;
     assert!(!page.body.contains(&dutch("cart-empty")), "{}", page.body);
+    let checkout = browser
+        .get(&format!("/drops/{}/afrekenen", first.day.get()))
+        .await;
+    assert!(
+        checkout.body.contains("<span>2 × Desem, gesneden</span>"),
+        "{}",
+        checkout.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4434,4 +4470,285 @@ async fn another_drops_page_keeps_the_pill_on_the_basket(pool: PgPool) {
         "{pill}"
     );
     assert!(pill.contains(">3</span>"), "{pill}");
+}
+
+async fn sliceable(conn: &mut PgConnection, product: ProductId) {
+    sqlx::query("UPDATE product SET sliceable = true WHERE id = $1")
+        .bind(product.get())
+        .execute(conn)
+        .await
+        .unwrap();
+}
+
+const COOKIES: Spec<'static> = Spec {
+    name: "Koekjes",
+    price: 395,
+    ..BREAD
+};
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_note_and_a_sliced_bread_reach_the_order_page_and_the_email(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let cookies = product(&mut conn, &COOKIES).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    on_range(&mut conn, drop.day, cookies, None).await;
+    sliceable(&mut conn, bread).await;
+    let (browser, menu) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    let bread_box = format!("name=\"gesneden-{}\"", bread.get());
+    assert!(menu.body.contains(&bread_box), "{}", menu.body);
+    assert!(
+        !menu
+            .body
+            .contains(&format!("name=\"gesneden-{}\"", cookies.get())),
+        "no box for a product the baker does not slice"
+    );
+
+    let day = drop.day.get();
+    let reply = browser
+        .post(
+            &format!("/drops/{day}/mandje"),
+            &[
+                ("product", &bread.get().to_string()),
+                (&format!("aantal-{}", bread.get()), "2"),
+                (&format!("gesneden-{}", bread.get()), "ja"),
+            ],
+            true,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(reply.body.contains("Desem, gesneden"), "{}", reply.body);
+    assert!(
+        reply.body.contains(&format!(
+            "id=\"mandje-gesneden-{}\" name=\"mandje-gesneden-{}\" value=\"ja\" checked",
+            bread.get(),
+            bread.get()
+        )),
+        "{}",
+        reply.body
+    );
+    let forged = browser
+        .post(
+            &format!("/drops/{day}/mandje"),
+            &[
+                ("product", &cookies.get().to_string()),
+                (&format!("aantal-{}", cookies.get()), "1"),
+                (&format!("gesneden-{}", cookies.get()), "ja"),
+            ],
+            true,
+            true,
+        )
+        .await;
+    assert!(
+        !forged.body.contains("Koekjes, gesneden"),
+        "{}",
+        forged.body
+    );
+
+    let form_page = browser.get(&format!("/drops/{day}/afrekenen")).await;
+    for expected in [
+        "<span>2 × Desem, gesneden</span>",
+        "<span>1 × Koekjes</span>",
+        "name=\"opmerking\" rows=\"3\" maxlength=\"300\"",
+    ] {
+        assert!(
+            form_page.body.contains(expected),
+            "{expected}: {}",
+            form_page.body
+        );
+    }
+    let reply = browser
+        .post(
+            &format!("/drops/{day}/bestellen"),
+            &[
+                ("naam", "Test Klant"),
+                ("email", "klant@example.org"),
+                ("ophaalmoment", &drop.slot),
+                (
+                    "opmerking",
+                    "  <script>alert(1)</script> & graag\r\nik kom iets later  ",
+                ),
+                (&format!("gesneden-{}", cookies.get()), "ja"),
+            ],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let order = only_order(&shop.pool).await;
+    assert_eq!(
+        order.note.as_deref(),
+        Some("<script>alert(1)</script> & graag\nik kom iets later")
+    );
+    let sliced: Vec<_> = order
+        .lines
+        .iter()
+        .map(|l| (l.product_id, l.qty, l.sliced))
+        .collect();
+    assert_eq!(sliced, [(bread, 2, true), (cookies, 1, false)]);
+    assert_eq!(order.total, Money::from_cents(2 * 450 + 395));
+
+    let token = token_of(&shop.pool, order.id).await;
+    let page = browser.get(&format!("/bestelling/{token}")).await;
+    for expected in [
+        "<span>2 × Desem, gesneden</span>",
+        "&#60;script&#62;alert(1)&#60;/script&#62; &#38; graag<br>ik kom iets later",
+    ] {
+        assert!(page.body.contains(expected), "{expected}: {}", page.body);
+    }
+    assert!(!page.body.contains("<script>alert"), "{}", page.body);
+
+    let id = ProviderPaymentId::new("tr_fake1").unwrap();
+    shop.mollie.pay(&id);
+    assert_eq!(webhook(&shop, "id=tr_fake1").await.status, StatusCode::OK);
+    let queued = outbox(&shop.pool).await;
+    assert_eq!(queued[0].kind, "order_confirmation");
+    for expected in [
+        "2 × Desem, gesneden: €\u{a0}9,00",
+        "> <script>alert(1)</script> & graag\n> ik kom iets later",
+    ] {
+        assert!(
+            queued[0].text_body.contains(expected),
+            "{expected}: {}",
+            queued[0].text_body
+        );
+    }
+    let html: String = sqlx::query_scalar("SELECT html_body FROM email_outbox")
+        .fetch_one(&shop.pool)
+        .await
+        .unwrap();
+    assert!(html.contains("&#60;script&#62;"), "{html}");
+    assert!(!html.contains("<script>alert"), "{html}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_note_that_is_too_long_keeps_what_was_typed(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let long = format!("  {}  ", "é".repeat(301));
+
+    let reply = browser
+        .post(
+            &format!("/drops/{}/bestellen", drop.day.get()),
+            &[
+                ("naam", "Test Klant"),
+                ("email", "klant@example.org"),
+                ("telefoon", "0600000000"),
+                ("ophaalmoment", &drop.slot),
+                ("opmerking", &long),
+            ],
+            false,
+            true,
+        )
+        .await;
+
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let error = dutch_with("checkout-error-note", &[("chars", "301"), ("max", "300")]);
+    for expected in [
+        "<p class=\"field-error\" id=\"opmerking-error\">".to_owned(),
+        error,
+        "maxlength=\"300\" autofocus aria-describedby=\"opmerking-hint opmerking-error\" aria-invalid=\"true\">"
+            .to_owned(),
+        format!(">{long}</textarea>"),
+        "<a href=\"#opmerking\">Opmerking</a>".to_owned(),
+        "value=\"Test Klant\"".to_owned(),
+        "value=\"0600000000\"".to_owned(),
+    ] {
+        assert!(reply.body.contains(&expected), "{expected}: {}", reply.body);
+    }
+    let orders: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "order""#)
+        .fetch_one(&shop.pool)
+        .await
+        .unwrap();
+    assert_eq!(orders, 0);
+    assert!(shop.mollie.created().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn slicing_is_switched_in_the_basket_without_javascript(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let cookies = product(&mut conn, &COOKIES).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    on_range(&mut conn, drop.day, cookies, None).await;
+    sliceable(&mut conn, bread).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "3", None).await;
+    browser.add(drop.day, cookies, "1", None).await;
+    let day = drop.day.get();
+    let switch = |product: ProductId, on: bool| {
+        let mut pairs = vec![
+            ("product".to_owned(), product.get().to_string()),
+            ("snijden".to_owned(), "ja".to_owned()),
+            ("bron".to_owned(), "mandje".to_owned()),
+        ];
+        if on {
+            pairs.push((
+                format!("mandje-gesneden-{}", product.get()),
+                "ja".to_owned(),
+            ));
+        }
+        pairs
+    };
+    let post = |pairs: Vec<(String, String)>| {
+        let browser = &browser;
+        async move {
+            let pairs: Vec<(&str, &str)> = pairs
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            browser
+                .post(&format!("/drops/{day}/mandje"), &pairs, false, true)
+                .await
+        }
+    };
+
+    let page = browser.get(&format!("/drops/{day}")).await;
+    assert!(
+        page.body
+            .contains(&format!("name=\"mandje-gesneden-{}\"", bread.get())),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page
+            .body
+            .contains(&format!("name=\"mandje-gesneden-{}\"", cookies.get())),
+        "{}",
+        page.body
+    );
+    let reply = post(switch(bread, true)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(reply.header(LOCATION), format!("/drops/{day}#mandje"));
+    post(switch(cookies, true)).await;
+    let checkout = browser.get(&format!("/drops/{day}/afrekenen")).await;
+    assert!(
+        checkout.body.contains("<span>3 × Desem, gesneden</span>"),
+        "the pieces stay: {}",
+        checkout.body
+    );
+    assert!(
+        checkout.body.contains("<span>1 × Koekjes</span>"),
+        "{}",
+        checkout.body
+    );
+
+    post(switch(bread, false)).await;
+    let checkout = browser.get(&format!("/drops/{day}/afrekenen")).await;
+    assert!(
+        checkout.body.contains("<span>3 × Desem</span>"),
+        "{}",
+        checkout.body
+    );
 }

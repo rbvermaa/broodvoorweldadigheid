@@ -34,6 +34,9 @@
 <li>{{ line }}</li>
 {%- endfor %}
 </ul>
+{%- if !order.note.is_empty() %}
+{% call fb::alert("info", order.note, false) %}{% endcall %}
+{%- endif %}
 <p>{{ layout.t("pickup-list-status")? }}: {% if order.picked_up %}{% call st::pill(order.status, "ok") %}{% endcall %}{% else %}{% call st::pill(order.status) %}{% endcall %}{% endif %}</p>
 <div role="status">{% if order.saved %}{% call fb::saved() %}{% endcall %}{% endif %}{% if !order.error.is_empty() %}{% call fb::alert("error", order.error) %}{% endcall %}{% endif %}</div>
 <form method="post" action="{{ order.action }}" hx-select-oob="{{ order.counts }}" hx-disabled-elt="find button[type=submit]" hx-post="{{ order.action }}" hx-target="#{{ order.anchor }}" hx-select="#{{ order.anchor }}" hx-swap="outerHTML">
