@@ -5,7 +5,16 @@
 {%- if !status.thanks.is_empty() %}
 <h2>{{ status.thanks }}</h2>
 {%- endif %}
+{%- if !status.notice.is_empty() %}
+{% call fb::alert("error", status.notice) %}{% endcall %}
+{%- endif %}
 {% call fb::alert(status.kind, status.text) %}{% endcall %}
+{%- if !status.pay_again.is_empty() %}
+<form method="post" action="{{ status.pay_again }}" data-submit-once>
+{%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
+<button type="submit" class="button button-primary">{{ layout.t("order-pay-again")? }}</button>
+</form>
+{%- endif %}
 <div class="card order-summary">
 <p class="order-summary-head"><span>{{ status.number }}</span>{% call fb::pill(status.pill, status.pill_tone) %}{% endcall %}</p>
 {% call o::lines(status.lines) %}{% endcall %}
@@ -14,6 +23,10 @@
 {% call dr::drop_facts(drop) %}{% endcall %}
 {%- endif %}
 </div>
+{%- if status.paid %}
+<p>{{ layout.t("order-paid-cannot-come")? }} <a href="/contact">{{ layout.t("order-paid-contact")? }}</a></p>
+<p>{{ layout.t("order-paid-find-again")? }} <a href="/mijn-bestellingen">{{ layout.t("order-paid-my-orders")? }}</a></p>
+{%- endif %}
 {%- if !status.again.is_empty() %}
 <p><a class="button button-primary" href="{{ status.again }}">{{ layout.t("order-again")? }}</a></p>
 {%- endif %}

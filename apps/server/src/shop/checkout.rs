@@ -84,6 +84,9 @@ struct Fields {
     donation_error: String,
     /// Filled in from the last order of a guest in this browser.
     remembered: bool,
+    /// The status page of this browser's own order that waits for payment, linked from
+    /// the hold-limit message.
+    held_order: Option<String>,
 }
 
 impl Fields {
@@ -589,16 +592,33 @@ async fn refusal(
     Some(error_text("checkout-error-form"))
 }
 
-/// Creates the Mollie payment for a new order and records it. The idempotency key comes
-/// from the order id, so a retried create cannot start a second payment. The caller
-/// holds no pool connection: the Mollie call can take seconds, so each database step
-/// takes a connection of its own and gives it back before the call.
-async fn start_payment(state: &AppState, order: &Order) -> Result<String, String> {
-    let token = {
+/// What [`start_payment`] did.
+pub(super) enum Started {
+    /// Send the customer to this Mollie checkout.
+    Pay(String),
+    /// The order cannot start a payment (any more); its status page says why.
+    Unpayable,
+}
+
+/// Creates the order's next Mollie payment and records it (F5, ADR 0074). The
+/// idempotency key comes from the order and the attempt, so a create retried after a lost
+/// answer, or sent twice at once, starts one payment, while "Betaal opnieuw" starts a new
+/// one. The caller holds no pool connection: the Mollie call can take seconds, so each
+/// database step takes a connection of its own and gives it back before the call.
+pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Started, String> {
+    let (token, next) = {
         let mut conn = state.pool.acquire().await.map_err(|err| err.to_string())?;
-        orders::order::status_token(&mut conn, order.id)
+        let token = orders::order::status_token(&mut conn, order.id)
             .await
-            .map_err(|err| err.to_string())?
+            .map_err(|err| err.to_string())?;
+        match orders::next_payment(&mut conn, state.clock.as_ref(), order.id).await {
+            Ok(next) => (token, next),
+            Err(OrderError::Unpayable(reason)) => {
+                tracing::info!(order = order.id.get(), ?reason, "no further payment");
+                return Ok(Started::Unpayable);
+            }
+            Err(err) => return Err(err.to_string()),
+        }
     };
     let mut args = FluentArgs::new();
     args.set("number", order.number.to_string());
@@ -614,8 +634,7 @@ async fn start_payment(state: &AppState, order: &Order) -> Result<String, String
         order: order.id,
         methods: PaymentMethod::ALL.to_vec(),
         idempotency_key: Some(
-            IdempotencyKey::new(format!("order-{}-payment", order.id.get()))
-                .map_err(|err| err.to_string())?,
+            IdempotencyKey::new(next.idempotency_key(order.id)).map_err(|err| err.to_string())?,
         ),
     };
     let created = state
@@ -633,7 +652,14 @@ async fn start_payment(state: &AppState, order: &Order) -> Result<String, String
     )
     .await
     .map_err(|err| err.to_string())?;
-    Ok(created.checkout_url)
+    // An earlier payment may have completed while Mollie created this one.
+    let current = orders::order::get(&mut conn, order.id)
+        .await
+        .map_err(|err| err.to_string())?;
+    if current.status != OrderStatus::PendingPayment {
+        return Ok(Started::Unpayable);
+    }
+    Ok(Started::Pay(created.checkout_url))
 }
 
 /// The checkout page with "betalen lukt nu even niet", on a fresh connection.
@@ -824,7 +850,11 @@ pub async fn submit(
                     text: text(&state, "checkout-error-replace-deadline", None),
                 })
             } else {
-                refusal(&state, &mut conn, &err, &mut form).await
+                let message = refusal(&state, &mut conn, &err, &mut form).await;
+                if matches!(err, OrderError::TooManyHolds) {
+                    form.held_order = own_held_order(&state, &mut conn, &session).await;
+                }
+                message
             };
             return render_page(
                 &state,
@@ -844,12 +874,16 @@ pub async fn submit(
         tracing::warn!(error = %err, "cannot forget the replaced order");
     }
     remember_guest_order(&session, order.id).await;
+    if let Err(err) = session.insert(HELD_KEY, order.id.get()).await {
+        tracing::warn!(error = %err, "cannot remember the held order");
+    }
     std::mem::drop(conn);
     if let Err(err) = save_cart(&session, &Cart::new(day)).await {
         tracing::warn!(error = %err, "cannot empty the cart");
     }
     match start_payment(&state, &order).await {
-        Ok(checkout_url) => Redirect::to(&checkout_url).into_response(),
+        Ok(Started::Pay(checkout_url)) => Redirect::to(&checkout_url).into_response(),
+        Ok(Started::Unpayable) => status_page_of(&state, &session, &order).await,
         Err(err) => {
             tracing::error!(error = %err, order = order.id.get(), "cannot start the payment");
             if let Err(err) = save_cart(&session, &cart).await {
@@ -978,18 +1012,73 @@ async fn retry_payment(
     form: Fields,
 ) -> Response {
     match start_payment(state, order).await {
-        Ok(checkout_url) => {
+        Ok(started) => {
             if let Err(err) = session.remove::<i64>(UNPAID_KEY).await {
                 tracing::warn!(error = %err, "cannot forget the unpaid order");
             }
-            if let Err(err) = save_cart(session, &Cart::new(drop.bake_day_id)).await {
-                tracing::warn!(error = %err, "cannot empty the cart");
+            match started {
+                Started::Pay(checkout_url) => {
+                    if let Err(err) = save_cart(session, &Cart::new(drop.bake_day_id)).await {
+                        tracing::warn!(error = %err, "cannot empty the cart");
+                    }
+                    Redirect::to(&checkout_url).into_response()
+                }
+                Started::Unpayable => status_page_of(state, session, order).await,
             }
-            Redirect::to(&checkout_url).into_response()
         }
         Err(err) => {
             tracing::error!(error = %err, order = order.id.get(), "cannot start the payment");
             payment_unavailable(state, session, (drop, cart), form).await
+        }
+    }
+}
+
+/// [`to_status_page`] on a connection of its own, for a handler that holds none.
+async fn status_page_of(state: &AppState, session: &Session, order: &Order) -> Response {
+    let mut conn = match state.pool.acquire().await {
+        Ok(conn) => conn,
+        Err(err) => return server_error(state, "no database connection", &err),
+    };
+    to_status_page(state, &mut conn, session, order).await
+}
+
+/// The last order placed in this browser, whatever the login, so the hold-limit message can
+/// link to it. Only the id is kept.
+const HELD_KEY: &str = "held_order";
+
+/// The status page of the last order this browser placed, while it waits for payment
+/// within its hold. Never an order found by the email address in the form, which anyone
+/// can type.
+async fn own_held_order(
+    state: &AppState,
+    conn: &mut PgConnection,
+    session: &Session,
+) -> Option<String> {
+    let id = match session.get::<i64>(HELD_KEY).await {
+        Ok(id) => OrderId::new(id?),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot read the held order");
+            return None;
+        }
+    };
+    let order = match orders::order::get(conn, id).await {
+        Ok(order) => order,
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot load the held order");
+            return None;
+        }
+    };
+    let now = state.clock.now();
+    if order.status != OrderStatus::PendingPayment
+        || order.hold_expires_at.is_none_or(|hold| now >= hold)
+    {
+        return None;
+    }
+    match orders::order::status_token(conn, id).await {
+        Ok(token) => Some(format!("/bestelling/{token}")),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot load the status token");
+            None
         }
     }
 }

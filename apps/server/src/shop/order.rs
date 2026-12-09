@@ -1,12 +1,14 @@
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Redirect, Response};
 use domain::{PaymentStatus, ProviderPaymentId};
 use i18n::{Amsterdam, FluentArgs};
-use orders::{CancelReason, Order, OrderDetails, OrderStatus};
+use orders::{CancelReason, Order, OrderDetails, OrderStatus, RefundReason, Unpayable};
 use sqlx::PgConnection;
+use tower_sessions::Session;
 
+use super::checkout::{Started, start_payment};
 use super::{datetime, drop_path, server_error, short_date};
 use crate::account::{status_id, status_tone};
 use crate::components::{self, DropCharity, DropPickup, SummaryLine};
@@ -18,6 +20,7 @@ use crate::state::AppState;
 enum Shown {
     Waiting,
     Paid,
+    /// The latest payment failed, was cancelled or expired; the hold still runs.
     Failed,
     Expired,
     Cancelled,
@@ -26,17 +29,6 @@ enum Shown {
 }
 
 impl Shown {
-    const fn text_id(self) -> &'static str {
-        match self {
-            Self::Waiting => "order-status-waiting",
-            Self::Paid => "order-status-paid",
-            Self::Failed => "order-status-failed",
-            Self::Expired => "order-status-expired",
-            Self::Cancelled => "order-status-cancelled",
-            Self::Refund => "order-status-refund",
-        }
-    }
-
     const fn alert(self) -> &'static str {
         match self {
             Self::Waiting => "info",
@@ -45,6 +37,24 @@ impl Shown {
             Self::Cancelled | Self::Refund => "warning",
         }
     }
+}
+
+/// Whether the page offers "Betaal opnieuw" (ADR 0074).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    Offered,
+    /// The order has started as many payments as it may.
+    Exhausted,
+    No,
+}
+
+struct Situation {
+    shown: Shown,
+    retry: Retry,
+    /// A second payment came in for the paid order and goes back.
+    paid_twice: bool,
+    /// Payments that are still open at Mollie, for a lookup when the webhook is late.
+    outstanding: Vec<String>,
 }
 
 #[derive(Template)]
@@ -70,24 +80,32 @@ struct StatusView {
     pill_tone: &'static str,
     kind: &'static str,
     text: String,
+    /// Why the last action did not work, such as Mollie being down; empty for none.
+    notice: String,
     thanks: String,
     lines: Vec<SummaryLine>,
     total_cents: i64,
     /// When and where to pick up, and the charity; only for an order that is still on.
     pickup: Option<components::Drop>,
+    /// Where "Betaal opnieuw" posts; empty when the order cannot be paid again.
+    pay_again: String,
     again: String,
+    /// The lines after a payment: what to do if you cannot come, and where to find the
+    /// order again.
+    paid: bool,
 }
 
-async fn shown(
+async fn situation(
     conn: &mut PgConnection,
     state: &AppState,
     order: &Order,
-) -> Result<(Shown, Option<(String, PaymentStatus)>), orders::Error> {
-    let latest = orders::latest_payment_status(conn, order.id).await?;
+) -> Result<Situation, orders::Error> {
+    let payments = orders::payments_of(conn, order.id).await?;
+    let mut retry = Retry::No;
     let shown = match order.status {
         OrderStatus::Paid | OrderStatus::Confirmed | OrderStatus::PickedUp => Shown::Paid,
         OrderStatus::Cancelled | OrderStatus::Refunded => {
-            if matches!(latest, Some((_, PaymentStatus::Paid))) {
+            if payments.iter().any(|p| p.status == PaymentStatus::Paid) {
                 Shown::Refund
             } else if order.cancel_reason == Some(CancelReason::HoldExpired) {
                 Shown::Expired
@@ -95,84 +113,194 @@ async fn shown(
                 Shown::Cancelled
             }
         }
-        OrderStatus::PendingPayment => match latest.as_ref().map(|(_, status)| *status) {
-            Some(PaymentStatus::Failed | PaymentStatus::Canceled) => Shown::Failed,
-            Some(PaymentStatus::Expired) => Shown::Expired,
-            _ if order
-                .hold_expires_at
-                .is_none_or(|hold| state.clock.now() >= hold) =>
-            {
-                Shown::Expired
+        OrderStatus::PendingPayment => {
+            match orders::payability(conn, order, state.clock.now()).await? {
+                Err(Unpayable::HoldExpired) => Shown::Expired,
+                Err(Unpayable::DayFinal) => Shown::Cancelled,
+                Err(Unpayable::Settling | Unpayable::NotPending) => Shown::Waiting,
+                next => {
+                    retry = if next.is_ok() {
+                        Retry::Offered
+                    } else {
+                        Retry::Exhausted
+                    };
+                    match payments.last().map(|p| p.status) {
+                        Some(
+                            PaymentStatus::Failed
+                            | PaymentStatus::Canceled
+                            | PaymentStatus::Expired,
+                        ) => Shown::Failed,
+                        _ => Shown::Waiting,
+                    }
+                }
             }
-            _ => Shown::Waiting,
-        },
+        }
     };
-    Ok((shown, latest))
+    Ok(Situation {
+        shown,
+        retry,
+        paid_twice: shown == Shown::Paid
+            && payments
+                .iter()
+                .any(|p| p.refund_reason == Some(RefundReason::PaidTwice)),
+        outstanding: payments
+            .into_iter()
+            .filter(|p| {
+                matches!(
+                    p.status,
+                    PaymentStatus::Open | PaymentStatus::Pending | PaymentStatus::Authorized
+                )
+            })
+            .map(|p| p.reference)
+            .collect(),
+    })
+}
+
+/// How one answer of the status page is shown.
+struct Answer<'a> {
+    token: &'a str,
+    /// An htmx poll gets only the status block.
+    polled: bool,
+    csrf: String,
+    notice: String,
+    code: StatusCode,
 }
 
 /// The order's status page after paying, at `/bestelling/<status token>`. htmx polls it
-/// while the payment is open. A full load also asks Mollie while the latest payment is
-/// still outstanding, whatever the order shows, in case its webhook has not arrived (yet):
-/// a payment completed after the hold must still be recorded as refund due. At most one
-/// lookup per payment per [`super::PaymentLookups::GAP`].
+/// while the payment is open. A full load also asks Mollie about every payment of the
+/// order that is still outstanding, whatever the order shows, in case its webhook has not
+/// arrived (yet): a payment completed after the hold, or a second payment of a paid
+/// order, must still be recorded as refund due. At most one lookup per payment per
+/// [`super::PaymentLookups::GAP`].
 pub async fn page(
     State(state): State<AppState>,
     Path(token): Path<String>,
+    session: Session,
     headers: HeaderMap,
 ) -> Response {
     let polled = headers.contains_key("hx-request");
+    let csrf = match crate::csrf::token(&session).await {
+        Ok(csrf) => csrf,
+        Err(err) => return server_error(&state, "cannot read the session", &err),
+    };
     let mut conn = match state.pool.acquire().await {
         Ok(conn) => conn,
         Err(err) => return server_error(&state, "no database connection", &err),
     };
-    let mut order = match orders::order::by_status_token(&mut conn, &token).await {
+    let order = match orders::order::by_status_token(&mut conn, &token).await {
         Ok(order) => order,
         Err(orders::Error::NotFound) => return pages::error(&state, StatusCode::NOT_FOUND),
         Err(err) => return server_error(&state, "cannot load the order", &err),
     };
-    let (mut status, latest) = match shown(&mut conn, &state, &order).await {
-        Ok(shown) => shown,
-        Err(err) => return server_error(&state, "cannot load the payment", &err),
-    };
-    if !polled
-        && let Some((reference, payment)) = latest
-        && matches!(
-            payment,
-            PaymentStatus::Open | PaymentStatus::Pending | PaymentStatus::Authorized
-        )
-        && state.payment_lookups.claim(&reference, state.clock.now())
-        && let Ok(id) = ProviderPaymentId::new(reference)
-    {
-        drop(conn);
-        if let Err(err) = super::settle(&state, &id).await {
-            tracing::warn!(error = %err, "cannot ask Mollie about the payment");
+    if !polled {
+        let outstanding = match situation(&mut conn, &state, &order).await {
+            Ok(situation) => situation.outstanding,
+            Err(err) => return server_error(&state, "cannot load the payment", &err),
+        };
+        let now = state.clock.now();
+        let ask: Vec<ProviderPaymentId> = outstanding
+            .into_iter()
+            .filter(|reference| state.payment_lookups.claim(reference, now))
+            .filter_map(|reference| ProviderPaymentId::new(reference).ok())
+            .collect();
+        if !ask.is_empty() {
+            drop(conn);
+            for id in &ask {
+                if let Err(err) = super::settle(&state, id).await {
+                    tracing::warn!(error = %err, "cannot ask Mollie about the payment");
+                }
+            }
+            conn = match state.pool.acquire().await {
+                Ok(conn) => conn,
+                Err(err) => return server_error(&state, "no database connection", &err),
+            };
         }
-        conn = match state.pool.acquire().await {
+    }
+    let answer = Answer {
+        token: &token,
+        polled,
+        csrf,
+        notice: String::new(),
+        code: StatusCode::OK,
+    };
+    render(&state, &mut conn, order.id, answer).await
+}
+
+/// "Betaal opnieuw" (F5, ADR 0074): a new payment for an order that still waits for
+/// payment within its hold, and on to Mollie. Whoever has the status link may press it,
+/// as they may see the page; the checkout rate limit applies. An order that cannot be
+/// paid again goes back to its page, which says why.
+pub async fn pay_again(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    session: Session,
+) -> Response {
+    let csrf = match crate::csrf::token(&session).await {
+        Ok(csrf) => csrf,
+        Err(err) => return server_error(&state, "cannot read the session", &err),
+    };
+    let order = {
+        let mut conn = match state.pool.acquire().await {
             Ok(conn) => conn,
             Err(err) => return server_error(&state, "no database connection", &err),
         };
-        order = match orders::order::get(&mut conn, order.id).await {
+        match orders::order::by_status_token(&mut conn, &token).await {
             Ok(order) => order,
+            Err(orders::Error::NotFound) => return pages::error(&state, StatusCode::NOT_FOUND),
             Err(err) => return server_error(&state, "cannot load the order", &err),
-        };
-        status = match shown(&mut conn, &state, &order).await {
-            Ok((status, _)) => status,
-            Err(err) => return server_error(&state, "cannot load the payment", &err),
-        };
+        }
+    };
+    match start_payment(&state, &order).await {
+        Ok(Started::Pay(checkout_url)) => Redirect::to(&checkout_url).into_response(),
+        Ok(Started::Unpayable) => Redirect::to(&format!("/bestelling/{token}")).into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, order = order.id.get(), "cannot start the payment");
+            let mut conn = match state.pool.acquire().await {
+                Ok(conn) => conn,
+                Err(err) => return server_error(&state, "no database connection", &err),
+            };
+            let answer = Answer {
+                token: &token,
+                polled: false,
+                csrf,
+                notice: state
+                    .i18n
+                    .t("checkout-error-payment", None)
+                    .unwrap_or_default(),
+                code: StatusCode::SERVICE_UNAVAILABLE,
+            };
+            render(&state, &mut conn, order.id, answer).await
+        }
     }
-    let details = match orders::details(&mut conn, order.id).await {
+}
+
+async fn render(
+    state: &AppState,
+    conn: &mut PgConnection,
+    id: domain::OrderId,
+    answer: Answer<'_>,
+) -> Response {
+    let order = match orders::order::get(conn, id).await {
+        Ok(order) => order,
+        Err(err) => return server_error(state, "cannot load the order", &err),
+    };
+    let situation = match situation(conn, state, &order).await {
+        Ok(situation) => situation,
+        Err(err) => return server_error(state, "cannot load the payment", &err),
+    };
+    let details = match orders::details(conn, order.id).await {
         Ok(details) => details,
-        Err(err) => return server_error(&state, "cannot load the order lines", &err),
+        Err(err) => return server_error(state, "cannot load the order lines", &err),
     };
-    let view = match status_view(&state, &details, status, &token) {
+    let view = match status_view(state, &details, &situation, &answer) {
         Ok(view) => view,
-        Err(err) => return server_error(&state, "cannot show the order", &err),
+        Err(err) => return server_error(state, "cannot show the order", &err),
     };
-    let layout = Layout::new(&state);
-    if polled {
+    let layout = Layout::new(state).with_csrf_token(answer.csrf);
+    if answer.polled {
         pages::render(
-            &state,
-            StatusCode::OK,
+            state,
+            answer.code,
             &StatusFragment {
                 layout,
                 status: view,
@@ -180,8 +308,8 @@ pub async fn page(
         )
     } else {
         pages::render(
-            &state,
-            StatusCode::OK,
+            state,
+            answer.code,
             &OrderPage {
                 layout,
                 status: view,
@@ -190,15 +318,40 @@ pub async fn page(
     }
 }
 
+/// The message under the order number: what happened and, while the hold runs, until
+/// when the bread is reserved.
+fn status_text(
+    t: &i18n::Translator,
+    order: &Order,
+    situation: &Situation,
+) -> Result<String, i18n::I18nError> {
+    let id = match (situation.shown, situation.retry) {
+        (Shown::Waiting, Retry::Offered) => "order-status-open",
+        (Shown::Waiting, _) => "order-status-waiting",
+        (Shown::Paid, _) => "order-status-paid",
+        (Shown::Failed, Retry::Offered) => "order-status-failed",
+        (Shown::Failed, _) => "order-status-failed-limit",
+        (Shown::Expired, _) => "order-status-expired",
+        (Shown::Cancelled, _) => "order-status-cancelled",
+        (Shown::Refund, _) => "order-status-refund",
+    };
+    let mut args = FluentArgs::new();
+    if let Some(hold) = order.hold_expires_at {
+        args.set("time", Amsterdam::new().time(hold));
+    }
+    t.t(id, Some(&args))
+}
+
 fn status_view(
     state: &AppState,
     details: &OrderDetails,
-    shown: Shown,
-    token: &str,
+    situation: &Situation,
+    answer: &Answer<'_>,
 ) -> Result<StatusView, i18n::I18nError> {
     let t = &state.i18n;
     let order = &details.order;
-    let pill = if matches!(shown, Shown::Failed | Shown::Expired) {
+    let shown = situation.shown;
+    let pill = if matches!(shown, Shown::Expired) {
         OrderStatus::Cancelled
     } else {
         order.status
@@ -212,7 +365,7 @@ fn status_view(
             super::summary_line(t, line.qty, name, i18n::money(amount))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let pickup = if matches!(shown, Shown::Waiting | Shown::Paid) {
+    let pickup = if matches!(shown, Shown::Waiting | Shown::Paid | Shown::Failed) {
         let zone = Amsterdam::new();
         let (starts, ends) = (details.pickup.starts, details.pickup.ends);
         let day = short_date(t, zone.date(starts), zone.date(state.clock.now()));
@@ -242,9 +395,15 @@ fn status_view(
     } else {
         String::new()
     };
+    let mut text = status_text(t, order, situation)?;
+    if situation.paid_twice {
+        text = format!("{text} {}", t.t("order-status-paid-twice", None)?);
+    }
+    let offered =
+        situation.retry == Retry::Offered && matches!(shown, Shown::Waiting | Shown::Failed);
     Ok(StatusView {
         poll: if shown == Shown::Waiting {
-            format!("/bestelling/{token}")
+            format!("/bestelling/{}", answer.token)
         } else {
             String::new()
         },
@@ -252,15 +411,24 @@ fn status_view(
         pill: t.t(status_id(pill), None)?,
         pill_tone: status_tone(pill).map_or("", components::Tone::name),
         kind: shown.alert(),
-        text: t.t(shown.text_id(), None)?,
+        text,
+        notice: answer.notice.clone(),
         thanks,
         lines,
         total_cents: order.total.cents(),
         pickup,
-        again: if matches!(shown, Shown::Failed | Shown::Expired | Shown::Refund) {
+        pay_again: if offered {
+            format!("/bestelling/{}/betalen", answer.token)
+        } else {
+            String::new()
+        },
+        again: if matches!(shown, Shown::Expired | Shown::Refund)
+            || (shown == Shown::Failed && situation.retry == Retry::Exhausted)
+        {
             drop_path(order.bake_day_id)
         } else {
             String::new()
         },
+        paid: shown == Shown::Paid,
     })
 }
