@@ -4,7 +4,7 @@ expression: "format!(\"To: {}\\nCc: {}\\nSubject: {}\\n\\n{}\", email.to,\nemail
 ---
 To: inkoop@dehoek.example
 Cc: factuur@dehoek.example
-Subject: Je bestelling 2026-0043 op rekening is bevestigd
+Subject: Bestelling 2026-0043 op rekening: ophalen za 5 dec 11:00–12:00
 
 Bedankt voor je bestelling!
 

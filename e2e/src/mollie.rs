@@ -270,10 +270,19 @@ impl MockMollie {
 
     /// The customer paid at Mollie. False for an unknown payment.
     pub fn pay(&self, id: &str) -> bool {
+        self.set_status(id, "paid")
+    }
+
+    /// The customer's bank refused the payment. False for an unknown payment.
+    pub fn fail(&self, id: &str) -> bool {
+        self.set_status(id, "failed")
+    }
+
+    fn set_status(&self, id: &str, status: &'static str) -> bool {
         let mut inner = self.lock();
         match inner.payments.iter_mut().find(|p| p.id == id) {
             Some(payment) => {
-                payment.status = "paid";
+                payment.status = status;
                 true
             }
             None => false,

@@ -72,6 +72,7 @@ impl Ctx {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     BuyALoaf,
+    PayAgain,
     StaffBakeDay,
     CustomerLogin,
     StaffEmailLogin,
@@ -90,8 +91,9 @@ pub enum Flow {
 }
 
 impl Flow {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::BuyALoaf,
+        Self::PayAgain,
         Self::StaffBakeDay,
         Self::CustomerLogin,
         Self::StaffEmailLogin,
@@ -113,6 +115,7 @@ impl Flow {
     pub fn name(self) -> &'static str {
         match self {
             Self::BuyALoaf => "buy a loaf, pay and get the confirmation (F4, F5, F9)",
+            Self::PayAgain => "a failed payment is paid again from the order page (F5)",
             Self::StaffBakeDay => "staff plan a bake day and open it for ordering (F1)",
             Self::CustomerLogin => "a customer signs in with a magic link and out again",
             Self::StaffEmailLogin => {
@@ -168,6 +171,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
     let driver = firefox(&ctx.webdriver, flow.window()).await?;
     let result = match flow {
         Flow::BuyALoaf => buy_a_loaf(ctx, &driver).await,
+        Flow::PayAgain => pay_again(ctx, &driver).await,
         Flow::StaffBakeDay => staff_bake_day(ctx, &driver).await,
         Flow::CustomerLogin => customer_login(ctx, &driver).await,
         Flow::StaffEmailLogin => staff_email_login(ctx, &driver).await,
@@ -215,8 +219,9 @@ async fn kitchen_traces_shown(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error
 }
 
 /// Orders two loaves on `drop` as `email` (typed as 3, then one less with the stepper),
-/// with `donation` as the donation choice if given, pays in the mock and sends the webhook. With `audit`, it opens the drop from the
-/// Bread Drops list, and axe-core checks the home page, that list, the drop and checkout.
+/// with `donation` as the donation choice if given, pays in the mock and sends the webhook.
+/// With `audit`, it opens the drop from the Bread Drops list, and axe-core checks the home
+/// page, that list, the drop and checkout.
 async fn order_and_pay(
     ctx: &Ctx,
     driver: &WebDriver,
@@ -225,6 +230,31 @@ async fn order_and_pay(
     donation: Option<&str>,
     audit: bool,
 ) -> Result<Paid, Error> {
+    let (order, payment) = to_mollie(ctx, driver, drop, email, donation, audit).await?;
+    let id = payment.id.as_str();
+    ctx.mollie.pay(id);
+    let status = ctx.mollie.notify(id, &ctx.server).await?;
+    if status != 200 {
+        return Err(format!("the webhook answered {status}").into());
+    }
+    // Checked before any status page opens: that page asks Mollie itself and would settle
+    // the payment even if the webhook did not.
+    let after = ctx.order_status(order).await?;
+    if after != OrderStatus::Paid {
+        return Err(format!("after the webhook the order is {after:?}").into());
+    }
+    Ok(Paid { order, payment })
+}
+
+/// [`order_and_pay`] up to Mollie's checkout: the order and its payment in the mock.
+async fn to_mollie(
+    ctx: &Ctx,
+    driver: &WebDriver,
+    drop: &OpenDrop,
+    email: &str,
+    donation: Option<&str>,
+    audit: bool,
+) -> Result<(i64, Payment), Error> {
     if audit {
         driver.goto(ctx.url("/")).await?;
         axe(ctx, driver, "home").await?;
@@ -302,19 +332,7 @@ async fn order_and_pay(
         .get("order_id")
         .and_then(Value::as_i64)
         .ok_or("the payment has no order_id")?;
-
-    ctx.mollie.pay(id);
-    let status = ctx.mollie.notify(id, &ctx.server).await?;
-    if status != 200 {
-        return Err(format!("the webhook answered {status}").into());
-    }
-    // Checked before any status page opens: that page asks Mollie itself and would settle
-    // the payment even if the webhook did not.
-    let after = ctx.order_status(order).await?;
-    if after != OrderStatus::Paid {
-        return Err(format!("after the webhook the order is {after:?}").into());
-    }
-    Ok(Paid { order, payment })
+    Ok((order, payment))
 }
 
 /// The confirmation email of `order`: recipient, subject and text.
@@ -359,19 +377,21 @@ async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let Paid { order, payment } = order_and_pay(ctx, driver, &drop, &email, None, true).await?;
     let (to, subject, body) = confirmation(ctx, order).await?;
     let mut conn = ctx.pool.acquire().await?;
-    let number = orders::order::get(&mut conn, OrderId::new(order))
-        .await?
-        .number;
+    let details = orders::details(&mut conn, OrderId::new(order)).await?;
+    let zone = i18n::Amsterdam::new();
+    let (starts, ends) = (details.pickup.starts, details.pickup.ends);
+    let mut args = FluentArgs::new();
+    args.set("number", details.order.number.to_string());
+    args.set("day", ctx.i18n.short_date(zone.date(starts)));
+    args.set("range", zone.time_range(starts, ends)?);
     let checks = [
         (to == email, "is sent to the customer"),
         (
             subject
-                == ctx.t_with(
-                    "email-order-confirmation-subject",
-                    "number",
-                    number.to_string(),
-                )?,
-            "names the order number",
+                == ctx
+                    .i18n
+                    .t("email-order-confirmation-subject", Some(&args))?,
+            "names the order number and the pickup",
         ),
         (
             body.contains(&ctx.t_with("email-greeting", "name", CUSTOMER_NAME.to_owned())?),
@@ -392,6 +412,53 @@ async fn buy_a_loaf(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
         .await?;
     wait_for_text(driver, "#bestelstatus", &ctx.t("order-status-paid")?).await?;
     axe(ctx, driver, "order status").await
+}
+
+async fn pay_again(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let drop = seed::open_drop(&ctx.pool).await?;
+    let email = seed::customer_email("opnieuw");
+    let (order, first) = to_mollie(ctx, driver, &drop, &email, None, false).await?;
+    ctx.mollie.fail(&first.id);
+    let status = ctx.mollie.notify(&first.id, &ctx.server).await?;
+    if status != 200 {
+        return Err(format!("the webhook answered {status}").into());
+    }
+    driver
+        .goto(on_server(&first.redirect_url, &ctx.server)?.as_str())
+        .await?;
+    wait_for_text(driver, "#bestelstatus button", &ctx.t("order-pay-again")?).await?;
+    axe(ctx, driver, "failed payment").await?;
+    let submitted = driver
+        .find(By::Css("#bestelstatus form button[type=submit]"))
+        .await?
+        .click()
+        .await;
+    let checkout = match wait_for("the second Mollie checkout", || async {
+        let url = driver.current_url().await?;
+        Ok(checkout_url(url.as_str()))
+    })
+    .await
+    {
+        Ok(url) => url,
+        Err(err) => return Err(submitted.err().map_or(err, Into::into)),
+    };
+    let second = checkout.trim_start_matches(CHECKOUT_BASE);
+    if second == first.id {
+        return Err("paying again reused the failed payment".into());
+    }
+    ctx.mollie.pay(second);
+    let status = ctx.mollie.notify(second, &ctx.server).await?;
+    if status != 200 {
+        return Err(format!("the webhook answered {status}").into());
+    }
+    let after = ctx.order_status(order).await?;
+    if after != OrderStatus::Paid {
+        return Err(format!("after the second payment the order is {after:?}").into());
+    }
+    driver
+        .goto(on_server(&first.redirect_url, &ctx.server)?.as_str())
+        .await?;
+    wait_for_text(driver, "#bestelstatus", &ctx.t("order-status-paid")?).await
 }
 
 async fn staff_bake_day(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
