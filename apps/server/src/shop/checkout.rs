@@ -335,6 +335,7 @@ async fn render_page(
         Err(err) => return server_error(state, "cannot list charities", &err),
     };
     let (invalid, focus, pickup_focus) = invalid_fields(state, &form, &windows);
+    let pieces = super::pieces(cart);
     let page = drop_view(state, drop, false).and_then(|view| {
         let cart = cart::view(
             state,
@@ -350,7 +351,7 @@ async fn render_page(
         Ok(CheckoutPage {
             layout: Layout::new(state)
                 .with_csrf_token(token)
-                .with_basket("#mandje"),
+                .with_basket(pieces),
             drop: view,
             action: format!("{}/bestellen", drop_path(drop.bake_day_id)),
             pay_label: text(state, "checkout-pay", Some(&args)),

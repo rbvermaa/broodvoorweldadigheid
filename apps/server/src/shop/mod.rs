@@ -247,6 +247,20 @@ pub(crate) async fn session_cart(session: &Session) -> Option<orders::Cart> {
     }
 }
 
+/// The pieces in `cart`, for the basket link in the shop menu.
+pub(crate) fn pieces(cart: &orders::Cart) -> i64 {
+    cart.lines().map(|(_, line)| i64::from(line.qty)).sum()
+}
+
+/// The bake day of the session's basket and the pieces in it; `None` without one. Reads
+/// nothing for a visitor without a session cookie.
+pub(crate) async fn session_basket(session: &Session) -> Option<(BakeDayId, i64)> {
+    session_cart(session)
+        .await
+        .filter(|cart| !cart.is_empty())
+        .map(|cart| (cart.bake_day(), pieces(&cart)))
+}
+
 pub(crate) async fn save_cart(
     session: &Session,
     cart: &orders::Cart,

@@ -783,7 +783,7 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
         "<form class=\"card form-stack\" id=\"afrekenen\" method=\"post\"",
         "<section class=\"card order-summary\" id=\"mandje\" aria-labelledby=\"mandje-titel\">",
         "<span>2 × Donatiebrood</span><span class=\"order-line-amount\">€\u{a0}25,00</span>",
-        "<a class=\"site-nav-basket\" href=\"#mandje\">",
+        "<a class=\"site-nav-basket\" id=\"mandje-link\" href=\"#mandje\">",
         "id=\"naam\" name=\"naam\" value=\"\" required>",
         "id=\"email\" name=\"email\" value=\"\" aria-describedby=\"email-hint\" required>",
         "id=\"telefoon\" name=\"telefoon\" value=\"\" aria-describedby=\"telefoon-hint\">",
@@ -2235,7 +2235,7 @@ async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool:
     );
     let header = &html[..html.find("</header>").expect("header")];
     assert!(
-        header.contains("<a class=\"site-nav-basket\" href=\"#mandje\">"),
+        header.contains("<a class=\"site-nav-basket\" id=\"mandje-link\" href=\"#mandje\">"),
         "{header}"
     );
     assert!(header.contains(&dutch("site-nav-basket")), "{header}");
@@ -2250,15 +2250,17 @@ async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool:
     assert!(split < grid && grid < cart, "{html}");
 
     let tile = tile_of(&html, "Desem");
+    let id = bread.get();
     assert!(
-        tile.starts_with("<article class=\"product-tile\">"),
+        tile.starts_with(&format!(
+            "<article class=\"product-tile\" id=\"product-{id}\">"
+        )),
         "{tile}"
     );
     assert!(
         tile.contains("<div class=\"product-photo\" aria-hidden=\"true\">"),
         "{tile}"
     );
-    let id = bread.get();
     assert!(
         tile.contains(&format!(
             "<input class=\"stepper-value\" type=\"number\" inputmode=\"numeric\" id=\"aantal-{id}\" name=\"aantal-{id}\" value=\"1\" min=\"0\" max=\"5\">"
@@ -2281,12 +2283,14 @@ async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool:
     );
     assert!(buy.contains("class=\"stepper\""), "{buy}");
     assert!(
-        tile.contains("<form class=\"product-order\" method=\"post\""),
+        tile.contains(&format!(
+            "<form class=\"product-order\" id=\"bestel-{id}\" method=\"post\""
+        )),
         "{tile}"
     );
     assert!(
         tile.contains(&format!(
-            "<button type=\"submit\" class=\"button button-primary\"><span class=\"button-label\">{}</span></button>",
+            "<button type=\"submit\" class=\"button button-primary\" id=\"knop-{id}\"><span class=\"button-label\">{}</span></button>",
             dutch("product-add")
         )),
         "{tile}"
@@ -2336,7 +2340,10 @@ async fn a_sold_out_product_shows_a_pill_and_cannot_be_ordered(pool: PgPool) {
     let (_, reply) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
     let tile = tile_of(&reply.body, "Desem");
     assert!(
-        tile.starts_with("<article class=\"product-tile product-tile-sold-out\">"),
+        tile.starts_with(&format!(
+            "<article class=\"product-tile product-tile-sold-out\" id=\"product-{}\">",
+            bread.get()
+        )),
         "{tile}"
     );
     assert!(
@@ -3343,4 +3350,428 @@ async fn signing_in_forgets_the_guest_details_and_no_checkout_is_cached(pool: Pg
         "the guest's details went with the sign-in, also when the login ends without a sign-out: {}",
         page.body
     );
+}
+
+fn dutch_count(id: &str, n: i64) -> String {
+    let mut fluent = FluentArgs::new();
+    fluent.set("n", n);
+    Translator::dutch().unwrap().t(id, Some(&fluent)).unwrap()
+}
+
+/// The part of an htmx answer that htmx swaps in out of band at the element `id`.
+fn oob<'a>(body: &'a str, tag: &str, id: &str) -> &'a str {
+    let at = body
+        .match_indices(&format!("<{tag} "))
+        .map(|(at, _)| at)
+        .find(|at| {
+            let open = &body[*at..*at + body[*at..].find('>').unwrap()];
+            open.contains(&format!(" id=\"{id}\"")) && open.contains("hx-swap-oob=")
+        })
+        .unwrap_or_else(|| panic!("no out-of-band {tag}#{id}:\n{body}"));
+    let end = body[at..].find(&format!("</{tag}>")).expect("closed") + at;
+    &body[at..end]
+}
+
+/// The cart panel at the start of an htmx answer.
+fn panel(body: &str) -> &str {
+    let body = body.trim_start();
+    assert!(
+        body.starts_with("<section class=\"cart\" id=\"mandje\""),
+        "{body}"
+    );
+    &body[..body.find("</section>").expect("panel end")]
+}
+
+/// Removes `product` with the panel's own button.
+async fn remove_in_panel(
+    browser: &Browser<'_>,
+    day: BakeDayId,
+    product: ProductId,
+    htmx: bool,
+) -> Reply {
+    let id = product.get().to_string();
+    let qty = format!("aantal-{id}");
+    browser
+        .post(
+            &format!("/drops/{}/mandje", day.get()),
+            &[
+                ("product", id.as_str()),
+                (qty.as_str(), "0"),
+                ("bron", "mandje"),
+            ],
+            htmx,
+            true,
+        )
+        .await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_htmx_add_answers_in_the_tile_the_pill_and_the_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    let id = bread.get();
+
+    let reply = browser.add(drop.day, bread, "2", None).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let cart = panel(&reply.body);
+    assert!(cart.contains("Desem"), "{cart}");
+    assert!(
+        !cart.contains(&dutch("cart-added")),
+        "said once, in the tile: {cart}"
+    );
+    assert!(
+        !cart.contains("autofocus"),
+        "focus stays at the tile: {cart}"
+    );
+
+    let note = oob(&reply.body, "div", &format!("melding-{id}"));
+    assert!(note.contains("hx-swap-oob=\"innerHTML\""), "{note}");
+    assert!(note.contains(&dutch("cart-added")), "{note}");
+    assert!(
+        !note.contains("role=\"status\"") && !note.contains("role=\"alert\""),
+        "the tile's own region announces it: {note}"
+    );
+
+    let form = oob(&reply.body, "form", &format!("bestel-{id}"));
+    assert!(form.contains("hx-swap-oob=\"true\""), "{form}");
+    assert!(
+        form.contains(&format!(
+            "<span class=\"pill pill-ok\"><span class=\"pill-dot\" aria-hidden=\"true\"></span>{}</span>",
+            dutch_count("product-in-cart", 2)
+        )),
+        "{form}"
+    );
+    assert!(
+        form.contains(&format!(
+            "<button type=\"submit\" class=\"button button-primary\" id=\"knop-{id}\"><span class=\"button-label\">{}</span></button>",
+            dutch("product-update")
+        )),
+        "{form}"
+    );
+    assert!(
+        form.contains(&format!("name=\"aantal-{id}\" value=\"2\"")),
+        "{form}"
+    );
+
+    let pill = oob(&reply.body, "a", "mandje-link");
+    assert!(pill.contains("href=\"#mandje\""), "{pill}");
+    assert!(
+        pill.contains("<span class=\"site-nav-count\" aria-hidden=\"true\">2</span>"),
+        "{pill}"
+    );
+    assert!(
+        pill.contains(&dutch_count("site-nav-basket-count", 2)),
+        "{pill}"
+    );
+
+    let reply = browser.add(drop.day, bread, "2", None).await;
+    let note = oob(&reply.body, "div", &format!("melding-{id}"));
+    assert!(note.contains(&dutch("cart-unchanged")), "{note}");
+    let reply = browser.add(drop.day, bread, "3", None).await;
+    let note = oob(&reply.body, "div", &format!("melding-{id}"));
+    assert!(note.contains(&dutch("cart-updated")), "{note}");
+    assert!(
+        oob(&reply.body, "a", "mandje-link").contains(">3</span>"),
+        "{}",
+        reply.body
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_cart_error_lands_in_the_tile_with_what_was_typed(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let loaf = product(
+        &mut conn,
+        &Spec {
+            pwyw: Some((300, 900)),
+            ..BREAD
+        },
+    )
+    .await;
+    let bread = product(
+        &mut conn,
+        &Spec {
+            name: "Rogge",
+            ..BREAD
+        },
+    )
+    .await;
+    on_range(&mut conn, drop.day, loaf, None).await;
+    on_range(&mut conn, drop.day, bread, Some(2)).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+
+    for (product, qty, price, error) in [
+        (
+            loaf,
+            "1",
+            Some("2,00"),
+            dutch_with("cart-error-price-low", &[("min", "€\u{a0}3,00")]),
+        ),
+        (bread, "3", None, "Er zijn er nog maar 2 over.".to_owned()),
+        (
+            bread,
+            "13",
+            None,
+            dutch_with("cart-error-qty", &[("max", "12")]),
+        ),
+    ] {
+        let id = product.get();
+        let reply = browser.add(drop.day, product, qty, price).await;
+        let cart = panel(&reply.body);
+        assert!(!cart.contains(&error), "{cart}");
+        let note = oob(&reply.body, "div", &format!("melding-{id}"));
+        assert!(note.contains(&error), "{error}: {note}");
+        assert!(note.contains("alert-error"), "{note}");
+        let form = oob(&reply.body, "form", &format!("bestel-{id}"));
+        assert!(
+            form.contains(&format!("name=\"aantal-{id}\" value=\"{qty}\"")),
+            "{form}"
+        );
+        if let Some(price) = price {
+            assert!(
+                form.contains(&format!("name=\"prijs-{id}\" value=\"{price}\"")),
+                "{form}"
+            );
+        }
+        assert!(form.contains(&dutch("product-add")), "{form}");
+        assert!(
+            !form.contains("pill-ok"),
+            "nothing in the basket yet: {form}"
+        );
+    }
+    assert!(
+        browser.cookie().is_empty(),
+        "a refused add starts no session"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_tile_shows_on_load_that_its_bread_is_in_the_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let other = product(
+        &mut conn,
+        &Spec {
+            name: "Rogge",
+            ..BREAD
+        },
+    )
+    .await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    on_range(&mut conn, drop.day, other, None).await;
+    let path = format!("/drops/{}", drop.day.get());
+    let (browser, page) = Browser::open(&shop, &path).await;
+    let header = &page.body[..page.body.find("</header>").expect("header")];
+    assert!(
+        header.contains("<a class=\"site-nav-basket\" id=\"mandje-link\" href=\"#mandje\">"),
+        "{header}"
+    );
+    assert!(!header.contains("site-nav-count"), "{header}");
+
+    browser.add(drop.day, bread, "2", None).await;
+    let html = browser.get(&path).await.body;
+    let id = bread.get();
+    let tile = tile_of(&html, "Desem");
+    assert!(
+        tile.starts_with(&format!(
+            "<article class=\"product-tile\" id=\"product-{id}\">"
+        )),
+        "{tile}"
+    );
+    assert!(tile.contains(&dutch_count("product-in-cart", 2)), "{tile}");
+    assert!(tile.contains(&dutch("product-update")), "{tile}");
+    assert!(
+        tile.contains(&format!(
+            "<div class=\"product-feedback\" id=\"melding-{id}\" role=\"status\"></div>"
+        )),
+        "{tile}"
+    );
+    assert!(
+        tile.contains(&format!(
+            "action=\"{path}/mandje#product-{id}\" hx-post=\"{path}/mandje\""
+        )),
+        "{tile}"
+    );
+    let tile = tile_of(&html, "Rogge");
+    assert!(!tile.contains("pill-ok"), "{tile}");
+    assert!(tile.contains(&dutch("product-add")), "{tile}");
+    assert!(!tile.contains(&dutch("product-update")), "{tile}");
+
+    let header = &html[..html.find("</header>").expect("header")];
+    assert!(
+        header.contains("<span class=\"site-nav-count\" aria-hidden=\"true\">2</span>"),
+        "{header}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn without_javascript_the_answer_lands_at_the_tile(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(2)).await;
+    let path = format!("/drops/{}", drop.day.get());
+    let (browser, _) = Browser::open(&shop, &path).await;
+    let id = bread.get().to_string();
+    let qty = format!("aantal-{id}");
+
+    let reply = browser
+        .post(
+            &format!("{path}/mandje"),
+            &[("product", id.as_str()), (qty.as_str(), "5")],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let error = "Er zijn er nog maar 2 over.";
+    let tile = tile_of(&reply.body, "Desem");
+    let note = &tile[tile
+        .find(&format!("id=\"melding-{id}\" role=\"status\">"))
+        .expect("region")..];
+    assert!(note.contains(error), "{tile}");
+    assert!(
+        tile.contains(&format!("name=\"{qty}\" value=\"5\"")),
+        "{tile}"
+    );
+    assert_eq!(reply.body.matches(error).count(), 1, "{}", reply.body);
+
+    let reply = browser
+        .post(
+            &format!("{path}/mandje"),
+            &[("product", id.as_str()), (qty.as_str(), "2")],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.header(LOCATION), format!("{path}#product-{id}"));
+    let reply = remove_in_panel(&browser, drop.day, bread, false).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.header(LOCATION), format!("{path}#mandje"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_pill_follows_the_basket_to_every_page(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+
+    for path in ["/faq", "/contact", "/", "/drops"] {
+        let (_, reply) = Browser::open(&shop, path).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(
+            !reply.body.contains("site-nav-basket"),
+            "{path}: {}",
+            reply.body
+        );
+    }
+
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "3", None).await;
+    for path in ["/faq", "/contact", "/", "/drops"] {
+        let reply = browser.get(path).await;
+        let header = &reply.body[..reply.body.find("</header>").expect("header")];
+        assert!(
+            header.contains(&format!(
+                "<a class=\"site-nav-basket\" id=\"mandje-link\" href=\"/drops/{}#mandje\">",
+                drop.day.get()
+            )),
+            "{path}: {header}"
+        );
+        assert!(
+            header.contains("<span class=\"site-nav-count\" aria-hidden=\"true\">3</span>"),
+            "{path}: {header}"
+        );
+    }
+
+    remove_in_panel(&browser, drop.day, bread, true).await;
+    let reply = browser.get("/faq").await;
+    assert!(!reply.body.contains("site-nav-basket"), "{}", reply.body);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn removing_in_the_basket_moves_focus_to_its_heading(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, page) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    assert!(!page.body.contains("autofocus"), "{}", page.body);
+    browser.add(drop.day, bread, "2", None).await;
+    let page = browser.get(&format!("/drops/{}", drop.day.get())).await;
+    let cart = &page.body[page.body.find("<section class=\"cart\"").expect("cart")..];
+    assert!(
+        cart.contains("<input type=\"hidden\" name=\"bron\" value=\"mandje\">"),
+        "{cart}"
+    );
+    assert!(!page.body.contains("autofocus"), "{}", page.body);
+
+    let reply = remove_in_panel(&browser, drop.day, bread, true).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let cart = panel(&reply.body);
+    assert!(
+        cart.contains("<h2 class=\"cart-title\" id=\"mandje-titel\" tabindex=\"-1\" autofocus>"),
+        "{cart}"
+    );
+    assert!(cart.contains(&dutch("cart-removed")), "{cart}");
+    let id = bread.get();
+    let note = oob(&reply.body, "div", &format!("melding-{id}"));
+    assert!(!note.contains("alert"), "the tile's old note goes: {note}");
+    let form = oob(&reply.body, "form", &format!("bestel-{id}"));
+    assert!(form.contains(&dutch("product-add")), "{form}");
+    assert!(!form.contains("pill-ok"), "{form}");
+    let pill = oob(&reply.body, "a", "mandje-link");
+    assert!(!pill.contains("site-nav-count"), "{pill}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn removing_the_last_line_on_a_closed_drop_reloads_without_the_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let other = product(
+        &mut conn,
+        &Spec {
+            name: "Rogge",
+            ..BREAD
+        },
+    )
+    .await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    on_range(&mut conn, drop.day, other, None).await;
+    let path = format!("/drops/{}", drop.day.get());
+    let (browser, _) = Browser::open(&shop, &path).await;
+    browser.add(drop.day, bread, "2", None).await;
+    browser.add(drop.day, other, "1", None).await;
+    shop.clock.set(ts("2026-10-29T19:00:00Z"));
+
+    let reply = remove_in_panel(&browser, drop.day, other, true).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.header("hx-redirect").is_empty());
+    let cart = panel(&reply.body);
+    assert!(cart.contains("Desem"), "{cart}");
+    assert!(cart.contains("autofocus"), "{cart}");
+
+    let reply = remove_in_panel(&browser, drop.day, bread, true).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header("hx-redirect"), path);
+    assert!(!reply.body.contains("id=\"mandje\""), "{}", reply.body);
+    let html = browser.get(&path).await.body;
+    for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
 }

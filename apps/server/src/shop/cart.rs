@@ -11,10 +11,11 @@ use catalog::{KitchenMayContain, Pricing};
 use domain::{BakeDayId, Money, PriceRefused, ProductId};
 use i18n::FluentArgs;
 use orders::limits::SHOP_MAX_QTY;
-use orders::{Cart, Orders};
+use orders::{Cart, CartLine, Orders};
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
+use super::drops::{Answer, Ordering, menu_tiles};
 use super::money::parse_euros;
 use super::{drop_path, find_drop, save_cart, server_error, session_cart};
 use crate::components::{self, Cell, Message, Table};
@@ -22,13 +23,12 @@ use crate::pages::{self, Layout};
 use crate::state::AppState;
 
 #[derive(Template)]
-#[template(
-    source = "{% import \"components/cart.html\" as c %}{% call c::cart_panel(cart) %}{% endcall %}",
-    ext = "html"
-)]
-struct CartFragment<'a> {
+#[template(path = "shop/cart_update.html")]
+struct CartUpdate<'a> {
     layout: Layout<'a>,
     cart: components::Cart,
+    focus: bool,
+    tile: Option<components::Product>,
 }
 
 /// Catalog products, and the kitchen-wide may-contain list that every product shows and
@@ -170,6 +170,7 @@ async fn check(
     conn: &mut PgConnection,
     state: &AppState,
     drop: &PublicDrop,
+    product: ProductId,
     form: &HashMap<String, String>,
 ) -> Result<Result<Change, String>, Box<Response>> {
     let t = &state.i18n;
@@ -178,13 +179,6 @@ async fn check(
             .map_err(|err| Box::new(server_error(state, "missing text", &err)))
     };
     let day = drop.bake_day_id;
-    let Some(product) = form
-        .get("product")
-        .and_then(|raw| raw.parse::<i64>().ok())
-        .map(ProductId::new)
-    else {
-        return Err(Box::new(pages::error(state, StatusCode::BAD_REQUEST)));
-    };
     let menu = menu_ids(drop);
     let qty_raw = form
         .get(&format!("aantal-{}", product.get()))
@@ -266,8 +260,28 @@ async fn check(
     }))
 }
 
-/// Adds, changes or removes one product (F4, F4b). htmx gets the cart panel back; a
-/// plain form post goes back to the drop's page.
+/// What a change did to the cart, as the id of its message.
+fn change_text(before: Option<CartLine>, change: &Change, replaced: bool) -> &'static str {
+    if change.qty == 0 {
+        "cart-removed"
+    } else if replaced {
+        "cart-replaced"
+    } else {
+        match before {
+            None => "cart-added",
+            Some(line) if line.qty == change.qty && line.chosen_price == change.price => {
+                "cart-unchanged"
+            }
+            Some(_) => "cart-updated",
+        }
+    }
+}
+
+/// Adds, changes or removes one product (F4, F4b). htmx gets the cart panel back, with the
+/// product's card and the menu's basket link out of band. The answer shows where the
+/// customer is: at the card, or in the panel for a remove button there (`bron=mandje`),
+/// which then also takes the focus. A plain form post goes back to the drop's page, to
+/// the card or the panel.
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -276,6 +290,14 @@ pub async fn update(
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
     let day = BakeDayId::new(id);
+    let Some(product) = form
+        .get("product")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .map(ProductId::new)
+    else {
+        return pages::error(&state, StatusCode::BAD_REQUEST);
+    };
+    let from_panel = form.get("bron").is_some_and(|source| source == "mandje");
     let mut conn = match state.pool.acquire().await {
         Ok(conn) => conn,
         Err(err) => return server_error(&state, "no database connection", &err),
@@ -285,7 +307,7 @@ pub async fn update(
         Ok(None) => return pages::error(&state, StatusCode::NOT_FOUND),
         Err(err) => return server_error(&state, "cannot load the drop", &err),
     };
-    let checked = match check(&mut conn, &state, &drop, &form).await {
+    let checked = match check(&mut conn, &state, &drop, product, &form).await {
         Ok(checked) => checked,
         Err(response) => return *response,
     };
@@ -293,16 +315,17 @@ pub async fn update(
     let message = match checked {
         Err(text) => error(text),
         Ok(change) => {
-            let mut text_id = if change.qty == 0 {
-                "cart-removed"
-            } else {
-                "cart-added"
-            };
+            let before = cart
+                .as_ref()
+                .filter(|c| c.bake_day() == day)
+                .and_then(|c| c.lines().find(|(id, _)| *id == change.product))
+                .map(|(_, line)| line);
+            let mut replaced = false;
             let mut next = match cart.take() {
                 Some(existing) if existing.bake_day() == day => existing,
                 Some(other_drop) if change.qty == 0 => other_drop,
                 Some(_) => {
-                    text_id = "cart-replaced";
+                    replaced = true;
                     Cart::new(day)
                 }
                 None => Cart::new(day),
@@ -316,27 +339,39 @@ pub async fn update(
                 return server_error(&state, "cannot save the cart", &err);
             }
             cart = Some(next);
-            let text = match state.i18n.t(text_id, None) {
+            let text = match state.i18n.t(change_text(before, &change, replaced), None) {
                 Ok(text) => text,
                 Err(err) => return server_error(&state, "missing text", &err),
             };
             Message {
-                kind: if text_id == "cart-replaced" {
-                    "warning"
-                } else {
-                    "success"
-                },
+                kind: if replaced { "warning" } else { "success" },
                 text,
             }
         }
     };
-    let failed = message.kind == "error";
+    let answer = Answer {
+        product,
+        qty: form
+            .get(&format!("aantal-{}", product.get()))
+            .cloned()
+            .unwrap_or_default(),
+        price: form.get(&format!("prijs-{}", product.get())).cloned(),
+        message,
+    };
+    let failed = answer.message.kind == "error";
     if !headers.contains_key("hx-request") {
         return if failed {
-            super::drops::menu_page(&state, &mut conn, &session, day, Some(message)).await
+            super::drops::menu_page(&state, &mut conn, &session, day, Some(answer)).await
+        } else if from_panel {
+            Redirect::to(&format!("{}#mandje", drop_path(day))).into_response()
         } else {
-            Redirect::to(&drop_path(day)).into_response()
+            Redirect::to(&format!("{}#product-{}", drop_path(day), product.get())).into_response()
         };
+    }
+    let cart = cart.filter(|c| c.bake_day() == day);
+    let orderable = drop.status == PublicStatus::Open;
+    if !orderable && cart.as_ref().is_none_or(Cart::is_empty) {
+        return ([("hx-redirect", drop_path(day))], "").into_response();
     }
     let token = match crate::csrf::token(&session).await {
         Ok(token) => token,
@@ -346,6 +381,22 @@ pub async fn update(
         Ok(shelf) => shelf,
         Err(err) => return server_error(&state, "cannot load products", &err),
     };
+    let ordering = Ordering {
+        action: format!("{}/mandje", drop_path(day)),
+        cart: cart.as_ref(),
+    };
+    let mut tile = match menu_tiles(&state, &mut conn, &drop, Some(&ordering), Some(product)).await
+    {
+        Ok(tiles) => tiles.into_iter().flatten().next(),
+        Err(err) => return server_error(&state, "cannot show the card", &err),
+    };
+    let message = match &mut tile {
+        Some(tile) if !from_panel => {
+            answer.show_at(tile);
+            None
+        }
+        _ => Some(answer.message),
+    };
     let menu = menu_ids(&drop);
     match view(
         &state,
@@ -353,15 +404,19 @@ pub async fn update(
         cart.as_ref(),
         &shelf,
         &menu,
-        true,
-        Some(message),
+        orderable,
+        message,
     ) {
         Ok(panel) => pages::render(
             &state,
             StatusCode::OK,
-            &CartFragment {
-                layout: Layout::new(&state).with_csrf_token(token),
+            &CartUpdate {
+                layout: Layout::new(&state)
+                    .with_csrf_token(token)
+                    .with_basket(cart.as_ref().map_or(0, super::pieces)),
                 cart: panel,
+                focus: from_panel,
+                tile,
             },
         ),
         Err(err) => server_error(&state, "cannot build the cart", &err),

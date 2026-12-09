@@ -1,5 +1,6 @@
-{#- The shop's main menu. The account link comes after the pages; the page with the cart adds
-   a link to it as a filled pill (`Layout::with_basket`). #}
+{%- import "components/cart.html" as basket %}
+{#- The shop menu. The account link comes after the pages; while there is a basket, a link to
+   it as a filled pill that counts its pieces (`Layout::basket`). #}
 {%- let nav_label = layout.t("site-nav-label")? %}
 <nav class="site-nav" aria-label="{{ nav_label }}">
 {%- for (path, label) in [("/drops", "site-nav-drops"), ("/faq", "site-nav-faq"), ("/contact", "site-nav-contact")] %}
@@ -10,7 +11,7 @@
 {%- else %}
 <a href="/inloggen"{% let current = layout.site_current("/inloggen") %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.t("site-nav-login")? }}</a>
 {%- endif %}
-{%- if !layout.basket().is_empty() %}
-<a class="site-nav-basket" href="{{ layout.basket() }}">{{ layout.icon("shopping-basket")? }}{{ layout.t("site-nav-basket")? }}</a>
+{%- if let Some(link) = layout.basket() %}
+{% call basket::basket_link(link.href, link.pieces) %}{% endcall %}
 {%- endif %}
 </nav>

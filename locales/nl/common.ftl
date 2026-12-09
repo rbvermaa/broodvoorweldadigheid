@@ -45,3 +45,7 @@ site-nav-drops = Bread Drops
 site-nav-faq = Vragen
 site-nav-contact = Contact
 site-nav-basket = Mandje
+site-nav-basket-count = { $n ->
+    [one] 1 stuk
+   *[other] { $n } stuks
+}

@@ -7,7 +7,7 @@ use bakedays::calendar::{PublicDrop, public_drops};
 use bakedays::capacity::Remaining;
 use bakedays::{PublicStatus, range};
 use catalog::Pricing;
-use domain::BakeDayId;
+use domain::{BakeDayId, ProductId};
 use i18n::FluentArgs;
 use jiff::ToSpan;
 use orders::Orders;
@@ -175,7 +175,7 @@ pub(crate) async fn for_home(
         .map(|index| drops.remove(index));
     let featured = match open {
         Some(drop) => Some(Featured {
-            menu: menu_tiles(state, &mut conn, &drop, None)
+            menu: menu_tiles(state, &mut conn, &drop, None, None)
                 .await
                 .unwrap_or_else(|error| {
                     tracing::error!(%error, "home page without the menu");
@@ -260,23 +260,28 @@ fn pwyw_hint(state: &AppState, pwyw: &domain::PayWhatYouWant) -> Result<String, 
 }
 
 /// What the customer already chose on a drop's page: where its forms post, and the cart.
-struct Ordering<'a> {
-    action: String,
-    cart: Option<&'a orders::Cart>,
+pub(crate) struct Ordering<'a> {
+    pub action: String,
+    pub cart: Option<&'a orders::Cart>,
 }
 
 /// The menu of `drop` as product cards, `None` until it is published. With `ordering`, a
 /// product that can be ordered gets its form; without, the cards are only to look at.
-async fn menu_tiles(
+/// With `only`, the cards of the other products are left out.
+pub(crate) async fn menu_tiles(
     state: &AppState,
     conn: &mut PgConnection,
     drop: &PublicDrop,
     ordering: Option<&Ordering<'_>>,
+    only: Option<ProductId>,
 ) -> Result<Option<Vec<components::Product>>, ListError> {
     let Some(menu) = &drop.menu else {
         return Ok(None);
     };
-    let shelf = cart::load_products(conn, cart::menu_ids(drop)).await?;
+    let ids = cart::menu_ids(drop)
+        .into_iter()
+        .filter(|id| only.is_none_or(|only| only == *id));
+    let shelf = cart::load_products(conn, ids).await?;
     let clock = state.clock.as_ref();
     let stock = range::availability(conn, drop.bake_day_id, &Orders::new(clock)).await?;
     let orderable = drop.status == PublicStatus::Open;
@@ -313,11 +318,13 @@ async fn menu_tiles(
                     qty: in_cart.map_or(1, |line| line.qty).to_string(),
                     price,
                     error: String::new(),
+                    in_cart: in_cart.map(|line| i64::from(line.qty)),
                 })
             }
             _ => None,
         };
         tiles.push(components::Product {
+            id: product.id.get(),
             name: product.name_nl.clone(),
             description: product.description_nl.clone(),
             price_cents: product.pricing.price_incl().cents(),
@@ -326,17 +333,44 @@ async fn menu_tiles(
             sold_out: remaining == Some(0),
             remaining,
             order,
+            feedback: None,
         });
     }
     Ok(Some(tiles))
 }
 
+/// The answer to a change in the cart: its message, and what the customer typed.
+pub(crate) struct Answer {
+    pub product: ProductId,
+    pub message: Message,
+    pub qty: String,
+    pub price: Option<String>,
+}
+
+impl Answer {
+    /// Puts the message next to the button of `tile`. After an error the form shows what
+    /// was typed, so it can be corrected.
+    pub(crate) fn show_at(self, tile: &mut components::Product) {
+        if self.message.kind == "error"
+            && let Some(order) = &mut tile.order
+        {
+            order.qty = self.qty;
+            if let (Some(choice), Some(price)) = (&mut order.price, self.price) {
+                choice.value = price;
+            }
+        }
+        tile.feedback = Some(self.message);
+    }
+}
+
+/// A drop's page. An `answer` from a form post without htmx shows at its product's card,
+/// or in the cart when the menu has no card for it.
 pub(crate) async fn menu_page(
     state: &AppState,
     conn: &mut PgConnection,
     session: &Session,
     day: BakeDayId,
-    message: Option<Message>,
+    answer: Option<Answer>,
 ) -> Response {
     let token = match crate::csrf::token(session).await {
         Ok(token) => token,
@@ -354,7 +388,7 @@ pub(crate) async fn menu_page(
         action: format!("{}/mandje", drop_path(day)),
         cart: cart.as_ref(),
     };
-    let tiles = match menu_tiles(state, conn, &drop, Some(&ordering)).await {
+    let mut tiles = match menu_tiles(state, conn, &drop, Some(&ordering), None).await {
         Ok(tiles) => tiles,
         Err(err) => return server_error(state, "cannot show the menu", &err),
     };
@@ -363,7 +397,7 @@ pub(crate) async fn menu_page(
             Ok(products) => products,
             Err(err) => return server_error(state, "cannot load products", &err),
         };
-    let status = if message.as_ref().is_some_and(|m| m.kind == "error") {
+    let status = if answer.as_ref().is_some_and(|a| a.message.kind == "error") {
         StatusCode::UNPROCESSABLE_ENTITY
     } else {
         StatusCode::OK
@@ -377,13 +411,23 @@ pub(crate) async fn menu_page(
         })
     };
     // On a drop that is not open the notice already says why a cart action failed.
-    let message = message.filter(|_| orderable);
+    let mut message = None;
+    if let Some(answer) = answer.filter(|_| orderable) {
+        match tiles
+            .iter_mut()
+            .flatten()
+            .find(|tile| tile.id == answer.product.get())
+        {
+            Some(tile) => answer.show_at(tile),
+            None => message = Some(answer.message),
+        }
+    }
     let basket = orderable || cart.as_ref().is_some_and(|c| !c.is_empty());
     let layout = Layout::new(state).with_csrf_token(token);
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {
             layout: if basket {
-                layout.with_basket("#mandje")
+                layout.with_basket(cart.as_ref().map_or(0, super::pieces))
             } else {
                 layout
             },

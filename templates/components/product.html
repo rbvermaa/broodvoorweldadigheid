@@ -42,7 +42,7 @@
    texts and approved allergens, and price and amount on one row above the button.
    `buy = false` leaves out the form and the button, for a menu that is only to look at. #}
 {% macro product_tile(product, buy = true) %}
-<article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}">
+<article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}"{% if buy %} id="product-{{ product.id }}"{% endif %}>
 <div class="product-photo" aria-hidden="true">{{ layout.icon("croissant")? }}</div>
 <div class="product-body">
 <h3 class="product-name">{{ product.name }}</h3>
@@ -67,14 +67,25 @@
 <div class="product-buy">
 {% call tile_price(product) %}{% endcall %}
 </div>
-{%- else if product.sold_out %}
-<div class="product-buy">
+{%- else %}
+{% call product_buy(product) %}{% endcall %}
+{% call product_feedback(product) %}{% endcall %}
+{%- endif %}
+</div>
+</article>
+{% endmacro %}
+
+{# The tile's form, or its button disabled. The form posts to the cart with htmx, which
+   swaps the cart panel and this part again (`oob`), so the button keeps its focus. Without
+   JavaScript the answer comes back at the tile's anchor. #}
+{% macro product_buy(product, oob = false) %}
+{%- if product.sold_out %}
+<div class="product-buy" id="bestel-{{ product.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
 {% call tile_price(product, false) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
-{%- else %}
-{%- if let Some(order) = product.order %}
-<form class="product-order" method="post" action="{{ order.action }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML">
+{%- else if let Some(order) = product.order %}
+<form class="product-order" id="bestel-{{ product.id }}" method="post" action="{{ order.action }}#product-{{ product.id }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML"{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
@@ -86,15 +97,26 @@
 {% call tile_price(product, false) %}{% endcall %}
 {% call f::stepper(order.qty_name(), layout.t("product-qty")?, value = order.qty, max = product.max_qty(), error = order.error, about = product.name) %}{% endcall %}
 </div>
-{% call b::button(layout.t("product-add")?, kind = "submit") %}{% endcall %}
+{%- if let Some(n) = order.in_cart %}
+<p class="product-status">{% call fb::pill(layout.t_count("product-in-cart", n)?, "ok") %}{% endcall %}</p>
+{% call b::button(layout.t("product-update")?, kind = "submit", id = order.button_id()) %}{% endcall %}
+{%- else %}
+{% call b::button(layout.t("product-add")?, kind = "submit", id = order.button_id()) %}{% endcall %}
+{%- endif %}
 </form>
 {%- else %}
-<div class="product-buy">
+<div class="product-buy" id="bestel-{{ product.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
 {% call tile_price(product) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
 {%- endif %}
-{%- endif %}
+{% endmacro %}
+
+{# What the last change to this product did, next to its button. The element and its role
+   stay on the page; htmx swaps only what is inside (`oob`), so screen readers announce it
+   once. #}
+{% macro product_feedback(product, oob = false) %}
+<div class="product-feedback" id="melding-{{ product.id }}"{% if oob %} hx-swap-oob="innerHTML"{% else %} role="status"{% endif %}>
+{%- if let Some(message) = product.feedback %}{% call fb::alert(message.kind, message.text, false) %}{% endcall %}{% endif -%}
 </div>
-</article>
 {% endmacro %}
