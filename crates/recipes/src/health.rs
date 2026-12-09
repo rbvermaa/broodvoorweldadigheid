@@ -8,10 +8,16 @@ use crate::formula::{
 /// Words that name salt as a whole word or the end of one: "zeezout", "sea salt".
 const SALT: [&str; 2] = ["zout", "salt"];
 
+/// Salts that are not table salt: baker's ammonia, curing salt.
+const NOT_SALT: [&str; 3] = ["hertshoorn", "nitriet", "ammonium"];
+
 /// Whether an ingredient name says salt.
 #[must_use]
 pub fn is_salt(name: &str) -> bool {
     let key = i18n::search_key(name);
+    if NOT_SALT.iter().any(|word| key.contains(word)) {
+        return false;
+    }
     key.split(|c: char| !c.is_alphanumeric())
         .any(|word| word == "sel" || SALT.iter().any(|salt| word.ends_with(salt)))
 }

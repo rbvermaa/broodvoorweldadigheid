@@ -109,6 +109,7 @@ fn decode(html: &str) -> String {
         .replace("&#39;", "'")
         .replace("&quot;", "\"")
         .replace("&lt;", "<")
+        .replace("&#60;", "<")
         .replace("&gt;", ">")
         .replace("&#38;", "&")
         .replace("&amp;", "&")
@@ -1274,8 +1275,11 @@ async fn warnings_sit_on_the_line_they_are_about(pool: PgPool) {
         )
         .await
         .shows(&english("recipe-flour-only"));
-    let tiny = baker.get(&format!("{version}?gewicht=1")).await;
+    let tiny = baker.get(&format!("{version}/edit?gewicht=10")).await;
     tiny.shows(&english("recipe-warning-zero"));
+    let tiny = baker.get(&format!("{version}?gewicht=1")).await;
+    tiny.shows(&english("recipe-warning-under-tenth"));
+    tiny.shows(&english("recipe-under-tenth"));
     let (empty, empty_v1) = recipe(&pool, "Leeg", RecipeKind::Dough).await;
     baker
         .get(&version_path(empty, empty_v1))
@@ -3822,5 +3826,5 @@ async fn small_lines_show_in_tenths_of_a_gram(pool: PgPool) {
     page.lacks(&cell("1"));
     page.lacks(&cell("10"));
     page.shows(&cell("90"));
-    page.lacks(&english("recipe-warning-zero"));
+    page.lacks(&english("recipe-warning-under-tenth"));
 }

@@ -57,7 +57,13 @@ fn exact_lines(
     lines
         .iter()
         .map(|line| {
-            let share = (micrograms * u128::from(line.pct.thousandths()) * 2 + sum) / (sum * 2);
+            let pct = u128::from(line.pct.thousandths());
+            let share = (micrograms * pct * 2 + sum) / (sum * 2);
+            let share = if pct > 0 && micrograms > 0 {
+                share.max(1)
+            } else {
+                share
+            };
             let lines = match &line.part {
                 Part::Ingredient(_) => Vec::new(),
                 Part::Sub(sub) => exact_lines(&sub.formula.lines, share, Some(sub.version_id))?,

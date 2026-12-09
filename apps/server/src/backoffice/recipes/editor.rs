@@ -473,7 +473,13 @@ fn line_detail(state: &AppState, line: &Line) -> String {
         .unwrap_or_default()
 }
 
-fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapState>) -> Vec<Row> {
+fn rows(
+    state: &AppState,
+    loaded: &Loaded,
+    scale: &Scale,
+    editable: bool,
+    mut swap: Option<SwapState>,
+) -> Vec<Row> {
     let formula = &loaded.formula;
     let base = version_path(loaded.recipe.id, loaded.version.id);
     let scaled = formula.scale(scale.grams);
@@ -519,12 +525,18 @@ fn rows(state: &AppState, loaded: &Loaded, scale: &Scale, mut swap: Option<SwapS
                     )
                 }
             };
-            let warning = if warning.is_empty()
-                && exact_line.is_some_and(|e| fine::weight(0, e.micrograms) == Weight::UnderTenth)
-            {
-                t(state, "recipe-warning-zero")
+            let tiny = if editable {
+                scaled_line
+                    .is_some_and(|s| s.grams == 0)
+                    .then_some("recipe-warning-zero")
             } else {
-                warning
+                exact_line
+                    .is_some_and(|e| fine::weight(0, e.micrograms) == Weight::UnderTenth)
+                    .then_some("recipe-warning-under-tenth")
+            };
+            let warning = match tiny {
+                Some(id) if warning.is_empty() => t(state, id),
+                _ => warning,
             };
             let named = |id: &str| t_with(state, id, &[("name", name.clone())]);
             let typed = swap.take_if(|s| s.position == index);
@@ -792,7 +804,7 @@ fn editor(state: &AppState, loaded: &Loaded, input: EditorInput<'_>) -> Editor {
             "recipe-lines-caption",
             &[("grams", grams_text(scale.grams))],
         ),
-        rows: rows(state, loaded, scale, swap),
+        rows: rows(state, loaded, scale, add.is_some(), swap),
         footer: footer(
             state,
             &loaded.formula,

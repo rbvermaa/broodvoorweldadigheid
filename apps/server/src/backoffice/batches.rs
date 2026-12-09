@@ -486,8 +486,10 @@ fn sub_rows(
     exact: &[Exact],
     depth: usize,
     rows: &mut Vec<Vec<Cell>>,
+    fine_shown: &mut bool,
 ) {
     for (line, exact) in scaled.iter().zip(exact) {
+        *fine_shown |= !matches!(fine::weight(line.grams, exact.micrograms), Weight::Grams(_));
         rows.push(vec![
             Cell::text(format!(
                 "{}{}",
@@ -498,7 +500,14 @@ fn sub_rows(
             Cell::number(pct_text(line.line.pct)),
             Cell::number(weight_text(state, line.grams, exact.micrograms)),
         ]);
-        sub_rows(state, &line.lines, &exact.lines, depth + 1, rows);
+        sub_rows(
+            state,
+            &line.lines,
+            &exact.lines,
+            depth + 1,
+            rows,
+            fine_shown,
+        );
     }
 }
 
@@ -718,7 +727,14 @@ async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
             Cell::number(pct_text(line.actual_pct)),
             Cell::number(weight_text(state, scaled.grams, exact.micrograms)),
         ]);
-        sub_rows(state, &scaled.lines, &exact.lines, 1, &mut rows);
+        sub_rows(
+            state,
+            &scaled.lines,
+            &exact.lines,
+            1,
+            &mut rows,
+            &mut fine_shown,
+        );
     }
     let exact_totals = fine::totals(&formula, &exact);
     let totals = ingredient_totals(&scaled)
