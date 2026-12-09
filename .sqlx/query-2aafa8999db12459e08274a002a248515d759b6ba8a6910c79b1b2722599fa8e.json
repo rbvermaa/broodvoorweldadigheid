@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO batch (bake_day_id, recipe_version_id, code_date, mix_no, created_at,\n            dough_loss_pct_x1000)\n        SELECT $1, $2, date 'epoch' + $3::integer,\n            COALESCE(max(mix_no), 0) + 1,\n            timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5\n        FROM batch WHERE code_date = date 'epoch' + $3::integer\n        RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int4",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2aafa8999db12459e08274a002a248515d759b6ba8a6910c79b1b2722599fa8e"
+}

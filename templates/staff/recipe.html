@@ -16,6 +16,7 @@
 {% call rf::name() %}{% endcall %}
 {% call rf::kind() %}{% endcall %}
 {% call rf::dough_weight() %}{% endcall %}
+{% if v.preferment %}{% call rf::build_extra() %}{% endcall %}{% else %}{% call rf::dough_loss() %}{% endcall %}{% endif %}
 {% call rf::label() %}{% endcall %}
 {%- if let Some(shown) = shown %}
 <section aria-labelledby="versie-in-gebruik">

@@ -44,6 +44,17 @@ batch-line-none = —
 # $name: Starter, $n: 2
 batch-sub = { $name } version { $n }
 batch-totals-caption = Per ingredient
+# All preformatted: $net 10,800, $pieces 12 ($n is the same number), $pct 1.5, $total 10,962
+batch-dough-loss = { $net } g for { $n ->
+    [one] 1 piece
+   *[other] { $pieces } pieces
+} + { $pct }% loss = { $total } g
+batch-builds-caption = Preferments to build
+batch-build-preferment = Preferment
+batch-build-build = Build
+batch-build-use = Use in this dough
+batch-build-keep = Keep
+batch-builds-note = The dough gets exactly what its lines say; what you keep comes on top. Build a fixed extra once per Bread Drop, also when more batches use the same preferment.
 batch-no-lines = All lines are at 0%. There’s nothing to weigh.
 batch-adjust-title = Adjust
 batch-adjust-hint = Adjust percentages and pieces; the grams update straight away. 0% leaves a line out.

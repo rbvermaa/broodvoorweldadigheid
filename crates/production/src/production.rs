@@ -13,6 +13,7 @@ pub struct Extras {
     pub freezer: u64,
     pub sumup: u64,
     pub samples: u64,
+    pub spare: u64,
     pub other: u64,
 }
 
@@ -23,13 +24,14 @@ impl Extras {
             Purpose::Freezer => self.freezer,
             Purpose::SumUp => self.sumup,
             Purpose::Samples => self.samples,
+            Purpose::Spare => self.spare,
             Purpose::Other => self.other,
         }
     }
 
     #[must_use]
     pub const fn total(&self) -> u64 {
-        self.freezer + self.sumup + self.samples + self.other
+        self.freezer + self.sumup + self.samples + self.spare + self.other
     }
 
     pub(crate) fn add(&mut self, purpose: Purpose, qty: u64) {
@@ -37,6 +39,7 @@ impl Extras {
             Purpose::Freezer => &mut self.freezer,
             Purpose::SumUp => &mut self.sumup,
             Purpose::Samples => &mut self.samples,
+            Purpose::Spare => &mut self.spare,
             Purpose::Other => &mut self.other,
         };
         *slot += qty;

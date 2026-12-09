@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use catalog::company::{self, InstagramText, MAX_ADDRESS_CHARS, MarginThreshold, NewsletterUrl};
-use domain::AiProvider;
+use domain::{AiProvider, DoughLoss};
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
@@ -40,6 +40,7 @@ enum Field {
     PublicDonations,
     Address,
     Margin,
+    DoughLoss,
     ImportProvider,
     DropAlerts,
     NewsletterUrl,
@@ -47,10 +48,11 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::PublicDonations,
         Self::Address,
         Self::Margin,
+        Self::DoughLoss,
         Self::ImportProvider,
         Self::DropAlerts,
         Self::NewsletterUrl,
@@ -64,6 +66,7 @@ impl Field {
             Self::PublicDonations => "public_donations",
             Self::Address => "address",
             Self::Margin => "margin_threshold",
+            Self::DoughLoss => "dough_loss",
             Self::ImportProvider => "import_provider",
             Self::DropAlerts => "drop_alerts",
             Self::NewsletterUrl => "newsletter_url",
@@ -82,6 +85,7 @@ impl Field {
             Self::PublicDonations => "settings-public-donations",
             Self::Address => "settings-address",
             Self::Margin => "settings-margin",
+            Self::DoughLoss => "settings-dough-loss",
             Self::ImportProvider => "settings-import-provider",
             Self::DropAlerts => "settings-drop-alerts",
             Self::NewsletterUrl => "settings-newsletter-url",
@@ -99,6 +103,7 @@ pub struct FieldsView {
     pub public_donations: bool,
     pub address: String,
     pub margin: String,
+    pub dough_loss: String,
     pub import_provider: AiProvider,
     pub drop_alerts: bool,
     pub newsletter_url: String,
@@ -133,6 +138,10 @@ impl FieldsView {
                 .await
                 .map_err(|e| fail(state, &e))?
                 .percent()
+                .to_string(),
+            dough_loss: company::dough_loss(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
                 .to_string(),
             import_provider: company::import_provider(conn)
                 .await
@@ -322,6 +331,27 @@ async fn store(
                     v.errors
                         .add("margin_threshold", t(state, "settings-margin-error"));
                     typed.clone_into(&mut v.margin);
+                }
+            }
+        }
+        Field::DoughLoss => {
+            let typed = fields.raw("dough_loss");
+            match DoughLoss::parse(typed) {
+                Some(loss) => {
+                    company::set_dough_loss(conn, loss)
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        thousandths = loss.thousandths(),
+                        "dough loss saved"
+                    );
+                    v.dough_loss = loss.to_string();
+                }
+                None => {
+                    v.errors
+                        .add("dough_loss", t(state, "settings-dough-loss-error"));
+                    typed.clone_into(&mut v.dough_loss);
                 }
             }
         }

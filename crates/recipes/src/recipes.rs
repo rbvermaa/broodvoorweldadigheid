@@ -4,10 +4,13 @@
 use std::collections::HashMap;
 
 use db::audit::{self, Actor};
-use domain::{BatchId, Clock, IngredientId, ProductId, RecipeId, RecipeVersionId, StaffUserId};
+use domain::{
+    BatchId, Clock, DoughLoss, IngredientId, ProductId, RecipeId, RecipeVersionId, StaffUserId,
+};
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
+use crate::build::BuildExtra;
 use crate::error::unique;
 use crate::flour::{self, Amount, Edit, Share};
 use crate::formula::{
@@ -40,6 +43,10 @@ pub struct Recipe {
     /// Grams of dough for one piece; where a version opens and what a product made from
     /// the recipe starts with.
     pub dough_g_per_piece: Option<u32>,
+    /// Dough lost between mixing and shaping;  follows the bakery's setting (ADR 0071).
+    pub dough_loss: Option<DoughLoss>,
+    /// What a preferment is built with on top of what the doughs use (ADR 0071).
+    pub build_extra: Option<BuildExtra>,
 }
 
 /// How a recipe shows on the ingredient list of a recipe that uses it (F17, ADR 0046).
@@ -150,6 +157,9 @@ struct RecipeRow {
     label_compound: Option<bool>,
     label_name: String,
     dough_g_per_piece: Option<i32>,
+    dough_loss_pct_x1000: Option<i32>,
+    build_extra_g: Option<i32>,
+    build_extra_pct_x1000: Option<i32>,
 }
 
 impl TryFrom<RecipeRow> for Recipe {
@@ -170,6 +180,14 @@ impl TryFrom<RecipeRow> for Recipe {
                 .map(u32::try_from)
                 .transpose()
                 .map_err(|_| Error::Corrupt("recipe.dough_g_per_piece".to_owned()))?,
+            dough_loss: row
+                .dough_loss_pct_x1000
+                .map(|loss| {
+                    DoughLoss::from_thousandths(i64::from(loss))
+                        .ok_or_else(|| Error::Corrupt("recipe.dough_loss_pct_x1000".to_owned()))
+                })
+                .transpose()?,
+            build_extra: build_extra(row.build_extra_g, row.build_extra_pct_x1000)?,
         })
     }
 }
@@ -312,7 +330,8 @@ pub async fn change(
     let updated = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET name = $2, kind = $3 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
         id.get(),
         input.name.trim(),
         input.kind.code(),
@@ -331,7 +350,8 @@ pub async fn change(
 pub async fn get(conn: &mut PgConnection, id: RecipeId) -> Result<Recipe, Error> {
     sqlx::query_as!(
         RecipeRow,
-        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece
+        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000
         FROM recipe WHERE id = $1",
         id.get(),
     )
@@ -360,7 +380,8 @@ pub async fn set_label(
     let updated = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET label_compound = $2, label_name = $3 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
         id.get(),
         setting.compound,
         name,
@@ -394,7 +415,8 @@ pub async fn set_dough_per_piece(
     sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET dough_g_per_piece = $2 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
         id.get(),
         grams,
     )
@@ -402,6 +424,104 @@ pub async fn set_dough_per_piece(
     .await?
     .ok_or(Error::NotFound)?
     .try_into()
+}
+
+/// Sets the recipe's own dough loss, or clears it so the bakery's setting counts (ADR
+/// 0071). Batches that exist keep the loss they were made with.
+///
+/// # Errors
+/// [`Error::NotFound`].
+pub async fn set_dough_loss(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    loss: Option<DoughLoss>,
+) -> Result<Recipe, Error> {
+    sqlx::query_as!(
+        RecipeRow,
+        "UPDATE recipe SET dough_loss_pct_x1000 = $2 WHERE id = $1
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+        id.get(),
+        loss.map(|loss| i32::from(loss.thousandths())),
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()
+}
+
+/// Sets or clears what a preferment is built with on top of what the doughs use (ADR
+/// 0071).
+///
+/// # Errors
+/// [`Error::NotFound`], or [`Error::Invalid`] (`build_extra`) for a value out of range.
+pub async fn set_build_extra(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    extra: Option<BuildExtra>,
+) -> Result<Recipe, Error> {
+    let (grams, pct) = match extra {
+        None => (None, None),
+        Some(BuildExtra::Grams(grams)) => (Some(grams), None),
+        Some(BuildExtra::Pct(pct)) => (None, Some(pct.thousandths())),
+    };
+    let stored = |value: Option<u32>| {
+        value
+            .map(|v| i32::try_from(v).map_err(|_| Error::Invalid("build_extra")))
+            .transpose()
+    };
+    sqlx::query_as!(
+        RecipeRow,
+        "UPDATE recipe SET build_extra_g = $2, build_extra_pct_x1000 = $3 WHERE id = $1
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+        id.get(),
+        stored(grams)?,
+        stored(pct)?,
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()
+}
+
+/// The build extra of each of `recipes` that has one.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn build_extras(
+    conn: &mut PgConnection,
+    recipes: &[RecipeId],
+) -> Result<HashMap<RecipeId, BuildExtra>, Error> {
+    let ids: Vec<i64> = recipes.iter().map(|id| id.get()).collect();
+    sqlx::query!(
+        "SELECT id, build_extra_g, build_extra_pct_x1000 FROM recipe
+        WHERE id = ANY($1) AND (build_extra_g IS NOT NULL OR build_extra_pct_x1000 IS NOT NULL)",
+        &ids,
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        let extra = build_extra(row.build_extra_g, row.build_extra_pct_x1000)?
+            .ok_or_else(|| Error::Corrupt("recipe.build_extra".to_owned()))?;
+        Ok((RecipeId::new(row.id), extra))
+    })
+    .collect()
+}
+
+fn build_extra(grams: Option<i32>, pct: Option<i32>) -> Result<Option<BuildExtra>, Error> {
+    let corrupt = || Error::Corrupt("recipe.build_extra".to_owned());
+    match (grams, pct) {
+        (None, None) => Ok(None),
+        (Some(grams), None) => BuildExtra::grams(i64::from(grams))
+            .map(Some)
+            .ok_or_else(corrupt),
+        (None, Some(pct)) => BuildExtra::pct(i64::from(pct))
+            .map(Some)
+            .ok_or_else(corrupt),
+        (Some(_), Some(_)) => Err(corrupt()),
+    }
 }
 
 /// The heaviest dough weight kept from an import, in grams; the same bound as a batch's.
@@ -456,7 +576,8 @@ pub async fn source_dough(conn: &mut PgConnection, id: RecipeId) -> Result<Optio
 pub async fn compound_names(conn: &mut PgConnection) -> Result<HashMap<RecipeId, String>, Error> {
     let rows = sqlx::query_as!(
         RecipeRow,
-        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece
+        "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000
         FROM recipe",
     )
     .fetch_all(conn)
@@ -478,7 +599,7 @@ pub async fn compound_names(conn: &mut PgConnection) -> Result<HashMap<RecipeId,
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> {
     let rows = sqlx::query!(
         r#"SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,
-            r.dough_g_per_piece,
+            r.dough_g_per_piece, r.dough_loss_pct_x1000, r.build_extra_g, r.build_extra_pct_x1000,
             v.version AS "current_version?",
             coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),
                 '{}') AS "products!"
@@ -501,6 +622,9 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> 
                     label_compound: row.label_compound,
                     label_name: row.label_name,
                     dough_g_per_piece: row.dough_g_per_piece,
+                    dough_loss_pct_x1000: row.dough_loss_pct_x1000,
+                    build_extra_g: row.build_extra_g,
+                    build_extra_pct_x1000: row.build_extra_pct_x1000,
                 }
                 .try_into()?,
                 current_version: row.current_version,
@@ -1657,7 +1781,8 @@ pub async fn set_current(
     let recipe: Recipe = sqlx::query_as!(
         RecipeRow,
         "UPDATE recipe SET current_version_id = $2 WHERE id = $1
-        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
         recipe_id.get(),
         id.get(),
     )

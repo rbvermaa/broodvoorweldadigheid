@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE recipe SET dough_g_per_piece = $2 WHERE id = $1\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece",
+  "query": "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000\n        FROM recipe WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -79,12 +79,44 @@
             "name": "dough_g_per_piece"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "dough_loss_pct_x1000",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "dough_loss_pct_x1000"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "build_extra_g",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "build_extra_g"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "build_extra_pct_x1000",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "build_extra_pct_x1000"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Int4"
+        "Int8"
       ]
     },
     "nullable": [
@@ -94,8 +126,11 @@
       true,
       true,
       false,
+      true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "f4edfd4c06c00bdda1bd9ecd33cd8377268c193f0192cde72000d9db58ca48a4"
+  "hash": "0f857b4a7cb604e66e1cf09aab30af8051d89d1c2da89a832f67d6356fe4e76e"
 }

@@ -837,3 +837,353 @@ async fn the_batch_page_shows_the_steps_of_its_version_with_times(pool: PgPool) 
         "<span class=\"method-time\">02:30 <span class=\"method-later\">+1 day</span></span>",
     );
 }
+
+async fn recipe_of(pool: &PgPool, product: ProductId) -> i64 {
+    sqlx::query_scalar("SELECT recipe_id FROM product WHERE id = $1")
+        .bind(product.get())
+        .fetch_one(pool)
+        .await
+        .expect("recipe")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_dough_loss_is_set_once_and_every_page_says_it_in_words(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let before = manual_batch(&pool, &b, &app.clock).await;
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+
+    let settings = owner.get("/staff/settings").await;
+    settings.shows(&english("settings-dough-loss-title"));
+    settings.shows("<form class=\"autosave\" id=\"veld-dough_loss\"");
+    settings.shows("name=\"dough_loss\" value=\"0\"");
+    let needs_path = format!("/staff/bake-days/{}/ingredients", b.day.get());
+    let needs = baker.get(&needs_path).await;
+    needs.lacks(&english("needs-dough-loss-column"));
+    needs.lacks(&english("needs-builds"));
+
+    let refused = baker
+        .post("/staff/settings/veld/dough_loss", &[("dough_loss", "2")])
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    for wrong in ["11", "1.55", "", "veel", "-1"] {
+        let refused = owner
+            .post("/staff/settings/veld/dough_loss", &[("dough_loss", wrong)])
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{wrong:?}"
+        );
+        refused.shows(&english("settings-dough-loss-error"));
+    }
+    let toast = owner
+        .post_htmx("/staff/settings/veld/dough_loss", &[("dough_loss", "11")])
+        .await;
+    assert_eq!(toast.status, StatusCode::UNPROCESSABLE_ENTITY);
+    toast.shows("value=\"11\"");
+    toast.shows("<div class=\"toast toast-error\" id=\"toast-veld-dough_loss\" role=\"alert\">");
+
+    owner
+        .post("/staff/settings/veld/dough_loss", &[("dough_loss", "2")])
+        .await
+        .redirects_to("/staff/settings");
+    let saved = owner
+        .post_htmx(
+            "/staff/settings/veld/dough_loss",
+            &[("dough_loss", " 1,5 % ")],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    saved.shows("<form class=\"autosave\" id=\"veld-dough_loss\"");
+    saved.shows("value=\"1.5\"");
+    owner
+        .get("/staff/settings")
+        .await
+        .shows("name=\"dough_loss\" value=\"1.5\"");
+
+    let old = baker.get(&batch_path(b.day, before)).await;
+    old.shows(&english_with("batch-lines-caption", &[("grams", "9,000")]));
+    old.lacks("% loss");
+    assert_eq!(stored(&pool, before).await.dough_g(), 9_000);
+
+    let made = manual_batch(&pool, &b, &app.clock).await;
+    let path = batch_path(b.day, made);
+    let page = baker.get(&path).await;
+    page.shows("<p>9,000 g for 10 pieces + 1.5% loss = 9,135 g</p>");
+    page.shows(&english_with("batch-lines-caption", &[("grams", "9,135")]));
+    page.shows(&english_with("batch-kg", &[("kg", "9.135")]));
+    // 9 135 g over 177%: flour 5 161, water 3 871, salt 103.
+    page.shows("5,161");
+    page.shows("3,871");
+    baker
+        .get(&list_path(b.day))
+        .await
+        .shows(&english_with("batch-kg", &[("kg", "9.135")]));
+
+    let batch = stored(&pool, made).await;
+    let pct = |i: usize| format!("pct-{}", batch.lines[i].id.get());
+    let pieces = format!("pieces-{}", b.bread.get());
+    let (p0, p1, p2) = (pct(0), pct(1), pct(2));
+    let preview = baker
+        .post_htmx(
+            &format!("{path}/preview"),
+            &[
+                (p0.as_str(), "100"),
+                (p1.as_str(), "75"),
+                (p2.as_str(), "2"),
+                (pieces.as_str(), "12"),
+            ],
+        )
+        .await;
+    preview.shows("<p>10,800 g for 12 pieces + 1.5% loss = 10,962 g</p>");
+    preview.shows(&english_with("batch-lines-caption", &[("grams", "10,962")]));
+    let one = baker
+        .post_htmx(
+            &format!("{path}/preview"),
+            &[
+                (p0.as_str(), "100"),
+                (p1.as_str(), "75"),
+                (p2.as_str(), "2"),
+                (pieces.as_str(), "1"),
+            ],
+        )
+        .await;
+    one.shows("<p>900 g for 1 piece + 1.5% loss = 914 g</p>");
+
+    // 25 pieces to bake, none past the deadline: the recipe in use with the bakery's loss.
+    let needs = baker.get(&needs_path).await;
+    needs.shows(&english("needs-dough-loss-column"));
+    needs.shows("22.500 kg for 25 pieces + 1.5% loss = 22.838 kg");
+
+    let recipe = recipe_of(&pool, b.bread).await;
+    let recipe_path = format!("/staff/recipes/{recipe}");
+    let recipe_page = baker.get(&recipe_path).await;
+    recipe_page.shows("<form class=\"autosave\" id=\"veld-dough_loss\"");
+    recipe_page.shows("name=\"dough_loss\" value=\"\"");
+    recipe_page.lacks("name=\"build_extra\"");
+    let wrong = baker
+        .post_htmx(
+            &format!("{recipe_path}/veld/dough_loss"),
+            &[("dough_loss", "12")],
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english("recipe-dough-loss-error"));
+    wrong.shows("value=\"12\"");
+    let own = baker
+        .post_htmx(
+            &format!("{recipe_path}/veld/dough_loss"),
+            &[("dough_loss", "3")],
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    own.shows("name=\"dough_loss\" value=\"3\"");
+    baker
+        .get(&needs_path)
+        .await
+        .shows("22.500 kg for 25 pieces + 3% loss = 23.175 kg");
+    assert_eq!(stored(&pool, made).await.dough_g(), 9_135);
+    let third = manual_batch(&pool, &b, &app.clock).await;
+    assert_eq!(stored(&pool, third).await.dough_g(), 9_270);
+
+    baker
+        .post(
+            &format!("{recipe_path}/veld/dough_loss"),
+            &[("dough_loss", "")],
+        )
+        .await
+        .redirects_to(&recipe_path);
+    baker
+        .get(&needs_path)
+        .await
+        .shows("22.500 kg for 25 pieces + 1.5% loss = 22.838 kg");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_levain_with_a_build_extra_shows_build_use_and_keep(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let (levain, levain_version) = store::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Levain".to_owned(),
+            kind: RecipeKind::Preferment,
+        },
+    )
+    .await
+    .expect("levain");
+    let (flour, water, salt): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT id FROM ingredient WHERE name = 'Tarwebloem'),
+            (SELECT id FROM ingredient WHERE name = 'Water'),
+            (SELECT id FROM ingredient WHERE name = 'Zeezout')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .expect("ingredients");
+    let line = |pct: u32, part| LineInput {
+        pct: Pct::from_thousandths(pct * 1000),
+        part,
+    };
+    let ingredient = |id| LinePart::Ingredient(IngredientId::new(id));
+    store::save_draft(
+        &mut conn,
+        levain_version.id,
+        &DraftInput {
+            lines: vec![line(100, ingredient(flour)), line(100, ingredient(water))],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("levain lines");
+    let recipe = recipe_of(&pool, b.bread).await;
+    let version = store::new_version(&mut conn, domain::RecipeId::new(recipe))
+        .await
+        .expect("draft");
+    store::save_draft(
+        &mut conn,
+        version.id,
+        &DraftInput {
+            lines: vec![
+                line(100, ingredient(flour)),
+                line(72, ingredient(water)),
+                line(2, ingredient(salt)),
+                line(20, LinePart::Sub(levain_version.id)),
+            ],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("lines");
+    drop(conn);
+    let needs_path = format!("/staff/bake-days/{}/ingredients", b.day.get());
+    baker.get(&needs_path).await.lacks(&english("needs-builds"));
+
+    let levain_path = format!("/staff/recipes/{}", levain.id.get());
+    let page = baker.get(&levain_path).await;
+    page.shows("<form class=\"autosave\" id=\"veld-build_extra\"");
+    page.shows("name=\"build_extra\" value=\"\"");
+    page.lacks("name=\"dough_loss\"");
+    for wrong in ["veel", "0", "101%", "1.5"] {
+        let refused = baker
+            .post_htmx(
+                &format!("{levain_path}/veld/build_extra"),
+                &[("build_extra", wrong)],
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{wrong:?}"
+        );
+        refused.shows(&english("recipe-build-extra-error"));
+        refused.shows(&format!("value=\"{wrong}\""));
+    }
+    let percent = baker
+        .post_htmx(
+            &format!("{levain_path}/veld/build_extra"),
+            &[("build_extra", "12,5 %")],
+        )
+        .await;
+    assert_eq!(percent.status, StatusCode::OK, "{}", percent.text);
+    percent.shows("name=\"build_extra\" value=\"12.5%\"");
+    baker
+        .post(
+            &format!("{levain_path}/veld/build_extra"),
+            &[("build_extra", "100")],
+        )
+        .await
+        .redirects_to(&levain_path);
+    baker
+        .get(&levain_path)
+        .await
+        .shows("name=\"build_extra\" value=\"100 g\"");
+
+    let mut conn = pool.acquire().await.expect("conn");
+    let made = batches::start_manual(
+        &mut conn,
+        b.day,
+        b.bread,
+        20,
+        orders::audit::Actor::System("test"),
+        app.clock.as_ref(),
+    )
+    .await
+    .expect("batch");
+    drop(conn);
+
+    // 18 000 g over 194%: levain 1 856; with 100 g to keep, build 1 956.
+    let page = baker.get(&batch_path(b.day, made)).await;
+    page.shows(&english("batch-builds-caption"));
+    page.shows(&english("batch-builds-note"));
+    let row = page
+        .text
+        .split("<tr>")
+        .find(|row| row.contains("1,956"))
+        .expect("build row");
+    assert!(row.contains(&english_with(
+        "batch-sub",
+        &[("name", "Levain"), ("n", "1")]
+    )));
+    assert!(row.contains("1,856"), "{row}");
+    assert!(row.contains(">100<"), "{row}");
+    page.shows(&english_with("batch-lines-caption", &[("grams", "18,000")]));
+    page.lacks("% loss");
+
+    // 25 pieces before the deadline: 22 500 g, levain 2 320, build 2 420.
+    let needs = baker.get(&needs_path).await;
+    needs.shows(&english("needs-builds"));
+    needs.shows(&english("needs-builds-intro"));
+    needs.shows("2.420 kg");
+    needs.shows("2.320 kg");
+    needs.shows("100 g");
+    needs.lacks(&english("needs-dough-loss-column"));
+    let csv = baker.get(&format!("{needs_path}/csv")).await;
+    // Flour: 11 598 in the dough, 1 160 in the levain it uses and 50 in what is kept.
+    csv.shows("Tarwebloem;12808");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_spare_piece_is_an_extra_that_needs_dough(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let extras_path = format!("/staff/bake-days/{}/extras", b.day.get());
+    let form = baker.get(&extras_path).await;
+    form.shows("value=\"spare\"");
+    form.shows(&english("extra-purpose-spare"));
+    let bread = b.bread.get().to_string();
+    let added = baker
+        .post(
+            &extras_path,
+            &[("product_id", &bread), ("qty", "1"), ("purpose", "spare")],
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.text);
+    let mut conn = pool.acquire().await.expect("conn");
+    let stored = extras::list(&mut conn, b.day).await.expect("extras");
+    assert!(
+        stored
+            .iter()
+            .any(|e| e.purpose == Purpose::Spare && e.qty == 1)
+    );
+    drop(conn);
+
+    let production = baker
+        .get(&format!("/staff/bake-days/{}/production", b.day.get()))
+        .await;
+    production.shows(&english("production-extra-spare"));
+    baker.get(&list_path(b.day)).await.shows(&english_with(
+        "batches-unbatched",
+        &[("product", "Desem wit"), ("n", "26")],
+    ));
+    baker
+        .get(&format!("/staff/bake-days/{}/ingredients", b.day.get()))
+        .await
+        .shows("23.400 kg");
+}

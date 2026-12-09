@@ -4,15 +4,18 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
 ---
 {
   "basis": "Calculated from the recipe versions in use, for orders and extra production.",
+  "builds": [],
   "date": "Saturday 31 October 2026",
   "doughs": [
     {
       "amount": "11.700 kg",
+      "loss": "",
       "name": "Desem (version 3)",
       "products": "12× Desem, 2× Desem klein"
     },
     {
       "amount": "500 g",
+      "loss": "",
       "name": "Spelt (version 1)",
       "products": "1× Spelt"
     }
@@ -33,17 +36,23 @@ expression: "serde_json::to_string_pretty(&data).unwrap()"
   ],
   "labels": {
     "amount": "Amount",
+    "build": "Build",
+    "builds": "Preferments to build",
+    "builds_intro": "Build the first amount. The doughs use the second and you keep the third. The shopping list includes what you keep.",
     "doughs": "Doughs",
     "empty": "Nothing needed yet.",
     "ingredient": "Ingredient",
+    "keep": "Keep",
     "missing": "No recipe",
     "missing_intro": "These products aren’t counted in the shopping list.",
     "pieces": "Pieces",
+    "preferment": "Preferment",
     "product": "Product",
     "products": "Products",
     "reason": "Why",
     "recipe": "Recipe",
-    "sum": "Total"
+    "sum": "Total",
+    "use": "Use in the dough"
   },
   "lang": "en",
   "missing": [

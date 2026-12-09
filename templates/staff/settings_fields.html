@@ -25,6 +25,12 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro dough_loss() %}
+{% call st::autosave("dough_loss", v.action("dough_loss"), layout.t("settings-dough-loss")?) %}
+{% call f::field("text", "dough_loss", layout.t("settings-dough-loss")?, value = v.dough_loss, hint = layout.t("settings-dough-loss-hint")?, error = v.errors.get("dough_loss")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro import_provider() %}
 {% call st::autosave("import_provider", v.action("import_provider"), layout.t("settings-import-provider")?) %}
 {% call f::select("import_provider", layout.t("settings-import-provider")?, v.import_providers(layout)?, hint = layout.t("settings-import-provider-hint")?, error = v.errors.get("import_provider"), required = true) %}{% endcall %}
@@ -76,6 +82,7 @@
 {%- if which == "public_donations" %}{% call public_donations() %}{% endcall %}
 {%- else if which == "address" %}{% call address() %}{% endcall %}
 {%- else if which == "margin_threshold" %}{% call margin_threshold() %}{% endcall %}
+{%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
 {%- else if which == "import_provider" %}{% call import_provider() %}{% endcall %}
 {%- else if which == "drop_alerts" %}{% call drop_alerts() %}{% endcall %}
 {%- else if which == "newsletter_url" %}{% call newsletter_url() %}{% endcall %}

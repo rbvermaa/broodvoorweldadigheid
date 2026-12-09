@@ -21,6 +21,18 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro dough_loss() %}
+{% call st::autosave("dough_loss", v.action("dough_loss"), layout.t("recipe-dough-loss")?) %}
+{% call f::field("text", "dough_loss", layout.t("recipe-dough-loss")?, value = v.dough_loss, hint = layout.t("recipe-dough-loss-hint")?, error = v.errors.get("dough_loss")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro build_extra() %}
+{% call st::autosave("build_extra", v.action("build_extra"), layout.t("recipe-build-extra")?) %}
+{% call f::field("text", "build_extra", layout.t("recipe-build-extra")?, value = v.build_extra, hint = layout.t("recipe-build-extra-hint")?, error = v.errors.get("build_extra")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro label() %}
 {% call st::autosave("label", v.action("label"), layout.t("recipe-label-heading")?) %}
 {% call f::select("op_etiket", layout.t("recipe-label-mode")?, v.label_modes.iter(), hint = layout.t("recipe-label-mode-hint")?, required = true) %}{% endcall %}
@@ -42,6 +54,8 @@
 {%- if which == "name" %}{% call name() %}{% endcall %}
 {%- else if which == "kind" %}{% call kind() %}{% endcall %}
 {%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
+{%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
+{%- else if which == "build_extra" %}{% call build_extra() %}{% endcall %}
 {%- else if which == "label" %}{% call label() %}{% endcall %}
 {%- endif %}
 {% endmacro %}

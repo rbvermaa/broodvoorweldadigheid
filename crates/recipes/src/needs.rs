@@ -5,11 +5,11 @@
 //! give one per batch from their own lines. [`shopping_list`] adds them up without any
 //! further rounding, so every total is exactly the sum of its parts (ADR 0041).
 
-use domain::{ProductId, RecipeId, RecipeVersionId};
+use domain::{DoughLoss, ProductId, RecipeId, RecipeVersionId};
 use sqlx::PgConnection;
 
 use crate::Error;
-use crate::formula::{Formula, IngredientRef, ScaleError, ingredient_totals};
+use crate::formula::{Formula, IngredientRef, ScaleError, Scaled, ingredient_totals};
 
 /// One dough's ingredients in whole grams, each ingredient once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,13 +24,18 @@ impl DoughGrams {
     /// # Errors
     /// [`ScaleError::Empty`] when the recipe or one of its sub-recipes has no lines.
     pub fn from_formula(formula: &Formula, grams: u64) -> Result<Self, ScaleError> {
-        let scaled = formula.scale(grams)?;
-        Ok(Self {
-            ingredients: ingredient_totals(&scaled)
+        Ok(Self::from_scaled(&formula.scale(grams)?))
+    }
+
+    /// The ingredients of a dough that is already scaled, each once.
+    #[must_use]
+    pub fn from_scaled(scaled: &[Scaled<'_>]) -> Self {
+        Self {
+            ingredients: ingredient_totals(scaled)
                 .into_iter()
                 .map(|(ingredient, grams)| (ingredient.clone(), grams))
                 .collect(),
-        })
+        }
     }
 
     #[must_use]
@@ -93,6 +98,8 @@ pub struct RecipeInUse {
     pub name: String,
     /// The version in use and its number; `None` when the recipe has none.
     pub version: Option<(RecipeVersionId, i32)>,
+    /// The recipe's own dough loss; `None` follows the bakery's setting (ADR 0071).
+    pub dough_loss: Option<DoughLoss>,
 }
 
 /// The recipe of each product in `products` that exists, by product id.
@@ -106,6 +113,7 @@ pub async fn product_recipes(
     let ids: Vec<i64> = products.iter().map(|id| id.get()).collect();
     sqlx::query!(
         r#"SELECT p.id, p.dough_g_per_piece, r.id AS "recipe_id?", r.name AS "recipe_name?",
+            r.dough_loss_pct_x1000 AS "dough_loss?",
             v.id AS "version_id?", v.version AS "version?"
         FROM product p
         LEFT JOIN recipe r ON r.id = p.recipe_id
@@ -128,6 +136,13 @@ pub async fn product_recipes(
                     .version_id
                     .zip(row.version)
                     .map(|(id, version)| (RecipeVersionId::new(id), version)),
+                dough_loss: row
+                    .dough_loss
+                    .map(|loss| {
+                        DoughLoss::from_thousandths(i64::from(loss))
+                            .ok_or_else(|| Error::Corrupt("recipe.dough_loss_pct_x1000".to_owned()))
+                    })
+                    .transpose()?,
             }),
             _ => None,
         };

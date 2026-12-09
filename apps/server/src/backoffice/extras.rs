@@ -38,6 +38,7 @@ const fn purpose_message(purpose: Purpose) -> &'static str {
         Purpose::Freezer => "extra-purpose-freezer",
         Purpose::SumUp => "extra-purpose-sumup",
         Purpose::Samples => "extra-purpose-samples",
+        Purpose::Spare => "extra-purpose-spare",
         Purpose::Other => "extra-purpose-other",
     }
 }

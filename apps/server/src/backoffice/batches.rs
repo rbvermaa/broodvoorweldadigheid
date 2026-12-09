@@ -10,6 +10,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use bakedays::BakeDay;
 use domain::{BatchId, IngredientId, ProductId, in_bakery_time};
+use i18n::FluentArgs;
 use orders::audit::Actor;
 use production::batches::{self, Actual, Adjustment, Batch, LineRef, Status};
 use recipes::schedule::default_start;
@@ -358,6 +359,8 @@ struct BatchPage<'a> {
     facts: Table,
     lines: Option<Table>,
     totals: Option<Table>,
+    builds: Option<Table>,
+    dough_note: String,
     messages: Vec<Message>,
     action: String,
     preview: String,
@@ -481,16 +484,84 @@ fn sub_rows(state: &AppState, scaled: &[Scaled<'_>], depth: usize, rows: &mut Ve
     }
 }
 
-/// The grams table, the totals per ingredient and any message, for the batch as given.
-async fn grams(
-    state: &AppState,
-    batch: &Batch,
-) -> Step<(Option<Table>, Option<Table>, Vec<Message>)> {
+/// What the batch page shows of a batch's weights.
+#[derive(Default)]
+struct Weighed {
+    lines: Option<Table>,
+    totals: Option<Table>,
+    /// The preferments with a build extra: build, use in this dough, keep (ADR 0071).
+    builds: Option<Table>,
+    /// How the dough weight comes about when the batch has a dough loss; else empty.
+    dough_note: String,
+    messages: Vec<Message>,
+}
+
+/// `10,800 g for 12 pieces + 1.5% loss = 10,962 g`; empty for a batch without dough loss.
+fn dough_note(state: &AppState, batch: &Batch) -> String {
+    if batch.dough_loss.is_none() {
+        return String::new();
+    }
+    let pieces: i64 = batch
+        .outputs
+        .iter()
+        .map(|o| i64::from(o.planned_pieces))
+        .sum();
+    let mut args = FluentArgs::new();
+    args.set("net", grams_text(batch.net_dough_g()));
+    args.set("n", pieces);
+    args.set("pieces", crate::backoffice::decimal(pieces, 0));
+    args.set(
+        "pct",
+        production::needs::loss_text(&state.staff_i18n, batch.dough_loss),
+    );
+    args.set("total", grams_text(batch.dough_g()));
+    state
+        .staff_i18n
+        .t("batch-dough-loss", Some(&args))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "missing text");
+            "batch-dough-loss".to_owned()
+        })
+}
+
+fn builds_table(state: &AppState, builds: &[recipes::Build]) -> Option<Table> {
+    (!builds.is_empty()).then(|| Table {
+        id: "aanmaken".to_owned(),
+        caption: t(state, "batch-builds-caption"),
+        head: vec![
+            Cell::text(t(state, "batch-build-preferment")),
+            Cell::number(t(state, "batch-build-build")),
+            Cell::number(t(state, "batch-build-use")),
+            Cell::number(t(state, "batch-build-keep")),
+        ],
+        rows: builds
+            .iter()
+            .map(|build| {
+                vec![
+                    Cell::text(t_with(
+                        state,
+                        "batch-sub",
+                        &[
+                            ("name", build.name.clone()),
+                            ("n", build.version.to_string()),
+                        ],
+                    )),
+                    Cell::number(grams_text(build.build_g())),
+                    Cell::number(grams_text(build.use_g)),
+                    Cell::number(grams_text(build.keep_g())),
+                ]
+            })
+            .collect(),
+    })
+}
+
+/// The grams table, the totals per ingredient, the preferments to build and any message,
+/// for the batch as given.
+async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let formula = batches::formula(&mut conn, batch)
         .await
         .map_err(|e| fail(state, &e))?;
-    drop(conn);
     let dough = batch.dough_g();
     let scaled = match formula.scale(dough) {
         Ok(scaled) => scaled,
@@ -500,9 +571,17 @@ async fn grams(
                 text: t(state, "batch-no-lines"),
                 link: None,
             };
-            return Ok((None, None, vec![message]));
+            return Ok(Weighed {
+                messages: vec![message],
+                ..Weighed::default()
+            });
         }
     };
+    let preferments = recipes::build::uses(&scaled);
+    let builds = production::needs::builds(&mut conn, [preferments.as_slice()])
+        .await
+        .map_err(|e| fail(state, &e))?;
+    drop(conn);
     let mut rows = Vec::new();
     for (line, scaled) in batch.lines.iter().zip(&scaled) {
         let name = ref_name(state, &line.part);
@@ -531,8 +610,8 @@ async fn grams(
             ]
         })
         .collect();
-    Ok((
-        Some(Table {
+    Ok(Weighed {
+        lines: Some(Table {
             id: "regels".to_owned(),
             caption: t_with(
                 state,
@@ -547,7 +626,7 @@ async fn grams(
             ],
             rows,
         }),
-        Some(Table {
+        totals: Some(Table {
             id: "totalen".to_owned(),
             caption: t(state, "batch-totals-caption"),
             head: vec![
@@ -556,8 +635,10 @@ async fn grams(
             ],
             rows: totals,
         }),
-        Vec::new(),
-    ))
+        builds: builds_table(state, &builds),
+        dough_note: dough_note(state, batch),
+        messages: Vec::new(),
+    })
 }
 
 enum BatchAnswer {
@@ -736,7 +817,13 @@ async fn render_batch(
         BatchAnswer::Refused(text) => refused = Some(text),
     }
     let batch = adjusting.as_ref().map_or(&stored, |p| &p.batch);
-    let (lines, totals, mut messages) = grams(state, batch).await?;
+    let Weighed {
+        lines,
+        totals,
+        builds,
+        dough_note,
+        mut messages,
+    } = grams(state, batch).await?;
     let locked = stored.status.is_locked();
     if locked {
         let text = t(state, "batch-locked");
@@ -804,6 +891,8 @@ async fn render_batch(
             facts: facts(state, &stored),
             lines,
             totals,
+            builds,
+            dough_note,
             messages,
             action: path.clone(),
             preview: format!("{path}/preview"),

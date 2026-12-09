@@ -6,7 +6,7 @@ use i18n::{Amsterdam, FluentArgs, Translator};
 use orders::{OrderStatus, PaymentMode};
 use serde_json::{Value, json};
 
-use crate::needs::dough_name;
+use crate::needs::{build_name, dough_name, loss_note};
 use crate::{Error, IngredientNeeds, PickupList, PickupOrder, ProductionList, weight};
 
 fn count(t: &Translator, n: u64) -> String {
@@ -18,6 +18,7 @@ fn purpose_label(t: &Translator, purpose: Purpose) -> Result<String, Error> {
         Purpose::Freezer => "production-extra-freezer",
         Purpose::SumUp => "production-extra-sumup",
         Purpose::Samples => "production-extra-samples",
+        Purpose::Spare => "production-extra-spare",
         Purpose::Other => "production-extra-other",
     };
     Ok(t.t(id, None)?)
@@ -151,6 +152,16 @@ pub(crate) fn needs(needs: &IngredientNeeds, t: &Translator) -> Result<Value, Er
             "name": dough_name(t, dough)?,
             "products": products.join(", "),
             "amount": weight(t, dough.grams.total())?,
+            "loss": loss_note(t, dough)?.unwrap_or_default(),
+        }));
+    }
+    let mut builds = Vec::with_capacity(needs.builds.len());
+    for build in &needs.builds {
+        builds.push(json!({
+            "name": build_name(t, build)?,
+            "build": weight(t, build.build_g())?,
+            "use": weight(t, build.use_g)?,
+            "keep": weight(t, build.keep_g())?,
         }));
     }
     let mut missing = Vec::with_capacity(needs.missing.len());
@@ -180,10 +191,17 @@ pub(crate) fn needs(needs: &IngredientNeeds, t: &Translator) -> Result<Value, Er
             "product": t.t("needs-product", None)?,
             "pieces": t.t("needs-pieces", None)?,
             "reason": t.t("needs-reason", None)?,
+            "builds": t.t("needs-builds", None)?,
+            "builds_intro": t.t("needs-builds-intro", None)?,
+            "preferment": t.t("needs-build-preferment", None)?,
+            "build": t.t("needs-build-build", None)?,
+            "use": t.t("needs-build-use", None)?,
+            "keep": t.t("needs-build-keep", None)?,
         },
         "ingredients": ingredients,
         "sum": weight(t, sum)?,
         "doughs": doughs,
+        "builds": builds,
         "missing": missing,
     }))
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.dough_g_per_piece, r.id AS \"recipe_id?\", r.name AS \"recipe_name?\",\n            v.id AS \"version_id?\", v.version AS \"version?\"\n        FROM product p\n        LEFT JOIN recipe r ON r.id = p.recipe_id\n        LEFT JOIN recipe_version v ON v.id = r.current_version_id\n        WHERE p.id = ANY($1)\n        ORDER BY p.id",
+  "query": "SELECT p.id, p.dough_g_per_piece, r.id AS \"recipe_id?\", r.name AS \"recipe_name?\",\n            r.dough_loss_pct_x1000 AS \"dough_loss?\",\n            v.id AS \"version_id?\", v.version AS \"version?\"\n        FROM product p\n        LEFT JOIN recipe r ON r.id = p.recipe_id\n        LEFT JOIN recipe_version v ON v.id = r.current_version_id\n        WHERE p.id = ANY($1)\n        ORDER BY p.id",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "dough_loss?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "dough_loss_pct_x1000"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "version_id?",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "version?",
         "type_info": "Int4",
         "origin": {
@@ -80,9 +91,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "84112c24cc1f5665a2b3646633918ae633ca230617f2dae7ead4e71aca7a944d"
+  "hash": "4f9834c3ad3b3f2760d3d4ebc1ceba6654e1d28a715f9106db4a2cffcc28de49"
 }

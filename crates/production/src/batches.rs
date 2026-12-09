@@ -2,7 +2,8 @@
 //!
 //! A batch keeps its own copy of the recipe version's lines; the version freezes when the
 //! first batch uses it. Grams are never stored: they follow from the lines and the dough
-//! weight (planned pieces × dough per piece) with the recipes rounding rule (ADR 0037).
+//! weight (planned pieces × dough per piece, plus the dough loss the batch was made with,
+//! ADR 0071) with the recipes rounding rule (ADR 0037).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -10,7 +11,8 @@ use std::fmt;
 use bakedays::days;
 use db::time::{from_epoch_days, from_micros, to_epoch_days, to_micros};
 use domain::{
-    BakeDayId, BatchId, BatchLineId, Clock, IngredientId, ProductId, RecipeId, RecipeVersionId,
+    BakeDayId, BatchId, BatchLineId, Clock, DoughLoss, IngredientId, ProductId, RecipeId,
+    RecipeVersionId,
 };
 use i18n::{FluentArgs, Translator};
 use jiff::Timestamp;
@@ -145,6 +147,8 @@ pub struct Batch {
     pub code: BatchCode,
     pub status: Status,
     pub notes: String,
+    /// Copied when the batch was made; a later change of the setting does not reach it.
+    pub dough_loss: DoughLoss,
     pub mixed_at: Option<Timestamp>,
     pub baked_at: Option<Timestamp>,
     pub lines: Vec<BatchLine>,
@@ -153,13 +157,19 @@ pub struct Batch {
 }
 
 impl Batch {
-    /// Planned pieces × dough per piece, over all products.
+    /// Planned pieces × dough per piece, over all products: what the pieces are scaled at.
     #[must_use]
-    pub fn dough_g(&self) -> u64 {
+    pub fn net_dough_g(&self) -> u64 {
         self.outputs
             .iter()
             .map(|o| u64::from(o.planned_pieces) * u64::from(o.dough_g_per_piece))
             .sum()
+    }
+
+    /// What is mixed: the dough of the pieces plus the batch's dough loss (ADR 0071).
+    #[must_use]
+    pub fn dough_g(&self) -> u64 {
+        self.dough_loss.with_loss(self.net_dough_g())
     }
 }
 
@@ -176,6 +186,10 @@ pub struct BatchFormula {
     pub version: i32,
     /// Planned pieces and dough per piece per product, by product name.
     pub outputs: Vec<Output>,
+    /// Planned pieces × dough per piece.
+    pub net_g: u64,
+    pub loss: DoughLoss,
+    /// What is mixed: `net_g` plus the loss.
     pub dough_g: u64,
     pub formula: Formula,
 }
@@ -230,6 +244,7 @@ struct ProductRecipe {
     recipe_id: Option<i64>,
     version_id: Option<i64>,
     has_lines: bool,
+    dough_loss: Option<i32>,
 }
 
 async fn product_recipes(
@@ -238,7 +253,7 @@ async fn product_recipes(
 ) -> Result<HashMap<i64, ProductRecipe>, Error> {
     Ok(sqlx::query!(
         r#"SELECT p.id AS "id!", p.name_nl AS "name_nl!", p.dough_g_per_piece AS "dough_g_per_piece!",
-            p.recipe_id,
+            p.recipe_id, r.dough_loss_pct_x1000 AS "dough_loss?",
             r.current_version_id AS "version_id?",
             EXISTS (SELECT 1 FROM recipe_line l WHERE l.recipe_version_id = r.current_version_id)
                 AS "has_lines!"
@@ -258,6 +273,7 @@ async fn product_recipes(
                 recipe_id: row.recipe_id,
                 version_id: row.version_id,
                 has_lines: row.has_lines,
+                dough_loss: row.dough_loss,
             },
         )
     })
@@ -369,6 +385,8 @@ struct NewBatch<'a> {
     version_id: RecipeVersionId,
     /// Product, dough grams per piece, pieces.
     outputs: &'a [(ProductId, u32, u32)],
+    /// The dough loss the batch keeps: the recipe's own or the bakery's at this moment.
+    loss: DoughLoss,
 }
 
 /// Inserts a batch with a copy of the version's lines, after freezing the version.
@@ -383,20 +401,23 @@ async fn insert_batch(
         recipe_id,
         version_id,
         outputs,
+        loss,
     } = *new;
     recipes::recipes::freeze(conn, recipe_id, version_id, clock).await?;
     let now = clock.now();
     let id = sqlx::query_scalar!(
-        "INSERT INTO batch (bake_day_id, recipe_version_id, code_date, mix_no, created_at)
+        "INSERT INTO batch (bake_day_id, recipe_version_id, code_date, mix_no, created_at,
+            dough_loss_pct_x1000)
         SELECT $1, $2, date 'epoch' + $3::integer,
             COALESCE(max(mix_no), 0) + 1,
-            timestamptz 'epoch' + $4::bigint * interval '1 microsecond'
+            timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5
         FROM batch WHERE code_date = date 'epoch' + $3::integer
         RETURNING id",
         day.id.get(),
         version_id.get(),
         to_epoch_days(day.date),
         to_micros(now),
+        i32::from(loss.thousandths()),
     )
     .fetch_one(&mut *conn)
     .await?;
@@ -432,6 +453,7 @@ async fn insert_batch(
             before: None,
             after: Some(json!({
                 "recipe_version_id": version_id.get(),
+                "dough_loss_pct_x1000": loss.thousandths(),
                 "outputs": outputs
                     .iter()
                     .map(|(p, g, n)| json!({ "product_id": p.get(), "dough_g_per_piece": g, "pieces": n }))
@@ -480,12 +502,18 @@ pub async fn start_manual(
         .ok()
         .filter(|g| (1..=MAX_DOUGH_G_PER_PIECE).contains(g))
         .ok_or(Error::Invalid("dough"))?;
+    let loss = match product.dough_loss {
+        Some(own) => DoughLoss::from_thousandths(i64::from(own))
+            .ok_or_else(|| Error::Corrupt("recipe.dough_loss_pct_x1000".to_owned()))?,
+        None => catalog::company::dough_loss(&mut tx).await?,
+    };
     lock_numbering(&mut tx).await?;
     let new = NewBatch {
         day: &day,
         recipe_id: RecipeId::new(recipe_id),
         version_id: RecipeVersionId::new(version_id),
         outputs: &[(product_id, grams, pieces)],
+        loss,
     };
     let id = insert_batch(&mut tx, &new, actor, clock).await?;
     tx.commit().await?;
@@ -503,6 +531,7 @@ struct BatchRow {
     mix_no: i32,
     status: String,
     notes: String,
+    dough_loss_pct_x1000: i32,
     mixed_at_us: Option<i64>,
     baked_at_us: Option<i64>,
 }
@@ -637,6 +666,8 @@ async fn load(conn: &mut PgConnection, rows: Vec<BatchRow>) -> Result<Vec<Batch>
                 },
                 status: Status::from_code(&row.status)?,
                 notes: row.notes,
+                dough_loss: DoughLoss::from_thousandths(i64::from(row.dough_loss_pct_x1000))
+                    .ok_or_else(|| Error::Corrupt("batch.dough_loss_pct_x1000".to_owned()))?,
                 mixed_at: row.mixed_at_us.map(from_micros).transpose()?,
                 baked_at: row.baked_at_us.map(from_micros).transpose()?,
                 lines: lines.remove(&row.id).unwrap_or_default(),
@@ -655,7 +686,7 @@ pub async fn list(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<Batch>,
         BatchRow,
         r#"SELECT b.id, b.bake_day_id, b.recipe_version_id, v.recipe_id, r.name AS recipe_name,
             v.version, (b.code_date - date 'epoch') AS "code_days!", b.mix_no,
-            b.status, b.notes,
+            b.status, b.notes, b.dough_loss_pct_x1000,
             (extract(epoch FROM b.mixed_at) * 1000000)::bigint AS mixed_at_us,
             (extract(epoch FROM b.baked_at) * 1000000)::bigint AS baked_at_us
         FROM batch b
@@ -677,7 +708,7 @@ pub async fn get(conn: &mut PgConnection, id: BatchId) -> Result<Batch, Error> {
         BatchRow,
         r#"SELECT b.id, b.bake_day_id, b.recipe_version_id, v.recipe_id, r.name AS recipe_name,
             v.version, (b.code_date - date 'epoch') AS "code_days!", b.mix_no,
-            b.status, b.notes,
+            b.status, b.notes, b.dough_loss_pct_x1000,
             (extract(epoch FROM b.mixed_at) * 1000000)::bigint AS mixed_at_us,
             (extract(epoch FROM b.baked_at) * 1000000)::bigint AS baked_at_us
         FROM batch b
@@ -883,6 +914,8 @@ pub async fn formulas_for_day(
             batch_id: batch.id,
             code: batch.code,
             recipe_version_id: batch.recipe_version_id,
+            net_g: batch.net_dough_g(),
+            loss: batch.dough_loss,
             dough_g: batch.dough_g(),
             formula: formula(conn, &batch).await?,
             recipe_name: batch.recipe_name,
