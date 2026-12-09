@@ -226,7 +226,9 @@ async fn within_time(State(state): State<AppState>, request: Request, next: Next
     let path = request.uri().path();
     let limit = time_limit(path);
     if pages::is_staff_path(path) {
-        return answer_within(&state, limit, finished(&state, next.run(request))).await;
+        // A new task does not inherit the task-locals that `pages::request_path` set outside.
+        let answer = pages::request_path(request, next);
+        return answer_within(&state, limit, finished(&state, answer)).await;
     }
     answer_within(&state, limit, next.run(request)).await
 }
