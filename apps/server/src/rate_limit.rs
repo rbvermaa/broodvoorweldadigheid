@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ConnectInfo;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::Response;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_governor::key_extractor::KeyExtractor;
@@ -25,23 +25,29 @@ pub struct ClientIp {
 
 impl ClientIp {
     fn client<T>(&self, request: &Request<T>) -> Option<IpAddr> {
-        let peer = request
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(addr)| addr.ip().to_canonical())?;
+        let ConnectInfo(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>()?;
+        Some(self.behind(peer.ip(), request.headers()))
+    }
+
+    fn behind(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let peer = peer.to_canonical();
         if Some(peer) != self.trusted_proxy.map(|proxy| proxy.to_canonical()) {
-            return Some(peer);
+            return peer;
         }
-        let forwarded = request
-            .headers()
+        headers
             .get_all("x-forwarded-for")
             .iter()
             .filter_map(|value| value.to_str().ok())
             .flat_map(|value| value.split(','))
             .last()
             .and_then(|entry| entry.trim().parse::<IpAddr>().ok())
-            .map(|ip| ip.to_canonical());
-        Some(forwarded.unwrap_or(peer))
+            .map_or(peer, |ip| ip.to_canonical())
+    }
+
+    /// The address a client's quota is counted under, for limits kept outside this module.
+    #[must_use]
+    pub fn quota_key(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        quota_key(self.behind(peer, headers))
     }
 }
 

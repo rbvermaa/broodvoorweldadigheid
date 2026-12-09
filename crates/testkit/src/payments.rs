@@ -28,6 +28,7 @@ struct State {
     refund_replays: BTreeMap<IdempotencyKey, (RefundRequest, CreatedRefund)>,
     notifications: Vec<ProviderPaymentId>,
     created: Vec<NewPayment>,
+    lookups: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +149,12 @@ impl FakePaymentProvider {
         self.state().created.clone()
     }
 
+    /// How often a payment was asked for, also when the provider was down or did not know
+    /// it.
+    pub fn lookups(&self) -> u64 {
+        self.state().lookups
+    }
+
     fn create(&self, request: &NewPayment) -> Result<CreatedPayment, PaymentError> {
         let mut state = self.state();
         check_up(&state)?;
@@ -196,7 +203,8 @@ impl FakePaymentProvider {
     }
 
     fn get(&self, id: &ProviderPaymentId) -> Result<PaymentSnapshot, PaymentError> {
-        let state = self.state();
+        let mut state = self.state();
+        state.lookups += 1;
         check_up(&state)?;
         let payment = state.payments.get(id).ok_or(PaymentError::NotFound)?;
         Ok(PaymentSnapshot {

@@ -10,7 +10,7 @@ use bakedays::{PublicStatus, range};
 use catalog::{KitchenMayContain, Pricing};
 use domain::{BakeDayId, Money, PriceRefused, ProductId};
 use i18n::FluentArgs;
-use orders::cart::MAX_QTY;
+use orders::limits::SHOP_MAX_QTY;
 use orders::{Cart, Orders};
 use sqlx::PgConnection;
 use tower_sessions::Session;
@@ -191,10 +191,10 @@ async fn check(
         .map(|q| q.trim())
         .unwrap_or_default();
     let qty = match qty_raw.parse::<u32>() {
-        Ok(qty) if qty <= MAX_QTY => qty,
+        Ok(qty) if qty <= SHOP_MAX_QTY => qty,
         _ => {
             let mut args = FluentArgs::new();
-            args.set("max", MAX_QTY);
+            args.set("max", SHOP_MAX_QTY);
             return Ok(Err(msg("cart-error-qty", Some(&args))?));
         }
     };

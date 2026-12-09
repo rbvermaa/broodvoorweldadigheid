@@ -11,6 +11,7 @@
 #   make logo                   remake design/logo.png, favicon.png and apple-touch-icon.png
 #   make up / make down         run the Compose stack in deploy/ (needs deploy/secrets, see deploy/README.md)
 #   make up LAN=1               also at https://<Mac LAN address>:8443 for a phone on the wifi (LAN_IP=... overrides en0)
+#   make up PROD=1              the live shop at https://<BVW_DOMAIN> on ports 80 and 443, no Mailpit; give PROD=1 to every stack target (docs/go-live.md)
 #   make backup                 back up the running stack to ~/Backups/bvw (BVW_BACKUP_DIR), then thin out old runs
 #   make backup-schedule        run `make backup` every hour through a LaunchAgent (macOS); backup-unschedule stops it
 #   make backup-list            list the backup runs
@@ -93,13 +94,24 @@ export BVW_LAN_IP := $(LAN_IP)
 export BVW_BIND_ADDRESS := 0.0.0.0
 export BVW_PUBLIC_URL := https://$(LAN_IP):$(BVW_HTTPS_PORT)
 endif
+# PROD=1: the live shop (ADR 0070). Adds compose.prod.yaml and leaves the `mail` profile
+# out, so Mailpit cannot start. Every stack target (up, down, backup, staff-*, mail-test)
+# needs it on the live host; `export PROD=1` there.
+PROD ?=
+override PROD := $(filter-out 0 no false,$(PROD))
+ifneq ($(PROD),)
+ifneq ($(LAN),)
+$(error PROD=1 and LAN=1 do not go together)
+endif
+COMPOSE_FILES += --file deploy/compose.prod.yaml
+endif
 # Compose resolves a relative BVW_SECRETS_DIR against deploy/.
 SECRETS_DIR := $(if $(BVW_SECRETS_DIR),$(if $(filter /%,$(BVW_SECRETS_DIR)),$(BVW_SECRETS_DIR),deploy/$(BVW_SECRETS_DIR)),deploy/secrets)
 # A relay with a login (docs/go-live.md): the password file switches the login on.
 ifneq ($(wildcard $(SECRETS_DIR)/smtp-password),)
 COMPOSE_FILES += --file deploy/compose.smtp.yaml
 endif
-COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) --profile mail
+COMPOSE := docker compose $(COMPOSE_FILES) --project-name $(COMPOSE_PROJECT) $(if $(PROD),,--profile mail)
 
 # Local backups (ADR 0050): a rustic repository in a host directory outside the checkout, so
 # `docker compose down -v` and `git clean` leave it alone.
@@ -127,6 +139,7 @@ help: ## List targets
 	@echo "  LINUX_BUILDER=$(LINUX_BUILDER)  remote builder for ARCH (empty: local)"
 	@echo "  LINUX_STORE=$(LINUX_STORE)  Nix store that builds instead of LINUX_BUILDER"
 	@echo "  BVW_BACKUP_DIR=$(BVW_BACKUP_DIR)  where make backup keeps the backups"
+	@echo "  PROD=$(PROD)  set to 1 for the live shop: https://<BVW_DOMAIN> on ports 80 and 443, no Mailpit (docs/go-live.md)"
 	@echo
 	@echo "make down keeps the data. docker compose down -v (--volumes) deletes it;"
 	@echo "get it back with: make up && make restore-local CONFIRM=yes (deploy/README.md)."
@@ -194,8 +207,8 @@ mollie-contract: ## Contract test against Mollie test mode (needs MOLLIE_TEST_AP
 server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
-up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address
-	$(COMPOSE) up --detach --wait
+up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
+	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
 	$(COMPOSE) down --remove-orphans

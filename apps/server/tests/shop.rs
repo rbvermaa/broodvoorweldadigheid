@@ -2295,7 +2295,7 @@ async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool:
     let id = free.get();
     assert!(
         tile.contains(&format!(
-            "id=\"aantal-{id}\" name=\"aantal-{id}\" value=\"1\" min=\"0\">"
+            "id=\"aantal-{id}\" name=\"aantal-{id}\" value=\"1\" min=\"0\" max=\"12\">"
         )),
         "{tile}"
     );
@@ -2561,4 +2561,201 @@ async fn switching_alerts_off_keeps_the_retry_of_a_held_order(pool: PgPool) {
         "the held order is paid for, not replaced"
     );
     assert_eq!(shop.mollie.created().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_webhook_asks_mollie_only_about_payments_we_started(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let order = only_order(&shop.pool).await;
+    let recorded: Vec<(String, String)> =
+        sqlx::query_as("SELECT provider_payment_id, status FROM payment")
+            .fetch_all(&shop.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        recorded,
+        [("tr_fake1".to_owned(), "open".to_owned())],
+        "the payment is recorded before the customer gets the pay link"
+    );
+
+    let stranger = shop
+        .mollie
+        .create_payment(&domain::NewPayment {
+            amount: order.total,
+            description: "Bestelling".into(),
+            redirect_url: format!("{PUBLIC_URL}/bestelling"),
+            webhook_url: format!("{PUBLIC_URL}/webhooks/mollie"),
+            order: order.id,
+            methods: Vec::new(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    shop.mollie.pay(&stranger.id);
+    for body in [format!("id={}", stranger.id), "id=tr_madeup1".to_owned()] {
+        let reply = webhook(&shop, &body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(shop.mollie.lookups(), 0);
+    assert_eq!(
+        only_order(&shop.pool).await.status,
+        OrderStatus::PendingPayment
+    );
+
+    shop.mollie
+        .pay(&ProviderPaymentId::new("tr_fake1").unwrap());
+    let reply = webhook(&shop, "id=tr_fake1").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(shop.mollie.lookups(), 1);
+    assert_eq!(only_order(&shop.pool).await.status, OrderStatus::Paid);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_webhook_is_rate_limited_per_client(pool: PgPool) {
+    let shop = shop(pool);
+    assert_eq!(server::shop::WEBHOOK_BURST, 120);
+    // Malformed bodies never reach the database, so the burst is over well within the
+    // second it takes the limiter to give one call back.
+    for n in 0..server::shop::WEBHOOK_BURST {
+        let reply = webhook(&shop, "id=").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "call {n}");
+    }
+    let reply = webhook(&shop, "id=tr_madeup").await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(reply.headers.contains_key("retry-after"));
+    let mut other = Request::post("/webhooks/mollie")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("id=tr_madeup"))
+        .unwrap();
+    other.extensions_mut().insert(ConnectInfo(
+        "192.0.2.11:5000".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = shop.app.clone().oneshot(other).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "another address");
+    assert_eq!(shop.mollie.lookups(), 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_shop_takes_at_most_twelve_pieces_of_a_product(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let buns = product(
+        &mut conn,
+        &Spec {
+            name: "Bolletjes",
+            ..BREAD
+        },
+    )
+    .await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    on_range(&mut conn, drop.day, buns, Some(5)).await;
+    let (browser, page) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    assert!(page.body.contains(" max=\"12\""), "{}", page.body);
+    assert!(page.body.contains(" max=\"5\""), "{}", page.body);
+
+    let reply = browser.add(drop.day, bread, "13", None).await;
+    assert!(
+        reply
+            .body
+            .contains(&dutch_with("cart-error-qty", &[("max", "12")])),
+        "{}",
+        reply.body
+    );
+    let reply = browser.add(drop.day, bread, "12", None).await;
+    assert!(
+        !reply
+            .body
+            .contains(&dutch_with("cart-error-qty", &[("max", "12")])),
+        "{}",
+        reply.body
+    );
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(only_order(&shop.pool).await.lines[0].qty, 12);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_third_unpaid_order_from_one_email_must_wait_for_an_earlier_payment(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    for _ in 0..2 {
+        browser.add(drop.day, bread, "1", None).await;
+        let reply = browser.checkout(drop.day, &drop.slot).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    }
+
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .body
+            .contains(&dutch_with("checkout-error-holds", &[("minutes", "15")])),
+        "{}",
+        reply.body
+    );
+    assert!(
+        reply.body.contains("value=\"Test Klant\""),
+        "{}",
+        reply.body
+    );
+    assert!(
+        reply.body.contains("value=\"klant@example.org\""),
+        "{}",
+        reply.body
+    );
+    assert_eq!(order_statuses(&shop.pool).await.len(), 2);
+
+    shop.mollie
+        .pay(&ProviderPaymentId::new("tr_fake1").unwrap());
+    assert_eq!(webhook(&shop, "id=tr_fake1").await.status, StatusCode::OK);
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(order_statuses(&shop.pool).await.len(), 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_fifth_unpaid_order_from_one_address_must_wait(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    for n in 1..=4 {
+        browser.add(drop.day, bread, "1", None).await;
+        let reply = checkout_as(&browser, &drop, &format!("klant{n}@example.org")).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    }
+    let stored: Vec<String> = sqlx::query_scalar("SELECT DISTINCT client FROM order_hold_client")
+        .fetch_all(&shop.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, ["192.0.2.10"]);
+
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = checkout_as(&browser, &drop, "klant5@example.org").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .body
+            .contains(&dutch_with("checkout-error-holds", &[("minutes", "15")])),
+        "{}",
+        reply.body
+    );
+    assert_eq!(order_statuses(&shop.pool).await.len(), 4);
 }

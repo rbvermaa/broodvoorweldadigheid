@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.number_year, o.number_seq, d.date::text AS \"bake_day!\", o.status,\n            o.customer_name, o.customer_phone, o.marketing_opt_in, o.total_cents,\n            (extract(epoch FROM o.created_at) * 1000000)::bigint AS \"created_us!\",\n            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.customer_id = $1\n        ORDER BY o.created_at, o.id",
+  "query": "SELECT o.id, o.number_year, o.number_seq, d.date::text AS \"bake_day!\", o.status,\n            o.customer_name, o.customer_phone, o.marketing_opt_in, o.total_cents,\n            (extract(epoch FROM o.created_at) * 1000000)::bigint AS \"created_us!\",\n            (extract(epoch FROM o.paid_at) * 1000000)::bigint AS paid_us,\n            (SELECT c.client FROM order_hold_client c WHERE c.order_id = o.id) AS client_address\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.customer_id = $1\n        ORDER BY o.created_at, o.id",
   "describe": {
     "columns": [
       {
@@ -108,6 +108,12 @@
         "name": "paid_us",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "client_address",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -126,8 +132,9 @@
       false,
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "9330c7b1e84bb800f6e6a6ab6e412877fe451def0d78c821d29c3151a4c2de49"
+  "hash": "8b582d5901f105fcd410bb49f2fe749124732a95e12ad9bfca5ff36c783eba92"
 }

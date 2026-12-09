@@ -137,7 +137,12 @@ pub fn router(state: AppState) -> Router {
                 .merge(staff_login)
                 .merge(passkey_options),
         ),
-        shop::webhook_routes(),
+        rate_limit::apply(
+            shop::webhook_routes(),
+            &state,
+            shop::WEBHOOK_PERIOD,
+            shop::WEBHOOK_BURST,
+        ),
         state.clone(),
     )
     .merge(
@@ -210,6 +215,12 @@ const STAFF_REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// phone carrier's shared address with a dozen customers stays far below it.
 const CLIENT_BURST: u32 = 240;
 const CLIENT_PERIOD: Duration = Duration::from_millis(100);
+
+// Mollie calls the webhook from a few addresses; only its own limit may slow them down.
+const _: () = assert!(
+    CLIENT_BURST >= shop::WEBHOOK_BURST
+        && CLIENT_PERIOD.as_nanos() <= shop::WEBHOOK_PERIOD.as_nanos()
+);
 
 async fn within_time(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();

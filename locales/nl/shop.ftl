@@ -67,6 +67,7 @@ checkout-error-capacity = Van { $product } { $n ->
    *[other] zijn er nog maar { $n }
 } over. Pas je mandje aan.
 checkout-error-unavailable = Iets in je mandje kun je niet meer bestellen. Pas je mandje aan.
+checkout-error-holds = Er wachten al bestellingen op betaling. Rond die betaling eerst af, of probeer het over { $minutes } minuten opnieuw.
 checkout-error-free = Je mandje kost € 0. Dat kun je niet online afrekenen. Kies ook iets met een prijs.
 checkout-error-payment = Betalen lukt nu even niet. Probeer het over een paar minuten opnieuw.
 checkout-error-form = Kijk je gegevens nog even na.

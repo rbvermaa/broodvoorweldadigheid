@@ -1,0 +1,32 @@
+# The live shop (compose.prod.yaml, `make up PROD=1`, ADR 0070): https://$BVW_DOMAIN with a
+# public certificate from ACME. Caddy redirects http to https itself. No Mailpit site.
+{
+	admin off
+	# compose.prod.yaml publishes TCP only, so no HTTP/3.
+	servers {
+		protocols h1 h2
+	}
+}
+
+(log-off) {
+}
+
+# For the client address check in docs/go-live.md. URLs and headers stay out of the log:
+# sign-in and order links carry their token in the path.
+(log-client-addresses) {
+	log {
+		format filter {
+			fields {
+				request>uri delete
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+{$BVW_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	import log-{$BVW_CADDY_ACCESS_LOG:off}
+	reverse_proxy server:8080
+}

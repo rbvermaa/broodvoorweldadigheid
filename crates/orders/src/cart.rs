@@ -12,7 +12,7 @@ pub const MAX_QTY: u32 = 100;
 pub enum CartError {
     #[error("the cart is empty")]
     Empty,
-    #[error("at most {MAX_QTY} pieces of product {0:?}")]
+    #[error("too many pieces of product {0:?}")]
     TooMany(ProductId),
     #[error("product {0:?} appears twice")]
     Duplicate(ProductId),
