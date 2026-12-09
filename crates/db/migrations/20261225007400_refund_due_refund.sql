@@ -1,6 +1,5 @@
--- A payment marked refund due (ADR 0012) can now be refunded from the back office, but
--- only in full and only once: one refund row for its whole amount. Reports keep skipping
--- refund due payments and their refunds, which were never a sale.
+-- A refund due payment (ADR 0012) takes exactly one refund, of its whole amount. Reports
+-- skip refund due payments and their refunds: they were never a sale.
 CREATE OR REPLACE FUNCTION check_refund_amount() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE

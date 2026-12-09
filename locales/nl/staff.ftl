@@ -472,6 +472,7 @@ staff-order-error-slot = Kies een ophaalmoment van deze Bread Drop.
 staff-order-error-slot-full = Dit ophaalmoment is vol. Kies een ander.
 staff-order-error-invoiced = Deze bestelling is al gefactureerd, dus het ophaalmoment kan niet meer veranderen.
 staff-order-error-not-refund-due = Deze betaling hoort bij de bestelling. Die gaat alleen terug als je de bestelling annuleert.
+staff-order-error-partly-refunded = Volgens Mollie is een deel van deze betaling al terugbetaald. Betaal de rest terug in het dashboard van Mollie.
 staff-order-history-caption = Geschiedenis
 staff-order-history-when = Wanneer
 staff-order-history-who = Wie

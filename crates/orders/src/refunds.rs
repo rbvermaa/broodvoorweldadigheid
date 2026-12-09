@@ -213,6 +213,7 @@ async fn refunds_json(conn: &mut PgConnection, order: OrderId) -> Result<serde_j
     let refunds = of_order(conn, order).await?;
     Ok(refunds
         .iter()
+        .filter(|r| r.surplus.is_none())
         .map(|r| serde_json::json!({ "id": r.id.get(), "amount_cents": r.amount.cents() }))
         .collect())
 }
@@ -489,7 +490,8 @@ async fn send(
 ///
 /// # Errors
 /// [`Error::NotFound`] when `payment` is not a paid payment of `order`;
-/// [`Error::NotRefundDue`] when the order accepted the payment.
+/// [`Error::NotRefundDue`] when the order accepted the payment; [`Error::PartlyRefunded`]
+/// when the provider reports part of it refunded already.
 pub async fn refund_due_payment(
     conn: &mut PgConnection,
     clock: &dyn Clock,
@@ -499,7 +501,7 @@ pub async fn refund_due_payment(
 ) -> Result<Refund, Error> {
     let mut tx = conn.begin().await?;
     let row = sqlx::query!(
-        "SELECT amount_cents, refund_reason FROM payment
+        "SELECT amount_cents, refunded_cents, refund_reason FROM payment
         WHERE id = $1 AND order_id = $2 AND status = 'paid'
         FOR UPDATE",
         payment.get(),
@@ -511,6 +513,9 @@ pub async fn refund_due_payment(
     let Some(reason) = row.refund_reason else {
         return Err(Error::NotRefundDue);
     };
+    if row.refunded_cents != 0 {
+        return Err(Error::PartlyRefunded);
+    }
     let earlier = sqlx::query_scalar!(
         "SELECT id FROM refund WHERE payment_id = $1 ORDER BY id LIMIT 1",
         payment.get(),

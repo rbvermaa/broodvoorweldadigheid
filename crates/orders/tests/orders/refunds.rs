@@ -748,3 +748,31 @@ async fn a_refund_due_payment_is_refunded_in_full_or_not_at_all(
     insert(450, 0).execute(&mut *conn).await.unwrap();
     assert!(insert(450, 0).execute(&mut *conn).await.is_err());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_presses_at_once_ask_for_one_refund(pool: PgPool) {
+    let clock = Arc::new(wednesday());
+    let mollie = FakePaymentProvider::new();
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let (order, _) = paid(&mut conn, &clock, &shop, bread, &mollie, 1).await;
+    let (_, second) = pay_again(&mut conn, &clock, &mollie, &order).await;
+    let surplus = payment_id(&mut conn, &second).await;
+    let press = |pool: PgPool, clock: Arc<FakeClock>| async move {
+        let mut conn = pool.acquire().await.unwrap();
+        refund_due_payment(&mut conn, clock.as_ref(), order.id, surplus, BAS)
+            .await
+            .unwrap()
+    };
+    let (a, b) = tokio::join!(
+        press(pool.clone(), clock.clone()),
+        press(pool.clone(), clock.clone())
+    );
+    assert_eq!(a.id, b.id);
+    assert_eq!(of_order(&mut conn, order.id).await.unwrap().len(), 1);
+    send(&mut conn, &mollie, &clock, a.id).await;
+    send(&mut conn, &mollie, &clock, b.id).await;
+    assert_eq!(mollie.refunds(&second), [Money::from_cents(450)]);
+}

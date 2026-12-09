@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT amount_cents, refund_reason FROM payment\n        WHERE id = $1 AND order_id = $2 AND status = 'paid'\n        FOR UPDATE",
+  "query": "SELECT amount_cents, refunded_cents, refund_reason FROM payment\n        WHERE id = $1 AND order_id = $2 AND status = 'paid'\n        FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "refunded_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "refunded_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "refund_reason",
         "type_info": "Text",
         "origin": {
@@ -34,8 +45,9 @@
     },
     "nullable": [
       false,
+      false,
       true
     ]
   },
-  "hash": "5ecb060e1b49bd64934749a8632196b85a02ac6092bf46dbdc58b652fa6fc0fc"
+  "hash": "defa64601efe6f41c843db30680962b4c1b4169158bcd4021d2006c4441e0408"
 }

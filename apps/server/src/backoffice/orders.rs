@@ -107,7 +107,8 @@ pub fn refund_description(state: &AppState, number: OrderNumber) -> String {
 
 /// Sends `refunds` to the payment provider one by one. Runs after the cancel committed, so
 /// a failure is logged and kept on the refund for staff to retry, never shown as an error.
-/// A done refund of a refund due payment queues its email to the customer, once.
+/// A refund of a refund due payment that becomes done here queues its email to the customer.
+/// One that was done before is left alone, so a replay never mails twice.
 pub async fn send_refunds(state: &AppState, refunds: &[Refund]) -> Step<()> {
     if refunds.is_empty() {
         return Ok(());
@@ -124,6 +125,9 @@ pub async fn send_refunds(state: &AppState, refunds: &[Refund]) -> Step<()> {
         .await;
         match sent {
             Ok(sent) if sent.state == RefundState::Done => {
+                if refund.state == RefundState::Done {
+                    continue;
+                }
                 if let Err(error) = order_emails::enqueue_refund_done(
                     &mut conn,
                     state.clock.as_ref(),
@@ -452,11 +456,18 @@ fn payment_state(state: &AppState, payment: &Payment, refunds: &[Refund]) -> Str
     let latest = refunds.iter().rev().find(|r| r.payment_id == payment.id);
     if let Some(refund) = latest {
         match refund.state {
-            RefundState::Done => t_with(
-                state,
-                "staff-order-payment-refunded",
-                &[("amount", crate::backoffice::money(refund.amount.cents()))],
-            ),
+            RefundState::Done => {
+                let done: i64 = refunds
+                    .iter()
+                    .filter(|r| r.payment_id == payment.id && r.state == RefundState::Done)
+                    .map(|r| r.amount.cents())
+                    .sum();
+                t_with(
+                    state,
+                    "staff-order-payment-refunded",
+                    &[("amount", crate::backoffice::money(done))],
+                )
+            }
             RefundState::Failed => t(state, "staff-order-payment-refund-failed"),
             RefundState::Requested => t(state, "staff-order-payment-refund-requested"),
         }
@@ -734,7 +745,7 @@ async fn render(
     if role.can(Permission::Refund) {
         for payment in payments.iter().filter(|p| {
             p.refund_reason.is_some()
-                && p.refunded < p.amount
+                && p.refunded == domain::Money::ZERO
                 && !refunds.iter().any(|r| r.payment_id == p.id)
         }) {
             let amount = crate::backoffice::money(payment.amount.cents());
@@ -830,6 +841,7 @@ fn problem(state: &AppState, error: &orders::Error) -> Option<String> {
         orders::Error::SlotFull => "staff-order-error-slot-full",
         orders::Error::Invoiced => "staff-order-error-invoiced",
         orders::Error::NotRefundDue => "staff-order-error-not-refund-due",
+        orders::Error::PartlyRefunded => "staff-order-error-partly-refunded",
         _ => return None,
     };
     Some(t(state, id))

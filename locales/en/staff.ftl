@@ -472,6 +472,7 @@ staff-order-error-slot = Choose a pickup slot for this Bread Drop.
 staff-order-error-slot-full = This pickup slot is full. Choose another.
 staff-order-error-invoiced = This order has already been invoiced, so the pickup slot can no longer change.
 staff-order-error-not-refund-due = This payment belongs to the order, so it can only go back by cancelling the order.
+staff-order-error-partly-refunded = Mollie reports part of this payment refunded already. Refund the rest in Mollie's dashboard.
 staff-order-history-caption = History
 staff-order-history-when = When
 staff-order-history-who = Who
