@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t (at) AS (\n            SELECT opens_at FROM bake_day d\n            WHERE online_ordering AND status IN ('open', 'closed', 'done')\n                AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'\n                    AND a.entity_id = d.id AND a.action = 'opened')\n            UNION ALL\n            SELECT cutoff_at FROM bake_day d\n            WHERE online_ordering AND status IN ('closed', 'done')\n                AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'bake_day'\n                    AND a.entity_id = d.id AND a.action = 'closed')\n            UNION ALL SELECT created_at FROM batch\n            UNION ALL SELECT mixed_at FROM batch\n            UNION ALL SELECT baked_at FROM batch\n            UNION ALL SELECT allergens_approved_at FROM batch\n            UNION ALL SELECT frozen_at FROM recipe_version\n            UNION ALL SELECT at FROM audit_log\n            WHERE (entity, action) IN (('batch', 'promote'), ('recipe', 'taken_into_use'),\n                    ('recipe', 'imported'), ('recipe', 'line_swapped'),\n                    ('product', 'allergens_approved'), ('company', 'may_contain_approved'),\n                    ('staff_user', 'signed_in'))\n                OR entity = 'bake_day'\n                OR (entity = 'batch' AND action = 'record'\n                    AND after ->> 'field' IN ('result', 'next_time')\n                    AND COALESCE(after ->> 'value', '') <> '')\n            UNION ALL SELECT created_at FROM ingredient_price\n            UNION ALL SELECT allergens_approved_at FROM product\n            UNION ALL SELECT may_contain_approved_at FROM company\n        )\n        SELECT (extract(epoch FROM max(at)) * 1000000)::bigint AS at_us FROM t\n        WHERE at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND ($2::bigint IS NULL\n                OR at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f74ba8ccdcb144245ecb79814da22c6c3f1acc725b78ac1ef1ab32c1438c1de8"
+}

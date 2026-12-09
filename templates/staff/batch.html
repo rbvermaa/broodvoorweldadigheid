@@ -5,7 +5,9 @@
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
 {% import "components/method.html" as m %}
+{% import "components/staff.html" as st %}
 {% import "components/table.html" as tb %}
+{% import "staff/batch_record_fields.html" as rf %}
 {% import "staff/macros.html" as s %}
 {% block title %}{{ heading }}{% endblock %}
 {% block page %}
@@ -13,6 +15,16 @@
 <p><a href="{{ back }}">{{ layout.t("batch-back")? }}</a></p>
 <p><a href="{{ journal }}">{{ layout.t("logboek-batch-link")? }}</a></p>
 {% call s::status(saved) %}{% endcall %}
+{%- if let Some(last) = last %}
+{% call st::aside_card(last.title, "vorige-keer") %}
+<dl class="derived-list">
+{%- for (label, value) in last.rows %}
+{% call st::derived_row(label, value) %}{% endcall %}
+{%- endfor %}
+</dl>
+<p><a href="{{ last.href }}">{{ layout.t("batch-last-link")? }}</a></p>
+{% endcall %}
+{%- endif %}
 {% call tb::table(facts) %}{% endcall %}
 {%- for (href, text) in label_links %}
 <p><a href="{{ href }}">{{ text }}</a></p>
@@ -44,6 +56,8 @@
 {% endif %}
 </div>
 {% call m::method(method) %}{% endcall %}
+{% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+{% call rf::record_card() %}{% endcall %}
 {% if editable %}
 <h2>{{ layout.t("batch-adjust-title")? }}</h2>
 <p class="field-hint">{{ layout.t("batch-adjust-hint")? }}</p>

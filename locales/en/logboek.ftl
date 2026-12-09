@@ -48,6 +48,15 @@ logboek-event-drop-done = Bread Drop of { $date } completed
 logboek-event-batch-started = Batch { $code } started: { $recipe }, { $pieces }
 logboek-event-batch-mixed = Batch { $code } mixed: { $recipe }
 logboek-event-batch-baked = Batch { $code } baked: { $pieces }
+# $detail: logboek-record-result and logboek-record-next-time, joined by "; ".
+logboek-event-batch-recorded = Batch { $code } ({ $recipe }): { $detail }
+# $result: good, okay or poor
+logboek-record-result = { $result ->
+    [good] turned out good
+    [okay] turned out okay
+   *[poor] turned out poor
+}
+logboek-record-next-time = next time: { $text }
 logboek-event-batch-label-approved = Labels of batch { $code } approved
 logboek-event-recipe-version-frozen = { $recipe } version { $version } frozen
 logboek-event-recipe-version-from-batch = { $recipe } version { $version } made from batch { $code }

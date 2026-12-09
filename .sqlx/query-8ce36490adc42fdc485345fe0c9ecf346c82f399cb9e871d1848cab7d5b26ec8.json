@@ -1,0 +1,93 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.bake_day_id, (b.code_date - date 'epoch') AS \"code_days!\", b.mix_no,\n            r.name AS recipe, a.after ->> 'field' AS \"field!\", a.after ->> 'value' AS \"value!\",\n            (extract(epoch FROM a.at) * 1000000)::bigint AS \"at_us!\"\n        FROM audit_log a\n        JOIN batch b ON b.id = a.entity_id\n        JOIN recipe_version v ON v.id = b.recipe_version_id\n        JOIN recipe r ON r.id = v.recipe_id\n        WHERE a.entity = 'batch' AND a.action = 'record'\n            AND a.after ->> 'field' IN ('result', 'next_time')\n            AND COALESCE(a.after ->> 'value', '') <> ''\n            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        ORDER BY a.at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bake_day_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "code_days!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "mix_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "mix_no"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "recipe",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "field!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "value!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8ce36490adc42fdc485345fe0c9ecf346c82f399cb9e871d1848cab7d5b26ec8"
+}

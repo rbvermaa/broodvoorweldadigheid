@@ -151,6 +151,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         Hub,
     ),
     (
+        "batches.rs",
+        "/staff/bake-days/{id}/batches/{batch}/veld/{field}",
+        "record::save_field",
+        Autosave,
+    ),
+    (
         "business.rs",
         "/staff/business-accounts/new",
         "create",

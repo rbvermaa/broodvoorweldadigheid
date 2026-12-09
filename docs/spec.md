@@ -416,7 +416,7 @@ Base recipes are frozen templates; each batch copies its recipe version and the 
 
 batch lifecycle · 5 states, allergen check, promote loop
 
-The baker starts each batch by hand for any quantity, for example bread for the freezer on a day without online sales. There is no automatic split: the baker manages mixer capacity. The batches page shows the pieces (orders plus extra production) not yet in a batch. The baker adjusts a batch, for example water 78% to 74% or a different flour; grams recalculate live and changed lines show against the base. A batch locks once mixed, and after baking the baker records actual pieces and waste.
+The baker starts each batch by hand for any quantity, for example bread for the freezer on a day without online sales. There is no automatic split: the baker manages mixer capacity. The batches page shows the pieces (orders plus extra production) not yet in a batch. The baker adjusts a batch, for example water 78% to 74% or a different flour; grams recalculate live and changed lines show against the base. A batch locks once mixed, and after baking the baker records actual pieces and waste. During and after the bake the baker keeps a bake record: dough, water and room temperature, bulk time, oven, result, what to change next time and notes. It stays editable after mixing, and the next batch of the recipe shows it as "Last time" (ADR 0072).
 
 **Planning**
 

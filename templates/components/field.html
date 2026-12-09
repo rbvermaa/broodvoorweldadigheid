@@ -1,5 +1,6 @@
 {# Form fields. kind: text, email, tel, number, money, whole (a whole number typed as text, so
-   `25.000` reaches the server as typed) or textarea. `readonly` (text and textarea) shows a
+   `25.000` reaches the server as typed), decimal (a number with a decimal comma or dot, such
+   as a temperature, typed as text) or textarea. `readonly` (text and textarea) shows a
    text to select and copy; `rows` is the height of a textarea. `autocomplete` (text, email,
    tel) tells the browser what to fill in, such as name, email or tel. `optional` says in
    the label that the field may stay empty. #}
@@ -31,6 +32,8 @@
 <div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}></div>
 {%- else if kind == "whole" %}
 <input class="field-input" type="text" inputmode="numeric" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
+{%- else if kind == "decimal" %}
+<input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else if kind == "number" %}
 <input class="field-input field-input-number" type="number" inputmode="numeric" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% call described(name, hint, error, required, disabled) %}{% endcall %}>
 {%- else %}

@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use production::journal::{
     self, Author, Entry, EntryInput, Event, Kind, Line, Pieces, SignInMethod, Subject, SwappedPart,
 };
+use production::record::Rating;
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -379,6 +380,7 @@ const fn icon(kind: Kind) -> &'static str {
         Kind::BatchStarted => "clipboard-list",
         Kind::BatchMixed => "cooking-pot",
         Kind::BatchBaked => "flame",
+        Kind::BatchRecorded => "notebook-text",
         Kind::BatchLabelApproved => "shield-check",
         Kind::RecipeVersionFrozen => "file-lock",
         Kind::RecipeVersionFromBatch => "git-branch-plus",
@@ -424,6 +426,7 @@ const fn message(kind: Kind) -> &'static str {
         Kind::BatchStarted => "logboek-event-batch-started",
         Kind::BatchMixed => "logboek-event-batch-mixed",
         Kind::BatchBaked => "logboek-event-batch-baked",
+        Kind::BatchRecorded => "logboek-event-batch-recorded",
         Kind::BatchLabelApproved => "logboek-event-batch-label-approved",
         Kind::RecipeVersionFrozen => "logboek-event-recipe-version-frozen",
         Kind::RecipeVersionFromBatch => "logboek-event-recipe-version-from-batch",
@@ -453,6 +456,17 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
                 "pieces",
                 pieces(state, made, event.kind == Kind::BatchBaked),
             ),
+        ],
+        Subject::BatchRecord {
+            code,
+            recipe,
+            rating,
+            next_time,
+            ..
+        } => vec![
+            ("code", code.to_string()),
+            ("recipe", recipe.clone()),
+            ("detail", record_detail(state, *rating, next_time)),
         ],
         Subject::RecipeVersion {
             recipe,
@@ -521,6 +535,29 @@ fn event_text(state: &AppState, event: &Event, sees_costs: bool) -> String {
         ],
     };
     t_with(state, message(event.kind), &args)
+}
+
+/// `turned out good; next time: shorter bulk`, or what of it was recorded.
+fn record_detail(state: &AppState, rating: Option<Rating>, next_time: &str) -> String {
+    let rating = rating.map(|r| {
+        t_with(
+            state,
+            "logboek-record-result",
+            &[("result", r.code().to_owned())],
+        )
+    });
+    let next = (!next_time.is_empty()).then(|| {
+        t_with(
+            state,
+            "logboek-record-next-time",
+            &[("text", next_time.to_owned())],
+        )
+    });
+    rating
+        .into_iter()
+        .chain(next)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// `Roggebloem`, or `Desem version 2` for a sub-recipe.
@@ -859,6 +896,7 @@ mod tests {
             Kind::BatchStarted,
             Kind::BatchMixed,
             Kind::BatchBaked,
+            Kind::BatchRecorded,
             Kind::BatchLabelApproved,
             Kind::RecipeVersionFrozen,
             Kind::RecipeVersionFromBatch,

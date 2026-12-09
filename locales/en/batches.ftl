@@ -138,3 +138,40 @@ batch-promote-draft-exists = There’s already a draft: version { $n }. Lock or 
 # Version notes of a version saved from a batch. $code: 261205-2, $n: 3
 batch-promote-note = Saved from batch { $code } (made with version { $n }).
 batch-promote-reasons = Reasons for the adjustment:
+
+# Batch page: the bake record (F14a, ADR 0072)
+batch-record-title = Bake record
+batch-record-hint = Fill in what you measure and see. Each field saves on its own, also after mixing.
+batch-record-dough-temp = Dough temperature after mixing (°C)
+batch-record-water-temp = Water temperature (°C)
+batch-record-room-temp = Room temperature (°C)
+# $temp: 21.5
+batch-record-room-hint = The journal has { $temp } °C in the kitchen that day.
+batch-record-bulk = Bulk fermentation
+batch-record-bulk-hours = Bulk: hours
+batch-record-bulk-minutes = Bulk: minutes
+batch-record-oven = Oven
+batch-record-oven-hint = Temperature, steam, time.
+batch-record-result = Result
+batch-record-result-good = Good
+batch-record-result-okay = Okay
+batch-record-result-poor = Poor
+batch-record-next-time = Next time
+batch-record-next-time-hint = What to change. It shows on the next batch of this recipe.
+batch-record-notes = Notes
+batch-record-error-temp = Enter a temperature from -5 to 60 °C, like 24.5.
+batch-record-error-bulk = Enter hours and minutes (0 to 59), up to 72 hours.
+# $n: 200
+batch-record-error-long = Keep it to { $n } characters.
+batch-record-warm-dough = Above 40 °C: is that right?
+# $temp: 25.5
+batch-record-temp = { $temp } °C
+# $h: 4, $m: 05
+batch-record-bulk-time = { $h }:{ $m } h
+# "Last time" at the top of a batch page. $code: 261205-2, $date: Sat 5 Dec
+batch-last-title = Last time: batch { $code }, { $date }
+batch-last-dough-temp = Dough
+batch-last-bulk = Bulk
+batch-last-result = Result
+batch-last-next-time = Next time
+batch-last-link = Open that batch

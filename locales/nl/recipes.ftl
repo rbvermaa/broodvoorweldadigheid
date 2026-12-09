@@ -375,3 +375,7 @@ import-starter-ingredient = Desem
 import-starter-new = Nieuwe desem
 import-starter-existing = { $name } ({ $hydration })
 import-starter-name = Naam van de nieuwe desem
+
+# Recipe page: the latest "Next time" note from a bake record (ADR 0072). $code: 261205-2
+recipe-next-time = Volgende keer
+recipe-next-time-from = Uit batch { $code }
