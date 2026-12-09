@@ -12,7 +12,7 @@ live host is not chosen yet, so nothing here names a machine.
 |---|---|
 | `make … PROD=1` is the one switch. It adds `deploy/compose.prod.yaml` and leaves `--profile mail` out. `PROD=1` with `LAN=1` is an error | The same pattern as `compose.lan.yaml` and `compose.smtp.yaml`. Without the switch everything is as before, so `make up` and `make smoke` do not change |
 | `compose.prod.yaml` removes the `mailpit` service (`!reset null`) and replaces Caddy's ports with 80 and 443 on every address (`!override`) | Leaving the profile out is not enough: `COMPOSE_PROFILES` in a shell could bring Mailpit back. Compose appends port lists unless told to replace them |
-| `BVW_DOMAIN`, `BVW_SMTP_HOST` and `BVW_CONTACT_EMAIL` have no default in production mode; Compose stops with a message naming the missing one. `PUBLIC_URL` is `https://$BVW_DOMAIN` | The local defaults (`mailpit`, `bakkerij@example.org`, `localhost`) must never reach the live stack by being forgotten |
+| `BVW_DOMAIN`, `BVW_SMTP_HOST` and `BVW_CONTACT_EMAIL` have no default in production mode; Compose stops with a message naming the missing one. `PUBLIC_URL` is `https://$BVW_DOMAIN`. The relay defaults to STARTTLS on its standard port, not to Mailpit's plain port 1025, and the local recipe model is off unless set | The local defaults (`mailpit`, `bakkerij@example.org`, `localhost`) must never reach the live stack by being forgotten |
 | `deploy/Caddyfile.prod` has one site, `{$BVW_DOMAIN}`: certificate through ACME, Caddy's own http to https redirect, reverse proxy to the server. No `mail.` site, no `import` | Caddy's defaults do the right thing for a real domain; the local file had to switch them off |
 | HSTS (`max-age=31536000; includeSubDomains`) is set in `Caddyfile.prod`, not in `apps/server/src/security.rs` | Caddy is where TLS ends, and it also covers answers the server never sees, such as a 502 while the server restarts. The server could only go by "`PUBLIC_URL` is https", which is also true for the local stack at `https://localhost:8443`; a browser that gets HSTS for `localhost` forces https on every port of `localhost` for a year and breaks other local servers. One place, so the two cannot disagree |
 | HTTP/3 is off in `Caddyfile.prod` and only TCP ports are published | One path for client addresses to check instead of two |
@@ -33,4 +33,8 @@ Consequences:
   the file; docs/go-live.md checks the live answers.
 - Whether Caddy sees real client addresses, for IPv4 and IPv6, depends on the host's
   Docker network setup. It is a go-live check, since the rate limiter counts per address.
+- The Mailpit refusal matches the name `mailpit` only. It catches a forgotten setting, not
+  every wrong one.
+- Compose still mounts no Mollie key file, so the `test_` refusal only guards servers that
+  get a key another way. Mounting the key is a later task (docs/go-live.md).
 - `www.` is not served. Open question in docs/go-live.md.

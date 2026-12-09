@@ -113,7 +113,7 @@ newsletter and its unsubscribe link are MailerLite's.
   `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, plus an unsubscribe link in the
   footer. Sign up with your own Gmail address, wait for an alert, and check that Gmail
   shows "Unsubscribe" next to the sender and that it works. The link uses
-  `BVW_PUBLIC_URL`, which must be the shop's real https address.
+  public address, which in production mode is `https://$BVW_DOMAIN` ("Proxy and TLS").
 
 ### The first weeks
 
@@ -140,7 +140,7 @@ login. Never put that one on a public address.
 ### Before the first start
 
 - [ ] **to do** DNS: an A record for the domain to the host's IPv4 address. An AAAA
-  record only if the host has IPv6 and the IPv6 check below passes.
+  record only after the IPv6 check below passes; that check works without the record.
 
       dig +short A broodvoorweldadigheid.nl
       dig +short AAAA broodvoorweldadigheid.nl
@@ -164,7 +164,10 @@ login. Never put that one on a public address.
 
   `BVW_SMTP_HOST` and `BVW_CONTACT_EMAIL` have no default in production mode. Compose
   stops and names the one that is missing.
-- [ ] **to do** The Mollie key file holds the `live_` key.
+- [ ] **to do** The Mollie key. `compose.yaml` passes `BVW_MOLLIE_API_KEY_FILE` to the
+  server as a path inside the container, but mounts no file there yet. Until that is
+  added, the live shop starts without payments and the server log says
+  "MOLLIE_API_KEY_FILE is not set". When it is added, the file must hold the `live_` key.
 
 ### Start
 
@@ -198,7 +201,7 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
       curl -sI --resolve mail.$D:443:$IP4 https://mail.$D/            # fails: no certificate for this name
       curl -sI --resolve mail.localhost:443:$IP4 https://mail.localhost/   # fails the same way
       curl -s --resolve mail.$D:80:$IP4 http://mail.$D/ | grep -ci mailpit # prints 0
-      curl -s --max-time 5 http://$IP4:8025/ ; curl -s --max-time 5 https://$IP4:8025/   # both fail: port closed
+      for port in 8025 8080 8443; do curl -sk --max-time 5 -o /dev/null https://$IP4:$port/ && echo "port $port answers"; done   # prints nothing: the local ports are closed
 
   Any Mailpit page here means the local stack is running on a public address: `make down`,
   then `make up PROD=1`.
@@ -208,8 +211,12 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
   checkout and sign-in, and nobody is limited on their own.
 
   1. Add `BVW_CADDY_ACCESS_LOG=log` to `deploy/.env`, then `make up PROD=1`.
-  2. From a connection outside the host's network, note your own public IPv4 and IPv6
-     address, then run `curl -4 -sI https://$D/` and `curl -6 -sI https://$D/`.
+  2. From a connection outside the host's network that has IPv6, note your own public
+     IPv4 and IPv6 address, then run, with `IP6` the host's IPv6 address:
+
+         curl -4 -sI https://$D/
+         curl -6 -sI --resolve "$D:443:[$IP6]" https://$D/
+
   3. On the host:
 
          docker compose --file deploy/compose.yaml --project-name bvw logs --since 5m caddy | grep -o '"remote_ip":"[^"]*"' | sort | uniq -c
