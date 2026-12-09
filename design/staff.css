@@ -2014,8 +2014,7 @@
   align-self: flex-start;
 }
 
-/* Pickup list (F8): how many orders are picked up, a picked-up order muted, and buttons
-   a finger can hit at the counter. */
+/* Pickup list (F8): how many orders are picked up and a picked-up order muted. */
 .staff-shell .pickup-progress {
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-lg);
@@ -2040,8 +2039,17 @@
   color: var(--color-staff-text-muted);
 }
 
+/* On a touch screen every control is at least size.target high, as in the shop; with a
+   mouse the denser sizes above stay. Kept last so it wins over them. */
 @media (pointer: coarse) {
-  .staff-shell .pickup-actions .button {
+  .staff-shell :is(.button, .button-small, .field-input, .table .field-input, .link-row a, .segmented-item, .chip, .toast-action),
+  .staff-rail .staff-nav-link {
     min-height: var(--size-target);
+  }
+
+  .staff-shell .toast-close,
+  .staff-rail-toggle {
+    width: var(--size-target);
+    height: var(--size-target);
   }
 }

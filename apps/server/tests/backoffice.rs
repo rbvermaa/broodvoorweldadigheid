@@ -4368,7 +4368,7 @@ async fn picked_up_orders_look_done_and_sort_after_the_open_ones(pool: PgPool) {
         "<span class=\"pill\">{}</span>",
         english("pickup-list-status-paid")
     ));
-    before.shows("class=\"pickup-actions\"");
+    before.shows("hx-disabled-elt=\"find button[type=submit]\"");
 
     let n = c.anna.id.get();
     let ticked = counter
