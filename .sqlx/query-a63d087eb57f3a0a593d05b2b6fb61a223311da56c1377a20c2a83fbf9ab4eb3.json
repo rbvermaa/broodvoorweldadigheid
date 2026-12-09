@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, order_id, provider_payment_id, amount_cents, refunded_cents, refund_reason,\n            (extract(epoch FROM received_at) * 1000000)::bigint AS \"received_at_us!\"\n        FROM payment WHERE refund_due AND refunded_cents < amount_cents\n        ORDER BY received_at, id",
+  "query": "SELECT id, order_id, provider_payment_id, amount_cents, refunded_cents, refund_reason,\n            (extract(epoch FROM received_at) * 1000000)::bigint AS \"received_at_us!\"\n        FROM payment WHERE refund_due AND refunded_cents < amount_cents\n            AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = payment.id\n                AND r.status = 'done')\n        ORDER BY received_at, id",
   "describe": {
     "columns": [
       {
@@ -89,5 +89,5 @@
       null
     ]
   },
-  "hash": "051bb3778c6b71f54efddedf8ebe63d1d642d0b34eabd7e28a2a9f6486dc67db"
+  "hash": "a63d087eb57f3a0a593d05b2b6fb61a223311da56c1377a20c2a83fbf9ab4eb3"
 }

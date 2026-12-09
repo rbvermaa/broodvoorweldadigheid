@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO refund (payment_id, amount_cents, status, requested_by, requested_at,\n            updated_at)\n        VALUES ($1, $2, 'requested', $3,\n            timestamptz 'epoch' + $4::bigint * interval '1 microsecond',\n            timestamptz 'epoch' + $4::bigint * interval '1 microsecond')\n        RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "473182985718a946676b3e366708c13c2b6409d2d17929160a96fd15eaf56a7d"
+}

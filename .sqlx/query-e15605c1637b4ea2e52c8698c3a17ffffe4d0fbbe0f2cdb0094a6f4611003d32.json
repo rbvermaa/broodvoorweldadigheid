@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, (SELECT sum(r.amount_cents) FROM refund r JOIN payment p\n                ON p.id = r.payment_id WHERE p.order_id = o.id)::bigint AS refunded\n        FROM \"order\" o\n        WHERE o.bake_day_id = $1 AND o.status = 'cancelled' AND o.cancel_reason = 'day_cancelled'\n        ORDER BY o.id",
+  "query": "SELECT o.id, (SELECT sum(r.amount_cents) FROM refund r JOIN payment p\n                ON p.id = r.payment_id WHERE p.order_id = o.id AND NOT p.refund_due)::bigint\n                AS refunded\n        FROM \"order\" o\n        WHERE o.bake_day_id = $1 AND o.status = 'cancelled' AND o.cancel_reason = 'day_cancelled'\n        ORDER BY o.id",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       null
     ]
   },
-  "hash": "8b91b8fb60a5e7a2a4b99b382b46df9f8a4305901b2ff8ad148f394732114d85"
+  "hash": "e15605c1637b4ea2e52c8698c3a17ffffe4d0fbbe0f2cdb0094a6f4611003d32"
 }

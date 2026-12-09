@@ -20,6 +20,7 @@ pub mod kitchen;
 pub mod label_files;
 pub mod lists;
 pub mod locations;
+pub mod menu;
 pub mod nav;
 pub mod orders;
 pub mod own_name;
@@ -68,6 +69,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     label_files::routes,
     lists::routes,
     locations::routes,
+    menu::routes,
     orders::routes,
     own_name::routes,
     payouts::routes,

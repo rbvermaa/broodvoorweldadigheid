@@ -207,3 +207,9 @@ Questions about the spec. The spec is only changed when the owner asks.
 - [ ] **F1a still lists the pickup window and location for the public calendar** (ADR 0064,
   slice 2). The owner took them out of the rows on 2026-12-06; they are on the drop page
   and in the featured drop on home. F1a also does not mention the menu on home. Update F1a?
+- [ ] **Privacy retention gaps left open** (F12, ADR 0031 amendment 2026-12-09).
+  Paid orders and backups are kept with no end (production does not prune); the page says
+  "minstens 7 jaar". An address that unsubscribed from alerts stays, and staff cannot wipe
+  an address without a customer row in the app. A customer kept because they are signed in
+  or get alerts keeps the name and phone from their first checkout on the customer row.
+  Add a deletion after 7 years, a back-office "forget this address", or leave as is?

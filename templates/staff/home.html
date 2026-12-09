@@ -3,6 +3,7 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
+{% import "components/table.html" as tb %}
 {% import "components/staff.html" as s %}
 {#- Vandaag (F25, ADR 0057). The tiles follow choc-collab's Today page (MIT). #}
 {% block title %}{{ layout.t("vandaag-title")? }}{% endblock %}
@@ -24,6 +25,13 @@
 <span class="tile-action">{{ tile.action }}</span>
 </a>
 {% endfor %}
+</section>
+{% endif %}
+{% if let Some(table) = refunds %}
+<section class="card" aria-labelledby="today-refunds-title">
+<h2 id="today-refunds-title">{{ layout.t("vandaag-refunds-title")? }}</h2>
+<p class="today-muted">{{ layout.t("vandaag-refunds-intro")? }}</p>
+{% call tb::table(table) %}{% endcall %}
 </section>
 {% endif %}
 {% call l::split() %}

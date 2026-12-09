@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as l %}
+{% import "components/rich.html" as rich %}
+{% block title %}{{ layout.t("privacy-page-title")? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
+{% block content %}
+{% call l::page("sky", true) %}
+<h1>{{ layout.t("privacy-page-title")? }}</h1>
+{% call rich::blocks(intro) %}{% endcall %}
+{% call l::card(true) %}
+<h2>{{ layout.t("privacy-page-who-title")? }}</h2>
+{%- for line in company %}
+<p>{{ line }}</p>
+{%- endfor %}
+{% call rich::blocks(who) %}{% endcall %}
+{% endcall %}
+{%- for section in sections %}
+{% call l::card(true) %}
+<h2>{{ section.heading }}</h2>
+{% call rich::blocks(section.body) %}{% endcall %}
+{% endcall %}
+{%- endfor %}
+{% endcall %}
+{% endblock %}

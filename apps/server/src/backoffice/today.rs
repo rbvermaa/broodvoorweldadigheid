@@ -1,5 +1,6 @@
-//! Vandaag, the back-office home (F25, ADR 0057): what needs attention, how far the
-//! current Bread Drop is, and a quick note for the logboek.
+//! Vandaag, the back-office home (F25, ADR 0057): what needs attention, money that has to
+//! go back to customers (ADR 0012), how far the current Bread Drop is, and a quick note for
+//! the logboek.
 
 use askama::Template;
 use auth::Permission;
@@ -10,6 +11,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use bakedays::BakeDay;
 use jiff::Timestamp;
+use orders::{RefundState, RefundToDo};
 use production::journal::{self, Entry, EntryInput};
 use production::progress::{self, ProductProgress};
 use recipes::margin::Health;
@@ -18,9 +20,11 @@ use tower_sessions::Session;
 use super::costing;
 use super::form::Fields;
 use super::journal::{self as logboek, NoteForm, read_note};
+use super::orders as orders_page;
 use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, layout, saved, t, t_count, t_with,
 };
+use crate::components::{Cell, Table};
 use crate::pages::{self, Layout};
 use crate::staff::{Staff, role_message};
 use crate::state::AppState;
@@ -80,6 +84,7 @@ struct Page<'a> {
     kitchen_unapproved: bool,
     can_edit_allergens: bool,
     tiles: Vec<Tile>,
+    refunds: Option<Table>,
     drop: Option<DropCard>,
     can_note: bool,
     note_action: &'static str,
@@ -177,6 +182,77 @@ fn tile(
         action,
         href,
         empty: count == 0,
+    }
+}
+
+/// "12 min", "5 h" or "3 d" since `since`.
+fn age(state: &AppState, now: Timestamp, since: Timestamp) -> String {
+    let minutes = now.duration_since(since).as_secs().max(0) / 60;
+    let s = |v: i64| v.to_string();
+    if minutes >= 1440 {
+        t_with(
+            state,
+            "vandaag-refunds-age-days",
+            &[("days", s(minutes / 1440))],
+        )
+    } else if minutes >= 60 {
+        t_with(
+            state,
+            "vandaag-refunds-age-hours",
+            &[("hours", s(minutes / 60))],
+        )
+    } else {
+        t_with(
+            state,
+            "vandaag-refunds-age-minutes",
+            &[("minutes", s(minutes))],
+        )
+    }
+}
+
+/// Money that has to go back and has not: refund due payments and refunds that failed or
+/// were never sent (ADR 0012, ADR 0028), each linking to its order.
+fn refunds_table(state: &AppState, now: Timestamp, list: &[RefundToDo]) -> Table {
+    let rows = list
+        .iter()
+        .map(|item| {
+            let why = item.reason.map_or_else(
+                || t(state, "vandaag-refunds-cancelled"),
+                |reason| orders_page::reason_text(state, reason),
+            );
+            let status = match &item.refund {
+                None => t(state, "vandaag-refunds-state-due"),
+                Some((RefundState::Failed, Some(error))) => t_with(
+                    state,
+                    "vandaag-refunds-state-failed-error",
+                    &[("error", error.clone())],
+                ),
+                Some((RefundState::Failed, None)) => t(state, "vandaag-refunds-state-failed"),
+                Some(_) => t(state, "vandaag-refunds-state-unsent"),
+            };
+            vec![
+                Cell::link(
+                    item.order_number.to_string(),
+                    orders_page::order_path(item.order_id),
+                ),
+                Cell::number(crate::backoffice::money(item.amount.cents())),
+                Cell::text(why),
+                Cell::text(status),
+                Cell::text(age(state, now, item.since)),
+            ]
+        })
+        .collect();
+    Table {
+        id: "terug-te-betalen".to_owned(),
+        caption: t(state, "vandaag-refunds-caption"),
+        head: vec![
+            Cell::text(t(state, "vandaag-refunds-order")),
+            Cell::number(t(state, "vandaag-refunds-amount")),
+            Cell::text(t(state, "vandaag-refunds-why")),
+            Cell::text(t(state, "vandaag-refunds-state")),
+            Cell::text(t(state, "vandaag-refunds-waiting")),
+        ],
+        rows,
     }
 }
 
@@ -389,6 +465,16 @@ async fn render(
         ));
     }
 
+    let refunds = if can(staff, Permission::Refund) {
+        let list = orders::to_do(&mut conn, now)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        attention = attention.saturating_add(u32::try_from(list.len()).unwrap_or(u32::MAX));
+        (!list.is_empty()).then(|| refunds_table(state, now, &list))
+    } else {
+        None
+    };
+
     let drop_card = match &current {
         Some(day) if can(staff, Permission::ViewOrders) => {
             let products = progress::for_day(&mut conn, day.id)
@@ -447,6 +533,7 @@ async fn render(
             kitchen_unapproved: kitchen.approval.is_none(),
             can_edit_allergens: can(staff, Permission::EditAllergens),
             tiles,
+            refunds,
             drop: drop_card,
             can_note,
             note_action: NOTE_PATH,

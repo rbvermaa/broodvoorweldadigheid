@@ -119,6 +119,13 @@ Removing modules does not remove the legal duties behind them. Bookkeeping, B2B 
 | Frozen bread sold frozen (EU 1169/2011) | The freezer label is the customer's label: name, ingredients with allergens in bold, net weight, best-before date, a storage instruction such as “bewaren in de vriezer bij −18 °C”, and business name and address. “Ontdooid” is not needed, because nothing is sold thawed. Check with NBC or NVWA whether bags you pack yourself count as prepacked or packed for direct sale, as that sets what the label must carry |
 | Collecting donations to forward to charities | Ask the accountant before launch: money paid for bread is likely turnover with 9% BTW even when it is called a donation, forwarding the full amount is then the bakery's own gift, so BTW, fees and ingredients come out of the bakery's pocket (shown in F11e), and customers cannot deduct it. Tell Mollie about the donation model when signing up. Be open on the site about how the money is forwarded; the payout overview (F11b) keeps the records |
 
+**Personal data kept (F12, ADR 0031).** The privacy page (`/privacy`) states these periods from `domain::retention`, the constants the cleanup uses:
+
+- Paid orders and payments: 7 years (above). Online orders never paid: name, phone number and marketing wish are blanked 30 days after their hold ran out; a customer who has nothing else is erased.
+- The client address of an unpaid shop order (`order_hold_client`, for the hold limit): only while the order waits for payment, about 15 minutes.
+- The session (cart, login, and for a guest the id of their last order, which fills in the next checkout): 14 days after the last request. A plain page view starts none (ADR 0073).
+- Drop-alert sign-ups and bread votes nobody confirmed: deleted when the 7-day confirmation link runs out. Confirmed votes lose address and wish 30 days after the poll closed. Emails in the outbox: 90 days.
+
 **Now handled outside the system**
 
 - Bookkeeping and the BTW return: the accountant, fed by the CSV sales export.

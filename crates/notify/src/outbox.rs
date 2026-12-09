@@ -20,7 +20,7 @@ pub const BACKOFF: [SignedDuration; 7] = [
 pub const MAX_ATTEMPTS: i32 = 8;
 
 /// How long an email stays in the outbox after it was sent or failed for good (F12).
-pub const RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
+pub const RETENTION: SignedDuration = domain::retention::SENT_EMAIL;
 
 const MAX_ERROR_LEN: usize = 1000;
 

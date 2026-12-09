@@ -972,7 +972,7 @@ async fn every_step_on_the_home_page_has_a_sentence(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_footer_links_to_the_faq_and_the_contact_page(pool: PgPool) {
+async fn the_footer_links_to_the_faq_the_contact_page_and_privacy(pool: PgPool) {
     let shop = shop(pool);
     let html = get(&shop, "/").await;
     let footer = part(&html, "<footer class=\"site-footer\">", "</footer>");
@@ -990,9 +990,14 @@ async fn the_footer_links_to_the_faq_and_the_contact_page(pool: PgPool) {
         )),
         "{footer}"
     );
-    for gone in ["KvK", "privacy", "Privacy"] {
-        assert!(!footer.contains(gone), "{gone} in {footer}");
-    }
+    assert!(
+        footer.contains(&format!(
+            "<li><a href=\"/privacy\">{}</a></li>",
+            dutch("footer-privacy")
+        )),
+        "{footer}"
+    );
+    assert!(!footer.contains("KvK"), "{footer}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

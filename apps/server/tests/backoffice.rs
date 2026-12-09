@@ -46,8 +46,16 @@ struct App {
 }
 
 fn app(pool: PgPool) -> App {
-    let config = Config::from_lookup(|key| {
-        (key == "DATABASE_URL").then(|| "postgres://unused/db".to_string())
+    app_with_contact(pool, None)
+}
+
+/// The bakery's contact address is `contact` (`BAKERY_CONTACT_EMAIL`).
+fn app_with_contact(pool: PgPool, contact: Option<&str>) -> App {
+    let contact = contact.map(str::to_owned);
+    let config = Config::from_lookup(|key| match key {
+        "DATABASE_URL" => Some("postgres://unused/db".to_string()),
+        "BAKERY_CONTACT_EMAIL" => contact.clone(),
+        _ => None,
     })
     .expect("config");
     let clock = Arc::new(FakeClock::new(ts(NOW)));
@@ -8299,4 +8307,314 @@ async fn a_starter_fed_with_a_flour_is_bought_and_priced_as_that_flour(pool: PgP
     assert_eq!(overview.status, StatusCode::OK, "{}", overview.text);
     overview.shows(&english("costing-price-from-flour"));
     overview.shows(&english("costing-price-water"));
+}
+
+/// Payments the order could not take, refunded from the back office (ADR 0012).
+mod refund_due {
+    use super::*;
+
+    const BAKERY: &str = "bakkerij@bakkerij.test";
+
+    /// Starts another payment of `order` at the fake Mollie, records it as ours and pays it.
+    async fn second_payment(app: &App, order: &orders::Order) -> domain::ProviderPaymentId {
+        let reference = pay_at_mollie(app, order).await;
+        let mut conn = app.pool.acquire().await.expect("conn");
+        orders::payment_started(
+            &mut conn,
+            app.clock.as_ref(),
+            order.id,
+            reference.as_str(),
+            order.total,
+        )
+        .await
+        .expect("started");
+        reference
+    }
+
+    async fn webhook(app: &App, reference: &domain::ProviderPaymentId) -> StatusCode {
+        let mut request = Request::post("/webhooks/mollie")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("id={reference}")))
+            .expect("request");
+        request.extensions_mut().insert(ConnectInfo(
+            "192.0.2.10:5000".parse::<SocketAddr>().expect("addr"),
+        ));
+        app.router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response")
+            .status()
+    }
+
+    async fn payment_id(pool: &PgPool, reference: &domain::ProviderPaymentId) -> i64 {
+        sqlx::query_scalar("SELECT id FROM payment WHERE provider_payment_id = $1")
+            .bind(reference.as_str())
+            .fetch_one(pool)
+            .await
+            .expect("payment")
+    }
+
+    async fn kinds_to(pool: &PgPool, to: &str, kind: &str) -> Vec<String> {
+        emails_to(pool, to)
+            .await
+            .into_iter()
+            .filter(|(k, _)| k == kind)
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    /// A pending order of one loaf on the paid order's drop, for `email`.
+    async fn pending_order(app: &App, paid: &PaidOrder, email: &str) -> orders::Order {
+        let mut conn = app.pool.acquire().await.expect("conn");
+        let mut cart = orders::Cart::new(paid.day);
+        cart.set(paid.order.lines[0].product_id, 1, None)
+            .expect("cart");
+        orders::checkout(
+            &mut conn,
+            app.clock.as_ref(),
+            &cart,
+            &orders::CustomerInput {
+                email: email.to_owned(),
+                name: "Late Klant".to_owned(),
+                phone: None,
+                marketing_opt_in: false,
+            },
+            paid.order.pickup_slot_id,
+            orders::OrderedBy::Guest,
+        )
+        .await
+        .expect("order")
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn a_double_payment_tells_the_bakery_once_and_is_refunded_once(pool: PgPool) {
+        let app = app_with_contact(pool.clone(), Some(BAKERY));
+        company_details(&pool).await;
+        let paid = paid_order(&app).await;
+        let number = paid.order.number.to_string();
+        let path = format!("/staff/orders/{}", paid.order.id.get());
+        let second = second_payment(&app, &paid.order).await;
+
+        assert_eq!(webhook(&app, &second).await, StatusCode::OK);
+        assert_eq!(webhook(&app, &second).await, StatusCode::OK);
+        let notices = kinds_to(&pool, BAKERY, "staff_refund_due").await;
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains(&number), "{}", notices[0]);
+        assert!(
+            notices[0].contains(&format!("https://broodvoorweldadigheid.nl{path}")),
+            "{}",
+            notices[0]
+        );
+        assert!(
+            notices[0].contains(&english("refund-reason-paid_twice")),
+            "{}",
+            notices[0]
+        );
+        assert!(
+            kinds_to(&pool, "klant@example.org", "refund_done")
+                .await
+                .is_empty(),
+            "the customer hears nothing before the refund"
+        );
+
+        let amount = english_money(paid.order.total.cents());
+        let label = english_with("staff-order-refund-payment", &[("amount", &amount)]);
+        let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+        let today = owner.get("/staff").await;
+        today.shows(&english("vandaag-refunds-title"));
+        today.shows(&format!("href=\"{path}\""));
+        today.shows(&english("refund-reason-paid_twice"));
+        today.shows(&english("vandaag-refunds-state-due"));
+        let page = owner.get(&path).await;
+        page.shows(&label);
+        page.shows(&english_with(
+            "staff-order-refund-payment-text",
+            &[
+                ("amount", &amount),
+                ("reference", second.as_str()),
+                ("number", &number),
+            ],
+        ));
+
+        let refund = format!(
+            "{path}/payments/{}/refund",
+            payment_id(&pool, &second).await
+        );
+        let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+        counter
+            .get("/staff")
+            .await
+            .lacks(&english("vandaag-refunds-title"));
+        counter.get(&path).await.lacks(&label);
+        assert_eq!(
+            counter.post(&refund, &[]).await.status,
+            StatusCode::FORBIDDEN
+        );
+        let no_token = owner
+            .send(
+                Request::post(&refund)
+                    .header(COOKIE, &owner.cookie)
+                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await;
+        assert_eq!(no_token.status, StatusCode::FORBIDDEN);
+        assert!(app.mollie.refunds(&second).is_empty());
+
+        let accepted = format!(
+            "{path}/payments/{}/refund",
+            payment_id(&pool, &paid.payment).await
+        );
+        let refused = owner.post(&accepted, &[]).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        refused.shows(&english("staff-order-error-not-refund-due"));
+        assert_eq!(
+            owner
+                .post(&format!("{path}/payments/999999/refund"), &[])
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let baker = client(&app, "Bakker Bas", Role::Baker).await;
+        baker
+            .post(&refund, &[])
+            .await
+            .redirects_to(&format!("{path}?opgeslagen=1"));
+        baker
+            .post(&refund, &[])
+            .await
+            .redirects_to(&format!("{path}?opgeslagen=1"));
+        assert_eq!(webhook(&app, &second).await, StatusCode::OK);
+        assert_eq!(app.mollie.refunds(&second), [paid.order.total]);
+        assert!(app.mollie.refunds(&paid.payment).is_empty());
+        assert_eq!(
+            stored_order(&pool, paid.order.id).await.status,
+            orders::OrderStatus::Paid
+        );
+        let told = kinds_to(&pool, "klant@example.org", "refund_done").await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("twee keer betaald"), "{}", told[0]);
+        assert!(
+            told[0].contains(&i18n::money(paid.order.total.cents())),
+            "{}",
+            told[0]
+        );
+        assert_eq!(kinds_to(&pool, BAKERY, "staff_refund_due").await.len(), 1);
+
+        let after = owner.get(&path).await;
+        after.lacks(&label);
+        after.shows(&english_with(
+            "staff-order-payment-refunded",
+            &[("amount", &amount)],
+        ));
+        after.shows(&english("staff-order-action-refund_requested"));
+        after.shows(&english("staff-order-action-refund_done"));
+        after.shows("Bakker Bas");
+        owner
+            .get("/staff")
+            .await
+            .lacks(&english("vandaag-refunds-title"));
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn today_lists_a_double_and_a_late_payment_until_both_are_refunded(pool: PgPool) {
+        let app = app_with_contact(pool.clone(), Some(BAKERY));
+        company_details(&pool).await;
+        let paid = paid_order(&app).await;
+        let twice = second_payment(&app, &paid.order).await;
+        webhook(&app, &twice).await;
+        let late_order = pending_order(&app, &paid, "laat@example.org").await;
+        let late = second_payment(&app, &late_order).await;
+        app.clock
+            .advance(orders::HOLD + jiff::SignedDuration::from_secs(1));
+        assert_eq!(webhook(&app, &late).await, StatusCode::OK);
+        assert_eq!(kinds_to(&pool, BAKERY, "staff_refund_due").await.len(), 2);
+
+        let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+        let today = owner.get("/staff").await;
+        today.shows(&english("vandaag-refunds-title"));
+        today.shows(&paid.order.number.to_string());
+        today.shows(&late_order.number.to_string());
+        today.shows(&english("refund-reason-paid_twice"));
+        today.shows(&english("refund-reason-hold_expired"));
+
+        let late_path = format!("/staff/orders/{}", late_order.id.get());
+        let late_refund = format!(
+            "{late_path}/payments/{}/refund",
+            payment_id(&pool, &late).await
+        );
+        app.mollie.refuse_refunds(true);
+        owner
+            .post(&late_refund, &[])
+            .await
+            .redirects_to(&format!("{late_path}?opgeslagen=1"));
+        let failed = owner.get(&late_path).await;
+        failed.shows(&english("staff-order-payment-refund-failed"));
+        failed.shows("The refund was refused");
+        failed.shows(&english("staff-order-refund-retry"));
+        let today = owner.get("/staff").await;
+        today.shows(&english("vandaag-refunds-state-failed").to_string());
+        today.shows("The refund was refused");
+        assert!(
+            kinds_to(&pool, "laat@example.org", "refund_done")
+                .await
+                .is_empty()
+        );
+
+        app.mollie.refuse_refunds(false);
+        let retry: i64 = sqlx::query_scalar("SELECT id FROM refund")
+            .fetch_one(&pool)
+            .await
+            .expect("refund");
+        owner
+            .post(&format!("{late_path}/refunds/{retry}/retry"), &[])
+            .await
+            .redirects_to(&format!("{late_path}?opgeslagen=1"));
+        owner
+            .post(&late_refund, &[])
+            .await
+            .redirects_to(&format!("{late_path}?opgeslagen=1"));
+        assert_eq!(app.mollie.refunds(&late), [late_order.total]);
+        let told = kinds_to(&pool, "laat@example.org", "refund_done").await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(!told[0].contains("twee keer"), "{}", told[0]);
+        let today = owner.get("/staff").await;
+        today.shows(&english("vandaag-refunds-title"));
+        today.lacks(&format!("href=\"{late_path}\""));
+
+        let path = format!("/staff/orders/{}", paid.order.id.get());
+        owner
+            .post(
+                &format!("{path}/payments/{}/refund", payment_id(&pool, &twice).await),
+                &[],
+            )
+            .await
+            .redirects_to(&format!("{path}?opgeslagen=1"));
+        owner
+            .get("/staff")
+            .await
+            .lacks(&english("vandaag-refunds-title"));
+    }
+
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn without_a_contact_address_the_payment_is_still_recorded(pool: PgPool) {
+        let app = app(pool.clone());
+        let paid = paid_order(&app).await;
+        let second = second_payment(&app, &paid.order).await;
+        assert_eq!(webhook(&app, &second).await, StatusCode::OK);
+        let due = {
+            let mut conn = pool.acquire().await.expect("conn");
+            orders::refunds_due(&mut conn).await.expect("due")
+        };
+        assert_eq!(due.len(), 1);
+        let queued: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM email_outbox WHERE kind = 'staff_refund_due'")
+                .fetch_one(&pool)
+                .await
+                .expect("outbox");
+        assert_eq!(queued, 0);
+    }
 }
