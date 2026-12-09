@@ -89,7 +89,8 @@ async fn a_saved_donation_counts_for_the_charity_it_ends_up_with_minus_refunds(
     );
     assert_eq!(hospice_oct.to_transfer, Money::ZERO);
 
-    drop_on(&mut conn, &clock, "2027-02-06", Some(food_bank)).await;
+    let february = drop_on(&mut conn, &clock, "2027-02-06", Some(food_bank)).await;
+    sell(&mut conn, &february, &[bread]).await;
     let (moved_order, link) = &saved[1];
     let expired = donations::move_next_expired(&mut conn, link.choose_by)
         .await
