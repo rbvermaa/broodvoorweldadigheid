@@ -78,6 +78,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         i18n: Arc::clone(&state.i18n),
         links: Links::new(&state.config.public_url),
         orders: Arc::clone(&state.order_emails),
+        payments: Arc::clone(&state.payments),
     };
     let (shutdown, trigger) = Shutdown::on(server::shutdown_signal());
     tokio::spawn(trigger);

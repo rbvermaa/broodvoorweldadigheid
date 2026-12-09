@@ -94,51 +94,35 @@ const fn refund_state_text(refund: RefundState) -> &'static str {
 
 /// What the customer sees on the refund at their bank.
 pub fn refund_description(state: &AppState, number: OrderNumber) -> String {
-    let mut args = i18n::FluentArgs::new();
-    args.set("number", number.to_string());
-    state
-        .i18n
-        .t("refund-description", Some(&args))
-        .unwrap_or_else(|error| {
-            tracing::error!(%error, "missing text");
-            "refund-description".to_owned()
-        })
+    state.order_emails.refund_description(number)
 }
 
 /// Sends `refunds` to the payment provider one by one. Runs after the cancel committed, so
-/// a failure is logged and kept on the refund for staff to retry, never shown as an error.
-/// A refund of a refund due payment that becomes done here queues its email to the customer.
-/// One that was done before is left alone, so a replay never mails twice.
+/// a failure is logged and kept on the refund for staff to retry, never shown as an error;
+/// the tick retries a temporary one and sends any this request did not get to. A refund of
+/// a refund due payment that becomes done queues its email to the customer in the same
+/// transaction, so a replay never mails twice.
 pub async fn send_refunds(state: &AppState, refunds: &[Refund]) -> Step<()> {
     if refunds.is_empty() {
         return Ok(());
     }
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let after = order_emails::RefundDoneEmail {
+        clock: state.clock.as_ref(),
+        emails: &state.order_emails,
+    };
     for refund in refunds {
-        let sent = orders::issue(
+        let sent = orders::issue_with(
             &mut conn,
             state.payments.as_ref(),
             state.clock.as_ref(),
             refund.id,
             &refund_description(state, refund.order_number),
+            &after,
         )
         .await;
         match sent {
-            Ok(sent) if sent.state == RefundState::Done => {
-                if refund.state == RefundState::Done {
-                    continue;
-                }
-                if let Err(error) = order_emails::enqueue_refund_done(
-                    &mut conn,
-                    state.clock.as_ref(),
-                    &state.order_emails,
-                    &sent,
-                )
-                .await
-                {
-                    tracing::error!(refund = refund.id.get(), %error, "refund done without its email");
-                }
-            }
+            Ok(sent) if sent.state == RefundState::Done => {}
             Ok(sent) => {
                 tracing::warn!(refund = refund.id.get(), error = ?sent.last_error, "refund not sent");
             }

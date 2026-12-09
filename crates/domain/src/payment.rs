@@ -52,6 +52,18 @@ pub enum PaymentError {
     NotConfigured(String),
 }
 
+impl PaymentError {
+    /// The same request may succeed later: the provider was down, busy or still working on
+    /// it. Everything else needs a person.
+    #[must_use]
+    pub const fn is_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(_) | Self::RateLimited | Self::Conflict
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid {kind}: expected 1 to {max} characters from A-Z, a-z, 0-9, _ and -")]
 pub struct InvalidToken {
@@ -264,6 +276,30 @@ pub struct FeePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_busy_or_unreachable_provider_is_temporary() {
+        for error in [
+            PaymentError::Unavailable("HTTP 503".into()),
+            PaymentError::RateLimited,
+            PaymentError::Conflict,
+        ] {
+            assert!(error.is_temporary(), "{error:?}");
+        }
+        for error in [
+            PaymentError::InvalidRequest("amount".into()),
+            PaymentError::Unauthorized,
+            PaymentError::NotFound,
+            PaymentError::Rejected {
+                field: None,
+                detail: "refused".into(),
+            },
+            PaymentError::InvalidResponse("HTTP 418".into()),
+            PaymentError::NotConfigured("key".into()),
+        ] {
+            assert!(!error.is_temporary(), "{error:?}");
+        }
+    }
 
     #[test]
     fn tokens_accept_provider_ids() {

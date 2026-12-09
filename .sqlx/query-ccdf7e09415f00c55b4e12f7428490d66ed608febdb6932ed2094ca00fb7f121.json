@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund SET status = $2, provider_refund_id = $3, attempts = $4, last_error = $5,\n            updated_at = timestamptz 'epoch' + $6::bigint * interval '1 microsecond',\n            retry_at = timestamptz 'epoch' + $7::bigint * interval '1 microsecond'\n        WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ccdf7e09415f00c55b4e12f7428490d66ed608febdb6932ed2094ca00fb7f121"
+}

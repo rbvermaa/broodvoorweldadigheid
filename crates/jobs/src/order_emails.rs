@@ -1,6 +1,7 @@
 //! The customer emails about an order (F9): queued in the outbox in the caller's
 //! transaction, sent later by `notify::send_pending`. See ADR 0022.
 
+use std::pin::Pin;
 use std::sync::Arc;
 
 use domain::{
@@ -15,7 +16,7 @@ use notify::{
     Recipient, RefundDone, SickDayCancelled,
 };
 use orders::donations::{Moved, SavedDonation};
-use orders::{OrderDetails, Payment, Refund, RefundReason};
+use orders::{AfterRefund, OrderDetails, OrderNumber, Payment, Refund, RefundReason};
 use sqlx::{Acquire, PgConnection};
 
 /// The local time on the day before pickup when the reminder goes out, unless configured.
@@ -53,6 +54,46 @@ impl OrderEmails {
     #[must_use]
     pub fn reminder_at(&self) -> Time {
         self.reminder_at
+    }
+
+    /// What the customer sees on a refund of `number` at their bank.
+    #[must_use]
+    pub fn refund_description(&self, number: OrderNumber) -> String {
+        let mut args = i18n::FluentArgs::new();
+        args.set("number", number.to_string());
+        self.i18n
+            .t("refund-description", Some(&args))
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "missing text");
+                "refund-description".to_owned()
+            })
+    }
+}
+
+/// Queues [`enqueue_refund_done`] in the transaction that marks the refund done, in a
+/// savepoint: an email that cannot be queued is logged and never undoes the refund.
+pub struct RefundDoneEmail<'a> {
+    pub clock: &'a dyn Clock,
+    pub emails: &'a OrderEmails,
+}
+
+impl AfterRefund for RefundDoneEmail<'_> {
+    fn done<'c>(
+        &'c self,
+        conn: &'c mut PgConnection,
+        refund: &'c Refund,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>> {
+        Box::pin(async move {
+            let queued = async {
+                let mut tx = conn.begin().await.map_err(orders::Error::from)?;
+                enqueue_refund_done(&mut tx, self.clock, self.emails, refund).await?;
+                tx.commit().await.map_err(orders::Error::from)?;
+                Ok::<_, EmailError>(())
+            };
+            if let Err(error) = queued.await {
+                tracing::error!(refund = refund.id.get(), %error, "refund done without its email");
+            }
+        })
     }
 }
 
