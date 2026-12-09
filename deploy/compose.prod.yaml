@@ -23,7 +23,7 @@ services:
   caddy:
     environment:
       BVW_DOMAIN: ${BVW_DOMAIN:?set BVW_DOMAIN to the domain of the shop, like broodvoorweldadigheid.nl}
-      BVW_CADDY_ACCESS_LOG: ${BVW_CADDY_ACCESS_LOG:-}
+      BVW_CADDY_ACCESS_LOG: ${BVW_CADDY_ACCESS_LOG:-off}
     ports: !override
       - "80:80"
       - "443:443"

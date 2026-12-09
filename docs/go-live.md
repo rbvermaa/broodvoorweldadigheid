@@ -210,7 +210,7 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
   the addresses, all visitors count as one: a single abuser can lock everyone out of
   checkout and sign-in, and nobody is limited on their own.
 
-  1. Add `BVW_CADDY_ACCESS_LOG=log` to `deploy/.env`, then `make up PROD=1`.
+  1. Add `BVW_CADDY_ACCESS_LOG=client-addresses` to `deploy/.env`, then `make up PROD=1`.
   2. From a connection outside the host's network that has IPv6, note your own public
      IPv4 and IPv6 address, then run, with `IP6` the host's IPv6 address:
 

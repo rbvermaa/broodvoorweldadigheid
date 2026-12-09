@@ -208,7 +208,7 @@ server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
 up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
-	$(COMPOSE) up --detach --wait
+	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
 	$(COMPOSE) down --remove-orphans
