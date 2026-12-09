@@ -17,14 +17,14 @@ live host is not chosen yet, so nothing here names a machine.
 | HSTS (`max-age=31536000; includeSubDomains`) is set in `Caddyfile.prod`, not in `apps/server/src/security.rs` | Caddy is where TLS ends, and it also covers answers the server never sees, such as a 502 while the server restarts. The server could only go by "`PUBLIC_URL` is https", which is also true for the local stack at `https://localhost:8443`; a browser that gets HSTS for `localhost` forces https on every port of `localhost` for a year and breaks other local servers. One place, so the two cannot disagree |
 | HTTP/3 is off in `Caddyfile.prod` and only TCP ports are published | One path for client addresses to check instead of two |
 | `BVW_CADDY_ACCESS_LOG=client-addresses` turns on Caddy's request log; default off | docs/go-live.md needs it once, to check that Caddy sees real client addresses. The log leaves out URLs and headers, since sign-in and order links carry their token in the path. Left on, it would keep visitor addresses |
-| The server refuses to start when `PUBLIC_URL` is not local and `SMTP_HOST` is `mailpit`, `BAKERY_CONTACT_EMAIL` is at `example.org`, `.com` or `.net`, or the Mollie key starts with `test_`. The first two are `ConfigError`s from `Config::from_lookup`; the key is read in `payment_provider::from_config` | The Compose file is one way to start the server, not the only one. The same style as the dev-login refusals |
+| The server refuses to start when `PUBLIC_URL` is not local and `SMTP_HOST` is `mailpit`, `BAKERY_CONTACT_EMAIL` is at `example.org`, `.com` or `.net`, or the Mollie key is missing or starts with `test_`. The first two are `ConfigError`s from `Config::from_lookup`; the key checks run in `payment_provider::from_config` | The Compose file is one way to start the server, not the only one. The same style as the dev-login refusals |
 | "Local" is: `localhost`, names under `.localhost` and `.test`, and loopback, private (10/8, 172.16/12, 192.168/16) and link-local IPv4 addresses. Everything else counts as live, the default `PUBLIC_URL` included | Covers the local stack, the smoke stack, LAN mode (ADR 0062) and the e2e VM (`broodvoorweldadigheid.test`). `.test` is reserved and can never get a public certificate. Unknown names count as live, which is the safe side |
 
 Consequences:
 
 - A server started by hand without `PUBLIC_URL` has the live default, so it now refuses a
-  `test_` key. Set `PUBLIC_URL=https://broodvoorweldadigheid.test` or a localhost URL
-  (e2e/README.md).
+  `test_` key and, without `MOLLIE_API_KEY_FILE`, does not start at all. Set
+  `PUBLIC_URL=https://broodvoorweldadigheid.test` or a localhost URL (e2e/README.md).
 - A LAN address outside the private ranges (a VPN's 100.64/10, say) counts as live;
   LAN mode with Mailpit then does not start.
 - `includeSubDomains` covers every name under the domain. Each one must serve https before
@@ -35,6 +35,7 @@ Consequences:
   Docker network setup. It is a go-live check, since the rate limiter counts per address.
 - The Mailpit refusal matches the name `mailpit` only. It catches a forgotten setting, not
   every wrong one.
-- Compose still mounts no Mollie key file, so the `test_` refusal only guards servers that
-  get a key another way. Mounting the key is a later task (docs/go-live.md).
+- The Mollie key comes from `deploy/secrets/mollie-api-key`, mounted by
+  `compose.mollie.yaml`, which `make` adds when the file exists, as for the SMTP password.
+  `make up PROD=1` stops without the file.
 - `www.` is not served. Open question in docs/go-live.md.
