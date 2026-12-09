@@ -627,9 +627,11 @@ async fn entries_and_activity_merge_in_time_order(pool: PgPool) {
             Kind::DropOpened | Kind::DropClosed | Kind::DropCancelled | Kind::DropDone => {
                 drop_link.clone()
             }
-            Kind::BatchStarted | Kind::BatchMixed | Kind::BatchBaked | Kind::BatchLabelApproved => {
-                batch_link.clone()
-            }
+            Kind::BatchStarted
+            | Kind::BatchMixed
+            | Kind::BatchBaked
+            | Kind::BatchRecorded
+            | Kind::BatchLabelApproved => batch_link.clone(),
             Kind::RecipeVersionInUse
             | Kind::RecipeImported
             | Kind::RecipeLineSwapped
@@ -1324,5 +1326,112 @@ async fn staff_sign_ins_get_a_line_with_the_method(pool: PgPool) {
             ),
         ],
         "a name that is an address is left out"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_result_or_next_time_in_a_bake_record_gets_one_line_a_day(pool: PgPool) {
+    use production::record::{self, Change, Rating};
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let anna = Actor::Staff(staff(&mut conn, "Anna").await);
+    let batch = batches::start_manual(
+        &mut conn,
+        k.day,
+        k.bread,
+        12,
+        anna,
+        &clock("2026-12-05T05:00:00Z"),
+    )
+    .await
+    .unwrap();
+    for (change, at) in [
+        (Change::DoughTemp(Some(255)), "2026-12-05T06:00:00Z"),
+        (Change::Rating(Some(Rating::Good)), "2026-12-05T12:00:00Z"),
+        (
+            Change::NextTime("Korter".to_owned()),
+            "2026-12-05T12:01:00Z",
+        ),
+        (
+            Change::NextTime("Korter bulk".to_owned()),
+            "2026-12-05T12:02:00Z",
+        ),
+        (Change::Oven("240 °C".to_owned()), "2026-12-05T12:03:00Z"),
+        (Change::Rating(Some(Rating::Poor)), "2026-12-06T08:00:00Z"),
+        (Change::NextTime(String::new()), "2026-12-07T08:00:00Z"),
+    ] {
+        record::save(&mut conn, batch, change, anna, &clock(at))
+            .await
+            .unwrap();
+    }
+    let now = clock("2026-12-08T12:00:00Z");
+    let recorded = |lines: Vec<Line>| -> Vec<journal::Event> {
+        lines
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Event(event) if event.kind == Kind::BatchRecorded => Some(event),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let first = recorded(
+        journal::day(&mut conn, &now, date(2026, 12, 5))
+            .await
+            .unwrap()
+            .lines,
+    );
+    let [event] = first.as_slice() else {
+        panic!("{first:?}");
+    };
+    assert_eq!(event.at, ts("2026-12-05T12:02:00Z"), "the last such change");
+    assert_eq!(
+        event.link,
+        format!("/staff/bake-days/{}/batches/{}", k.day.get(), batch.get())
+    );
+    match &event.subject {
+        Subject::BatchRecord {
+            code,
+            recipe,
+            rating,
+            next_time,
+            ..
+        } => {
+            assert_eq!(code.to_string(), "261205-1");
+            assert_eq!(recipe, "Desembrood");
+            assert_eq!(*rating, Some(Rating::Good));
+            assert_eq!(next_time, "Korter bulk");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let second = recorded(
+        journal::day(&mut conn, &now, date(2026, 12, 6))
+            .await
+            .unwrap()
+            .lines,
+    );
+    let [event] = second.as_slice() else {
+        panic!("{second:?}");
+    };
+    assert!(matches!(
+        &event.subject,
+        Subject::BatchRecord { rating: Some(Rating::Poor), next_time, .. } if next_time.is_empty()
+    ));
+    let cleared = journal::day(&mut conn, &now, date(2026, 12, 7))
+        .await
+        .unwrap();
+    assert!(cleared.lines.is_empty(), "{cleared:?}");
+
+    let page = journal::months(&mut conn, &now, None, 1).await.unwrap();
+    let days: Vec<(Date, u32)> = page.months[0]
+        .days
+        .iter()
+        .map(|d| (d.day, d.events))
+        .collect();
+    assert_eq!(
+        days,
+        [(date(2026, 12, 6), 1), (date(2026, 12, 5), 3)],
+        "started, frozen and one record line; a temperature or a cleared note is no line"
     );
 }

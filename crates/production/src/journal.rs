@@ -15,6 +15,7 @@ use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
 use crate::batches::BatchCode;
+use crate::record::Rating;
 
 pub const MAX_NOTE_CHARS: usize = 2000;
 /// 50.0 °C, in tenths of a degree.
@@ -79,6 +80,7 @@ pub enum Kind {
     BatchStarted,
     BatchMixed,
     BatchBaked,
+    BatchRecorded,
     BatchLabelApproved,
     RecipeVersionFrozen,
     RecipeVersionFromBatch,
@@ -103,6 +105,7 @@ impl Kind {
             Self::BatchStarted => "batch-started",
             Self::BatchMixed => "batch-mixed",
             Self::BatchBaked => "batch-baked",
+            Self::BatchRecorded => "batch-recorded",
             Self::BatchLabelApproved => "batch-label-approved",
             Self::RecipeVersionFrozen => "recipe-version-frozen",
             Self::RecipeVersionFromBatch => "recipe-version-from-batch",
@@ -141,6 +144,16 @@ pub enum Subject {
         code: BatchCode,
         recipe: String,
         pieces: Vec<Pieces>,
+    },
+    /// A bake record got a result or a "Next time" note (ADR 0072): the last of each that
+    /// day, as recorded then.
+    BatchRecord {
+        batch_id: BatchId,
+        bake_day_id: BakeDayId,
+        code: BatchCode,
+        recipe: String,
+        rating: Option<Rating>,
+        next_time: String,
     },
     RecipeVersion {
         recipe_id: RecipeId,
@@ -585,6 +598,9 @@ async fn latest_day_before(
                     ('product', 'allergens_approved'), ('company', 'may_contain_approved'),
                     ('staff_user', 'signed_in'))
                 OR entity = 'bake_day'
+                OR (entity = 'batch' AND action = 'record'
+                    AND after ->> 'field' IN ('result', 'next_time')
+                    AND COALESCE(after ->> 'value', '') <> '')
             UNION ALL SELECT created_at FROM ingredient_price
             UNION ALL SELECT allergens_approved_at FROM product
             UNION ALL SELECT may_contain_approved_at FROM company
@@ -643,6 +659,7 @@ async fn events_between(
     if range.from_us < range.to_us {
         drop_events(conn, range, &mut events).await?;
         batch_events(conn, range, &mut events).await?;
+        record_events(conn, range, &mut events).await?;
         recipe_events(conn, range, &mut events).await?;
         price_events(conn, range, &mut events).await?;
         product_events(conn, range, &mut events).await?;
@@ -826,6 +843,71 @@ async fn batch_pieces(
         });
     }
     Ok(pieces)
+}
+
+/// A result or a "Next time" note given in a bake record (ADR 0072): one line per batch per
+/// day in the bakery, at the last such change, with the last result and note of that day.
+async fn record_events(
+    conn: &mut PgConnection,
+    range: Range,
+    events: &mut Vec<Event>,
+) -> Result<(), Error> {
+    let rows = sqlx::query!(
+        r#"SELECT b.id, b.bake_day_id, (b.code_date - date 'epoch') AS "code_days!", b.mix_no,
+            r.name AS recipe, a.after ->> 'field' AS "field!", a.after ->> 'value' AS "value!",
+            (extract(epoch FROM a.at) * 1000000)::bigint AS "at_us!"
+        FROM audit_log a
+        JOIN batch b ON b.id = a.entity_id
+        JOIN recipe_version v ON v.id = b.recipe_version_id
+        JOIN recipe r ON r.id = v.recipe_id
+        WHERE a.entity = 'batch' AND a.action = 'record'
+            AND a.after ->> 'field' IN ('result', 'next_time')
+            AND COALESCE(a.after ->> 'value', '') <> ''
+            AND a.at >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND a.at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+        ORDER BY a.at, a.id"#,
+        range.from_us,
+        range.to_us,
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut lines: BTreeMap<(i64, Date), Event> = BTreeMap::new();
+    for row in rows {
+        let at = from_micros(row.at_us)?;
+        let code = batch_code(row.code_days, row.mix_no)?;
+        let event = lines
+            .entry((row.id, in_bakery_time(at).date()))
+            .or_insert_with(|| Event {
+                at,
+                kind: Kind::BatchRecorded,
+                subject: Subject::BatchRecord {
+                    batch_id: BatchId::new(row.id),
+                    bake_day_id: BakeDayId::new(row.bake_day_id),
+                    code,
+                    recipe: row.recipe.clone(),
+                    rating: None,
+                    next_time: String::new(),
+                },
+                link: format!("/staff/bake-days/{}/batches/{}", row.bake_day_id, row.id),
+                scheduled: false,
+            });
+        event.at = at;
+        if let Subject::BatchRecord {
+            rating, next_time, ..
+        } = &mut event.subject
+        {
+            match row.field.as_str() {
+                "result" => {
+                    *rating = Some(Rating::from_code(&row.value).ok_or_else(|| {
+                        Error::Corrupt(format!("audit_log bake result {}", row.value))
+                    })?);
+                }
+                _ => *next_time = row.value,
+            }
+        }
+    }
+    events.extend(lines.into_values());
+    Ok(())
 }
 
 async fn recipe_events(
