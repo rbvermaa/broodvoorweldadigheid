@@ -3832,3 +3832,19 @@ async fn checkout_and_paying_again_share_one_rate_limit(pool: PgPool) {
     let reply = browser.post(path, &[], false, true).await;
     assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_new_payment_while_mollie_cannot_say_how_the_open_one_stands(pool: PgPool) {
+    let shop = shop(pool);
+    let (browser, _, _, page) = ordered_one(&shop).await;
+    shop.clock.advance(orders::OPEN_GRACE);
+    let open = browser.get(&page).await;
+    assert!(open.body.contains("id=\"betaal-opnieuw\""), "{}", open.body);
+
+    shop.mollie.set_down(true);
+    let reply = pay_again(&browser, &page).await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(reply.body.contains(&dutch("checkout-error-payment")));
+    shop.mollie.set_down(false);
+    assert_eq!(shop.mollie.created().len(), 1);
+}

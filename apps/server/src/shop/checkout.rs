@@ -661,12 +661,7 @@ pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Sta
         .await
         .map_err(|err| err.to_string())?
         .iter()
-        .any(|p| {
-            matches!(
-                p.status,
-                PaymentStatus::Pending | PaymentStatus::Authorized | PaymentStatus::Paid
-            )
-        });
+        .any(|p| matches!(p.status, PaymentStatus::Pending | PaymentStatus::Authorized));
     let now = state.clock.now();
     if current.status != OrderStatus::PendingPayment
         || current.hold_expires_at.is_none_or(|hold| now >= hold)

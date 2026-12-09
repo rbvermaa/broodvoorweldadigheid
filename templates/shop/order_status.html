@@ -12,7 +12,7 @@
 {%- if !status.pay_again.is_empty() %}
 <form method="post" action="{{ status.pay_again }}" data-submit-once>
 {%- if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
-<button type="submit" class="button button-primary">{{ layout.t("order-pay-again")? }}</button>
+<button type="submit" id="betaal-opnieuw" class="button button-primary">{{ layout.t("order-pay-again")? }}</button>
 </form>
 {%- endif %}
 <div class="card order-summary">

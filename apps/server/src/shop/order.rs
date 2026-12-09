@@ -258,15 +258,21 @@ pub async fn pay_again(
             Err(err) => return server_error(&state, "cannot load the payment", &err),
         }
     };
+    let mut checked = Ok(());
     for reference in outstanding {
         let Ok(id) = ProviderPaymentId::new(reference) else {
             continue;
         };
         if let Err(err) = super::settle(&state, &id).await {
-            tracing::warn!(error = %err, "cannot ask Mollie about the payment");
+            checked = Err(format!("cannot ask Mollie about payment {id}: {err}"));
+            break;
         }
     }
-    match start_payment(&state, &order).await {
+    let started = match checked {
+        Ok(()) => start_payment(&state, &order).await,
+        Err(err) => Err(err),
+    };
+    match started {
         Ok(Started::Pay(checkout_url)) => Redirect::to(&checkout_url).into_response(),
         Ok(Started::Unpayable) => Redirect::to(&format!("/bestelling/{token}")).into_response(),
         Err(err) => {
@@ -343,6 +349,7 @@ fn status_text(
 ) -> Result<String, i18n::I18nError> {
     let id = match (situation.shown, situation.retry) {
         (Shown::Waiting, Retry::Offered) => "order-status-open",
+        (Shown::Waiting, Retry::Exhausted) => "order-status-failed-limit",
         (Shown::Waiting, _) => "order-status-waiting",
         (Shown::Paid, _) => "order-status-paid",
         (Shown::Failed, Retry::Offered) => "order-status-failed",
