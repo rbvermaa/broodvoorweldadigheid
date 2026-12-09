@@ -175,3 +175,27 @@ batch-last-bulk = Bulk
 batch-last-result = Result
 batch-last-next-time = Next time
 batch-last-link = Open that batch
+
+# Batch page: the water temperature helper (ADR 0072)
+batch-water-title = Water temperature
+batch-water-hint = What water to use so the dough comes out of the mixer at its target. Nothing here is saved.
+batch-water-target = Target dough temperature (°C)
+batch-water-target-hint = From the recipe, or else from Settings.
+batch-water-room = Room temperature (°C)
+batch-water-flour = Flour temperature (°C)
+batch-water-preferment = Preferment temperature (°C)
+batch-water-same-as-room = Empty: same as the room.
+batch-water-friction = Friction (°C)
+batch-water-friction-hint = What the mixer adds; 0 for mixing by hand. From Settings.
+batch-water-work-out = Work it out
+# $temp: 31
+batch-water-result = Use water at { $temp } °C.
+# $factor: 3, $target: 25, $parts: 21 + 21 + 24 + 0, $water: 9
+batch-water-how = { $factor } × { $target } − ({ $parts }) = { $water }
+batch-water-ice = That is colder than tap water gets: use ice water, or cool the flour.
+batch-water-too-hot = Water that hot harms the starter, so the target is out of reach this way. Warm the flour or the room, or aim lower and give bulk more time.
+batch-water-use = Use this
+batch-water-room-needed = Fill in the room temperature to see the water temperature.
+batch-water-fix = Fix the fields marked above.
+batch-water-error-target = Enter a temperature from 15 to 35 °C.
+batch-water-error-friction = Enter a number from 0 to 30.

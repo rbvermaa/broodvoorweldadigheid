@@ -27,6 +27,12 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro dough_target() %}
+{% call st::autosave("dough_target", v.action("dough_target"), layout.t("recipe-dough-target")?) %}
+{% call f::field("decimal", "dough_target", layout.t("recipe-dough-target")?, value = v.dough_target, hint = layout.t("recipe-dough-target-hint")?, error = v.errors.get("dough_target")) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro build_extra() %}
 {% call st::autosave("build_extra", v.action("build_extra"), layout.t("recipe-build-extra")?) %}
 {% call f::field("text", "build_extra", layout.t("recipe-build-extra")?, value = v.build_extra, hint = layout.t("recipe-build-extra-hint")?, error = v.errors.get("build_extra")) %}{% endcall %}
@@ -55,6 +61,7 @@
 {%- else if which == "kind" %}{% call kind() %}{% endcall %}
 {%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
 {%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
+{%- else if which == "dough_target" %}{% call dough_target() %}{% endcall %}
 {%- else if which == "build_extra" %}{% call build_extra() %}{% endcall %}
 {%- else if which == "label" %}{% call label() %}{% endcall %}
 {%- endif %}

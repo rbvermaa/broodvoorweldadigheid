@@ -1,0 +1,47 @@
+{#- The water temperature helper on the batch page (ADR 0072). It reads `w`:
+   backoffice::batches::water::WaterView. A GET form: without htmx it opens the page with the
+   answer; with htmx only the answer is swapped, so the field being typed in keeps focus. #}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
+{% import "staff/macros.html" as s %}
+
+{% macro water_card() %}
+{% call l::card() %}
+<section id="watertemperatuur" aria-labelledby="watertemperatuur-titel">
+<h2 id="watertemperatuur-titel">{{ layout.t("batch-water-title")? }}</h2>
+<p class="field-hint">{{ layout.t("batch-water-hint")? }}</p>
+<form method="get" action="{{ w.action }}#watertemperatuur" hx-get="{{ w.action }}" hx-trigger="input delay:500ms, submit" hx-target="#water-antwoord" hx-select="#water-antwoord" hx-swap="outerHTML">
+{% call l::form_grid() %}
+{% call f::field("decimal", "water_target", layout.t("batch-water-target")?, value = w.target, hint = layout.t("batch-water-target-hint")?, error = w.errors.get("water_target")) %}{% endcall %}
+{% call f::field("decimal", "water_room", layout.t("batch-water-room")?, value = w.room, error = w.errors.get("water_room")) %}{% endcall %}
+{% call f::field("decimal", "water_flour", layout.t("batch-water-flour")?, value = w.flour, hint = layout.t("batch-water-same-as-room")?, error = w.errors.get("water_flour")) %}{% endcall %}
+{%- if w.has_preferment %}
+{% call f::field("decimal", "water_preferment", layout.t("batch-water-preferment")?, value = w.preferment, hint = layout.t("batch-water-same-as-room")?, error = w.errors.get("water_preferment")) %}{% endcall %}
+{%- endif %}
+{% call f::field("decimal", "water_friction", layout.t("batch-water-friction")?, value = w.friction, hint = layout.t("batch-water-friction-hint")?, error = w.errors.get("water_friction")) %}{% endcall %}
+{% call b::button(layout.t("batch-water-work-out")?, variant = "secondary", kind = "submit") %}{% endcall %}
+{% endcall %}
+</form>
+<div id="water-antwoord" aria-live="polite">
+{%- if !w.result.is_empty() %}
+<p><strong>{{ w.result }}</strong></p>
+<p class="field-hint">{{ w.how }}</p>
+{%- if !w.warning.is_empty() %}
+{% call fb::alert("warning", w.warning, live = false) %}{% endcall %}
+{%- endif %}
+{%- if !w.use_value.is_empty() %}
+<form method="post" action="{{ w.use_action }}" hx-post="{{ w.use_action }}" hx-target="#veld-water_temp" hx-swap="outerHTML">
+{% call s::csrf() %}{% endcall %}
+<input type="hidden" name="water_temp" value="{{ w.use_value }}">
+{% call b::button(layout.t("batch-water-use")?, variant = "secondary", kind = "submit") %}{% endcall %}
+</form>
+{%- endif %}
+{%- else if !w.missing.is_empty() %}
+<p class="field-hint">{{ w.missing }}</p>
+{%- endif %}
+</div>
+</section>
+{% endcall %}
+{% endmacro %}

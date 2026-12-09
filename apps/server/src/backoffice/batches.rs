@@ -35,6 +35,7 @@ use crate::staff::Staff;
 use crate::state::AppState;
 
 mod record;
+mod water;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -404,6 +405,8 @@ struct BatchPage<'a> {
     /// The bake record (ADR 0072); `v` for its field macros.
     v: record::RecordView,
     last: Option<record::LastTime>,
+    /// The water temperature helper (ADR 0072).
+    w: water::WaterView,
 }
 
 /// What the baker posted, applied to the batch as far as it reads; with the errors of the
@@ -1084,6 +1087,7 @@ async fn render_batch(
     .await?;
     let v = record::view(state, day, stored.id, record_form).await?;
     let last = record::last_time(state, stored.id).await?;
+    let w = water::view(state, day, &stored, &query).await?;
     let code = stored.code.to_string();
     Ok(pages::render(
         state,
@@ -1135,6 +1139,7 @@ async fn render_batch(
             promote_action: format!("{path}/promote"),
             v,
             last,
+            w,
             method,
             label_links: stored
                 .outputs

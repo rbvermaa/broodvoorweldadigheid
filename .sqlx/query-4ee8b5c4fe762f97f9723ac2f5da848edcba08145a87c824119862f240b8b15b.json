@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000\n        FROM recipe WHERE id = $1",
+  "query": "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c\n        FROM recipe WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -112,6 +112,17 @@
             "name": "build_extra_pct_x1000"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "dough_target_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "dough_target_tenths_c"
+          }
+        }
       }
     ],
     "parameters": {
@@ -129,8 +140,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "0f857b4a7cb604e66e1cf09aab30af8051d89d1c2da89a832f67d6356fe4e76e"
+  "hash": "4ee8b5c4fe762f97f9723ac2f5da848edcba08145a87c824119862f240b8b15b"
 }

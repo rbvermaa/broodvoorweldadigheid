@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use catalog::company::{self, InstagramText, MAX_ADDRESS_CHARS, MarginThreshold, NewsletterUrl};
-use domain::{AiProvider, DoughLoss};
+use domain::{AiProvider, DoughLoss, DoughTarget, Friction};
 use sqlx::PgConnection;
 use tower_sessions::Session;
 
@@ -41,6 +41,8 @@ enum Field {
     Address,
     Margin,
     DoughLoss,
+    DoughTarget,
+    Friction,
     ImportProvider,
     DropAlerts,
     NewsletterUrl,
@@ -48,11 +50,13 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::PublicDonations,
         Self::Address,
         Self::Margin,
         Self::DoughLoss,
+        Self::DoughTarget,
+        Self::Friction,
         Self::ImportProvider,
         Self::DropAlerts,
         Self::NewsletterUrl,
@@ -67,6 +71,8 @@ impl Field {
             Self::Address => "address",
             Self::Margin => "margin_threshold",
             Self::DoughLoss => "dough_loss",
+            Self::DoughTarget => "dough_target",
+            Self::Friction => "mixing_friction",
             Self::ImportProvider => "import_provider",
             Self::DropAlerts => "drop_alerts",
             Self::NewsletterUrl => "newsletter_url",
@@ -86,6 +92,8 @@ impl Field {
             Self::Address => "settings-address",
             Self::Margin => "settings-margin",
             Self::DoughLoss => "settings-dough-loss",
+            Self::DoughTarget => "settings-dough-target",
+            Self::Friction => "settings-friction",
             Self::ImportProvider => "settings-import-provider",
             Self::DropAlerts => "settings-drop-alerts",
             Self::NewsletterUrl => "settings-newsletter-url",
@@ -104,6 +112,8 @@ pub struct FieldsView {
     pub address: String,
     pub margin: String,
     pub dough_loss: String,
+    pub dough_target: String,
+    pub mixing_friction: String,
     pub import_provider: AiProvider,
     pub drop_alerts: bool,
     pub newsletter_url: String,
@@ -140,6 +150,14 @@ impl FieldsView {
                 .percent()
                 .to_string(),
             dough_loss: company::dough_loss(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .to_string(),
+            dough_target: company::dough_target(conn)
+                .await
+                .map_err(|e| fail(state, &e))?
+                .to_string(),
+            mixing_friction: company::mixing_friction(conn)
                 .await
                 .map_err(|e| fail(state, &e))?
                 .to_string(),
@@ -352,6 +370,48 @@ async fn store(
                     v.errors
                         .add("dough_loss", t(state, "settings-dough-loss-error"));
                     typed.clone_into(&mut v.dough_loss);
+                }
+            }
+        }
+        Field::DoughTarget => {
+            let typed = fields.raw("dough_target");
+            match DoughTarget::parse(typed) {
+                Some(target) => {
+                    company::set_dough_target(conn, target)
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        tenths = target.tenths(),
+                        "dough target saved"
+                    );
+                    v.dough_target = target.to_string();
+                }
+                None => {
+                    v.errors
+                        .add("dough_target", t(state, "settings-dough-target-error"));
+                    typed.clone_into(&mut v.dough_target);
+                }
+            }
+        }
+        Field::Friction => {
+            let typed = fields.raw("mixing_friction");
+            match Friction::parse(typed) {
+                Some(friction) => {
+                    company::set_mixing_friction(conn, friction)
+                        .await
+                        .map_err(|e| fail(state, &e))?;
+                    tracing::info!(
+                        staff = staff.0.id.get(),
+                        tenths = friction.tenths(),
+                        "mixing friction saved"
+                    );
+                    v.mixing_friction = friction.to_string();
+                }
+                None => {
+                    v.errors
+                        .add("mixing_friction", t(state, "settings-friction-error"));
+                    typed.clone_into(&mut v.mixing_friction);
                 }
             }
         }

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT dough_target_tenths_c FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dough_target_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "dough_target_tenths_c"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "31d25d67a42b48ae2100d249f36dadc2acbdc8ee323b7f6d5fcaaf5b7ce58272"
+}

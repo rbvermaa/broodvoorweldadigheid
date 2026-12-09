@@ -7,7 +7,7 @@ use auth::Permission;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use domain::DoughLoss;
+use domain::{DoughLoss, DoughTarget};
 use recipes::recipes as store;
 use recipes::{BuildExtra, LabelSetting, Recipe, RecipeInput, RecipeKind, Version};
 use tower_sessions::Session;
@@ -32,6 +32,7 @@ pub enum Field {
     Kind,
     DoughWeight,
     DoughLoss,
+    DoughTarget,
     BuildExtra,
     /// How the recipe shows on labels and its name there: one form, they go together.
     Label,
@@ -41,11 +42,12 @@ pub enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Name,
         Self::Kind,
         Self::DoughWeight,
         Self::DoughLoss,
+        Self::DoughTarget,
         Self::BuildExtra,
         Self::Label,
         Self::LeadTime,
@@ -59,6 +61,7 @@ impl Field {
             Self::Kind => "kind",
             Self::DoughWeight => "dough_weight",
             Self::DoughLoss => "dough_loss",
+            Self::DoughTarget => "dough_target",
             Self::BuildExtra => "build_extra",
             Self::Label => "label",
             Self::LeadTime => "lead_time",
@@ -78,6 +81,7 @@ impl Field {
             Self::Kind => "recipe-kind",
             Self::DoughWeight => "recipe-dough-weight",
             Self::DoughLoss => "recipe-dough-loss",
+            Self::DoughTarget => "recipe-dough-target",
             Self::BuildExtra => "recipe-build-extra",
             Self::Label => "recipe-label-heading",
             Self::LeadTime => "recipe-lead-time",
@@ -110,6 +114,7 @@ pub struct FieldsView {
     pub label_name: String,
     pub dough_weight: String,
     pub dough_loss: String,
+    pub dough_target: String,
     pub build_extra: String,
     /// Only a preferment shows its build extra.
     pub preferment: bool,
@@ -131,6 +136,10 @@ impl FieldsView {
             dough_loss: recipe
                 .dough_loss
                 .map(|loss| loss.to_string())
+                .unwrap_or_default(),
+            dough_target: recipe
+                .dough_target
+                .map(|target| target.to_string())
                 .unwrap_or_default(),
             build_extra: recipe
                 .build_extra
@@ -231,6 +240,16 @@ async fn store_field(
                 return Ok(Err(errors));
             }
             store::set_dough_loss(&mut conn, recipe.id, loss).await
+        }
+        Field::DoughTarget => {
+            let raw = fields.text("dough_target");
+            raw.clone_into(&mut v.dough_target);
+            let target = DoughTarget::parse(raw);
+            if target.is_none() && !raw.is_empty() {
+                errors.add("dough_target", t(state, "recipe-dough-target-error"));
+                return Ok(Err(errors));
+            }
+            store::set_dough_target(&mut conn, recipe.id, target).await
         }
         Field::BuildExtra => {
             let raw = fields.text("build_extra");

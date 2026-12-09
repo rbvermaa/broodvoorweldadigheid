@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use db::audit::{self, Actor};
 use db::time::from_seconds_of_day;
-use domain::{AiProvider, Allergen, Clock, DoughLoss, StaffUserId};
+use domain::{AiProvider, Allergen, Clock, DoughLoss, DoughTarget, Friction, StaffUserId};
 use jiff::civil::Time;
 use sqlx::{Acquire, PgConnection};
 
@@ -415,6 +415,62 @@ pub async fn set_dough_loss(conn: &mut PgConnection, loss: DoughLoss) -> Result<
     let updated = sqlx::query!(
         "UPDATE company SET dough_loss_pct_x1000 = $1",
         i32::from(loss.thousandths())
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
+/// The dough temperature to aim for after mixing unless a recipe has its own (ADR 0072).
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn dough_target(conn: &mut PgConnection) -> Result<DoughTarget, Error> {
+    let tenths = sqlx::query_scalar!("SELECT dough_target_tenths_c FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    DoughTarget::from_tenths(i64::from(tenths))
+        .ok_or_else(|| Error::Corrupt("company.dough_target_tenths_c".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_dough_target(conn: &mut PgConnection, target: DoughTarget) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET dough_target_tenths_c = $1",
+        target.tenths()
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
+/// What the bakery's mixing adds in the water formula (ADR 0072); 0 for mixing by hand.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn mixing_friction(conn: &mut PgConnection) -> Result<Friction, Error> {
+    let tenths = sqlx::query_scalar!("SELECT mixing_friction_tenths_c FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    Friction::from_tenths(i64::from(tenths))
+        .ok_or_else(|| Error::Corrupt("company.mixing_friction_tenths_c".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_mixing_friction(conn: &mut PgConnection, friction: Friction) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET mixing_friction_tenths_c = $1",
+        friction.tenths()
     )
     .execute(conn)
     .await?;

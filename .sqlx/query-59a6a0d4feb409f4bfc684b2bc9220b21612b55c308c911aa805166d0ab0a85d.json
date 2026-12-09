@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT mixing_friction_tenths_c FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mixing_friction_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "mixing_friction_tenths_c"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "59a6a0d4feb409f4bfc684b2bc9220b21612b55c308c911aa805166d0ab0a85d"
+}

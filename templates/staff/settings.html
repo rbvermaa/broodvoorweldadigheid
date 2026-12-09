@@ -18,6 +18,10 @@
 <h2>{{ layout.t("settings-dough-loss-title")? }}</h2>
 <p>{{ layout.t("settings-dough-loss-intro")? }}</p>
 {% call sf::dough_loss() %}{% endcall %}
+<h2>{{ layout.t("settings-dough-temp-title")? }}</h2>
+<p>{{ layout.t("settings-dough-temp-intro")? }}</p>
+{% call sf::dough_target() %}{% endcall %}
+{% call sf::mixing_friction() %}{% endcall %}
 <h2>{{ layout.t("settings-import-provider-title")? }}</h2>
 <p>{{ layout.t("settings-import-provider-intro")? }}</p>
 {% call sf::import_provider() %}{% endcall %}

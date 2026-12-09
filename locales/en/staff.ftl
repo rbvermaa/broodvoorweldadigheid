@@ -666,6 +666,14 @@ settings-dough-loss-intro = Some dough always sticks to the tub, your hands and 
 settings-dough-loss = Dough loss (%)
 settings-dough-loss-hint = From 0 to 10, with at most one decimal, for example 1.5. With 0 nothing is added.
 settings-dough-loss-error = Enter a percentage from 0 to 10, with at most one decimal.
+settings-dough-temp-title = Dough temperature
+settings-dough-temp-intro = The batch page works out what water temperature brings the dough to this temperature after mixing: target × 2 (× 3 with a preferment) minus the room, flour, preferment and friction. A recipe can have its own target.
+settings-dough-target = Target dough temperature (°C)
+settings-dough-target-hint = From 15 to 35, for example 25.
+settings-dough-target-error = Enter a temperature from 15 to 35 °C.
+settings-friction = Friction (°C)
+settings-friction-hint = What the mixer adds, from 0 to 30; 0 for mixing by hand. To find it, mix once by machine and take the dough temperature × 2 (or × 3 with a preferment) minus the room, flour, preferment and water temperatures.
+settings-friction-error = Enter a number from 0 to 30, with at most one decimal.
 # Search above a list (F24)
 search-label = Search
 search-submit = Search
