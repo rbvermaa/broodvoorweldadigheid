@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM refund\n        WHERE id = $1 AND ((status = 'requested'\n                AND updated_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond')\n            OR (status = 'failed'\n                AND retry_at <= timestamptz 'epoch' + $3::bigint * interval '1 microsecond'))\n        FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "192fbed38d416e2521fc39eaaa849a7416ddf7e1db8edd60dfe97e02a35c5588"
+}

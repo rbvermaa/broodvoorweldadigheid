@@ -1,13 +1,16 @@
 //! Refunds through the payment provider (F5, F6) and the sick-day cancel of a whole bake
-//! day (F2). Cancelling records the refunds as rows in one transaction; [`issue`] sends
-//! them to the provider afterwards. See ADR 0028.
+//! day (F2). Cancelling records the refunds as rows in one transaction; [`issue_with`] sends
+//! them to the provider afterwards, and the tick sends what was left ([`resume`]). See ADR
+//! 0028.
+
+use std::pin::Pin;
 
 use db::time::{from_micros, to_micros};
 use domain::{
-    BakeDayId, Clock, IdempotencyKey, Money, OrderId, PaymentId, PaymentProvider,
+    BakeDayId, Clock, IdempotencyKey, Money, OrderId, PaymentError, PaymentId, PaymentProvider,
     ProviderPaymentId, RefundId, RefundRequest, RefundStatus, StaffUserId,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::{Acquire, PgConnection};
 
 use crate::Error;
@@ -61,6 +64,9 @@ pub struct Refund {
     pub last_error: Option<String>,
     pub requested_by: String,
     pub requested_at: Timestamp,
+    /// When the tick sends it again after a temporary provider error; `None` when no
+    /// automatic retry is due.
+    pub retry_at: Option<Timestamp>,
     /// Why the payment was refund due (ADR 0012) when it is one: money that never was a
     /// sale, refunded in full.
     pub surplus: Option<RefundReason>,
@@ -80,6 +86,7 @@ struct RefundRow {
     last_error: Option<String>,
     requested_by: String,
     requested_at_us: i64,
+    retry_at_us: Option<i64>,
     refund_reason: Option<String>,
 }
 
@@ -100,6 +107,7 @@ fn refund_from_row(row: RefundRow) -> Result<Refund, Error> {
         last_error: row.last_error,
         requested_by: row.requested_by,
         requested_at: from_micros(row.requested_at_us)?,
+        retry_at: row.retry_at_us.map(from_micros).transpose()?,
         surplus: row
             .refund_reason
             .as_deref()
@@ -118,7 +126,8 @@ pub async fn of_order(conn: &mut PgConnection, order: OrderId) -> Result<Vec<Ref
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
             r.last_error, r.requested_by, p.refund_reason,
-            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!",
+            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
         JOIN "order" o ON o.id = p.order_id
@@ -142,7 +151,8 @@ pub async fn open_of_day(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
             r.last_error, r.requested_by, p.refund_reason,
-            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!",
+            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
         JOIN "order" o ON o.id = p.order_id
@@ -168,7 +178,8 @@ async fn get(conn: &mut PgConnection, id: RefundId, lock: bool) -> Result<Refund
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
             r.last_error, r.requested_by, p.refund_reason,
-            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!",
+            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
         JOIN "order" o ON o.id = p.order_id
@@ -341,15 +352,45 @@ async fn invoiced(conn: &mut PgConnection, id: OrderId) -> Result<bool, Error> {
     .await?)
 }
 
-/// Sends one refund to the provider, holding its row `FOR UPDATE`, so two calls never send
-/// it twice. A done refund is returned as it is. Before every call the payment is read
-/// from the provider: when it already shows the refund, the row is marked done without a
-/// new call, and when it cannot be read nothing is sent and the attempt fails. The idempotency key is `refund-<id>-<attempt>`. Each outcome writes an audit entry
-/// on the order. `description` is what the customer sees on the refund.
+/// How long a refund stays `requested` before the tick sends it: the request that asked
+/// for it sends it right after its commit, unless the server stopped in between.
+pub const RESUME_AFTER: SignedDuration = SignedDuration::from_mins(2);
+
+/// How long the tick waits before it sends a refund again after attempt n failed with a
+/// temporary provider error. After the last one the refund stays failed for a person.
+pub const RETRY_AFTER: [SignedDuration; 4] = [
+    SignedDuration::from_mins(1),
+    SignedDuration::from_mins(5),
+    SignedDuration::from_mins(15),
+    SignedDuration::from_hours(1),
+];
+
+/// Work in the transaction that marks a refund done, such as queueing the customer's email,
+/// so it happens once per refund, also when the server stops right after.
+pub trait AfterRefund: Sync {
+    /// Runs while the refund's row is still locked, once per refund. It must leave `conn`
+    /// usable: run work that can fail in a savepoint.
+    fn done<'c>(
+        &'c self,
+        conn: &'c mut PgConnection,
+        refund: &'c Refund,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>>;
+}
+
+impl AfterRefund for () {
+    fn done<'c>(
+        &'c self,
+        _: &'c mut PgConnection,
+        _: &'c Refund,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>> {
+        Box::pin(async {})
+    }
+}
+
+/// [`issue_with`] with nothing to do once the refund is done.
 ///
 /// # Errors
-/// [`Error::NotFound`] or [`Error::Db`]; a provider error is recorded on the refund, not
-/// returned.
+/// See [`issue_with`].
 pub async fn issue(
     conn: &mut PgConnection,
     provider: &dyn PaymentProvider,
@@ -357,65 +398,202 @@ pub async fn issue(
     id: RefundId,
     description: &str,
 ) -> Result<Refund, Error> {
+    issue_with(conn, provider, clock, id, description, &()).await
+}
+
+/// Sends one refund to the provider, holding its row `FOR UPDATE`, so two calls never send
+/// it twice. A done refund is returned as it is. Before every call the payment is read
+/// from the provider: when it already shows the refund, the row is marked done without a
+/// new call, and when it cannot be read nothing is sent and the attempt fails. The
+/// idempotency key is `refund-<id>-<attempt>`. Each outcome writes an audit entry on the
+/// order; a temporary provider error also sets when the tick tries again ([`RETRY_AFTER`]).
+/// `after` runs in the same transaction when this call made the refund done.
+/// `description` is what the customer sees on the refund.
+///
+/// # Errors
+/// [`Error::NotFound`] or [`Error::Db`]; a provider error is recorded on the refund, not
+/// returned.
+pub async fn issue_with(
+    conn: &mut PgConnection,
+    provider: &dyn PaymentProvider,
+    clock: &dyn Clock,
+    id: RefundId,
+    description: &str,
+    after: &dyn AfterRefund,
+) -> Result<Refund, Error> {
     let mut tx = conn.begin().await?;
-    // The row stays locked during the provider call; a server-wide idle timeout must not
-    // end the session after the provider accepted the refund.
-    sqlx::query!("SET LOCAL idle_in_transaction_session_timeout = 0")
-        .execute(&mut *tx)
-        .await?;
+    keep_session(&mut tx).await?;
     let refund = get(&mut tx, id, true).await?;
     if refund.state == RefundState::Done {
         tx.commit().await?;
         return Ok(refund);
     }
+    let refund = attempt(&mut tx, provider, clock, refund, description, after).await?;
+    tx.commit().await?;
+    Ok(refund)
+}
+
+/// The refunds the tick sends at `now`, oldest first, at most `limit`: those `requested`
+/// longer than [`RESUME_AFTER`] ago, and failed ones whose retry is due.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn resumable(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    limit: i64,
+) -> Result<Vec<Refund>, Error> {
+    let requested_before = now.checked_sub(RESUME_AFTER).unwrap_or(now);
+    sqlx::query_as!(
+        RefundRow,
+        r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
+            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
+            r.last_error, r.requested_by, p.refund_reason,
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!",
+            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us
+        FROM refund r
+        JOIN payment p ON p.id = r.payment_id
+        JOIN "order" o ON o.id = p.order_id
+        WHERE (r.status = 'requested'
+                AND r.updated_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+            OR (r.status = 'failed'
+                AND r.retry_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
+        ORDER BY r.id
+        LIMIT $3"#,
+        to_micros(requested_before),
+        to_micros(now),
+        limit,
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(refund_from_row)
+    .collect()
+}
+
+/// Sends a refund [`resumable`] listed, as [`issue_with`] does, when it is still due at the
+/// clock's time. `None` when it is no longer due, or when another call holds its row: that
+/// call is sending it right now.
+///
+/// # Errors
+/// [`Error::NotFound`] or [`Error::Db`]; a provider error is recorded on the refund, not
+/// returned.
+pub async fn resume(
+    conn: &mut PgConnection,
+    provider: &dyn PaymentProvider,
+    clock: &dyn Clock,
+    id: RefundId,
+    description: &str,
+    after: &dyn AfterRefund,
+) -> Result<Option<Refund>, Error> {
+    let mut tx = conn.begin().await?;
+    keep_session(&mut tx).await?;
+    let now = clock.now();
+    let requested_before = now.checked_sub(RESUME_AFTER).unwrap_or(now);
+    let due = sqlx::query_scalar!(
+        "SELECT id FROM refund
+        WHERE id = $1 AND ((status = 'requested'
+                AND updated_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
+            OR (status = 'failed'
+                AND retry_at <= timestamptz 'epoch' + $3::bigint * interval '1 microsecond'))
+        FOR UPDATE SKIP LOCKED",
+        id.get(),
+        to_micros(requested_before),
+        to_micros(now),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if due.is_none() {
+        tx.commit().await?;
+        return Ok(None);
+    }
+    let refund = get(&mut tx, id, false).await?;
+    let refund = attempt(&mut tx, provider, clock, refund, description, after).await?;
+    tx.commit().await?;
+    Ok(Some(refund))
+}
+
+/// The row stays locked during the provider call; a server-wide idle timeout must not end
+/// the session after the provider accepted the refund.
+async fn keep_session(conn: &mut PgConnection) -> Result<(), Error> {
+    sqlx::query!("SET LOCAL idle_in_transaction_session_timeout = 0")
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// One attempt at `refund`, whose row the caller locked and which is not done.
+async fn attempt(
+    conn: &mut PgConnection,
+    provider: &dyn PaymentProvider,
+    clock: &dyn Clock,
+    refund: Refund,
+    description: &str,
+    after: &dyn AfterRefund,
+) -> Result<Refund, Error> {
     let attempt = refund.attempts + 1;
     let payment = ProviderPaymentId::new(refund.provider_payment_id.clone())
         .map_err(|e| Error::Corrupt(e.to_string()))?;
-    let outcome = match already_refunded(&mut tx, provider, &refund, &payment).await? {
+    let outcome = match already_refunded(&mut *conn, provider, &refund, &payment).await? {
         Ok(true) => Ok(None),
         Ok(false) => send(provider, &refund, &payment, attempt, description).await,
         Err(error) => Err(error),
     };
-    let (state, provider_id, error) = settle(&refund, outcome);
+    let settled = settle(&refund, outcome);
     let now = clock.now();
+    let retry_at = settled
+        .temporary
+        .then(|| retry_after(attempt))
+        .flatten()
+        .and_then(|wait| now.checked_add(wait).ok());
     sqlx::query!(
         "UPDATE refund SET status = $2, provider_refund_id = $3, attempts = $4, last_error = $5,
-            updated_at = timestamptz 'epoch' + $6::bigint * interval '1 microsecond'
+            updated_at = timestamptz 'epoch' + $6::bigint * interval '1 microsecond',
+            retry_at = timestamptz 'epoch' + $7::bigint * interval '1 microsecond'
         WHERE id = $1",
-        id.get(),
-        state.as_str(),
-        provider_id,
+        refund.id.get(),
+        settled.state.as_str(),
+        settled.provider_id,
         attempt,
-        error,
+        settled.error,
         to_micros(now),
+        retry_at.map(to_micros),
     )
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     audit::record(
-        &mut tx,
+        conn,
         &Entry {
             entity: "order",
             entity_id: refund.order_id.get(),
-            action: match state {
+            action: match settled.state {
                 RefundState::Done => "refund_done",
                 _ => "refund_failed",
             },
             before: None,
             after: Some(serde_json::json!({
-                "refund_id": id.get(),
+                "refund_id": refund.id.get(),
                 "amount_cents": refund.amount.cents(),
-                "provider_refund_id": provider_id,
+                "provider_refund_id": settled.provider_id,
                 "attempt": attempt,
-                "error": error,
+                "error": settled.error,
+                "retry_at": retry_at.map(|at| at.to_string()),
             })),
             actor: Actor::System("refund"),
             at: now,
         },
     )
     .await?;
-    let refund = get(&mut tx, id, false).await?;
-    tx.commit().await?;
+    let refund = get(conn, refund.id, false).await?;
+    if refund.state == RefundState::Done {
+        after.done(conn, &refund).await;
+    }
     Ok(refund)
+}
+
+fn retry_after(attempt: i32) -> Option<SignedDuration> {
+    let index = usize::try_from(attempt.checked_sub(1)?).ok()?;
+    RETRY_AFTER.get(index).copied()
 }
 
 /// Whether the provider already refunded this refund: it reports at least what was
@@ -425,10 +603,10 @@ async fn already_refunded(
     provider: &dyn PaymentProvider,
     refund: &Refund,
     payment: &ProviderPaymentId,
-) -> Result<Result<bool, String>, Error> {
+) -> Result<Result<bool, PaymentError>, Error> {
     let snapshot = match provider.get_payment(payment).await {
         Ok(snapshot) => snapshot,
-        Err(error) => return Ok(Err(error.to_string())),
+        Err(error) => return Ok(Err(error)),
     };
     let before = sqlx::query_scalar!(
         "SELECT refunded_before_cents FROM refund WHERE id = $1",
@@ -441,24 +619,46 @@ async fn already_refunded(
     ))
 }
 
-type Settled = (RefundState, Option<String>, Option<String>);
+#[derive(Debug, PartialEq, Eq)]
+struct Settled {
+    state: RefundState,
+    provider_id: Option<String>,
+    error: Option<String>,
+    /// The error may go away by itself: try again later.
+    temporary: bool,
+}
 
 /// The refund's new status, provider id and error after an attempt: `Ok(None)` when the
 /// provider already showed the refund, `Ok(Some(..))` with what the provider answered.
-fn settle(refund: &Refund, outcome: Result<Option<(String, RefundStatus)>, String>) -> Settled {
+fn settle(
+    refund: &Refund,
+    outcome: Result<Option<(String, RefundStatus)>, PaymentError>,
+) -> Settled {
     match outcome {
-        Ok(None) => (RefundState::Done, refund.provider_refund_id.clone(), None),
-        Ok(Some((provider_id, RefundStatus::Failed | RefundStatus::Canceled))) => (
-            RefundState::Failed,
-            Some(provider_id),
-            Some("the provider failed the refund".to_owned()),
-        ),
-        Ok(Some((provider_id, _))) => (RefundState::Done, Some(provider_id), None),
-        Err(error) => (
-            RefundState::Failed,
-            refund.provider_refund_id.clone(),
-            Some(error),
-        ),
+        Ok(None) => Settled {
+            state: RefundState::Done,
+            provider_id: refund.provider_refund_id.clone(),
+            error: None,
+            temporary: false,
+        },
+        Ok(Some((provider_id, RefundStatus::Failed | RefundStatus::Canceled))) => Settled {
+            state: RefundState::Failed,
+            provider_id: Some(provider_id),
+            error: Some("the provider failed the refund".to_owned()),
+            temporary: false,
+        },
+        Ok(Some((provider_id, _))) => Settled {
+            state: RefundState::Done,
+            provider_id: Some(provider_id),
+            error: None,
+            temporary: false,
+        },
+        Err(error) => Settled {
+            state: RefundState::Failed,
+            provider_id: refund.provider_refund_id.clone(),
+            error: Some(error.to_string()),
+            temporary: error.is_temporary(),
+        },
     }
 }
 
@@ -468,9 +668,9 @@ async fn send(
     payment: &ProviderPaymentId,
     attempt: i32,
     description: &str,
-) -> Result<Option<(String, RefundStatus)>, String> {
+) -> Result<Option<(String, RefundStatus)>, PaymentError> {
     let key = IdempotencyKey::new(format!("refund-{}-{attempt}", refund.id.get()))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| PaymentError::InvalidRequest(e.to_string()))?;
     provider
         .refund(&RefundRequest {
             payment: payment.clone(),
@@ -480,7 +680,6 @@ async fn send(
         })
         .await
         .map(|created| Some((created.id.as_str().to_owned(), created.status)))
-        .map_err(|e| e.to_string())
 }
 
 /// Records a refund of the whole of `payment`, a payment of `order` marked refund due
@@ -565,11 +764,13 @@ pub async fn refund_due_payment(
     Ok(refund)
 }
 
-/// A refund still requested this long after it was asked for was never sent.
-pub const UNSENT_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
+/// A refund still requested this long after it was asked for was never sent; a failed
+/// refund whose automatic retry is this late is stuck too.
+pub const UNSENT_AFTER: SignedDuration = SignedDuration::from_mins(10);
 
 /// Money that has to go back and has not: a refund due payment nobody refunded yet, or a
-/// refund that failed or was never sent.
+/// refund that failed or was never sent. A failed refund waiting for its automatic retry
+/// is left out until that retry is late.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefundToDo {
     pub order_id: OrderId,
@@ -622,12 +823,15 @@ pub async fn to_do(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Refund
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
             r.last_error, r.requested_by, p.refund_reason,
-            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!",
+            (extract(epoch FROM r.retry_at) * 1000000)::bigint AS retry_at_us
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
         JOIN "order" o ON o.id = p.order_id
-        WHERE r.status = 'failed' OR (r.status = 'requested'
-            AND r.updated_at < timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+        WHERE (r.status = 'failed' AND (r.retry_at IS NULL
+                OR r.retry_at < timestamptz 'epoch' + $1::bigint * interval '1 microsecond'))
+            OR (r.status = 'requested'
+                AND r.updated_at < timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
         ORDER BY r.id"#,
         to_micros(unsent_before),
     )
@@ -829,6 +1033,7 @@ mod tests {
             last_error: None,
             requested_by: "staff:1".to_owned(),
             requested_at: Timestamp::UNIX_EPOCH,
+            retry_at: None,
             surplus: None,
         }
     }
@@ -843,11 +1048,14 @@ mod tests {
 
     #[test]
     fn what_the_provider_answers_settles_the_refund() {
+        let done = |id: &str| Settled {
+            state: RefundState::Done,
+            provider_id: Some(id.to_owned()),
+            error: None,
+            temporary: false,
+        };
         let earlier = refund(Some("re_1"));
-        assert_eq!(
-            settle(&earlier, Ok(None)),
-            (RefundState::Done, Some("re_1".to_owned()), None)
-        );
+        assert_eq!(settle(&earlier, Ok(None)), done("re_1"));
         for status in [
             RefundStatus::Queued,
             RefundStatus::Pending,
@@ -856,21 +1064,42 @@ mod tests {
         ] {
             assert_eq!(
                 settle(&refund(None), Ok(Some(("re_2".to_owned(), status)))),
-                (RefundState::Done, Some("re_2".to_owned()), None)
+                done("re_2")
             );
         }
         for status in [RefundStatus::Failed, RefundStatus::Canceled] {
-            let (state, id, error) = settle(&refund(None), Ok(Some(("re_3".to_owned(), status))));
-            assert_eq!((state, id.as_deref()), (RefundState::Failed, Some("re_3")));
-            assert!(error.is_some());
+            let settled = settle(&refund(None), Ok(Some(("re_3".to_owned(), status))));
+            assert_eq!(settled.state, RefundState::Failed);
+            assert_eq!(settled.provider_id.as_deref(), Some("re_3"));
+            assert!(settled.error.is_some());
+            assert!(!settled.temporary, "the provider decided");
         }
+        let down = PaymentError::Unavailable("HTTP 503".to_owned());
         assert_eq!(
-            settle(&earlier, Err("down".to_owned())),
-            (
-                RefundState::Failed,
-                Some("re_1".to_owned()),
-                Some("down".to_owned())
-            )
+            settle(&earlier, Err(down.clone())),
+            Settled {
+                state: RefundState::Failed,
+                provider_id: Some("re_1".to_owned()),
+                error: Some(down.to_string()),
+                temporary: true,
+            }
         );
+        let refused = settle(
+            &earlier,
+            Err(PaymentError::Rejected {
+                field: None,
+                detail: "refused".to_owned(),
+            }),
+        );
+        assert_eq!(refused.state, RefundState::Failed);
+        assert!(!refused.temporary);
+    }
+
+    #[test]
+    fn temporary_errors_are_retried_four_times_with_growing_waits() {
+        assert_eq!(retry_after(0), None);
+        assert_eq!(retry_after(1), Some(SignedDuration::from_mins(1)));
+        assert_eq!(retry_after(4), Some(SignedDuration::from_hours(1)));
+        assert_eq!(retry_after(5), None);
     }
 }

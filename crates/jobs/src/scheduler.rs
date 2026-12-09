@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use apalis::prelude::{BoxDynError, Data, TaskBuilder, TaskSink, TaskSinkError, WorkerBuilder};
 use apalis_postgres::PostgresStorage;
-use domain::{Clock, OrderId};
+use domain::{Clock, OrderId, PaymentProvider};
 use i18n::Translator;
 use jiff::{RoundMode, Timestamp, TimestampRound, Unit};
 use notify::subscribers::Links;
@@ -18,6 +18,7 @@ use crate::bake_days::{self, TickReport};
 use crate::cleanup::{self, CleanupReport};
 use crate::drop_alerts::{self, AlertReport};
 use crate::order_emails::{self, OrderEmails};
+use crate::refunds::{self, RefundReport};
 use crate::saved_donations::{self, MoveReport};
 
 const TICK_EVERY: Duration = Duration::from_secs(60);
@@ -54,13 +55,15 @@ impl Clock for Frozen {
 
 /// What the tick needs to write and send email: drop alerts (F9a), pickup reminders (F9)
 /// and the outbox (ADR 0014). Without a `sender` (no SMTP relay configured) emails are
-/// still queued and wait in the outbox.
+/// still queued and wait in the outbox. `payments` sends the refunds a request left unsent
+/// (ADR 0028).
 #[derive(Clone)]
 pub struct Mail {
     pub sender: Option<Arc<dyn EmailSender>>,
     pub i18n: Arc<Translator>,
     pub links: Links,
     pub orders: Arc<OrderEmails>,
+    pub payments: Arc<dyn PaymentProvider>,
 }
 
 /// What one tick did.
@@ -72,6 +75,7 @@ pub struct TickOutcome {
     pub donations: MoveReport,
     pub alerts: AlertReport,
     pub sent: SendReport,
+    pub refunds: RefundReport,
     pub cleaned: CleanupReport,
 }
 
@@ -133,7 +137,8 @@ async fn push_tick(storage: &mut TickStorage, minute: Timestamp) -> Result<bool,
 /// One tick's work, in order: open and close bake days, release expired order holds, queue
 /// due pickup reminders and move saved donations past their date (an error in those two is
 /// logged and tried again next tick), queue
-/// the drop alerts that are now due, hand due emails to the relay, then delete expired
+/// the drop alerts that are now due, hand due emails to the relay, send refunds left unsent
+/// or due for a retry ([`refunds::tick`]), then delete expired
 /// customer logins and finished account-deleted emails and blank unpaid orders (F12,
 /// [`cleanup::tick`]). Every step is safe to repeat, so a retry of the whole tick changes
 /// nothing that already happened. Alerts wait while the bake-day step fails, so a day that
@@ -142,7 +147,7 @@ async fn push_tick(storage: &mut TickStorage, minute: Timestamp) -> Result<bool,
 ///
 /// # Errors
 /// The first [`Error`] of [`bake_days::tick`], [`orders::release_expired_holds`],
-/// [`drop_alerts::tick`], [`notify::send_pending`] or [`cleanup::tick`].
+/// [`drop_alerts::tick`], [`notify::send_pending`], [`refunds::tick`] or [`cleanup::tick`].
 pub fn work<'a>(
     pool: &'a PgPool,
     clock: &'a dyn Clock,
@@ -199,6 +204,12 @@ pub fn work<'a>(
                 Err(err) => {
                     first_error.get_or_insert(err.into());
                 }
+            }
+        }
+        match refunds::tick(&mut conn, clock, mail.payments.as_ref(), &mail.orders).await {
+            Ok(report) => outcome.refunds = report,
+            Err(err) => {
+                first_error.get_or_insert(err.into());
             }
         }
         match cleanup::tick(&mut conn, &frozen).await {
@@ -292,6 +303,10 @@ pub async fn handle_tick(
     }
     if !outcome.alerts.queued.is_empty() {
         tracing::info!(minute = %tick.minute, alerts = ?outcome.alerts.queued, "drop alerts queued");
+    }
+    let refunds = &outcome.refunds;
+    if !refunds.done.is_empty() || !refunds.failed.is_empty() {
+        tracing::info!(minute = %tick.minute, done = ?refunds.done, failed = ?refunds.failed, "refunds");
     }
     if outcome.sent != SendReport::default() {
         tracing::info!(
