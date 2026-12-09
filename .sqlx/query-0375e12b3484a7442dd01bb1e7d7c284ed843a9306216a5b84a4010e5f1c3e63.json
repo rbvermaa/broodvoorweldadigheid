@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO ingredient\n            (name, label_name, role, starter_hydration_x1000, supplier_name, allergens)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        RETURNING id, name, label_name, role, starter_hydration_x1000, supplier_name, allergens",
+  "query": "SELECT id, name, label_name, role, starter_hydration_x1000, starter_flour_id,\n            supplier_name, allergens\n        FROM ingredient ORDER BY lower(name), id",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "starter_flour_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ingredient",
+            "name": "starter_flour_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "supplier_name",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "allergens",
         "type_info": "TextArray",
         "origin": {
@@ -82,14 +93,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Text",
-        "Text",
-        "Text",
-        "Int4",
-        "Text",
-        "TextArray"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -97,9 +101,10 @@
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "4d0cd65c76947d77b0138cdb6e65bdc0f8e2035852077fba6975151d5acaeb61"
+  "hash": "0375e12b3484a7442dd01bb1e7d7c284ed843a9306216a5b84a4010e5f1c3e63"
 }

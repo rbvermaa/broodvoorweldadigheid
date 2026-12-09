@@ -5,11 +5,11 @@
 //! weight, rounded half up to a millicent per ingredient line, which is exact for prices
 //! per kilogram. Only the figures shown are rounded further, half up to whole cents.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use domain::{IngredientId, Money};
 
-use crate::formula::{Formula, IngredientRef, ScaleError};
+use crate::formula::{Formula, IngredientRef, Pct, ScaleError};
 use crate::needs::DoughGrams;
 
 /// What an ingredient costs: `price` for `weight_g` grams, as paid for a sack or a pack.
@@ -17,6 +17,18 @@ use crate::needs::DoughGrams;
 pub struct UnitPrice {
     price: Money,
     weight_g: u32,
+    source: PriceSource,
+}
+
+/// Where a price comes from: entered, or filled in for an ingredient without one
+/// ([`Fallbacks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PriceSource {
+    Entered,
+    /// Water without a price of its own costs nothing.
+    Water,
+    /// A starter without a price of its own costs the share of this flour in it.
+    Flour(IngredientId),
 }
 
 impl UnitPrice {
@@ -26,7 +38,11 @@ impl UnitPrice {
         if weight_g == 0 {
             None
         } else {
-            Some(Self { price, weight_g })
+            Some(Self {
+                price,
+                weight_g,
+                source: PriceSource::Entered,
+            })
         }
     }
 
@@ -36,7 +52,43 @@ impl UnitPrice {
         Self {
             price,
             weight_g: 1000,
+            source: PriceSource::Entered,
         }
+    }
+
+    /// Water from the tap: €0 per kilogram.
+    #[must_use]
+    pub const fn water() -> Self {
+        Self {
+            price: Money::from_cents(0),
+            weight_g: 1000,
+            source: PriceSource::Water,
+        }
+    }
+
+    /// A starter of `hydration` fed with `flour` at this price: the price of the flour
+    /// spread over the starter it makes, `price × 100 ÷ (100 + hydration)` per gram, kept
+    /// as an exact fraction. `None` when that fraction does not fit.
+    #[must_use]
+    pub fn for_starter(self, flour: IngredientId, hydration: Pct) -> Option<Self> {
+        let flour_part = u64::from(Pct::HUNDRED.thousandths());
+        let starter = flour_part + u64::from(hydration.thousandths());
+        let common = gcd(flour_part, starter);
+        let price = self
+            .price
+            .cents()
+            .checked_mul(i64::try_from(flour_part / common).ok()?)?;
+        let weight_g = u64::from(self.weight_g).checked_mul(starter / common)?;
+        Some(Self {
+            price: Money::from_cents(price),
+            weight_g: u32::try_from(weight_g).ok()?,
+            source: PriceSource::Flour(flour),
+        })
+    }
+
+    #[must_use]
+    pub const fn source(self) -> PriceSource {
+        self.source
     }
 
     #[must_use]
@@ -76,6 +128,44 @@ impl UnitPrice {
 
 /// Ingredient prices valid on one date.
 pub type Prices = HashMap<IngredientId, UnitPrice>;
+
+/// How an ingredient without a price of its own is priced (ADR 0071): water at €0, and a
+/// starter fed with a flour from that flour's price. A price entered for the ingredient
+/// itself always wins, so a cost that was known never changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fallbacks {
+    /// Ingredients with the water role.
+    pub water: HashSet<IngredientId>,
+    /// Per starter: the flour it is fed with and its hydration.
+    pub starters: HashMap<IngredientId, (IngredientId, Pct)>,
+}
+
+impl Fallbacks {
+    /// Adds to `prices` what these fallbacks give the ingredients that have no price.
+    pub fn fill(&self, prices: &mut Prices) {
+        for id in &self.water {
+            prices.entry(*id).or_insert(UnitPrice::water());
+        }
+        for (starter, (flour, hydration)) in &self.starters {
+            if prices.contains_key(starter) {
+                continue;
+            }
+            let derived = prices
+                .get(flour)
+                .and_then(|price| price.for_starter(*flour, *hydration));
+            if let Some(derived) = derived {
+                prices.insert(*starter, derived);
+            }
+        }
+    }
+}
+
+const fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
 
 /// The standard cost per piece is worked out on this many pieces (ADR 0045).
 pub const STANDARD_PIECES: u32 = 1000;

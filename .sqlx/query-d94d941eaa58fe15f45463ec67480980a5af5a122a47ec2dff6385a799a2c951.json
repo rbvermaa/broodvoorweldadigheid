@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM ingredient WHERE id = $1 AND role = 'flour') AS \"flour!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "flour!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d94d941eaa58fe15f45463ec67480980a5af5a122a47ec2dff6385a799a2c951"
+}

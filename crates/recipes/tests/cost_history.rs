@@ -136,6 +136,7 @@ fn timeline(
         uses,
         formulas: HashMap::from([(RecipeVersionId::new(1), v1), (RecipeVersionId::new(2), v2)]),
         prices,
+        fallbacks: recipes::cost::Fallbacks::default(),
     }
 }
 

@@ -5,11 +5,15 @@
 //! give one per batch from their own lines. [`shopping_list`] adds them up without any
 //! further rounding, so every total is exactly the sum of its parts (ADR 0041).
 
-use domain::{DoughLoss, ProductId, RecipeId, RecipeVersionId};
+use std::collections::HashMap;
+
+use domain::{DoughLoss, IngredientId, ProductId, RecipeId, RecipeVersionId};
 use sqlx::PgConnection;
 
 use crate::Error;
-use crate::formula::{Formula, IngredientRef, ScaleError, Scaled, ingredient_totals};
+use crate::formula::{
+    Formula, IngredientRef, IngredientRole, ScaleError, Scaled, ingredient_totals,
+};
 
 /// One dough's ingredients in whole grams, each ingredient once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,37 +55,104 @@ pub struct Need {
     pub grams: u64,
     /// The grams each dough brings, as (index of the dough, grams); they add up to `grams`.
     pub parts: Vec<(usize, u64)>,
+    /// The starters fed with this flour that are bought as it: each starter, its grams and
+    /// the grams of this flour in them, which are part of `grams` (ADR 0071).
+    pub starters: Vec<(IngredientRef, u64, u64)>,
+    /// The line is the water of `ingredient`, a starter bought as its flour and water.
+    pub starter_water: bool,
 }
+
+/// The flour each starter ingredient is fed with, by the starter's id (ADR 0071).
+pub type StarterFlours = HashMap<IngredientId, IngredientRef>;
 
 /// Grams per ingredient over all doughs, by name (ignoring case), then id.
 pub fn shopping_list<'a>(doughs: impl IntoIterator<Item = &'a DoughGrams>) -> Vec<Need> {
+    buying_list(doughs, &StarterFlours::new())
+}
+
+/// [`shopping_list`] with every starter in `flours` that has a hydration bought as its
+/// flour and water: per dough its grams split as in [`IngredientRef::flour_and_water`],
+/// the flour added to that flour's line and the water on a line of its own, so the list
+/// still adds up to the doughs. Those water lines come last, by starter.
+pub fn buying_list<'a>(
+    doughs: impl IntoIterator<Item = &'a DoughGrams>,
+    flours: &StarterFlours,
+) -> Vec<Need> {
     let mut list: Vec<Need> = Vec::new();
     for (index, dough) in doughs.into_iter().enumerate() {
         for (ingredient, grams) in &dough.ingredients {
-            match list
+            let fed = flours
+                .get(&ingredient.id)
+                .filter(|_| ingredient.role == IngredientRole::Starter)
+                .zip(ingredient.hydration);
+            let Some((flour, _)) = fed else {
+                add(&mut list, ingredient, false, index, *grams);
+                continue;
+            };
+            let split = ingredient.flour_and_water(*grams);
+            let need = add(&mut list, flour, false, index, split.flour);
+            match need
+                .starters
                 .iter_mut()
-                .find(|need| need.ingredient.id == ingredient.id)
+                .find(|(s, ..)| s.id == ingredient.id)
             {
-                Some(need) => {
-                    need.grams += grams;
-                    need.parts.push((index, *grams));
+                Some((_, starter_g, flour_g)) => {
+                    *starter_g += grams;
+                    *flour_g += split.flour;
                 }
-                None => list.push(Need {
-                    ingredient: ingredient.clone(),
-                    grams: *grams,
-                    parts: vec![(index, *grams)],
-                }),
+                None => need
+                    .starters
+                    .push((ingredient.clone(), *grams, split.flour)),
             }
+            add(&mut list, ingredient, true, index, split.water);
         }
     }
     list.sort_by(|a, b| {
-        a.ingredient
-            .name
-            .to_lowercase()
-            .cmp(&b.ingredient.name.to_lowercase())
+        a.starter_water
+            .cmp(&b.starter_water)
+            .then_with(|| {
+                a.ingredient
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.ingredient.name.to_lowercase())
+            })
             .then(a.ingredient.id.cmp(&b.ingredient.id))
     });
     list
+}
+
+fn add<'l>(
+    list: &'l mut Vec<Need>,
+    ingredient: &IngredientRef,
+    starter_water: bool,
+    dough: usize,
+    grams: u64,
+) -> &'l mut Need {
+    let at = match list
+        .iter()
+        .position(|n| n.ingredient.id == ingredient.id && n.starter_water == starter_water)
+    {
+        Some(at) => {
+            let need = &mut list[at];
+            need.grams += grams;
+            match need.parts.last_mut() {
+                Some((last, sum)) if *last == dough => *sum += grams,
+                _ => need.parts.push((dough, grams)),
+            }
+            at
+        }
+        None => {
+            list.push(Need {
+                ingredient: ingredient.clone(),
+                grams,
+                parts: vec![(dough, grams)],
+                starters: Vec::new(),
+                starter_water,
+            });
+            list.len() - 1
+        }
+    };
+    &mut list[at]
 }
 
 /// The recipe a product is made from and the version production uses.

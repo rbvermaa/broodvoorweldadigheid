@@ -11,7 +11,7 @@ use jiff::civil::Date;
 use sqlx::PgConnection;
 
 use crate::Error;
-use crate::cost::{PieceCost, Prices, UnitPrice};
+use crate::cost::{Fallbacks, PieceCost, Prices, UnitPrice};
 use crate::formula::{Formula, IngredientRef, Part};
 use crate::needs::product_recipes;
 use crate::prices::{self, Price};
@@ -168,6 +168,9 @@ pub struct CostTimeline {
     pub formulas: HashMap<RecipeVersionId, Formula>,
     /// Per ingredient, as [`prices::history`] gives them: the one that counts last first.
     pub prices: HashMap<IngredientId, Vec<Price>>,
+    /// What prices water and starters fed with a flour without a price of their own; the
+    /// flours of those starters are in `prices`.
+    pub fallbacks: Fallbacks,
 }
 
 impl CostTimeline {
@@ -179,10 +182,12 @@ impl CostTimeline {
             .rfind(|used| used.from_date().is_none_or(|from| from <= date))
     }
 
-    /// The prices valid on `date`, by the rule of [`prices::valid_on`].
+    /// The prices valid on `date`, by the rule of [`prices::valid_on`], with the
+    /// [`Fallbacks`] as [`prices::prices_on`] fills them in.
     #[must_use]
     pub fn prices_on(&self, date: Date) -> Prices {
-        self.prices
+        let mut prices = self
+            .prices
             .iter()
             .filter_map(|(id, history)| {
                 history
@@ -190,7 +195,9 @@ impl CostTimeline {
                     .find(|price| price.valid_from <= date)
                     .map(|price| (*id, price.price))
             })
-            .collect()
+            .collect();
+        self.fallbacks.fill(&mut prices);
+        prices
     }
 
     /// The standard cost per piece on `date` (ADR 0045): the version in use that day at
@@ -309,6 +316,7 @@ pub async fn timeline(
         return Ok(None);
     };
     let uses = version_uses(conn, recipe.recipe_id).await?;
+    let fallbacks = crate::ingredients::fallbacks(conn).await?;
     let mut formulas = HashMap::new();
     let mut prices = HashMap::new();
     for used in &uses {
@@ -317,8 +325,14 @@ pub async fn timeline(
         }
         let formula = crate::recipes::formula(conn, used.version_id).await?;
         for ingredient in leaves(&formula) {
-            if let Entry::Vacant(entry) = prices.entry(ingredient.id) {
-                entry.insert(prices::history(conn, ingredient.id).await?);
+            let flour = fallbacks
+                .starters
+                .get(&ingredient.id)
+                .map(|(flour, _)| *flour);
+            for id in [Some(ingredient.id), flour].into_iter().flatten() {
+                if let Entry::Vacant(entry) = prices.entry(id) {
+                    entry.insert(prices::history(conn, id).await?);
+                }
             }
         }
         formulas.insert(used.version_id, formula);
@@ -328,6 +342,7 @@ pub async fn timeline(
         uses,
         formulas,
         prices,
+        fallbacks,
     }))
 }
 
