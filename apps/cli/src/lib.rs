@@ -22,7 +22,15 @@ pub enum Command {
     #[command(subcommand, about = "Encrypted backups with rustic")]
     Backup(BackupCommand),
     #[command(about = "Write random secrets for deploy/compose.yaml into DIR; never overwrites")]
-    DevSecrets { dir: PathBuf },
+    DevSecrets {
+        dir: PathBuf,
+        #[arg(
+            long,
+            help = "only add the files of a group that is missing as a whole, such as the server's \
+                    login in a directory from before it existed; never reads an existing file"
+        )]
+        add_missing: bool,
+    },
     #[command(
         subcommand,
         about = "Container entrypoints: first-start setup, then exec the service"
@@ -30,13 +38,32 @@ pub enum Command {
     Entrypoint(entrypoint::Service),
     #[command(subcommand, about = "Email through the SMTP relay")]
     Mail(MailCommand),
-    #[command(about = "Apply the database migrations, then exit")]
+    #[command(
+        about = "Apply the database migrations, set up the server's login and its rights, then exit"
+    )]
     Migrate {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
+        #[command(flatten)]
+        server: ServerRoleArgs,
     },
     #[command(subcommand, about = "Staff who may log in to the back office (F13)")]
     Staff(StaffCommand),
+}
+
+/// The login the server uses (ADR 0075). Without a password file an existing role still gets
+/// its rights on every table.
+#[derive(Debug, Args)]
+pub struct ServerRoleArgs {
+    /// Tests only: restores always grant to `db::server_role::NAME`.
+    #[arg(long = "server-role", hide = true, default_value = db::server_role::NAME)]
+    pub role: String,
+    #[arg(
+        long = "server-password-file",
+        env = "SERVER_DB_PASSWORD_FILE",
+        help = "creates the role if needed and sets this password"
+    )]
+    pub password_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -234,27 +261,70 @@ pub enum Error {
     I18n(#[from] i18n::I18nError),
     #[error("database error: {0}")]
     Sqlx(#[from] sqlx::Error),
+    #[error(transparent)]
+    Jobs(#[from] jobs::Error),
+    #[error("cannot read the password of the server role from {path}: {source}")]
+    PasswordFile {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 pub async fn execute(command: Command, now: jiff::Timestamp) -> Result<ExitCode, Error> {
     match command {
         Command::Entrypoint(service) => return Ok(entrypoint::run(service)),
-        Command::Migrate { database_url } => {
+        Command::Migrate {
+            database_url,
+            server,
+        } => {
+            let password = server
+                .password_file
+                .as_deref()
+                .map(read_password)
+                .transpose()?;
             let pool = db::connect(&database_url).await?;
-            db::migrate(&pool).await?;
+            let result = migrate(&pool, &server.role, password.as_deref()).await;
             pool.close().await;
-            println!("migrations applied");
+            match result? {
+                true => println!("migrations applied; role {} has its rights", server.role),
+                false => println!("migrations applied; there is no role {}", server.role),
+            }
         }
         Command::Staff(command) => execute_staff(command, now).await?,
         Command::Mail(MailCommand::Test(args)) => println!("{}", mail::test(&args, now).await?),
-        Command::DevSecrets { dir } => {
-            for path in dev_secrets::write(&dir, dev_secrets::random_password)? {
+        Command::DevSecrets { dir, add_missing } => {
+            let written = if add_missing {
+                dev_secrets::add_missing(&dir, dev_secrets::random_password)?
+            } else {
+                dev_secrets::write(&dir, dev_secrets::random_password)?
+            };
+            for path in written {
                 println!("wrote {}", path.display());
             }
         }
         Command::Backup(command) => execute_backup(command, now).await?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Migrations, the apalis tables, then the server's login: created or reset when there is a
+/// password, and given its rights on every table either way. `false` when the role does not exist.
+pub async fn migrate(pool: &db::PgPool, role: &str, password: Option<&str>) -> Result<bool, Error> {
+    db::migrate(pool).await?;
+    jobs::setup(pool).await?;
+    if let Some(password) = password {
+        db::server_role::ensure(pool, role, password).await?;
+    }
+    Ok(db::server_role::grant(pool, role).await?)
+}
+
+fn read_password(path: &std::path::Path) -> Result<String, Error> {
+    std::fs::read_to_string(path)
+        .map(|text| text.trim_end_matches(['\r', '\n']).to_string())
+        .map_err(|source| Error::PasswordFile {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 fn checked_email(email: Option<&str>) -> Result<Option<String>, Error> {
@@ -576,13 +646,42 @@ mod tests {
     }
 
     #[test]
+    fn migrate_takes_the_server_role_from_the_environment_names() {
+        let cli = Cli::try_parse_from([
+            "cli",
+            "migrate",
+            "--database-url=postgres://db/postgres",
+            "--server-password-file=/run/secrets/server_db_password",
+        ])
+        .expect("valid arguments");
+        let Command::Migrate { server, .. } = cli.command else {
+            panic!("expected migrate, got {cli:?}");
+        };
+        assert_eq!(server.role, "bvw_server");
+        assert_eq!(
+            server.password_file,
+            Some(PathBuf::from("/run/secrets/server_db_password"))
+        );
+    }
+
+    #[test]
     fn parses_dev_secrets() {
         let cli =
             Cli::try_parse_from(["cli", "dev-secrets", "deploy/secrets"]).expect("valid arguments");
-        let Command::DevSecrets { dir } = cli.command else {
+        let Command::DevSecrets { dir, add_missing } = cli.command else {
             panic!("expected dev-secrets, got {cli:?}");
         };
         assert_eq!(dir, PathBuf::from("deploy/secrets"));
+        assert!(!add_missing);
+        let cli = Cli::try_parse_from(["cli", "dev-secrets", "--add-missing", "/secrets"])
+            .expect("valid arguments");
+        assert!(matches!(
+            cli.command,
+            Command::DevSecrets {
+                add_missing: true,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -55,13 +55,18 @@ services:
       timeout: 5s
       retries: 30
 
-  # The cli lives in the backup image. Runs once per `up`; the server waits for it.
+  # The cli lives in the backup image. Runs once per `up`; the server waits for it. It also
+  # creates the server's own login, bvw_server, and gives it its rights (ADR 0075).
   migrate:
     image: bvw-backup:${BVW_IMAGE_TAG:-dev}
     <<: *hardened
     restart: "no"
     env_file:
       - ${BVW_SECRETS_DIR:-./secrets}/database.env
+    environment:
+      SERVER_DB_PASSWORD_FILE: /run/secrets/server_db_password
+    secrets:
+      - server_db_password
     command: [migrate]
     depends_on:
       postgres:
@@ -87,7 +92,11 @@ services:
       AI_BASE_URL: ${BVW_AI_BASE_URL-http://host.docker.internal:8081}
       AI_MODEL: ${BVW_AI_MODEL-qwen3-vl-8b}
     env_file:
-      - ${BVW_SECRETS_DIR:-./secrets}/database.env
+      # bvw_server, which may only read and write rows (ADR 0075). Optional only so that Compose
+      # loads a secrets directory from before it (make backup, down); make up adds it first.
+      # An image from before ADR 0075 needs BVW_SERVER_DATABASE_ENV=database.env.
+      - path: ${BVW_SECRETS_DIR:-./secrets}/${BVW_SERVER_DATABASE_ENV:-server-database.env}
+        required: false
       # Optional API keys for reading recipe photos (ADR 0061, deploy/README.md).
       - path: ${BVW_SECRETS_DIR:-./secrets}/ai.env
         required: false
@@ -176,6 +185,8 @@ secrets:
     file: ${BVW_SECRETS_DIR:-./secrets}/postgres-password
   rustic_password:
     file: ${BVW_SECRETS_DIR:-./secrets}/rustic-password
+  server_db_password:
+    file: ${BVW_SECRETS_DIR:-./secrets}/server-db-password
 
 volumes:
   pgdata:

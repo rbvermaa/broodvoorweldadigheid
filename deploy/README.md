@@ -7,8 +7,31 @@ in compose.yaml.
     make up                          # https://localhost:8443/, and Mailpit, which catches all email,
                                      # at https://mail.localhost:8443/
     make up LAN=1                    # also reachable from a phone on the wifi (below)
-    make smoke                       # throwaway stack on 18080/18443: health, passkey sign-in page, redirects, session, backup and restore test
+    make smoke                       # throwaway stack on 18080/18443: health, passkey sign-in page, redirects, session, server login, backup and restore test
     make down                        # stops everything; the data stays
+
+## Database logins
+
+The server logs in to Postgres as `bvw_server`, which may only read and write rows in the
+shop's tables; it cannot create or change tables, read other schemas or run programs
+(ADR 0075). `postgres` stays the owner and is used by the migrate job, `make backup`,
+`make restore-local` and `make staff-*`. Both logins live in `secrets/`:
+
+| File | Used by |
+|---|---|
+| `postgres-password`, `database.env` | Postgres itself, the migrate job, backups and restores |
+| `server-db-password`, `server-database.env` | the migrate job, which creates `bvw_server` and sets its password; the server |
+
+`dev-secrets` writes all of them. A secrets directory from before `bvw_server` gets the
+two `server-*` files on the next `make up`, `make staff-*` or `make restore-local` (run
+`make images` first; backups and `make down` work without the files). It runs
+`cli dev-secrets --add-missing` from the `bvw-backup` image, which only adds missing files
+and never reads the others. Every start of the migrate job then creates or repairs the role
+and gives it its rights on every table, also on tables a new migration adds. A restore gives them again.
+
+Rolling back to an image from before `bvw_server` (ADR 0075): also set
+`BVW_SERVER_DATABASE_ENV=database.env`, so that server logs in as `postgres` again; its job
+queue setup creates tables, which `bvw_server` may not.
 
 Ports bind to 127.0.0.1; `make up LAN=1` binds them on 0.0.0.0. `make up` uses the
 subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW_SUBNET` and

@@ -15,6 +15,9 @@ let
   inherit (pkgs) lib;
   pgPort = 54329;
   databaseUrl = "postgres://postgres@127.0.0.1:${toString pgPort}/bvw";
+  # The server runs as its own role, as in the Compose stack (ADR 0075); trust needs no password.
+  serverDatabaseUrl = "postgres://bvw_server@127.0.0.1:${toString pgPort}/bvw";
+  serverDbPassword = pkgs.writeText "server-db-password" "e2e-not-a-secret\n";
   # Not a secret: the mock only checks the test_ prefix.
   mollieKey = pkgs.writeText "mollie-test-key" "test_e2eMockOnlyNotARealKey00000\n";
 
@@ -59,7 +62,10 @@ let
         wantedBy = [ "multi-user.target" ];
         requires = [ "postgresql-setup.service" ];
         after = [ "postgresql-setup.service" ];
-        environment.DATABASE_URL = databaseUrl;
+        environment = {
+          DATABASE_URL = databaseUrl;
+          SERVER_DB_PASSWORD_FILE = "${serverDbPassword}";
+        };
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
@@ -72,7 +78,7 @@ let
         requires = [ "bvw-migrate.service" ];
         after = [ "bvw-migrate.service" ];
         environment = {
-          DATABASE_URL = databaseUrl;
+          DATABASE_URL = serverDatabaseUrl;
           BIND_ADDR = "127.0.0.1:8080";
           COOKIE_SECURE = "false";
           GALLERY = "true";

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod server_role;
 pub mod time;
 
 use std::time::Duration;

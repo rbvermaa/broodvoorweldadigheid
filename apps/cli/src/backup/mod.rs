@@ -110,6 +110,8 @@ pub enum Error {
     },
     #[error("migrations failed on the restored database: {0}")]
     Migrate(db::Error),
+    #[error("the job queue tables of the restored database could not be set up: {0}")]
+    Queue(jobs::Error),
     #[error("backup failed for {failed} of {total} repositories:\n  {details}")]
     BackupsFailed {
         failed: usize,
@@ -597,13 +599,20 @@ async fn restore_and_compare(
     }
 }
 
+/// The dump carries no privileges (`pg_restore --no-privileges`), so the server role, when the
+/// cluster has it, gets its rights here (ADR 0075). The apalis tables are brought up to date
+/// too: the server's login cannot do that itself.
 async fn migrate_and_smoke_test(scratch_url: &str) -> Result<(), Error> {
     let pool = db::connect(scratch_url).await.map_err(Error::Migrate)?;
     let result = async {
-        db::migrate(&pool).await?;
-        db::ping(&pool).await
+        db::migrate(&pool).await.map_err(Error::Migrate)?;
+        jobs::setup(&pool).await.map_err(Error::Queue)?;
+        db::server_role::grant(&pool, db::server_role::NAME)
+            .await
+            .map_err(Error::Migrate)?;
+        db::ping(&pool).await.map_err(Error::Migrate)
     }
     .await;
     pool.close().await;
-    result.map_err(Error::Migrate)
+    result
 }

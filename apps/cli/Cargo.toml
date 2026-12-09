@@ -15,6 +15,7 @@ db = { path = "../../crates/db" }
 domain = { path = "../../crates/domain" }
 i18n = { path = "../../crates/i18n" }
 jiff.workspace = true
+jobs = { path = "../../crates/jobs" }
 notify = { path = "../../crates/notify" }
 serde.workspace = true
 serde_json.workspace = true

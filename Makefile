@@ -133,7 +133,7 @@ STACK_RUNNING = $(COMPOSE) ps --status running --services 2>/dev/null | grep -qx
 .DEFAULT_GOAL := help
 .PHONY: help check test fmt fmt-check lint nextest layers unsafe-forbid adr-numbers image-load deny audit coverage-report coverage server db-up \
 	db-down sqlx-prepare sqlx-check migrations-lock permissions-doc logo restore-test mollie-contract ci-deps image-contents linux-check \
-	images $(addprefix image-,$(IMAGES)) up down smoke staff-add e2e e2e-local \
+	images $(addprefix image-,$(IMAGES)) up down smoke server-login staff-add e2e e2e-local \
 	backup backup-now backup-password backup-list restore-local backup-plist backup-schedule \
 	backup-unschedule ai-server ai-check ai-ui
 
@@ -214,9 +214,21 @@ mollie-contract: ## Contract test against Mollie test mode (needs MOLLIE_TEST_AP
 server: ## Build the server binary
 	nix build --print-build-logs .\#server
 
-up: ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
+up: server-login ## Start the Compose stack on BVW_HTTP_PORT/BVW_HTTPS_PORT (default 8080/8443); LAN=1 the LAN address; PROD=1 the live shop
 	@test -z "$(PROD)" || test -s $(SECRETS_DIR)/mollie-api-key || { echo "PROD=1: $(SECRETS_DIR)/mollie-api-key is missing or empty; put the live_ Mollie key there (docs/go-live.md)" >&2; exit 1; }
 	$(COMPOSE) up --detach --wait $(if $(PROD),--remove-orphans)
+
+# The server's own database login (ADR 0075): the targets that start the server or the migrate
+# service add the two files to a secrets directory from before it. Backups and down do not
+# need them, so they keep working with an older backup image. The cli in the backup image
+# writes them as the calling user, without network, and never reads the files already there.
+server-login:
+	@if [ -e $(SECRETS_DIR)/database.env ] && [ ! -e $(SECRETS_DIR)/server-database.env ]; then \
+		docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+			--user "$$(id -u):$$(id -g)" --volume "$(abspath $(SECRETS_DIR)):/secrets" \
+			bvw-backup:$(BVW_IMAGE_TAG) dev-secrets --add-missing /secrets \
+			|| { echo "server-login: could not add the server's database login to $(SECRETS_DIR); run make images first, then try again (ADR 0075)" >&2; exit 1; }; \
+	fi
 
 down: ## Stop the Compose stack and any container it no longer defines; the data volumes stay (never add -v, see make help)
 	$(COMPOSE) down --remove-orphans
@@ -245,7 +257,7 @@ backup-password:
 backup-list: ## List the backup runs in BVW_BACKUP_DIR, newest first
 	@$(BACKUP_CLI) list $(BACKUP_REPO_ARGS)
 
-restore-local: ## Replace the running stack's database with backup run SNAPSHOT (default latest); needs CONFIRM=yes
+restore-local: server-login ## Replace the running stack's database with backup run SNAPSHOT (default latest); needs CONFIRM=yes
 	@test "$(CONFIRM)" = yes || { \
 		echo "restore-local replaces the database of stack $(COMPOSE_PROJECT) with backup run $(SNAPSHOT) from $(BVW_BACKUP_DIR)."; \
 		echo "The current data is kept as a second database. To go ahead:"; \
@@ -280,19 +292,19 @@ backup-unschedule: ## Stop the hourly backups and remove the LaunchAgent
 # The values reach the cli as environment variables, never spliced into the command line,
 # so names like "Bas van 't Hof" survive.
 .PHONY: staff-list staff-email staff-passkey-reset mail-test
-staff-add: ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links)
+staff-add: server-login ## Let a person into the back office: NAME, ROLE (owner, baker, counter), EMAIL (sign-in links)
 	@test -n "$$NAME" -a -n "$$ROLE" -a -n "$$EMAIL" || { echo "usage: make staff-add NAME=\"Bas van 't Hof\" ROLE=baker EMAIL=bas@example.org"; exit 2; }
 	STAFF_NAME="$$NAME" STAFF_ROLE="$$ROLE" STAFF_EMAIL="$$EMAIL" \
 		$(COMPOSE) run --rm --no-deps -e STAFF_NAME -e STAFF_ROLE -e STAFF_EMAIL migrate staff add
 
-staff-list: ## List the staff with their id, role and email (stack must be up)
+staff-list: server-login ## List the staff with their id, role and email (stack must be up)
 	$(COMPOSE) run --rm --no-deps migrate staff list
 
-staff-email: ## Set where a staff member's sign-in links go: ID (from staff-list), EMAIL (empty clears it)
+staff-email: server-login ## Set where a staff member's sign-in links go: ID (from staff-list), EMAIL (empty clears it)
 	@test -n "$$ID" || { echo "usage: make staff-email ID=1 EMAIL=bas@example.org"; exit 2; }
 	STAFF_ID="$$ID" STAFF_EMAIL="$$EMAIL" $(COMPOSE) run --rm --no-deps -e STAFF_ID -e STAFF_EMAIL migrate staff set-email
 
-staff-passkey-reset: ## Remove all passkeys of staff member ID (lost or stolen device); the owners get an email
+staff-passkey-reset: server-login ## Remove all passkeys of staff member ID (lost or stolen device); the owners get an email
 	@test -n "$$ID" || { echo "usage: make staff-passkey-reset ID=1"; exit 2; }
 	STAFF_ID="$$ID" $(COMPOSE) run --rm --no-deps -e STAFF_ID migrate staff passkey-reset
 
