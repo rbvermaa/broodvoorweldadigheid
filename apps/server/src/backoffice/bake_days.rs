@@ -147,6 +147,7 @@ pub fn problem(state: &AppState, error: &bakedays::Error) -> Option<Problem> {
         E::OrdersExist => ("charity_id", t(state, "day-error-orders-exist")),
         E::Final => ("", t(state, "day-error-final")),
         E::NoPickupSlot => ("production_only", t(state, "day-error-no-pickup-slot")),
+        E::NotReady(_) => ("", t(state, "day-error-not-ready")),
         E::SlotHasOrders => ("", t(state, "slot-error-has-orders")),
         E::Transition(refused) => ("", t(state, transition_message(*refused))),
         E::CapacityExceeded { remaining, .. } => {
@@ -573,6 +574,8 @@ pub struct RangeRow {
 }
 
 pub struct Action {
+    /// Shown as a primary button; a secondary one otherwise.
+    pub prominent: bool,
     pub dialog: String,
     pub label: String,
     pub text: String,
@@ -599,6 +602,8 @@ struct DayPage<'a> {
     charities: Vec<SelectOption>,
     product_options: Vec<SelectOption>,
     range: Vec<RangeRow>,
+    /// "Ready to open?", on a planned Bread Drop that sells online.
+    ready: Option<super::ready::Card>,
     actions: Vec<Action>,
     cancel_day: Option<String>,
     paid: Option<super::reports::PaidCard>,
@@ -702,9 +707,11 @@ async fn lead_time_alert(state: &AppState, day: &BakeDay) -> Step<Option<String>
     }))
 }
 
-fn actions(state: &AppState, day: &BakeDay, date: &str) -> Vec<Action> {
+/// The open action is prominent only when nothing on the checklist must be fixed.
+fn actions(state: &AppState, day: &BakeDay, date: &str, ready: bool) -> Vec<Action> {
     let path = day_path(day.id);
     let action = |name: &str, label: &str, text: &str| Action {
+        prominent: name != "open" || ready,
         dialog: format!("day-{name}"),
         label: t(state, label),
         text: t_with(state, text, &[("date", date.to_owned())]),
@@ -901,6 +908,15 @@ async fn render_day(
             .map_err(|e| fail(state, &e))?;
         choosable.push(archived);
     }
+    let readiness = if super::ready::applies(day) {
+        Some(
+            bakedays::ready::readiness(&mut conn, day.id, now)
+                .await
+                .map_err(|e| fail(state, &e))?,
+        )
+    } else {
+        None
+    };
     let paid = super::reports::paid_card(state, staff, &mut conn, day).await?;
     let newsletter = super::drop_mail::card(state, &mut conn, day).await?;
     let instagram = super::instagram::card(state, &mut conn, day).await?;
@@ -931,6 +947,9 @@ async fn render_day(
         &forms,
     );
     let new_slot = new_slot(day, &slots, &location_list, &forms);
+    let ready = readiness
+        .as_ref()
+        .map(|r| super::ready::card(state, day, &names, r));
     let range_rows = items
         .iter()
         .map(|item| {
@@ -995,7 +1014,13 @@ async fn render_day(
             errors: answer.errors,
             product_options,
             range: range_rows,
-            actions: actions(state, day, &date),
+            actions: actions(
+                state,
+                day,
+                &date,
+                ready.as_ref().is_none_or(super::ready::Card::ready),
+            ),
+            ready,
             cancel_day: (!day.status.is_final() && staff.0.role.can(Permission::CloseBakeDay))
                 .then(|| super::sick_day::cancel_path(day.id)),
             paid,
@@ -1544,6 +1569,22 @@ async fn transition_refused(
     day: &BakeDay,
     error: &bakedays::Error,
 ) -> Outcome {
+    if let bakedays::Error::NotReady(must_fix) = error {
+        let (names, _) = product_names(state).await?;
+        let text = super::ready::refusal(state, day, &names, must_fix);
+        if is_htmx(headers) {
+            // A query, so the link loads the page again rather than jumping to a card
+            // that may be older than this refusal.
+            let card = format!("{}?klaar=1#{}", day_path(day.id), super::ready::ANCHOR);
+            return Ok(alert_fragment_linked(
+                state,
+                text,
+                Some((card, t(state, "ready-link-card"))),
+            ));
+        }
+        let answer = Answer::refused(None, Problem { field: "", text });
+        return render_day(state, staff, session, StatusCode::CONFLICT, day, answer).await;
+    }
     let Some(problem) = problem(state, error) else {
         return Err(bakedays_error(state, error).into());
     };

@@ -9,6 +9,7 @@ pub mod ical;
 pub mod orders;
 pub mod pickup;
 pub mod range;
+pub mod ready;
 pub mod schedule;
 pub mod status;
 

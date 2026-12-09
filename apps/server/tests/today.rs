@@ -506,9 +506,10 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
     assert!(invoices.contains(">2<"), "{invoices}");
     assert!(invoices.contains("13.50"), "{invoices}");
 
-    // Kitchen list 1, products 2, costing 2, invoices 2; the label is blocked by the
-    // kitchen list alone, so it is not counted twice.
-    home.shows(&english_count("vandaag-attention", 7));
+    // Kitchen list 1, products 2, costing 2, invoices 2, and the planned Bread Drop that
+    // cannot open yet 1; the label is blocked by the kitchen list alone, so it is not
+    // counted twice.
+    home.shows(&english_count("vandaag-attention", 8));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -805,8 +806,8 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
     let tile = home.tile("margin");
     assert!(tile.contains("tile-empty"), "{tile}");
     assert!(tile.contains(">0<"), "{tile}");
-    // The kitchen list and the product's allergens.
-    let before = english_count("vandaag-attention", 2);
+    // The kitchen list, the product's allergens and the Bread Drop that cannot open yet.
+    let before = english_count("vandaag-attention", 3);
     home.shows(&before);
 
     let mut conn = pool.acquire().await.expect("conn");
@@ -850,7 +851,7 @@ async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
         tile.contains("href=\"/staff/costing?marge=negatief#marges\""),
         "{tile}"
     );
-    home.shows(&english_count("vandaag-attention", 3));
+    home.shows(&english_count("vandaag-attention", 4));
 
     sqlx::query("UPDATE product SET active = false")
         .execute(&pool)

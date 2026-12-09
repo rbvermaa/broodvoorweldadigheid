@@ -36,7 +36,8 @@ async fn bread(conn: &mut PgConnection) -> ProductId {
     ProductId::new(id)
 }
 
-async fn open_drop(conn: &mut PgConnection, clock: &FakeClock) -> BakeDayId {
+/// A draft drop; [`Shop::new`] opens it once its bread is on the range.
+async fn draft_drop(conn: &mut PgConnection) -> BakeDayId {
     let day = days::create(
         conn,
         &NewBakeDay {
@@ -60,9 +61,6 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock) -> BakeDayId {
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     day.id
 }
 
@@ -76,7 +74,7 @@ struct Shop {
 impl Shop {
     async fn new(conn: &mut PgConnection) -> Self {
         let clock = FakeClock::new(ts(ORDERED));
-        let day = open_drop(conn, &clock).await;
+        let day = draft_drop(conn).await;
         let product = bread(conn).await;
         bakedays::range::set_product(
             conn,
@@ -88,6 +86,9 @@ impl Shop {
         )
         .await
         .unwrap();
+        days::open(conn, &clock, day, Actor::System("test"))
+            .await
+            .unwrap();
         Self {
             clock,
             day,

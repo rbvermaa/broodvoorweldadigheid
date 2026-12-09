@@ -1,3 +1,4 @@
+use bakedays::ready::MustFix;
 use bakedays::schedule::LeadTimeWarning;
 use bakedays::status::TransitionRefused;
 use bakedays::{
@@ -13,7 +14,7 @@ use sqlx::{Acquire, PgConnection, Postgres};
 use testkit::FakeClock;
 
 use crate::common::{
-    DE_PROEF, FixedOrders, backend_pid, charity, create_day, date, next_saturday, product,
+    DE_PROEF, FixedOrders, backend_pid, charity, create_day, date, next_saturday, product, ready,
     saturday, ts, wait_until_blocked,
 };
 
@@ -203,6 +204,7 @@ async fn production_only_days_never_open(mut conn: PoolConnection<Postgres>) {
     assert_eq!(closed.status, BakeDayStatus::Closed);
 
     let online = create_day(&mut conn, &saturday()).await;
+    ready(&mut conn, online.id).await;
     days::open(&mut conn, &clock, online.id, Actor::System("test"))
         .await
         .unwrap();
@@ -269,7 +271,7 @@ async fn a_day_without_pickup_slots_never_sells_online(mut conn: PoolConnection<
     .unwrap();
     assert!(matches!(
         days::open(&mut conn, &clock, friday.id, Actor::System("test")).await,
-        Err(Error::NoPickupSlot)
+        Err(Error::NotReady(must_fix)) if must_fix.contains(&MustFix::NoPickupSlot)
     ));
     assert_eq!(
         days::get(&mut conn, friday.id).await.unwrap().status,
@@ -281,6 +283,7 @@ async fn a_day_without_pickup_slots_never_sells_online(mut conn: PoolConnection<
 async fn status_moves_through_the_state_machine(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-29T18:59:59Z"));
     let day = create_day(&mut conn, &saturday()).await;
+    ready(&mut conn, day.id).await;
     assert_eq!(
         day.public_status(clock.now(), false),
         Some(PublicStatus::Planned)
@@ -668,9 +671,6 @@ async fn copy_moves_times_by_local_days_and_brings_the_range(mut conn: PoolConne
     )
     .await
     .unwrap();
-    days::open(&mut conn, &clock, source.id, Actor::System("test"))
-        .await
-        .unwrap();
     let bread = product(&mut conn, "Desem").await;
     let rolls = product(&mut conn, "Bolletjes").await;
     for (product_id, max_qty) in [(bread, Some(12)), (rolls, None)] {
@@ -685,6 +685,9 @@ async fn copy_moves_times_by_local_days_and_brings_the_range(mut conn: PoolConne
         .await
         .unwrap();
     }
+    days::open(&mut conn, &clock, source.id, Actor::System("test"))
+        .await
+        .unwrap();
     let extra = ExtraInput {
         qty: 2,
         purpose: Purpose::Freezer,
@@ -1146,6 +1149,7 @@ async fn the_next_deadline_skips_passed_closed_and_offline_days(
     days::close(&mut conn, &clock, first.id, Actor::System("test"))
         .await
         .unwrap_err();
+    ready(&mut conn, first.id).await;
     days::open(&mut conn, &clock, first.id, Actor::System("test"))
         .await
         .unwrap();
@@ -1217,6 +1221,7 @@ async fn each_status_change_is_logged_with_who_and_when(mut conn: PoolConnection
     let baker = Actor::Staff(StaffUserId::new(7));
     let clock = FakeClock::new(ts("2026-10-28T09:15:00Z"));
     let day = create_day(&mut conn, &saturday()).await;
+    ready(&mut conn, day.id).await;
     days::open(&mut conn, &clock, day.id, baker).await.unwrap();
     clock.set(ts("2026-10-29T19:00:00Z"));
     days::close(&mut conn, &clock, day.id, Actor::System("bake-days"))
@@ -1234,6 +1239,7 @@ async fn each_status_change_is_logged_with_who_and_when(mut conn: PoolConnection
         },
     )
     .await;
+    ready(&mut conn, other.id).await;
     clock.set(ts("2026-11-05T08:00:00Z"));
     days::open(&mut conn, &clock, other.id, baker)
         .await
@@ -1287,6 +1293,7 @@ async fn each_status_change_is_logged_with_who_and_when(mut conn: PoolConnection
 async fn a_refused_or_rolled_back_change_logs_nothing(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-29T19:00:00Z"));
     let day = create_day(&mut conn, &saturday()).await;
+    ready(&mut conn, day.id).await;
     let by = Actor::System("test");
     assert!(days::open(&mut conn, &clock, day.id, by).await.is_err());
     assert!(days::finish(&mut conn, &clock, day.id, by).await.is_err());

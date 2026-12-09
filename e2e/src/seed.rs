@@ -195,13 +195,6 @@ pub async fn open_drop(pool: &PgPool) -> Result<OpenDrop, Error> {
         },
     )
     .await?;
-    days::open(
-        &mut conn,
-        &Now,
-        day.id,
-        orders::audit::Actor::System("e2e-seed"),
-    )
-    .await?;
     bakedays::range::set_product(
         &mut conn,
         day.id,
@@ -209,6 +202,13 @@ pub async fn open_drop(pool: &PgPool) -> Result<OpenDrop, Error> {
             product_id: ProductId::new(basics.product),
             max_qty: Some(10),
         },
+    )
+    .await?;
+    days::open(
+        &mut conn,
+        &Now,
+        day.id,
+        orders::audit::Actor::System("e2e-seed"),
     )
     .await?;
     Ok(OpenDrop {

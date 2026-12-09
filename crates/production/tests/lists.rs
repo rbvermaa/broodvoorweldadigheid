@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 
 use bakedays::{
-    BakeDayProduct, ExtraInput, NewBakeDay, PickupSlotInput, Purpose, Schedule, days, extras, range,
+    BakeDayProduct, BakeDayStatus, ExtraInput, NewBakeDay, PickupSlotInput, Purpose, Schedule,
+    days, extras, range,
 };
 use domain::{
     BakeDayId, IngredientId, PickupLocationId, PickupSlotId, ProductId, RecipeId, RecipeVersionId,
@@ -39,8 +40,9 @@ struct Shop {
     second: PickupSlotId,
 }
 
-/// Saturday 31 October 2026, open on Wednesday, with a second slot 12:00–13:00.
-async fn shop(conn: &mut PgConnection, clock: &FakeClock, date: &str) -> Shop {
+/// Saturday 31 October 2026, opening on 1 October once [`on_range`] gives it something
+/// to order, with a second slot 12:00–13:00.
+async fn shop(conn: &mut PgConnection, date: &str) -> Shop {
     let date: jiff::civil::Date = date.parse().unwrap();
     let day = days::create(
         conn,
@@ -65,9 +67,6 @@ async fn shop(conn: &mut PgConnection, clock: &FakeClock, date: &str) -> Shop {
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let first = days::list_slots(conn, day.id).await.unwrap()[0];
     let second = days::add_slot(
         conn,
@@ -148,6 +147,7 @@ async fn on_range(conn: &mut PgConnection, day: BakeDayId, product_id: ProductId
     )
     .await
     .unwrap();
+    open_when_ready(conn, day).await;
 }
 
 async fn order(
@@ -272,8 +272,8 @@ fn pickup_table(list: &PickupList) -> String {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_production_list_counts_firm_orders_and_extras(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
-    let other_day = self::shop(&mut conn, &clock, "2026-11-07").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
+    let other_day = self::shop(&mut conn, "2026-11-07").await;
     let desem = product(&mut conn, "Desem", true).await;
     let koekjes = product(&mut conn, "koekjes", true).await;
     let spelt = product(&mut conn, "Spelt", true).await;
@@ -348,8 +348,7 @@ async fn the_production_list_counts_firm_orders_and_extras(mut conn: PoolConnect
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_empty_day_has_an_empty_production_list(mut conn: PoolConnection<Postgres>) {
-    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let list = production_list(&mut conn, shop.day).await.unwrap();
     assert!(list.products.is_empty());
     assert!(matches!(
@@ -361,7 +360,7 @@ async fn an_empty_day_has_an_empty_production_list(mut conn: PoolConnection<Post
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_pickup_list_groups_by_slot_and_sorts_by_name(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let desem = product(&mut conn, "Desem", true).await;
     let koekjes = product(&mut conn, "Koekjes", true).await;
     on_range(&mut conn, shop.day, desem).await;
@@ -461,8 +460,7 @@ async fn the_pickup_list_groups_by_slot_and_sorts_by_name(mut conn: PoolConnecti
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_day_without_orders_still_lists_its_slots(mut conn: PoolConnection<Postgres>) {
-    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let list = pickup_list(&mut conn, shop.day).await.unwrap();
     assert_eq!(list.slots.len(), 2);
     assert!(list.slots.iter().all(|s| s.orders.is_empty()));
@@ -584,7 +582,7 @@ async fn ingredient_needs_scale_the_recipe_in_use_for_orders_and_extras(
     mut conn: PoolConnection<Postgres>,
 ) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
     let rye = ingredient(&mut conn, "Roggemeel", IngredientRole::Flour).await;
     let water = ingredient(&mut conn, "Water", IngredientRole::Water).await;
@@ -696,7 +694,7 @@ async fn ingredient_needs_scale_the_recipe_in_use_for_orders_and_extras(
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn ingredient_needs_follow_the_version_in_use(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
     let water = ingredient(&mut conn, "Water", IngredientRole::Water).await;
     let (recipe_id, first) = recipe(
@@ -760,7 +758,7 @@ async fn after_the_deadline_ingredient_needs_come_from_the_batches(
     mut conn: PoolConnection<Postgres>,
 ) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
     let water = ingredient(&mut conn, "Water", IngredientRole::Water).await;
     let (recipe_id, _) = recipe(
@@ -822,7 +820,7 @@ async fn after_the_deadline_a_day_without_batches_uses_the_recipes(
     mut conn: PoolConnection<Postgres>,
 ) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let day = days::get(&mut conn, shop.day).await.unwrap();
     clock.set(day.cutoff_at.expect("deadline"));
     let needs = ingredient_needs(&mut conn, shop.day, &clock).await.unwrap();
@@ -832,7 +830,7 @@ async fn after_the_deadline_a_day_without_batches_uses_the_recipes(
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_batch_with_no_pieces_adds_nothing(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
     let (recipe_id, _) = recipe(
         &mut conn,
@@ -915,7 +913,7 @@ async fn a_starter_fed_with_a_flour_is_on_the_shopping_list_as_that_flour(
     mut conn: PoolConnection<Postgres>,
 ) {
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let shop = shop(&mut conn, &clock, "2026-10-31").await;
+    let shop = shop(&mut conn, "2026-10-31").await;
     let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
     let water = ingredient(&mut conn, "Water", IngredientRole::Water).await;
     let salt = ingredient(&mut conn, "Zeezout", IngredientRole::Other).await;
@@ -977,4 +975,23 @@ async fn a_starter_fed_with_a_flour_is_on_the_shopping_list_as_that_flour(
         18_000,
         "the weigh sheet is the same"
     );
+}
+
+/// Opens a draft at its opening time once nothing on its checklist blocks it.
+async fn open_when_ready(conn: &mut PgConnection, day: BakeDayId) {
+    let draft = days::get(conn, day).await.unwrap();
+    let Some(opens_at) = draft.opens_at else {
+        return;
+    };
+    if draft.status == BakeDayStatus::Draft
+        && bakedays::ready::readiness(conn, day, opens_at)
+            .await
+            .unwrap()
+            .ready()
+    {
+        let clock = FakeClock::new(opens_at);
+        days::open(conn, &clock, day, Actor::System("test"))
+            .await
+            .unwrap();
+    }
 }

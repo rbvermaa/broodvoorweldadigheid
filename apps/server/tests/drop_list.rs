@@ -101,8 +101,33 @@ async fn opens_at(conn: &mut PgConnection, day: BakeDayId, at: &str) {
     .unwrap();
 }
 
+/// Opens the drop with a bread on its range, as a Bread Drop opens only with something
+/// to order.
 async fn open(conn: &mut PgConnection, clock: &FakeClock, day: BakeDayId) {
     opens_at(conn, day, "2026-10-01T00:00:00Z").await;
+    let bread: i64 = sqlx::query_scalar(
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-10-01T10:00:00Z')
+         INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            allergens_approved_by, allergens_approved_at)
+         VALUES ('Desem', 450, 9, 800, 900, (SELECT id FROM baker), '2026-10-01T10:00:00Z')
+         RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    bakedays::range::set_product(
+        conn,
+        day,
+        &bakedays::BakeDayProduct {
+            product_id: domain::ProductId::new(bread),
+            max_qty: Some(10),
+        },
+    )
+    .await
+    .unwrap();
     days::open(conn, clock, day, Actor::System("test"))
         .await
         .unwrap();
@@ -415,7 +440,8 @@ async fn the_home_page_features_the_open_drop_and_lists_the_rest(pool: PgPool) {
     let list = rows(&html);
     assert!(list.contains(&link(planned)), "{html}");
     assert!(!list.contains(&link(open_day)), "{list}");
-    assert_eq!(html.matches(&link(open_day)).count(), 1, "{html}");
+    // The feature and the order button under its menu.
+    assert_eq!(html.matches(&link(open_day)).count(), 2, "{html}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

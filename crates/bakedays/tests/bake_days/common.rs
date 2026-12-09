@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use bakedays::{BakeDay, Error, NewBakeDay, OrderSource, days, extras};
+use bakedays::{BakeDay, BakeDayProduct, Error, NewBakeDay, OrderSource, days, extras, range};
 use domain::{BakeDayId, CharityId, PickupLocationId, ProductId};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -39,10 +39,17 @@ pub async fn create_day(conn: &mut PgConnection, input: &NewBakeDay) -> BakeDay 
     days::create(conn, input).await.unwrap()
 }
 
+/// An active product sold online with approved allergen data; also approves the
+/// kitchen-wide may-contain list.
 pub async fn product(conn: &mut PgConnection, name: &str) -> ProductId {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece)
-         VALUES ($1, 500, 9, 800, 900) RETURNING id",
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-10-01T10:00:00Z')
+         INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            allergens_approved_by, allergens_approved_at)
+         VALUES ($1, 500, 9, 800, 900, (SELECT id FROM baker), '2026-10-01T10:00:00Z') RETURNING id",
     )
     .bind(name)
     .fetch_one(conn)
@@ -185,4 +192,21 @@ pub async fn wait_until_blocked(pool: &PgPool, pid: i32) {
         assert!(Instant::now() < deadline, "backend {pid} never blocked");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// Puts a [`product`] on the day's range with a maximum, so nothing on the "Ready to
+/// open?" checklist blocks opening.
+pub async fn ready(conn: &mut PgConnection, day: BakeDayId) -> ProductId {
+    let bread = product(conn, "Desem").await;
+    range::set_product(
+        conn,
+        day,
+        &BakeDayProduct {
+            product_id: bread,
+            max_qty: Some(10),
+        },
+    )
+    .await
+    .unwrap();
+    bread
 }

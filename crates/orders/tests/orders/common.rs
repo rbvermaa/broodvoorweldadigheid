@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use bakedays::{BakeDay, BakeDayProduct, NewBakeDay, Schedule, days, range};
+use bakedays::{BakeDay, BakeDayProduct, BakeDayStatus, NewBakeDay, Schedule, days, range};
 use db::audit::Actor;
-use domain::{CharityId, PickupLocationId, PickupSlotId, ProductId};
+use domain::{CharityId, Clock, PickupLocationId, PickupSlotId, ProductId};
 use jiff::Timestamp;
 use orders::{Cart, CustomerInput, Error, Order, OrderedBy, checkout};
 use sqlx::{PgConnection, PgPool};
@@ -33,9 +33,11 @@ pub fn wednesday() -> FakeClock {
 pub struct OpenDay {
     pub day: BakeDay,
     pub slot: PickupSlotId,
+    opens_at: Timestamp,
 }
 
-/// Creates the bake day and opens it at the clock's time.
+/// Creates the bake day; the first product put on its range opens it ([`on_range`]), as
+/// a Bread Drop opens only with something to order.
 pub async fn open_day(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDay) -> OpenDay {
     let day = days::create(conn, input).await.unwrap();
     let day = days::update_schedule(
@@ -50,11 +52,12 @@ pub async fn open_day(conn: &mut PgConnection, clock: &FakeClock, input: &NewBak
     )
     .await
     .unwrap();
-    let day = days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
-    OpenDay { day, slot }
+    OpenDay {
+        day,
+        slot,
+        opens_at: clock.now(),
+    }
 }
 
 pub struct ProductSpec {
@@ -131,6 +134,18 @@ pub async fn on_range(
     )
     .await
     .unwrap();
+    let draft = days::get(conn, shop.day.id).await.unwrap().status == BakeDayStatus::Draft;
+    if draft
+        && bakedays::ready::readiness(conn, shop.day.id, shop.opens_at)
+            .await
+            .unwrap()
+            .ready()
+    {
+        let clock = FakeClock::new(shop.opens_at);
+        days::open(conn, &clock, shop.day.id, Actor::System("test"))
+            .await
+            .unwrap();
+    }
 }
 
 pub async fn charity(conn: &mut PgConnection, name: &str) -> CharityId {

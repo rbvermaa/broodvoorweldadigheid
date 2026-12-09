@@ -883,6 +883,7 @@ async fn drop_lines_use_the_recorded_times_by_hand_or_by_the_job(pool: PgPool) {
     )
     .await
     .unwrap();
+    sellable(&mut conn, k.day, k.bread).await;
     let clock = clock("2026-12-01T10:15:00Z");
     days::open(&mut conn, &clock, k.day, anna).await.unwrap();
     clock.set(ts("2026-12-03T19:00:05Z"));
@@ -904,6 +905,7 @@ async fn drop_lines_use_the_recorded_times_by_hand_or_by_the_job(pool: PgPool) {
     .await
     .unwrap()
     .id;
+    sellable(&mut conn, next, k.bread).await;
     clock.set(ts("2026-12-08T07:00:00Z"));
     days::open(&mut conn, &clock, next, job).await.unwrap();
     clock.set(ts("2026-12-12T14:00:00Z"));
@@ -1445,4 +1447,32 @@ async fn a_result_or_next_time_in_a_bake_record_gets_one_line_a_day(pool: PgPool
         [(date(2026, 12, 6), 1), (date(2026, 12, 5), 3)],
         "started, frozen and one record line; a temperature or a cleared note is no line"
     );
+}
+
+/// Approves the product's allergens and the kitchen-wide list in November, and puts the
+/// product on the day's range, so the day can open.
+async fn sellable(conn: &mut PgConnection, day: BakeDayId, product: ProductId) {
+    sqlx::query(
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
+            VALUES ('test-approver', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+        kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-11-01T10:00:00Z')
+        UPDATE product SET allergens_approved_by = (SELECT id FROM baker),
+            allergens_approved_at = '2026-11-01T10:00:00Z' WHERE id = $1",
+    )
+    .bind(product.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    bakedays::range::set_product(
+        conn,
+        day,
+        &bakedays::BakeDayProduct {
+            product_id: product,
+            max_qty: Some(10),
+        },
+    )
+    .await
+    .unwrap();
 }

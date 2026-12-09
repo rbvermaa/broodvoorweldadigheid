@@ -79,10 +79,17 @@ async fn company_details(conn: &mut PgConnection) {
     .unwrap();
 }
 
+/// A product with approved allergen data on the day's range; also approves the
+/// kitchen-wide may-contain list, so the day can open.
 async fn menu_item(conn: &mut PgConnection, day: &BakeDay, name: &str) {
     let product: i64 = sqlx::query_scalar(
-        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece)
-        VALUES ($1, 650, 9, 800, 900) RETURNING id",
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-10-01T10:00:00Z')
+        INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            allergens_approved_by, allergens_approved_at)
+        VALUES ($1, 650, 9, 800, 900, (SELECT id FROM baker), '2026-10-01T10:00:00Z') RETURNING id",
     )
     .bind(name)
     .fetch_one(&mut *conn)
@@ -253,6 +260,7 @@ async fn opening_sends_the_ordering_alert_and_unsubscribed_people_hear_nothing(p
             .unwrap()
     );
 
+    menu_item(&mut conn, &day, "Desem").await;
     clock.set(ts("2026-10-26T08:00:00Z"));
     days::open(&mut conn, &clock, day.id, Actor::System("test"))
         .await
@@ -287,6 +295,7 @@ async fn a_day_that_opens_with_its_menu_gets_only_the_ordering_alert(pool: PgPoo
         Some("2026-10-26T08:00:00Z"),
     )
     .await;
+    menu_item(&mut conn, &day, "Desem").await;
     let sender = Arc::new(FakeEmailSender::new());
     let mail = Mail {
         sender: Some(Arc::clone(&sender) as Arc<dyn EmailSender>),
@@ -607,6 +616,7 @@ async fn switched_off_nothing_is_queued_or_recorded_and_waiting_alerts_are_withd
     schedule(&mut conn, &day, Some("2026-10-22T08:00:00Z"), None).await;
     let report = alert_tick(&mut conn, &clock, "2026-10-22T08:00:00Z").await;
     assert_eq!(report, AlertReport::default());
+    menu_item(&mut conn, &day, "Desem").await;
     clock.set(ts("2026-10-23T08:00:00Z"));
     days::open(&mut conn, &clock, day.id, Actor::System("test"))
         .await
@@ -636,6 +646,7 @@ async fn switched_on_again_only_later_moments_alert(pool: PgPool) {
     };
     // Opened while off.
     let opened = saturday(&mut conn, Some("2026-10-21T08:00:00Z"), None).await;
+    menu_item(&mut conn, &opened, "Desem").await;
     clock.set(ts("2026-10-22T08:00:00Z"));
     days::open(&mut conn, &clock, opened.id, Actor::System("test"))
         .await
@@ -666,6 +677,8 @@ async fn switched_on_again_only_later_moments_alert(pool: PgPool) {
         AlertReport::default()
     );
 
+    menu_item(&mut conn, &opening, "Desem").await;
+    menu_item(&mut conn, &menu, "Desem").await;
     clock.set(ts("2026-10-23T08:00:00Z"));
     assert!(switch(&mut conn, &clock, true).await.unwrap());
     assert!(

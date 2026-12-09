@@ -28,6 +28,11 @@ vandaag-costing-text = { $recipe } without a recipe, { $cost } without a known c
 vandaag-costing-action = Go to cost prices
 
 vandaag-deadline-label = Order deadline
+vandaag-not-ready = Bread Drop { $drop } isn’t ready to open: { $n ->
+    [one] one thing
+   *[other] { $n } things
+} to fix first.
+vandaag-not-ready-link = See what to fix
 vandaag-deadline-text = Until { $date } at { $time }, for the Bread Drop on { $drop }.
 vandaag-deadline-action = Go to the Bread Drop
 vandaag-deadline-none-value = –

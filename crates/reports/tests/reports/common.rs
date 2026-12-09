@@ -1,8 +1,9 @@
-use bakedays::BakeDayProduct;
+use bakedays::{BakeDayProduct, BakeDayStatus};
 use bakedays::{NewBakeDay, Schedule, days, range};
 use db::audit::Actor;
 use domain::{
-    BakeDayId, CharityId, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId, ProductId,
+    BakeDayId, CharityId, Clock, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId,
+    ProductId,
 };
 use jiff::Timestamp;
 use orders::{
@@ -24,9 +25,11 @@ const DE_PROEF: PickupLocationId = PickupLocationId::new(1);
 pub struct Shop {
     pub day: BakeDayId,
     pub slot: PickupSlotId,
+    opens_at: Timestamp,
 }
 
-/// An open Saturday drop (pickup at De Proef), open for orders from 1 September.
+/// A Saturday drop (pickup at De Proef), open for orders from 1 September. It opens at the
+/// clock's time once [`sell`] puts something on its range.
 pub async fn drop_on(
     conn: &mut PgConnection,
     clock: &FakeClock,
@@ -56,11 +59,12 @@ pub async fn drop_on(
     )
     .await
     .unwrap();
-    let day = days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
-    Shop { day: day.id, slot }
+    Shop {
+        day: day.id,
+        slot,
+        opens_at: clock.now(),
+    }
 }
 
 pub struct ProductSpec {
@@ -131,6 +135,18 @@ pub async fn sell(conn: &mut PgConnection, shop: &Shop, products: &[ProductId]) 
         )
         .await
         .unwrap();
+    }
+    let draft = days::get(conn, shop.day).await.unwrap().status == BakeDayStatus::Draft;
+    if draft
+        && bakedays::ready::readiness(conn, shop.day, shop.opens_at)
+            .await
+            .unwrap()
+            .ready()
+    {
+        let clock = FakeClock::new(shop.opens_at);
+        days::open(conn, &clock, shop.day, Actor::System("test"))
+            .await
+            .unwrap();
     }
 }
 

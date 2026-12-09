@@ -28,8 +28,10 @@ fn saturday() -> NewBakeDay {
     }
 }
 
+/// A day opening at `opens_at` with an approved bread on its range.
 async fn day_opening_at(conn: &mut PgConnection, input: &NewBakeDay, opens_at: &str) -> BakeDay {
     let day = days::create(conn, input).await.unwrap();
+    bread_on(conn, &day).await;
     days::update_schedule(
         conn,
         day.id,
@@ -42,6 +44,33 @@ async fn day_opening_at(conn: &mut PgConnection, input: &NewBakeDay, opens_at: &
     )
     .await
     .unwrap()
+}
+
+/// Puts a bread with approved allergen data on the range and approves the kitchen-wide
+/// may-contain list.
+async fn bread_on(conn: &mut PgConnection, day: &BakeDay) {
+    let bread: i64 = sqlx::query_scalar(
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-10-01T10:00:00Z')
+        INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
+            allergens_approved_by, allergens_approved_at)
+        VALUES ('Desem', 450, 9, 800, 900, (SELECT id FROM baker), '2026-10-01T10:00:00Z') RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    bakedays::range::set_product(
+        conn,
+        day.id,
+        &bakedays::BakeDayProduct {
+            product_id: domain::ProductId::new(bread),
+            max_qty: Some(10),
+        },
+    )
+    .await
+    .unwrap();
 }
 
 async fn status(conn: &mut PgConnection, day: &BakeDay) -> BakeDayStatus {
@@ -149,6 +178,7 @@ async fn a_day_without_pickup_slots_is_refused_and_the_rest_still_opens(
     .execute(&mut *conn)
     .await
     .unwrap();
+    bread_on(&mut conn, &friday).await;
     let clock = FakeClock::new(ts("2026-10-26T09:00:00Z"));
     let report = tick(&mut conn, &clock).await.unwrap();
     assert_eq!(report.opened, [good.id]);
@@ -332,4 +362,30 @@ async fn the_tick_logs_its_opens_and_closes_as_the_job(mut conn: PoolConnection<
             ),
         ]
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_day_not_ready_to_open_is_refused_until_it_is(mut conn: PoolConnection<Postgres>) {
+    let day = days::create(&mut conn, &saturday()).await.unwrap();
+    let day = days::update_schedule(
+        &mut conn,
+        day.id,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: None,
+            opens_at: Some(ts("2026-10-26T08:00:00Z")),
+            cutoff_at: day.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    let clock = FakeClock::new(ts("2026-10-25T00:00:00Z"));
+    let report = tick_at(&mut conn, &clock, "2026-10-26T08:00:00Z").await;
+    assert_eq!(report.refused, [day.id]);
+    assert_eq!(status(&mut conn, &day).await, BakeDayStatus::Draft);
+
+    bread_on(&mut conn, &day).await;
+    let report = tick_at(&mut conn, &clock, "2026-10-26T08:01:00Z").await;
+    assert_eq!(report.opened, [day.id]);
+    assert_eq!(status(&mut conn, &day).await, BakeDayStatus::Open);
 }
