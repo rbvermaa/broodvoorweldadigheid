@@ -26,6 +26,9 @@ pickup-list-status-paid = Paid
 pickup-list-status-confirmed = Confirmed
 pickup-list-status-on-account = On account
 pickup-list-status-picked-up = Picked up
+# $done and $total are preformatted: 12, 30
+pickup-list-progress = { $done } of { $total } picked up
+pickup-list-search-clear = Clear search
 
 # Ingredient needs (F15), on screen, on paper and as CSV
 needs-title = Shopping list

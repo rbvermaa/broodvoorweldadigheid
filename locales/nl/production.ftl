@@ -26,6 +26,9 @@ pickup-list-status-paid = Betaald
 pickup-list-status-confirmed = Bevestigd
 pickup-list-status-on-account = Op rekening
 pickup-list-status-picked-up = Opgehaald
+# $done and $total are preformatted: 12, 30
+pickup-list-progress = { $done } van { $total } opgehaald
+pickup-list-search-clear = Zoekopdracht wissen
 
 # Ingredient needs (F15), on screen, on paper and as CSV
 needs-title = Boodschappenlijst
