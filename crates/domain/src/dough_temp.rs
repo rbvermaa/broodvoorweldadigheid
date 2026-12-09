@@ -1,6 +1,6 @@
 //! The water temperature that brings a dough to its target temperature after mixing (ADR
-//! 0072): water = target × factor − (room + flour [+ preferment] + friction), with factor 3
-//! when a preferment is counted and 2 without. Every temperature is in tenths of a degree
+//! 0072): water = target × factor − (room + flour [+ preferment] + friction), with factor 4
+//! when a preferment is counted and 3 without: the number of temperatures, water included. Every temperature is in tenths of a degree
 //! Celsius.
 
 use std::fmt;
@@ -133,7 +133,7 @@ pub struct WaterInputs {
     pub target: DoughTarget,
     pub room: i32,
     pub flour: i32,
-    /// `None` for a dough without a preferment: the factor is 2, not 3.
+    /// `None` for a dough without a preferment: the factor is 3, not 4.
     pub preferment: Option<i32>,
     pub friction: Friction,
 }
@@ -178,10 +178,10 @@ impl Water {
 }
 
 impl WaterInputs {
-    /// 3 with a preferment, else 2.
+    /// How many temperatures meet in the dough, water included: 4 with a preferment, else 3.
     #[must_use]
     pub const fn factor(&self) -> i32 {
-        if self.preferment.is_some() { 3 } else { 2 }
+        if self.preferment.is_some() { 4 } else { 3 }
     }
 
     #[must_use]
@@ -216,42 +216,48 @@ mod tests {
     }
 
     #[test]
-    fn target_25_room_20_flour_18_no_preferment_gives_12() {
+    fn everything_at_the_target_by_hand_needs_water_at_the_target() {
+        assert_eq!(inputs(25, 250, 250, None).water().tenths(), 250);
+        assert_eq!(inputs(25, 250, 250, Some(250)).water().tenths(), 250);
+    }
+
+    #[test]
+    fn target_25_room_20_flour_18_no_preferment_gives_37() {
         let water = inputs(25, 200, 180, None).water();
-        assert_eq!(water.tenths(), 120);
-        assert_eq!(water.whole_c(), 12);
+        assert_eq!(water.tenths(), 370);
+        assert_eq!(water.whole_c(), 37);
         assert_eq!(water.advice(), None);
     }
 
     #[test]
-    fn target_26_room_18_flour_16_levain_20_gives_24() {
-        let shown = inputs(26, 180, 160, Some(200));
-        assert_eq!(shown.factor(), 3);
-        assert_eq!(shown.water().whole_c(), 24);
+    fn target_25_room_21_flour_20_levain_24_gives_35() {
+        let shown = inputs(25, 210, 200, Some(240));
+        assert_eq!(shown.factor(), 4);
+        assert_eq!(shown.water().whole_c(), 35);
     }
 
     #[test]
-    fn friction_4_takes_4_degrees_off_the_water() {
-        let mut machine = inputs(26, 180, 160, Some(200));
+    fn friction_4_takes_4_degrees_off_the_water_35_becomes_31() {
+        let mut machine = inputs(25, 210, 200, Some(240));
         machine.friction = friction(40);
-        assert_eq!(machine.water().whole_c(), 20);
+        assert_eq!(machine.water().whole_c(), 31);
     }
 
     #[test]
     fn rounds_half_up_to_whole_degrees() {
-        assert_eq!(inputs(25, 200, 185, None).water().tenths(), 115);
-        assert_eq!(inputs(25, 200, 185, None).water().whole_c(), 12);
-        assert_eq!(inputs(25, 200, 186, None).water().whole_c(), 11);
-        assert_eq!(inputs(25, 200, 184, None).water().whole_c(), 12);
+        assert_eq!(inputs(25, 200, 185, None).water().tenths(), 365);
+        assert_eq!(inputs(25, 200, 185, None).water().whole_c(), 37);
+        assert_eq!(inputs(25, 200, 186, None).water().whole_c(), 36);
+        assert_eq!(inputs(25, 200, 184, None).water().whole_c(), 37);
         assert_eq!(Water(-15).whole_c(), -1);
         assert_eq!(Water(-16).whole_c(), -2);
         assert_eq!(Water(14).whole_c(), 1);
     }
 
     #[test]
-    fn a_warm_kitchen_in_summer_needs_ice() {
-        let summer = inputs(24, 290, 280, Some(290)).water();
-        assert_eq!(summer.whole_c(), -14);
+    fn a_hot_kitchen_in_summer_needs_ice() {
+        let summer = inputs(24, 320, 320, Some(330)).water();
+        assert_eq!(summer.whole_c(), -1);
         assert_eq!(summer.advice(), Some(WaterAdvice::Ice));
         assert_eq!(Water(14).advice(), Some(WaterAdvice::Ice));
         assert_eq!(Water(15).advice(), None);
@@ -260,7 +266,7 @@ mod tests {
     #[test]
     fn a_cold_kitchen_in_winter_cannot_reach_28() {
         let winter = inputs(28, 120, 100, Some(150)).water();
-        assert_eq!(winter.whole_c(), 47);
+        assert_eq!(winter.whole_c(), 75);
         assert_eq!(winter.advice(), Some(WaterAdvice::TooHot));
         assert_eq!(Water(454).advice(), None);
         assert_eq!(Water(455).advice(), Some(WaterAdvice::TooHot));

@@ -196,6 +196,7 @@ batch-water-ice = Zo koud wordt kraanwater niet: gebruik ijswater, of koel het m
 batch-water-too-hot = Zulk heet water schaadt het zuurdesem, dus zo haal je de temperatuur niet. Verwarm het meel of de ruimte, of mik lager en geef de bulkrijs meer tijd.
 batch-water-use = Gebruik dit
 batch-water-room-needed = Vul de ruimtetemperatuur in om de watertemperatuur te zien.
-batch-water-fix = Verbeter de velden hierboven.
+# $field: Ruimtetemperatuur (°C), $error: Vul een temperatuur in van -5 tot 60 °C, zoals 24,5.
+batch-water-field-error = { $field }: { $error }
 batch-water-error-target = Vul een temperatuur in van 15 tot 35 °C.
 batch-water-error-friction = Vul een getal in van 0 tot 30.

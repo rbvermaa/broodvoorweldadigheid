@@ -196,6 +196,7 @@ batch-water-ice = That is colder than tap water gets: use ice water, or cool the
 batch-water-too-hot = Water that hot harms the starter, so the target is out of reach this way. Warm the flour or the room, or aim lower and give bulk more time.
 batch-water-use = Use this
 batch-water-room-needed = Fill in the room temperature to see the water temperature.
-batch-water-fix = Fix the fields marked above.
+# $field: Room temperature (°C), $error: Enter a temperature from -5 to 60 °C, like 24.5.
+batch-water-field-error = { $field }: { $error }
 batch-water-error-target = Enter a temperature from 15 to 35 °C.
 batch-water-error-friction = Enter a number from 0 to 30.

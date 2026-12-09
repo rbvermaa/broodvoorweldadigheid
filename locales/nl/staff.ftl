@@ -667,12 +667,12 @@ settings-dough-loss = Deegverlies (%)
 settings-dough-loss-hint = Van 0 tot 10, met hooguit één decimaal, bijvoorbeeld 1,5. Met 0 komt er niets bij.
 settings-dough-loss-error = Vul een percentage in van 0 tot 10, met hooguit één decimaal.
 settings-dough-temp-title = Deegtemperatuur
-settings-dough-temp-intro = De batchpagina rekent uit welke watertemperatuur het deeg na het mengen op deze temperatuur brengt: doel × 2 (× 3 met een voordeeg) min de ruimte, het meel, het voordeeg en de wrijving. Een recept kan een eigen doel hebben.
+settings-dough-temp-intro = De batchpagina rekent uit welke watertemperatuur het deeg na het mengen op deze temperatuur brengt: doel × 3 (× 4 met een voordeeg) min de ruimte, het meel, het voordeeg en de wrijving. Een recept kan een eigen doel hebben.
 settings-dough-target = Gewenste deegtemperatuur (°C)
 settings-dough-target-hint = Van 15 tot 35, bijvoorbeeld 25.
 settings-dough-target-error = Vul een temperatuur in van 15 tot 35 °C.
 settings-friction = Wrijving (°C)
-settings-friction-hint = Wat de menger toevoegt, van 0 tot 30; 0 als je met de hand mengt. Zo vind je het: meng één keer met de machine en neem de deegtemperatuur × 2 (of × 3 met een voordeeg) min de temperaturen van de ruimte, het meel, het voordeeg en het water.
+settings-friction-hint = Wat de menger toevoegt, van 0 tot 30; 0 als je met de hand mengt. Zo vind je het: meng één keer met de machine en neem de deegtemperatuur × 3 (of × 4 met een voordeeg) min de temperaturen van de ruimte, het meel, het voordeeg en het water.
 settings-friction-error = Vul een getal in van 0 tot 30, met hooguit één decimaal.
 # Search above a list (F24)
 search-label = Zoeken

@@ -36,8 +36,9 @@ pub struct WaterView {
     /// The sum behind it.
     pub how: String,
     pub warning: String,
-    /// Why there is no answer yet.
-    pub missing: String,
+    /// Why there is no answer yet, one line each. The answer is what htmx swaps, so a
+    /// field's error is repeated here with its name.
+    pub missing: Vec<String>,
     /// The whole degrees "Use this" saves; empty when it is not offered.
     pub use_value: String,
     pub use_action: String,
@@ -111,10 +112,12 @@ pub(super) async fn view(
     Ok(shown(state, day, batch, query, &defaults))
 }
 
+/// What was sent, also when it was cleared; the default only when the field was not sent.
 fn typed_or(query: &Fields, name: &str, default: String) -> String {
-    match query.text(name) {
-        "" => default,
-        typed => typed.to_owned(),
+    if query.checked(name) {
+        query.text(name).to_owned()
+    } else {
+        default
     }
 }
 
@@ -140,7 +143,7 @@ fn shown(
         result: String::new(),
         how: String::new(),
         warning: String::new(),
-        missing: String::new(),
+        missing: Vec::new(),
         use_value: String::new(),
     };
     let temp_error = || t(state, "batch-record-error-temp");
@@ -184,12 +187,31 @@ fn shown(
         None
     };
     if !v.errors.is_empty() {
-        v.missing = t(state, "batch-water-fix");
+        v.missing = [
+            (TARGET, "batch-water-target"),
+            (ROOM, "batch-water-room"),
+            (FLOUR, "batch-water-flour"),
+            (PREFERMENT, "batch-water-preferment"),
+            (FRICTION, "batch-water-friction"),
+        ]
+        .into_iter()
+        .filter(|(name, _)| !v.errors.get(name).is_empty())
+        .map(|(name, label)| {
+            t_with(
+                state,
+                "batch-water-field-error",
+                &[
+                    ("field", t(state, label)),
+                    ("error", v.errors.get(name).to_owned()),
+                ],
+            )
+        })
+        .collect();
         return v;
     }
     let (Some(target), Some(friction), Some(room), Some(flour)) = (target, friction, room, flour)
     else {
-        v.missing = t(state, "batch-water-room-needed");
+        v.missing = vec![t(state, "batch-water-room-needed")];
         return v;
     };
     let inputs = WaterInputs {
