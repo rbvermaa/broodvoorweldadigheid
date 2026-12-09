@@ -16,8 +16,11 @@ home-next-drop = Eerstvolgende Bread Drop
 home-steps-eyebrow = Zo werkt het
 home-steps-title = Jij bestelt, wij bakken
 home-step-1-title = Bestel voor de bestel-deadline
+home-step-1-text = Kies je brood en betaal online. Bij veel broden kies je zelf je prijs. Bij een Bread Drop met een goed doel gaat alles wat je betaalt naar het goede doel.
 home-step-2-title = Wij bakken je brood
+home-step-2-text = We bakken je brood vers op de bakdatum van de Bread Drop.
 home-step-3-title = Haal je brood op
+home-step-3-text = Kom langs op het ophaalmoment dat je bij het bestellen kiest. Afrekenen hoeft dan niet meer.
 # After the first pickup moment of the open Bread Drop, such as "za 12 dec 11:00–12:00".
 home-step-3-more = { $n ->
     [one] en 1 ander moment

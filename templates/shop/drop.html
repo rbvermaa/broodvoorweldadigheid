@@ -17,13 +17,13 @@
 {% call dr::drop_facts(drop) %}{% endcall %}
 {% endcall %}
 </div>
+{%- if let Some(notice) = notice %}
+{% call fb::alert("info", notice.text) %}{% if let Some(next) = notice.next %} <a href="{{ next.href }}">{{ next.text }}</a>{% endif %}{% endcall %}
+{%- endif %}
 <h2>{{ layout.t("drop-menu")? }}</h2>
-<div class="split drop-split">
+<div{% if cart.is_some() %} class="split drop-split"{% endif %}>
 <div>
 {%- if let Some(products) = menu %}
-{%- if !orderable %}
-{% call fb::alert("info", layout.t("drop-not-open")?) %}{% endcall %}
-{%- endif %}
 <div class="product-grid">
 {%- for product in products %}
 {% call p::product_tile(product) %}{% endcall %}
@@ -33,7 +33,9 @@
 <p>{{ layout.t("drop-menu-later")? }}</p>
 {%- endif %}
 </div>
+{%- if let Some(cart) = cart %}
 {% call c::cart_panel(cart) %}{% endcall %}
+{%- endif %}
 </div>
 </div>
 </div>

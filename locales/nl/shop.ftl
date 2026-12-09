@@ -15,12 +15,21 @@ drop-label-order-from = Bestellen vanaf
 drop-label-deadline = Bestel-deadline
 drop-label-charity = Goed doel
 # $when: short date and time, such as "do 10 dec 20:00"
-drop-opens-from = vanaf { $when }
+drop-opens-from = bestellen kan vanaf { $when }
 drop-order-button = Bestellen
 home-drops-title = Komende Bread Drops
 drop-menu = Menu
 drop-menu-later = Het menu volgt nog.
-drop-not-open = Bestellen kan nu niet voor deze Bread Drop.
+drop-state-planned = Bestellen kan nog niet voor deze Bread Drop.
+# $when: short date and time, such as "ma 7 dec 09:00"
+drop-state-opens = Bestellen kan vanaf { $when }.
+drop-state-deadline-passed = De bestel-deadline is voorbij. Bestellen kan niet meer voor deze Bread Drop.
+drop-state-closed = Bestellen kan niet meer voor deze Bread Drop.
+drop-state-sold-out = Deze Bread Drop is uitverkocht.
+drop-state-cancelled = Deze Bread Drop gaat niet door.
+# $date: short date, such as "za 19 dec"
+drop-next-open = Bestellen kan nu voor de Bread Drop van { $date }.
+drop-next-upcoming = De volgende Bread Drop is { $date }.
 drop-back = Alle Bread Drops
 cart-product = Product
 cart-remove = Weghalen: { $product }

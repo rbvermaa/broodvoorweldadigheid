@@ -19,3 +19,4 @@ error-server-title = Something went wrong
 error-server-text = That’s our fault. Try again in a few minutes.
 site-nav-login = Log in
 site-nav-orders = My orders
+site-nav-contact = Contact
