@@ -68,7 +68,14 @@ async fn only_paid_orders_of_the_customer_count_newest_first(mut conn: PoolConne
     .await;
     pay(&mut conn, &clock, &second).await;
     let unpaid = order_by(&mut conn, &clock, &shop, me, &[(bread, 3, None)]).await;
-    let other = order_by(&mut conn, &clock, &shop, "ander@example.org", &[(bread, 1, None)]).await;
+    let other = order_by(
+        &mut conn,
+        &clock,
+        &shop,
+        "ander@example.org",
+        &[(bread, 1, None)],
+    )
+    .await;
     pay(&mut conn, &clock, &other).await;
     let customer = first.customer_id;
 
@@ -136,11 +143,13 @@ async fn cancelled_and_fully_refunded_orders_do_not_count(mut conn: PoolConnecti
         .execute(&mut *conn)
         .await
         .unwrap();
-    sqlx::query(r#"UPDATE "order" SET status = 'cancelled', cancel_reason = 'staff' WHERE id = $1"#)
-        .bind(cancelled.id.get())
-        .execute(&mut *conn)
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"UPDATE "order" SET status = 'cancelled', cancel_reason = 'staff' WHERE id = $1"#,
+    )
+    .bind(cancelled.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
 
     assert_eq!(ids(&mut conn, refunded.customer_id).await, [partly.id]);
     assert!(
@@ -163,7 +172,14 @@ async fn a_business_customer_gets_nothing(mut conn: PoolConnection<Postgres>) {
     let shop = open_day(&mut conn, &clock, &saturday()).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, &shop, bread, None).await;
-    let paid_online = order_by(&mut conn, &clock, &shop, "inkoop@example.org", &[(bread, 1, None)]).await;
+    let paid_online = order_by(
+        &mut conn,
+        &clock,
+        &shop,
+        "inkoop@example.org",
+        &[(bread, 1, None)],
+    )
+    .await;
     pay(&mut conn, &clock, &paid_online).await;
     let customer = paid_online.customer_id;
     assert_eq!(ids(&mut conn, customer).await, [paid_online.id]);
@@ -206,7 +222,14 @@ async fn an_erased_customer_gets_nothing(mut conn: PoolConnection<Postgres>) {
     let shop = open_day(&mut conn, &clock, &saturday()).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, &shop, bread, None).await;
-    let order = order_by(&mut conn, &clock, &shop, "weg@example.org", &[(bread, 1, None)]).await;
+    let order = order_by(
+        &mut conn,
+        &clock,
+        &shop,
+        "weg@example.org",
+        &[(bread, 1, None)],
+    )
+    .await;
     pay(&mut conn, &clock, &order).await;
     sqlx::query("UPDATE customer SET erased_at = now() WHERE id = $1")
         .bind(order.customer_id.get())
@@ -214,7 +237,12 @@ async fn an_erased_customer_gets_nothing(mut conn: PoolConnection<Postgres>) {
         .await
         .unwrap();
     assert!(ids(&mut conn, order.customer_id).await.is_empty());
-    assert!(again::remembered(&mut conn, order.id).await.unwrap().is_none());
+    assert!(
+        again::remembered(&mut conn, order.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -229,11 +257,25 @@ async fn the_slot_and_charity_carry_over_while_the_drop_has_them(
     let before = open_day(&mut conn, &clock, &input).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, &before, bread, None).await;
-    let chose_other = order_by(&mut conn, &clock, &before, "a@example.org", &[(bread, 1, None)]).await;
+    let chose_other = order_by(
+        &mut conn,
+        &clock,
+        &before,
+        "a@example.org",
+        &[(bread, 1, None)],
+    )
+    .await;
     choose_at_checkout(&mut conn, chose_other.id, DonationChoice::Charity(hospice))
         .await
         .unwrap();
-    let saved = order_by(&mut conn, &clock, &before, "b@example.org", &[(bread, 1, None)]).await;
+    let saved = order_by(
+        &mut conn,
+        &clock,
+        &before,
+        "b@example.org",
+        &[(bread, 1, None)],
+    )
+    .await;
     choose_at_checkout(&mut conn, saved.id, DonationChoice::Save)
         .await
         .unwrap();

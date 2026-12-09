@@ -50,7 +50,10 @@ pub(crate) enum Who {
 ///
 /// # Errors
 /// Fails when the session store or the customer login cannot be read.
-pub(crate) async fn who(state: &AppState, session: &Session) -> Result<Who, customer_session::Error> {
+pub(crate) async fn who(
+    state: &AppState,
+    session: &Session,
+) -> Result<Who, customer_session::Error> {
     if let Some(customer) = customer_session::current(state, session).await? {
         return Ok(Who::Customer(customer.id));
     }
@@ -284,7 +287,14 @@ fn message(
             &[("reason", reason.clone())],
         )?);
     }
-    let first = t.t(if filled { "again-filled" } else { "again-nothing" }, None)?;
+    let first = t.t(
+        if filled {
+            "again-filled"
+        } else {
+            "again-nothing"
+        },
+        None,
+    )?;
     let kind = if !filled || !notes.is_empty() {
         "warning"
     } else {
@@ -332,8 +342,7 @@ pub async fn fill(
         Err(err) => return server_error(&state, "cannot load the drop", &err),
     };
     let existing = session_cart(&session).await.filter(|c| !c.is_empty());
-    if drop.status != PublicStatus::Open || existing.as_ref().is_some_and(|c| c.bake_day() == day)
-    {
+    if drop.status != PublicStatus::Open || existing.as_ref().is_some_and(|c| c.bake_day() == day) {
         return back();
     }
     let earlier = match earlier(&mut conn, &who, requested(&form, ORDER_FIELD)).await {

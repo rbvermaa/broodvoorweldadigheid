@@ -254,7 +254,12 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
 }
 
 /// A product with approved allergens; `pwyw` is (minimum, maximum) around `price`.
-async fn product(conn: &mut PgConnection, name: &str, price: i64, pwyw: Option<(i64, i64)>) -> ProductId {
+async fn product(
+    conn: &mut PgConnection,
+    name: &str,
+    price: i64,
+    pwyw: Option<(i64, i64)>,
+) -> ProductId {
     let id: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
@@ -361,13 +366,19 @@ async fn bakery(shop: &Shop) -> Bakery {
 }
 
 /// A guest buys 2 Landbrood at € 8 and 1 Rozijnenbrood on last week's drop and pays.
-async fn bought_as_guest<'a>(shop: &'a Shop, bakery: &Bakery, email: &str) -> (Browser<'a>, OrderId) {
+async fn bought_as_guest<'a>(
+    shop: &'a Shop,
+    bakery: &Bakery,
+    email: &str,
+) -> (Browser<'a>, OrderId) {
     let browser = Browser::new(shop);
     browser.get(&drop_path(&bakery.last)).await;
     browser
         .add(bakery.last.day, bakery.landbrood, "2", Some("8,00"))
         .await;
-    browser.add(bakery.last.day, bakery.rozijnen, "1", None).await;
+    browser
+        .add(bakery.last.day, bakery.rozijnen, "1", None)
+        .await;
     let reply = browser.checkout(&bakery.last, email).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     let order = pay_newest(shop).await;
@@ -473,7 +484,10 @@ async fn a_returning_guest_fills_the_basket_with_the_last_order(pool: PgPool) {
     assert!(!shows_block(&page.body), "a filled basket hides the block");
     let again = browser.again(&bakery.next, Some(order), false).await;
     assert_eq!(again.status, StatusCode::SEE_OTHER);
-    assert_eq!(again.header(LOCATION), format!("{}#mandje", drop_path(&bakery.next)));
+    assert_eq!(
+        again.header(LOCATION),
+        format!("{}#mandje", drop_path(&bakery.next))
+    );
 
     let checkout = browser
         .get(&format!("/drops/{}/afrekenen", bakery.next.day.get()))
@@ -558,14 +572,21 @@ async fn a_stranger_sees_nothing_and_gets_no_cookie(pool: PgPool) {
     assert!(page.header(SET_COOKIE).is_empty());
     assert!(!shows_block(&page.body), "{}", page.body);
     let page = stranger
-        .get(&format!("{}?opnieuw={}", drop_path(&bakery.next), order.get()))
+        .get(&format!(
+            "{}?opnieuw={}",
+            drop_path(&bakery.next),
+            order.get()
+        ))
         .await;
     assert!(!shows_block(&page.body), "{}", page.body);
     assert!(stranger.cookie().is_empty());
 
     let reply = stranger.again(&bakery.next, Some(order), true).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.header("hx-redirect"), format!("{}#mandje", drop_path(&bakery.next)));
+    assert_eq!(
+        reply.header("hx-redirect"),
+        format!("{}#mandje", drop_path(&bakery.next))
+    );
     assert!(stranger.cookie().is_empty(), "nothing was stored");
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM http_session")
@@ -577,7 +598,9 @@ async fn a_stranger_sees_nothing_and_gets_no_cookie(pool: PgPool) {
 
     let planted = Browser::new(&shop);
     *planted.cookie.borrow_mut() = visitor::stored_session(&shop.pool).await;
-    assert!(!shows_block(&planted.get(&drop_path(&bakery.next)).await.body));
+    assert!(!shows_block(
+        &planted.get(&drop_path(&bakery.next)).await.body
+    ));
     let reply = planted.again(&bakery.next, Some(order), false).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let html = planted.get(&drop_path(&bakery.next)).await.body;
@@ -598,12 +621,19 @@ async fn a_guest_can_only_use_the_order_of_this_browser(pool: PgPool) {
         .unwrap();
 
     let page = browser
-        .get(&format!("{}?opnieuw={}", drop_path(&bakery.next), theirs.get()))
+        .get(&format!(
+            "{}?opnieuw={}",
+            drop_path(&bakery.next),
+            theirs.get()
+        ))
         .await;
     assert!(page.body.contains(&summary()), "{}", page.body);
     let reply = browser.again(&bakery.next, Some(theirs), true).await;
     let panel = cart_panel(&reply.body);
-    assert!(panel.contains("€\u{a0}16,00"), "the browser's own 2 loaves: {panel}");
+    assert!(
+        panel.contains("€\u{a0}16,00"),
+        "the browser's own 2 loaves: {panel}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -616,7 +646,10 @@ async fn the_block_is_only_on_an_open_drop_with_an_empty_basket(pool: PgPool) {
         .await
         .unwrap();
     on_range(&mut conn, planned.id, bakery.landbrood, None).await;
-    let html = browser.get(&format!("/drops/{}", planned.id.get())).await.body;
+    let html = browser
+        .get(&format!("/drops/{}", planned.id.get()))
+        .await
+        .body;
     assert!(!shows_block(&html), "planned: {html}");
 
     browser
@@ -625,9 +658,15 @@ async fn the_block_is_only_on_an_open_drop_with_an_empty_basket(pool: PgPool) {
     let html = browser.get(&drop_path(&bakery.next)).await.body;
     assert!(!shows_block(&html), "a basket: {html}");
     let reply = browser.again(&bakery.next, Some(order), true).await;
-    assert_eq!(reply.header("hx-redirect"), format!("{}#mandje", drop_path(&bakery.next)));
+    assert_eq!(
+        reply.header("hx-redirect"),
+        format!("{}#mandje", drop_path(&bakery.next))
+    );
     let html = browser.get(&drop_path(&bakery.next)).await.body;
-    assert!(cart_panel(&html).contains("€\u{a0}6,00"), "unchanged: {html}");
+    assert!(
+        cart_panel(&html).contains("€\u{a0}6,00"),
+        "unchanged: {html}"
+    );
 
     shop.clock.set(ts("2026-11-06T12:00:00Z"));
     let html = browser.get(&drop_path(&bakery.next)).await.body;
@@ -641,7 +680,9 @@ async fn a_basket_of_another_drop_is_replaced_and_said(pool: PgPool) {
     let shop = shop(pool);
     let bakery = bakery(&shop).await;
     let (browser, order) = bought_as_guest(&shop, &bakery, "gast@example.org").await;
-    browser.add(bakery.last.day, bakery.rozijnen, "1", None).await;
+    browser
+        .add(bakery.last.day, bakery.rozijnen, "1", None)
+        .await;
     let html = browser.get(&drop_path(&bakery.next)).await.body;
     assert!(shows_block(&html), "{html}");
     let reply = browser.again(&bakery.next, Some(order), true).await;
@@ -702,14 +743,26 @@ async fn a_signed_in_customer_orders_their_own_last_order_again(pool: PgPool) {
         page.body
     );
     let page = customer
-        .get(&format!("{}?opnieuw={}", drop_path(&bakery.next), theirs.get()))
+        .get(&format!(
+            "{}?opnieuw={}",
+            drop_path(&bakery.next),
+            theirs.get()
+        ))
         .await;
-    assert!(page.body.contains(&summary()), "never theirs: {}", page.body);
+    assert!(
+        page.body.contains(&summary()),
+        "never theirs: {}",
+        page.body
+    );
     assert!(!page.body.contains("5 × Landbrood"), "{}", page.body);
 
     let reply = customer.again(&bakery.next, Some(theirs), true).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert!(cart_panel(&reply.body).contains("€\u{a0}16,00"), "{}", reply.body);
+    assert!(
+        cart_panel(&reply.body).contains("€\u{a0}16,00"),
+        "{}",
+        reply.body
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -717,7 +770,9 @@ async fn a_customer_picks_an_older_order_from_mijn_bestellingen(pool: PgPool) {
     let shop = shop(pool);
     let bakery = bakery(&shop).await;
     let browser = Browser::new(&shop);
-    browser.add(bakery.last.day, bakery.landbrood, "3", Some("5,00")).await;
+    browser
+        .add(bakery.last.day, bakery.landbrood, "3", Some("5,00"))
+        .await;
     let reply = browser.checkout(&bakery.last, "vaste@example.org").await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let older = pay_newest(&shop).await;
@@ -727,7 +782,11 @@ async fn a_customer_picks_an_older_order_from_mijn_bestellingen(pool: PgPool) {
     let list = customer.get("/mijn-bestellingen").await.body;
     for (order, date) in [(older, "za 31 okt"), (newer, "za 31 okt")] {
         for drop in [&bakery.last, &bakery.next] {
-            let href = format!("{}?opnieuw={}#bestel-hetzelfde", drop_path(drop), order.get());
+            let href = format!(
+                "{}?opnieuw={}#bestel-hetzelfde",
+                drop_path(drop),
+                order.get()
+            );
             assert!(list.contains(&href), "{href}: {list}");
         }
         assert!(
@@ -736,30 +795,49 @@ async fn a_customer_picks_an_older_order_from_mijn_bestellingen(pool: PgPool) {
         );
     }
     assert!(
-        list.contains(&dutch_with("account-orders-again-on", &[("date", "za 7 nov")])),
+        list.contains(&dutch_with(
+            "account-orders-again-on",
+            &[("date", "za 7 nov")]
+        )),
         "{list}"
     );
 
     let page = customer
-        .get(&format!("{}?opnieuw={}", drop_path(&bakery.next), older.get()))
+        .get(&format!(
+            "{}?opnieuw={}",
+            drop_path(&bakery.next),
+            older.get()
+        ))
         .await;
     assert!(
-        page.body.contains(&dutch_with(
-            "again-summary",
-            &[("lines", "3 × Landbrood")]
-        )),
+        page.body
+            .contains(&dutch_with("again-summary", &[("lines", "3 × Landbrood")])),
         "{}",
         page.body
     );
     let reply = customer.again(&bakery.next, Some(older), true).await;
-    assert!(cart_panel(&reply.body).contains("€\u{a0}15,00"), "{}", reply.body);
+    assert!(
+        cart_panel(&reply.body).contains("€\u{a0}15,00"),
+        "{}",
+        reply.body
+    );
 
     shop.clock.set(ts("2026-10-30T12:00:00Z"));
     let list = customer.get("/mijn-bestellingen").await.body;
-    let href = format!("{}?opnieuw={}#bestel-hetzelfde", drop_path(&bakery.next), newer.get());
+    let href = format!(
+        "{}?opnieuw={}#bestel-hetzelfde",
+        drop_path(&bakery.next),
+        newer.get()
+    );
     assert!(list.contains(&href), "{list}");
-    assert!(list.contains(&format!(">{}</a>", dutch("account-orders-again"))), "{list}");
-    assert!(!list.contains(&format!("{}?opnieuw", drop_path(&bakery.last))), "{list}");
+    assert!(
+        list.contains(&format!(">{}</a>", dutch("account-orders-again"))),
+        "{list}"
+    );
+    assert!(
+        !list.contains(&format!("{}?opnieuw", drop_path(&bakery.last))),
+        "{list}"
+    );
 
     shop.clock.set(ts("2026-11-06T12:00:00Z"));
     let list = customer.get("/mijn-bestellingen").await.body;
@@ -787,7 +865,10 @@ async fn a_business_customer_sees_nothing(pool: PgPool) {
     let list = customer.get("/mijn-bestellingen").await.body;
     assert!(!list.contains("opnieuw="), "{list}");
     let reply = customer.again(&bakery.next, Some(order), true).await;
-    assert_eq!(reply.header("hx-redirect"), format!("{}#mandje", drop_path(&bakery.next)));
+    assert_eq!(
+        reply.header("hx-redirect"),
+        format!("{}#mandje", drop_path(&bakery.next))
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -800,13 +881,19 @@ async fn an_unpaid_or_refunded_order_is_not_offered(pool: PgPool) {
         .execute(&shop.pool)
         .await
         .unwrap();
-    assert!(!shows_block(&browser.get(&drop_path(&bakery.next)).await.body));
+    assert!(!shows_block(
+        &browser.get(&drop_path(&bakery.next)).await.body
+    ));
 
     let unpaid = Browser::new(&shop);
-    unpaid.add(bakery.last.day, bakery.rozijnen, "1", None).await;
+    unpaid
+        .add(bakery.last.day, bakery.rozijnen, "1", None)
+        .await;
     let reply = unpaid.checkout(&bakery.last, "nieuw@example.org").await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
-    assert!(!shows_block(&unpaid.get(&drop_path(&bakery.last)).await.body));
+    assert!(!shows_block(
+        &unpaid.get(&drop_path(&bakery.last)).await.body
+    ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -853,10 +940,14 @@ async fn the_charity_choice_of_last_time_is_the_default(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     pay_newest(&shop).await;
 
-    let before = browser.get(&format!("/drops/{}/afrekenen", next.day.get())).await;
+    let before = browser
+        .get(&format!("/drops/{}/afrekenen", next.day.get()))
+        .await;
     assert_eq!(before.status, StatusCode::SEE_OTHER, "no basket yet");
     browser.again(&next, None, true).await;
-    let checkout = browser.get(&format!("/drops/{}/afrekenen", next.day.get())).await;
+    let checkout = browser
+        .get(&format!("/drops/{}/afrekenen", next.day.get()))
+        .await;
     assert!(
         checkout
             .body

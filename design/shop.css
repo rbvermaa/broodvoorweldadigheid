@@ -1076,7 +1076,7 @@
 
 .shop .order-row {
   display: grid;
-  grid-template-columns: minmax(0, auto) max-content;
+  grid-template-columns: [start] minmax(0, auto) max-content [end];
   align-items: center;
   gap: var(--space-1) var(--space-4);
   padding: var(--space-3) var(--space-4);
@@ -1101,7 +1101,7 @@
 .shop .order-row-again {
   display: flex;
   flex-wrap: wrap;
-  grid-column: 1 / -1;
+  grid-column: start / end;
   gap: var(--space-1) var(--space-4);
 }
 
@@ -1189,7 +1189,7 @@
   }
 
   .shop .order-row > .order-row-again {
-    grid-row: 2;
+    grid-row: auto;
     grid-column: number / row-end;
   }
 

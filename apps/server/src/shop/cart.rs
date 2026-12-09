@@ -188,16 +188,7 @@ async fn check(
     product: ProductId,
     form: &HashMap<String, String>,
 ) -> Result<Result<Change, String>, Box<Response>> {
-    let qty = form
-        .get(&format!("aantal-{}", product.get()))
-        .map(|q| q.trim())
-        .unwrap_or_default()
-        .parse::<u32>()
-        .unwrap_or(u32::MAX);
-    let chosen = match form.get(&format!("prijs-{}", product.get())) {
-        Some(raw) => parse_euros(raw),
-        None => None,
-    };
+    let (qty, chosen) = typed(form, product);
     check_line(conn, state, drop, product, qty, chosen).await
 }
 

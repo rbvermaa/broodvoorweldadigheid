@@ -515,7 +515,10 @@ mod tests {
         let mut shop = Shop::new();
         shop.products[0].approval = None;
         shop.products[1].active = false;
-        let plan = shop.plan(&[line(LANDBROOD, 1, 600, Some(600)), line(ROZIJNEN, 1, 450, None)]);
+        let plan = shop.plan(&[
+            line(LANDBROOD, 1, 600, Some(600)),
+            line(ROZIJNEN, 1, 450, None),
+        ]);
         assert!(plan.lines.is_empty());
         assert_eq!(
             plan.skipped,
@@ -530,7 +533,10 @@ mod tests {
     fn a_sold_out_bread_is_skipped() {
         let mut shop = Shop::new();
         shop.stock = vec![left(LANDBROOD, 0), unlimited(ROZIJNEN)];
-        let plan = shop.plan(&[line(LANDBROOD, 2, 600, Some(600)), line(ROZIJNEN, 1, 450, None)]);
+        let plan = shop.plan(&[
+            line(LANDBROOD, 2, 600, Some(600)),
+            line(ROZIJNEN, 1, 450, None),
+        ]);
         assert_eq!(plan.skipped, [Skipped::SoldOut(LANDBROOD)]);
         assert_eq!(plan.lines.len(), 1);
         assert!(plan.lowered.is_empty());
@@ -540,7 +546,10 @@ mod tests {
     fn pieces_are_capped_by_the_stock_and_the_order_maximum() {
         let mut shop = Shop::new();
         shop.stock = vec![left(LANDBROOD, 3), unlimited(ROZIJNEN)];
-        let plan = shop.plan(&[line(LANDBROOD, 5, 600, Some(600)), line(ROZIJNEN, 20, 450, None)]);
+        let plan = shop.plan(&[
+            line(LANDBROOD, 5, 600, Some(600)),
+            line(ROZIJNEN, 20, 450, None),
+        ]);
         assert_eq!(
             plan.lowered,
             [
@@ -564,10 +573,7 @@ mod tests {
 
     #[test]
     fn lines_of_one_product_count_together() {
-        let plan = Shop::new().plan(&[
-            line(ROZIJNEN, 1, 450, None),
-            line(ROZIJNEN, 2, 450, None),
-        ]);
+        let plan = Shop::new().plan(&[line(ROZIJNEN, 1, 450, None), line(ROZIJNEN, 2, 450, None)]);
         assert_eq!(plan.lines.len(), 1);
         assert_eq!(plan.lines[0].qty, 3);
     }

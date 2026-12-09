@@ -473,7 +473,6 @@ async fn again_links(
     Ok(links)
 }
 
-
 async fn logout(State(state): State<AppState>, session: Session) -> Response {
     if let Err(error) = customer_session::sign_out(&state, &session).await {
         return server_error(&state, &error);

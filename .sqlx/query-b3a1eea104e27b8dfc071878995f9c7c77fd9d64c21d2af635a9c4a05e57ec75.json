@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id, array_agg(l.product_id ORDER BY l.id) AS \"products!\"\n        FROM \"order\" o JOIN order_line l ON l.order_id = o.id\n        JOIN customer c ON c.id = o.customer_id\n        WHERE o.customer_id = $1\n            AND o.status IN ('paid', 'confirmed', 'picked_up')\n            AND o.payment_mode = 'online'\n            AND c.erased_at IS NULL\n            AND NOT EXISTS (SELECT 1 FROM business_account b WHERE b.customer_id = $1)\n            AND COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p\n                WHERE p.order_id = o.id), 0) < o.total_cents\n        GROUP BY o.id\n        ORDER BY max(o.created_at) DESC, o.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "products!",
+        "type_info": "Int8Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "b3a1eea104e27b8dfc071878995f9c7c77fd9d64c21d2af635a9c4a05e57ec75"
+}
