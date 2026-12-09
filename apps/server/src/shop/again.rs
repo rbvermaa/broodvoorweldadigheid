@@ -130,14 +130,24 @@ async fn plan(
     Ok((plan, shelf))
 }
 
-/// Whether "Bestel hetzelfde" with `earlier` would put anything in the basket of `drop`.
-pub(crate) async fn fills(
+/// The products of `drop` that "Bestel hetzelfde" can put in a basket now.
+pub(crate) async fn orderable(
     state: &AppState,
     conn: &mut PgConnection,
     drop: &PublicDrop,
-    earlier: &Order,
-) -> Result<bool, Error> {
-    Ok(!plan(state, conn, drop, earlier).await?.0.lines.is_empty())
+) -> Result<Vec<ProductId>, Error> {
+    let menu = cart::menu_ids(drop);
+    let shelf = cart::load_products(conn, menu.clone()).await?;
+    let clock = state.clock.as_ref();
+    let stock = range::availability(conn, drop.bake_day_id, &Orders::new(clock)).await?;
+    Ok(Offer {
+        products: &shelf.products,
+        kitchen: &shelf.kitchen,
+        menu: &menu,
+        stock: &stock,
+        max_qty: SHOP_MAX_QTY,
+    }
+    .orderable())
 }
 
 fn name(shelf: &Shelf, id: ProductId) -> Option<String> {

@@ -1014,3 +1014,37 @@ async fn clearing_the_remembered_details_also_clears_the_choices_of_last_time(po
         "the choices are gone"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_htmx_add_takes_the_block_away(pool: PgPool) {
+    let shop = shop(pool);
+    let bakery = bakery(&shop).await;
+    let (browser, _) = bought_as_guest(&shop, &bakery, "gast@example.org").await;
+    let id = bakery.landbrood.get().to_string();
+    let qty = format!("aantal-{id}");
+    let price = format!("prijs-{id}");
+    let reply = browser
+        .post(
+            &format!("/drops/{}/mandje", bakery.next.day.get()),
+            &[("product", &id), (&qty, "1"), (&price, "6,00")],
+            true,
+            true,
+        )
+        .await;
+    assert!(
+        reply
+            .body
+            .contains("<div id=\"bestel-hetzelfde\" hx-swap-oob=\"true\"></div>"),
+        "{}",
+        reply.body
+    );
+    let reply = browser
+        .post(
+            &format!("/drops/{}/mandje", bakery.next.day.get()),
+            &[("product", &id), (&qty, "0")],
+            true,
+            true,
+        )
+        .await;
+    assert!(!reply.body.contains("bestel-hetzelfde"), "{}", reply.body);
+}

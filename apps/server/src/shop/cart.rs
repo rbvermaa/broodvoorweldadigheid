@@ -31,6 +31,8 @@ struct CartUpdate<'a> {
     /// The other products on the menu, whose notes from earlier changes go.
     others: Vec<i64>,
     tile: Option<components::Product>,
+    /// The basket of this drop holds something, so "Bestel hetzelfde" goes.
+    hide_again: bool,
 }
 
 /// Catalog products, and the kitchen-wide may-contain list that every product shows and
@@ -423,6 +425,7 @@ pub async fn update(
         }
         _ => Some(answer.message),
     };
+    let hide_again = cart.as_ref().is_some_and(|c| !c.is_empty());
     let menu = menu_ids(&drop);
     match view(
         &state,
@@ -448,6 +451,7 @@ pub async fn update(
                     .filter(|id| *id != product.get())
                     .collect(),
                 tile,
+                hide_again,
             },
         ),
         Err(err) => server_error(&state, "cannot build the cart", &err),

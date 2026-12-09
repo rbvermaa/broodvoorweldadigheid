@@ -84,6 +84,40 @@ pub struct Offer<'a> {
     pub max_qty: u32,
 }
 
+impl Offer<'_> {
+    /// The catalog product, if it can be ordered on this drop now, stock aside.
+    fn product(&self, id: ProductId) -> Option<&Product> {
+        self.products
+            .iter()
+            .find(|p| p.id == id)
+            .filter(|p| p.active && p.sold_online && p.allergens_approved(self.kitchen))
+            .filter(|_| self.menu.contains(&id))
+    }
+
+    /// Most pieces of `id` one order can take now.
+    fn cap(&self, id: ProductId) -> u32 {
+        let left = self
+            .stock
+            .iter()
+            .find(|a| a.product_id == id)
+            .map_or(Remaining::Unlimited, |a| a.remaining);
+        match left {
+            Remaining::Pieces(n) => n.min(self.max_qty),
+            Remaining::Unlimited => self.max_qty,
+        }
+    }
+
+    /// The products of the menu that [`plan`] would put in a basket now.
+    #[must_use]
+    pub fn orderable(&self) -> Vec<ProductId> {
+        self.menu
+            .iter()
+            .copied()
+            .filter(|id| self.product(*id).is_some() && self.cap(*id) > 0)
+            .collect()
+    }
+}
+
 /// Maps the lines of an earlier order onto `offer`, in the order of the earlier lines.
 /// A product that cannot be ordered now is skipped; the pieces are capped by the stock
 /// and `max_qty`. A pay-what-you-want line keeps the price the customer chose last time
@@ -99,25 +133,11 @@ pub fn plan(earlier: &[OrderLine], offer: &Offer<'_>) -> Plan {
     }
     let mut plan = Plan::default();
     for (product_id, wanted, line) in wanted {
-        let Some(product) = offer
-            .products
-            .iter()
-            .find(|p| p.id == product_id)
-            .filter(|p| p.active && p.sold_online && p.allergens_approved(offer.kitchen))
-            .filter(|_| offer.menu.contains(&product_id))
-        else {
+        let Some(product) = offer.product(product_id) else {
             plan.skipped.push(Skipped::NotBaked(product_id));
             continue;
         };
-        let left = offer
-            .stock
-            .iter()
-            .find(|a| a.product_id == product_id)
-            .map_or(Remaining::Unlimited, |a| a.remaining);
-        let cap = match left {
-            Remaining::Pieces(n) => n.min(offer.max_qty),
-            Remaining::Unlimited => offer.max_qty,
-        };
+        let cap = offer.cap(product_id);
         if cap == 0 {
             plan.skipped.push(Skipped::SoldOut(product_id));
             continue;
@@ -571,6 +591,21 @@ mod tests {
             plan.lines.iter().map(|l| l.qty).collect::<Vec<_>>(),
             [3, 12]
         );
+    }
+
+    #[test]
+    fn orderable_is_what_a_plan_would_take() {
+        let mut shop = Shop::new();
+        shop.products[1].approval = None;
+        shop.stock = vec![left(LANDBROOD, 0), unlimited(ROZIJNEN), left(SPELT, 2)];
+        let offer = Offer {
+            products: &shop.products,
+            kitchen: &shop.kitchen,
+            menu: &shop.menu,
+            stock: &shop.stock,
+            max_qty: 12,
+        };
+        assert_eq!(offer.orderable(), [SPELT]);
     }
 
     #[test]

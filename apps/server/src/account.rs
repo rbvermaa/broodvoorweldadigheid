@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Form, Router};
 use bakedays::PublicStatus;
 use bakedays::calendar::PublicDrop;
-use domain::{CustomerId, OrderId};
+use domain::{CustomerId, OrderId, ProductId};
 use i18n::FluentArgs;
 use notify::{Composer, LoginLink};
 use orders::OrderStatus;
@@ -435,33 +435,20 @@ async fn again_links(
     if candidates.is_empty() {
         return Ok(HashMap::new());
     }
-    let open: Vec<PublicDrop> = crate::shop::coming(state, conn)
-        .await?
-        .into_iter()
-        .filter(|drop| drop.status == PublicStatus::Open)
-        .collect();
+    let mut open: Vec<(PublicDrop, Vec<ProductId>)> = Vec::new();
+    for drop in crate::shop::coming(state, conn).await? {
+        if drop.status == PublicStatus::Open {
+            let orderable = crate::shop::orderable_again(state, conn, &drop).await?;
+            open.push((drop, orderable));
+        }
+    }
     let mut links = HashMap::new();
     for (order, products) in candidates {
-        let mut drops: Vec<&PublicDrop> = Vec::new();
-        let mut earlier = None;
-        for drop in &open {
-            let on_menu = drop
-                .menu
-                .iter()
-                .flatten()
-                .any(|item| products.contains(&item.product_id));
-            if !on_menu {
-                continue;
-            }
-            if earlier.is_none() {
-                earlier = orders::again::own_order(conn, customer, order).await?;
-            }
-            if let Some(earlier) = &earlier
-                && crate::shop::fills_again(state, conn, drop, earlier).await?
-            {
-                drops.push(drop);
-            }
-        }
+        let drops: Vec<&PublicDrop> = open
+            .iter()
+            .filter(|(_, orderable)| products.iter().any(|id| orderable.contains(id)))
+            .map(|(drop, _)| drop)
+            .collect();
         let several = drops.len() > 1;
         let mut list = Vec::with_capacity(drops.len());
         for drop in drops {
