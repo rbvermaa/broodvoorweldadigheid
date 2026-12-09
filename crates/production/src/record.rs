@@ -160,34 +160,7 @@ impl Change {
     }
 }
 
-/// A temperature as typed, in tenths of a degree: one decimal with a comma or a dot, a
-/// minus sign allowed, and `°C` or `°` after it ignored. `None` when it does not read.
-#[must_use]
-pub fn parse_temp(input: &str) -> Option<i32> {
-    let input = input.trim();
-    let input = input
-        .strip_suffix("°C")
-        .or_else(|| input.strip_suffix('°'))
-        .unwrap_or(input)
-        .trim_end();
-    let (negative, input) = match input.strip_prefix(['-', '−']) {
-        Some(rest) => (true, rest),
-        None => (false, input),
-    };
-    let digits = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
-    let (whole, tenths) = match input.split_once([',', '.']) {
-        None => (input, 0),
-        Some((whole, fraction)) if fraction.len() == 1 && digits(fraction) => {
-            (whole, fraction.parse::<i32>().ok()?)
-        }
-        Some(_) => return None,
-    };
-    if !digits(whole) {
-        return None;
-    }
-    let value = whole.parse::<i32>().ok()? * 10 + tenths;
-    Some(if negative { -value } else { value })
-}
+pub use domain::dough_temp::parse_temp;
 
 /// The bulk time from its hours and minutes as typed: both empty is no time, an empty part
 /// is 0. `None` when a part does not read or the minutes are 60 or more.

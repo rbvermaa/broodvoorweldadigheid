@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use db::audit::{self, Actor};
 use domain::{
-    BatchId, Clock, DoughLoss, IngredientId, ProductId, RecipeId, RecipeVersionId, StaffUserId,
+    BatchId, Clock, DoughLoss, DoughTarget, IngredientId, ProductId, RecipeId, RecipeVersionId,
+    StaffUserId,
 };
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
@@ -47,6 +48,8 @@ pub struct Recipe {
     pub dough_loss: Option<DoughLoss>,
     /// What a preferment is built with on top of what the doughs use (ADR 0071).
     pub build_extra: Option<BuildExtra>,
+    /// The dough temperature to aim for after mixing; `None` follows the bakery's (ADR 0072).
+    pub dough_target: Option<DoughTarget>,
 }
 
 /// How a recipe shows on the ingredient list of a recipe that uses it (F17, ADR 0046).
@@ -160,6 +163,7 @@ struct RecipeRow {
     dough_loss_pct_x1000: Option<i32>,
     build_extra_g: Option<i32>,
     build_extra_pct_x1000: Option<i32>,
+    dough_target_tenths_c: Option<i32>,
 }
 
 impl TryFrom<RecipeRow> for Recipe {
@@ -188,6 +192,13 @@ impl TryFrom<RecipeRow> for Recipe {
                 })
                 .transpose()?,
             build_extra: build_extra(row.build_extra_g, row.build_extra_pct_x1000)?,
+            dough_target: row
+                .dough_target_tenths_c
+                .map(|tenths| {
+                    DoughTarget::from_tenths(i64::from(tenths))
+                        .ok_or_else(|| Error::Corrupt("recipe.dough_target_tenths_c".to_owned()))
+                })
+                .transpose()?,
         })
     }
 }
@@ -331,7 +342,7 @@ pub async fn change(
         RecipeRow,
         "UPDATE recipe SET name = $2, kind = $3 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         id.get(),
         input.name.trim(),
         input.kind.code(),
@@ -351,7 +362,7 @@ pub async fn get(conn: &mut PgConnection, id: RecipeId) -> Result<Recipe, Error>
     sqlx::query_as!(
         RecipeRow,
         "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c
         FROM recipe WHERE id = $1",
         id.get(),
     )
@@ -381,7 +392,7 @@ pub async fn set_label(
         RecipeRow,
         "UPDATE recipe SET label_compound = $2, label_name = $3 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         id.get(),
         setting.compound,
         name,
@@ -416,7 +427,7 @@ pub async fn set_dough_per_piece(
         RecipeRow,
         "UPDATE recipe SET dough_g_per_piece = $2 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         id.get(),
         grams,
     )
@@ -440,9 +451,33 @@ pub async fn set_dough_loss(
         RecipeRow,
         "UPDATE recipe SET dough_loss_pct_x1000 = $2 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         id.get(),
         loss.map(|loss| i32::from(loss.thousandths())),
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::NotFound)?
+    .try_into()
+}
+
+/// Sets the recipe's own dough temperature to aim for, or clears it so the bakery's counts
+/// (ADR 0072).
+///
+/// # Errors
+/// [`Error::NotFound`].
+pub async fn set_dough_target(
+    conn: &mut PgConnection,
+    id: RecipeId,
+    target: Option<DoughTarget>,
+) -> Result<Recipe, Error> {
+    sqlx::query_as!(
+        RecipeRow,
+        "UPDATE recipe SET dough_target_tenths_c = $2 WHERE id = $1
+        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
+        id.get(),
+        target.map(DoughTarget::tenths),
     )
     .fetch_optional(conn)
     .await?
@@ -474,7 +509,7 @@ pub async fn set_build_extra(
         RecipeRow,
         "UPDATE recipe SET build_extra_g = $2, build_extra_pct_x1000 = $3 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         id.get(),
         stored(grams)?,
         stored(pct)?,
@@ -577,7 +612,7 @@ pub async fn compound_names(conn: &mut PgConnection) -> Result<HashMap<RecipeId,
     let rows = sqlx::query_as!(
         RecipeRow,
         "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c
         FROM recipe",
     )
     .fetch_all(conn)
@@ -600,6 +635,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> 
     let rows = sqlx::query!(
         r#"SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,
             r.dough_g_per_piece, r.dough_loss_pct_x1000, r.build_extra_g, r.build_extra_pct_x1000,
+            r.dough_target_tenths_c,
             v.version AS "current_version?",
             coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),
                 '{}') AS "products!"
@@ -625,6 +661,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<RecipeSummary>, Error> 
                     dough_loss_pct_x1000: row.dough_loss_pct_x1000,
                     build_extra_g: row.build_extra_g,
                     build_extra_pct_x1000: row.build_extra_pct_x1000,
+                    dough_target_tenths_c: row.dough_target_tenths_c,
                 }
                 .try_into()?,
                 current_version: row.current_version,
@@ -1782,7 +1819,7 @@ pub async fn set_current(
         RecipeRow,
         "UPDATE recipe SET current_version_id = $2 WHERE id = $1
         RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,
-            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000",
+            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c",
         recipe_id.get(),
         id.get(),
     )

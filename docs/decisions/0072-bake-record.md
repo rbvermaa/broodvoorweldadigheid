@@ -22,3 +22,16 @@ day has to be in front of the baker on the next.
 | The recipe page shows the latest "Next time" note of any batch of the recipe in its aside, with a link to the batch | The recipe page is where the next bake is planned |
 | The journal (ADR 0058) gets a line "Batch 261205-2 (Desembrood): turned out good; next time: …" when a record gets a result or a "Next time" note: one line per batch per day, at the last such change, with that day's last values, from the audit log | "Next time" saves while typing; one line a day keeps the journal readable. Temperatures and cleared values make no line |
 | No customer data: the privacy erase (ADR 0031) is not affected | Only staff write it; the audit actor is a staff id, as for adjustments |
+
+**Water temperature** (added 2026-12-09). A baker's review: the record says how warm the
+dough came out, but not what water to use to get it right.
+
+| Choice | Why |
+|---|---|
+| A "Water temperature" card under the bake record: water = target × 3 − (room + flour + friction), × 4 and + preferment when the dough has a preferment line or a starter ingredient. "Use water at 37 °C", rounded half up to whole degrees, with the sum under it ("3 × 25 − (20 + 18 + 0) = 37") | The usual bakers' rule (Hamelman): the factor counts the temperatures that meet in the dough, water included, so with everything at the target the water is at the target too. The sum shows where the number comes from. `domain::dough_temp` computes in tenths of a degree, no floats |
+| Below 2 °C: "use ice water, or cool the flour". Above 45 °C: the water would harm the starter, so the target is out of reach this way. Neither offers "Use this" | Tap water does not go colder, and hotter water is no answer |
+| Opens with the target from the recipe, else the bakery's (Settings, default 25 °C); the room from the record, else the journal's kitchen temperature (ADR 0057); flour and preferment empty, meaning "same as the room"; the friction from Settings (default 0, for mixing by hand) | Filled in from what is known, so most days only a glance is needed. Unlike the record's room field (above), nothing here looks saved: the card says nothing is stored |
+| A GET form on the batch page; htmx swaps only the answer while typing. Nothing is stored | Works without JavaScript, needs no route, no CSRF and no migration of the record |
+| "Use this" posts the whole degrees to the record's water field route (ADR 0056), so it saves and audits like typing it | One small form, no new route |
+| `company.dough_target_tenths_c` (15.0 to 35.0 °C, default 25.0) and `company.mixing_friction_tenths_c` (0 to 30.0, default 0) on the settings page; `recipe.dough_target_tenths_c`, optional, on the recipe page (not for a preferment), wins when set | As the dough loss (ADR 0071): one number for the bakery, a recipe may differ. Friction belongs to the mixer, not the recipe |
+| Friction is subtracted with the temperatures but does not count in the factor, as in the books. The bakery finds its number from one machine mix: dough temperature × 3 (or 4) − (room + flour [+ preferment] + water) | A book's friction factor carries over, as long as it is in °C; measuring it once with the bakery's own mixer is better |

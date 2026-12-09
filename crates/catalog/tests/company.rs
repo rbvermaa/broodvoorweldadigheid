@@ -336,6 +336,36 @@ async fn the_dough_loss_is_zero_until_set_within_0_to_10_percent(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_dough_target_is_25_and_friction_0_until_set(mut conn: PoolConnection<Postgres>) {
+    use domain::{DoughTarget, Friction};
+    assert_eq!(
+        company::dough_target(&mut conn).await.unwrap(),
+        DoughTarget::DEFAULT
+    );
+    assert_eq!(
+        company::mixing_friction(&mut conn).await.unwrap(),
+        Friction::NONE
+    );
+    let target = DoughTarget::from_tenths(265).unwrap();
+    let friction = Friction::from_tenths(45).unwrap();
+    company::set_dough_target(&mut conn, target).await.unwrap();
+    company::set_mixing_friction(&mut conn, friction)
+        .await
+        .unwrap();
+    assert_eq!(company::dough_target(&mut conn).await.unwrap(), target);
+    assert_eq!(company::mixing_friction(&mut conn).await.unwrap(), friction);
+    for (sql, value) in [
+        ("UPDATE company SET dough_target_tenths_c = $1", 149),
+        ("UPDATE company SET dough_target_tenths_c = $1", 351),
+        ("UPDATE company SET mixing_friction_tenths_c = $1", -1),
+        ("UPDATE company SET mixing_friction_tenths_c = $1", 301),
+    ] {
+        let refused = sqlx::query(sql).bind(value).execute(&mut *conn).await;
+        assert!(refused.is_err(), "the database refuses {value} for {sql}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn every_kitchen_approval_is_logged_and_a_refused_one_is_not(
     mut conn: PoolConnection<Postgres>,
 ) {

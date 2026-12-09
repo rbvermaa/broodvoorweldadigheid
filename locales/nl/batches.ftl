@@ -175,3 +175,28 @@ batch-last-bulk = Bulkrijs
 batch-last-result = Resultaat
 batch-last-next-time = Volgende keer
 batch-last-link = Open die batch
+
+# Batch page: the water temperature helper (ADR 0072)
+batch-water-title = Watertemperatuur
+batch-water-hint = Welk water je gebruikt zodat het deeg op temperatuur uit de menger komt. Hier wordt niets opgeslagen.
+batch-water-target = Gewenste deegtemperatuur (°C)
+batch-water-target-hint = Van het recept, of anders uit Instellingen.
+batch-water-room = Ruimtetemperatuur (°C)
+batch-water-flour = Meeltemperatuur (°C)
+batch-water-preferment = Temperatuur voordeeg (°C)
+batch-water-same-as-room = Leeg: zelfde als de ruimte.
+batch-water-friction = Wrijving (°C)
+batch-water-friction-hint = Wat de menger toevoegt; 0 als je met de hand mengt. Uit Instellingen.
+batch-water-work-out = Uitrekenen
+# $temp: 31
+batch-water-result = Gebruik water van { $temp } °C.
+# $factor: 3, $target: 25, $parts: 21 + 21 + 24 + 0, $water: 9
+batch-water-how = { $factor } × { $target } − ({ $parts }) = { $water }
+batch-water-ice = Zo koud wordt kraanwater niet: gebruik ijswater, of koel het meel.
+batch-water-too-hot = Zulk heet water schaadt het zuurdesem, dus zo haal je de temperatuur niet. Verwarm het meel of de ruimte, of mik lager en geef de bulkrijs meer tijd.
+batch-water-use = Gebruik dit
+batch-water-room-needed = Vul de ruimtetemperatuur in om de watertemperatuur te zien.
+# $field: Ruimtetemperatuur (°C), $error: Vul een temperatuur in van -5 tot 60 °C, zoals 24,5.
+batch-water-field-error = { $field }: { $error }
+batch-water-error-target = Vul een temperatuur in van 15 tot 35 °C.
+batch-water-error-friction = Vul een getal in van 0 tot 30.
