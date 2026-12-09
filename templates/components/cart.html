@@ -20,7 +20,7 @@
 {% call t::table(cart.lines) %}{% endcall %}
 <p class="cart-total"><span>{{ layout.t("cart-total")? }}</span>{% call p::price(cart.total_cents) %}{% endcall %}</p>
 {%- for slice in cart.slices %}
-<form class="cart-actions" method="post" action="{{ cart.action }}" hx-post="{{ cart.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit">
+<form class="cart-actions" method="post" action="{{ cart.action }}" hx-post="{{ cart.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit" hx-sync="this:replace">
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}

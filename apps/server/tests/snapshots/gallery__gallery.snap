@@ -705,7 +705,7 @@ expression: without_asset_hashes(&gallery_html(&state))
 <p class="cart-total"><span>Totaal</span>
 <span class="price">€ 13,00</span>
 </p>
-<form class="cart-actions" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit">
+<form class="cart-actions" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit" hx-sync="this:replace">
 <input type="hidden" name="_csrf" value="test-token">
 <input type="hidden" name="product" value="1">
 <input type="hidden" name="snijden" value="ja">
