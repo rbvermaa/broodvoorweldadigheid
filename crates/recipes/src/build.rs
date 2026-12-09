@@ -160,7 +160,7 @@ impl Build {
     /// What to build: use plus keep.
     #[must_use]
     pub fn build_g(&self) -> u64 {
-        self.use_g + self.keep_g()
+        self.use_g.saturating_add(self.keep_g())
     }
 }
 

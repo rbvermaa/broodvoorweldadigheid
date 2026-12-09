@@ -1190,6 +1190,19 @@ async fn a_spare_piece_is_an_extra_that_needs_dough(pool: PgPool) {
         .get(&format!("/staff/bake-days/{}/production", b.day.get()))
         .await;
     production.shows(&english("production-extra-spare"));
+    let sum_row = production
+        .text
+        .split("<tr>")
+        .find(|row| row.starts_with(&format!("<td>{}</td>", english("production-sum"))))
+        .expect("sum row");
+    let sums: Vec<u64> = sum_row
+        .split("<td class=\"table-number\">")
+        .skip(1)
+        .map(|cell| cell.split('<').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(sums.len(), 7, "{sum_row}");
+    assert_eq!(sums[4], 1, "the spare is in the sum row");
+    assert_eq!(sums[6], sums[..6].iter().sum::<u64>(), "{sum_row}");
     baker.get(&list_path(b.day)).await.shows(&english_with(
         "batches-unbatched",
         &[("product", "Desem wit"), ("n", "26")],

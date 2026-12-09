@@ -127,6 +127,7 @@ fn production_table(state: &AppState, list: &ProductionList) -> Table {
             sum.freezer += p.extras.freezer;
             sum.sumup += p.extras.sumup;
             sum.samples += p.extras.samples;
+            sum.spare += p.extras.spare;
             sum.other += p.extras.other;
             let mut row = vec![Cell::text(p.name.clone()), Cell::number(count(p.ordered))];
             row.extend(Purpose::ALL.map(|purpose| Cell::number(count(p.extras.get(purpose)))));

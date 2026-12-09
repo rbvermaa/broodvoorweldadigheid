@@ -48,3 +48,7 @@ Open:
   into flour and water on the shopping list.
 - Extras are still not refused after mixing (ADR 0042), so a spare added late shows as in
   no batch.
+- Two versions of one preferment on the same Bread Drop (a batch on the old version, a
+  dough on the new) are built as two, so a fixed extra counts twice. The batch page shows
+  the keep of that batch alone, so with a percentage its keeps can differ by a gram from
+  the shopping list's.
