@@ -107,7 +107,7 @@ pub fn health_ok(body: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(body).is_ok_and(|health| health["status"] == "ok")
 }
 
-/// The home page answered 200 and stored a session: the server saves the session before it
+/// The answer is 200 and comes with a stored session: the server saves the session before it
 /// responds, so a missing `http_session` table would give a 500.
 pub fn session_ok(stdout: &str) -> bool {
     parse_curl(stdout).is_some_and(|(status, headers)| {
@@ -297,8 +297,9 @@ impl Stack {
         }
     }
 
-    /// Prints the response headers, then the status code on its own last line.
-    pub fn curl_headers(&self, host: &str, path: &str) -> Step {
+    /// Posts to `path` as a browser does from one of the site's own pages. Prints the response
+    /// headers, then the status code on its own last line.
+    pub fn curl_post_headers(&self, host: &str, path: &str) -> Step {
         let port = self.options.https_port;
         Step {
             program: "curl",
@@ -311,6 +312,10 @@ impl Stack {
                 self.ca_file().display().to_string(),
                 "--resolve".into(),
                 format!("{host}:{port}:127.0.0.1"),
+                "--request".into(),
+                "POST".into(),
+                "--header".into(),
+                "Sec-Fetch-Site: same-origin".into(),
                 "--dump-header".into(),
                 "-".into(),
                 "--output".into(),
@@ -480,15 +485,19 @@ fn expect(stack: &Stack, host: &str, path: &str, body_ok: fn(&str) -> bool) -> R
     }
 }
 
+/// Asks for passkey sign-in options, as the sign-in page does when it shows: that is the
+/// first thing a visitor does that needs a session.
+const SESSION_PATH: &str = "/staff/login/passkey/options";
+
 fn expect_session(stack: &Stack) -> Result<(), String> {
-    let output = execute(stack, &stack.curl_headers("localhost", "/"))?;
+    let output = execute(stack, &stack.curl_post_headers("localhost", SESSION_PATH))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if session_ok(&stdout) {
-        println!("compose-smoke: https://localhost/ -> 200 with a session cookie");
+        println!("compose-smoke: https://localhost{SESSION_PATH} -> 200 with a session cookie");
         Ok(())
     } else {
         Err(format!(
-            "https://localhost/: expected 200 and a session cookie, got {stdout:?}"
+            "https://localhost{SESSION_PATH}: expected 200 and a session cookie, got {stdout:?}"
         ))
     }
 }

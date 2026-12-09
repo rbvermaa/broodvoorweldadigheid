@@ -44,6 +44,17 @@ batch-line-none = —
 # $name: Desem, $n: 2
 batch-sub = { $name } versie { $n }
 batch-totals-caption = Per ingrediënt
+# Alles al opgemaakt: $net 10.800, $pieces 12 ($n is hetzelfde getal), $pct 1,5, $total 10.962
+batch-dough-loss = { $net } g voor { $n ->
+    [one] 1 stuk
+   *[other] { $pieces } stuks
+} + { $pct }% verlies = { $total } g
+batch-builds-caption = Voordegen om aan te maken
+batch-build-preferment = Voordeeg
+batch-build-build = Aanmaken
+batch-build-use = In dit deeg
+batch-build-keep = Overhouden
+batch-builds-note = Het deeg krijgt precies wat de regels zeggen; wat je overhoudt komt erbovenop. Maak een vaste extra hoeveelheid één keer per Bread Drop aan, ook als meer batches hetzelfde voordeeg gebruiken.
 batch-no-lines = Alle regels staan op 0%. Er valt niets af te wegen.
 batch-adjust-title = Aanpassen
 batch-adjust-hint = Pas percentages en stuks aan; de grammen rekenen meteen mee. 0% laat een regel weg.

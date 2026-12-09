@@ -6,6 +6,16 @@
 <span class="price">{{ layout.money(cents) }}</span>
 {% endmacro %}
 
+{# A tile's price. For a pay-what-you-want product (F4b) it is the suggested price and is
+   labelled so; `choose = false` leaves out the line that the form's price field says. #}
+{% macro tile_price(product, choose = true) %}
+{%- if product.pay_what_you_want %}
+<p class="price-suggested"><span class="price-note">{{ layout.t("product-price-suggested")? }}</span> <span class="price">{{ layout.money(product.price_cents) }}</span>{% if choose %} <span class="price-note">{{ layout.t("product-price-choose")? }}</span>{% endif %}</p>
+{%- else %}
+<span class="price">{{ layout.money(product.price_cents) }}</span>
+{%- endif %}
+{% endmacro %}
+
 {% macro allergen_badge(code, may_contain = false) %}
 <li class="allergen-badge{% if may_contain %} allergen-badge-may{% endif %}">{{ layout.allergen_icon(code)? }}<span>{{ layout.allergen(code)? }}</span></li>
 {% endmacro %}
@@ -55,11 +65,11 @@
 {%- endif %}
 {%- if !buy %}
 <div class="product-buy">
-{% call price(product.price_cents) %}{% endcall %}
+{% call tile_price(product) %}{% endcall %}
 </div>
 {%- else if product.sold_out %}
 <div class="product-buy">
-{% call price(product.price_cents) %}{% endcall %}
+{% call tile_price(product, false) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
 {%- else %}
@@ -73,14 +83,14 @@
 {% call f::field("money", order.price_name(), layout.t("product-your-price")?, value = choice.value, hint = choice.hint) %}{% endcall %}
 {%- endif %}
 <div class="product-buy">
-{% call price(product.price_cents) %}{% endcall %}
+{% call tile_price(product, false) %}{% endcall %}
 {% call f::stepper(order.qty_name(), layout.t("product-qty")?, value = order.qty, max = product.max_qty(), error = order.error, about = product.name) %}{% endcall %}
 </div>
 {% call b::button(layout.t("product-add")?, kind = "submit") %}{% endcall %}
 </form>
 {%- else %}
 <div class="product-buy">
-{% call price(product.price_cents) %}{% endcall %}
+{% call tile_price(product) %}{% endcall %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
 {%- endif %}

@@ -31,7 +31,23 @@
     align: (left, left, right),
     stroke: 0.5pt,
     table.header(strong(l.recipe), strong(l.products), strong(l.amount)),
-    ..data.doughs.map(d => (d.name, d.products, d.amount)).flatten(),
+    ..data.doughs.map(d => (
+      d.name,
+      if d.loss == "" { d.products } else { [#d.products #linebreak() #d.loss] },
+      d.amount,
+    )).flatten(),
+  )
+}
+
+#if data.builds.len() > 0 {
+  heading(level: 2, l.builds)
+  par(l.builds_intro)
+  table(
+    columns: (1fr, auto, auto, auto),
+    align: (left, right, right, right),
+    stroke: 0.5pt,
+    table.header(strong(l.preferment), strong(l.build), strong(l.use), strong(l.keep)),
+    ..data.builds.map(b => (b.name, strong(b.build), b.use, b.keep)).flatten(),
   )
 }
 

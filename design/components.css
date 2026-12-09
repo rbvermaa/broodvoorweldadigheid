@@ -283,6 +283,17 @@ textarea.field-input {
   white-space: nowrap;
 }
 
+.price-suggested {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.price-note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .allergen-heading {
   margin: 0;
   font-size: var(--font-size-sm);
@@ -694,17 +705,32 @@ textarea.field-input {
 }
 
 .drop-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-3) 0;
   border-bottom: var(--border-thin) solid var(--color-border);
   overflow-wrap: break-word;
 }
 
+.drop-row-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--size-target);
+  padding: var(--space-3) 0;
+  color: inherit;
+  text-decoration: none;
+}
+
 .drop-row-date {
   font-weight: var(--font-weight-bold);
+}
+
+.drop-row-date time {
+  text-decoration: underline;
+}
+
+.drop-row-link:hover .drop-row-date time {
+  text-decoration-thickness: var(--border-rule);
 }
 
 .drop-row-status {
@@ -1485,6 +1511,12 @@ textarea.field-input {
   }
 
   .drop-row {
+    display: grid;
+    grid-column: date / row-end;
+    grid-template-columns: subgrid;
+  }
+
+  .drop-row-link {
     display: grid;
     grid-column: date / row-end;
     grid-template-columns: subgrid;

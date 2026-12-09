@@ -1,6 +1,5 @@
 //! Public site pages: the FAQ (F4e) and the contact form (F4f, ADR 0018).
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use askama::Template;
@@ -8,24 +7,20 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Extension, Form, Router};
+use axum::{Form, Router};
 use catalog::markdown::Block;
-use domain::Clock;
 use i18n::FluentArgs;
-use jiff::SignedDuration;
 use notify::{Company, ComposeError, Composer, ContactMessage};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tower_sessions::Session;
 
+use crate::bot_trap::{Traps, Verdict};
 use crate::csrf;
 use crate::pages::{self, Layout};
 use crate::rate_limit;
 use crate::state::AppState;
 
-/// Microseconds since the epoch when the contact form was shown (ADR 0018).
-const FORM_SHOWN_AT: &str = "contact_form_shown_at";
-pub const MIN_FILL_TIME: SignedDuration = SignedDuration::from_secs(3);
 /// Ten messages at once per client, then one more every five minutes.
 pub const SEND_BURST: u32 = 10;
 const SEND_PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -33,11 +28,8 @@ pub const NAME_MAX: usize = 100;
 pub const MESSAGE_MAX: usize = 5000;
 const EMAIL_MAX: usize = 254;
 
-#[derive(Clone)]
-struct SiteClock(Arc<dyn Clock>);
-
 /// `/faq` and `/contact`. Only sending the contact form is rate limited.
-pub fn routes(state: &AppState, clock: Arc<dyn Clock>) -> Router<AppState> {
+pub fn routes(state: &AppState) -> Router<AppState> {
     let send = rate_limit::apply(
         Router::new().route("/contact", post(send)),
         state,
@@ -48,7 +40,6 @@ pub fn routes(state: &AppState, clock: Arc<dyn Clock>) -> Router<AppState> {
         .route("/faq", get(faq))
         .route("/contact", get(contact))
         .merge(send)
-        .layer(Extension(SiteClock(clock)))
 }
 
 struct Entry {
@@ -98,9 +89,8 @@ pub struct ContactForm {
     email: String,
     #[serde(default)]
     message: String,
-    /// The spam trap; people never see it.
-    #[serde(default)]
-    website: String,
+    #[serde(flatten)]
+    traps: Traps,
 }
 
 /// Translated error texts; empty means no error.
@@ -134,18 +124,11 @@ struct SentPage<'a> {
     layout: Layout<'a>,
 }
 
-async fn contact(
-    State(state): State<AppState>,
-    Extension(SiteClock(clock)): Extension<SiteClock>,
-    session: Session,
-) -> Response {
+async fn contact(State(state): State<AppState>, session: Session) -> Response {
     let token = match csrf::token(&session).await {
         Ok(token) => token,
         Err(error) => return session_error(&state, &error),
     };
-    if let Err(error) = mark_shown(&session, clock.as_ref()).await {
-        return session_error(&state, &error);
-    }
     form_page(
         &state,
         token,
@@ -157,7 +140,6 @@ async fn contact(
 
 async fn send(
     State(state): State<AppState>,
-    Extension(SiteClock(clock)): Extension<SiteClock>,
     session: Session,
     Form(form): Form<ContactForm>,
 ) -> Response {
@@ -165,35 +147,25 @@ async fn send(
         Ok(token) => token,
         Err(error) => return session_error(&state, &error),
     };
-    if !form.website.trim().is_empty() {
-        tracing::info!("contact form: spam trap filled in, nothing sent");
-        return sent(&state);
-    }
-    let shown = match session.get::<i64>(FORM_SHOWN_AT).await {
-        Ok(shown) => shown,
-        Err(error) => return session_error(&state, &error),
-    };
-    let now = clock.now().as_microsecond();
-    let too_fast = shown.is_none_or(|shown| {
-        now.saturating_sub(shown) < i64::try_from(MIN_FILL_TIME.as_micros()).unwrap_or(i64::MAX)
-    });
-    if too_fast {
-        if shown.is_none()
-            && let Err(error) = mark_shown(&session, clock.as_ref()).await
-        {
-            return session_error(&state, &error);
+    match form.traps.check(state.clock.now()) {
+        Verdict::Person => {}
+        Verdict::Bot => {
+            tracing::info!("contact form: spam trap filled in, nothing sent");
+            return sent(&state);
         }
-        let errors = Errors {
-            form: text(&state, "contact-error-too-fast"),
-            ..Errors::default()
-        };
-        return form_page(
-            &state,
-            token,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            form,
-            errors,
-        );
+        Verdict::TooFast => {
+            let errors = Errors {
+                form: text(&state, "contact-error-too-fast"),
+                ..Errors::default()
+            };
+            return form_page(
+                &state,
+                token,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                form,
+                errors,
+            );
+        }
     }
     let errors = validate(&state, &form);
     if errors.any() {
@@ -205,8 +177,8 @@ async fn send(
             errors,
         );
     }
-    let dedupe_key = submission_key(&session, &form);
-    if let Err(error) = queue(&state, clock.as_ref(), &form, dedupe_key.as_deref()).await {
+    let dedupe_key = submission_key(&form);
+    if let Err(error) = queue(&state, &form, Some(&dedupe_key)).await {
         tracing::error!(%error, "contact form: message not queued");
         return pages::error(&state, StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -216,7 +188,6 @@ async fn send(
 /// Queues the message for the bakery. Nothing is stored apart from the outbox row.
 async fn queue(
     state: &AppState,
-    clock: &dyn Clock,
     form: &ContactForm,
     dedupe_key: Option<&str>,
 ) -> Result<(), QueueError> {
@@ -233,7 +204,7 @@ async fn queue(
         email: form.email.trim().to_owned(),
         message: form.message.trim().to_owned(),
     })?;
-    notify::enqueue(&mut conn, clock, &email, dedupe_key).await?;
+    notify::enqueue(&mut conn, state.clock.as_ref(), &email, dedupe_key).await?;
     Ok(())
 }
 
@@ -279,14 +250,13 @@ fn validate(state: &AppState, form: &ContactForm) -> Errors {
     errors
 }
 
-/// The same message from the same session gets the same key, so a double submit or a
-/// retry queues one email. Hashed, because the session id is a credential. Fields are length-prefixed
-/// so no two different messages share an input.
-fn submission_key(session: &Session, form: &ContactForm) -> Option<String> {
-    let id = session.id()?.to_string();
+/// Two posts of one shown form with the same message get the same key, so a double submit
+/// or a retry queues one email. Fields are length-prefixed so no two different messages
+/// share an input.
+fn submission_key(form: &ContactForm) -> String {
     let mut hasher = Sha256::new();
     for part in [
-        id.as_str(),
+        form.traps.shown(),
         form.name.trim(),
         form.email.trim(),
         form.message.trim(),
@@ -296,7 +266,7 @@ fn submission_key(session: &Session, form: &ContactForm) -> Option<String> {
     }
     let digest = hasher.finalize();
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    Some(format!("contact:{hex}"))
+    format!("contact:{hex}")
 }
 
 fn text(state: &AppState, id: &str) -> String {
@@ -304,15 +274,6 @@ fn text(state: &AppState, id: &str) -> String {
         tracing::error!(%error, id, "missing contact form text");
         String::new()
     })
-}
-
-async fn mark_shown(
-    session: &Session,
-    clock: &dyn Clock,
-) -> Result<(), tower_sessions::session::Error> {
-    session
-        .insert(FORM_SHOWN_AT, clock.now().as_microsecond())
-        .await
 }
 
 fn sent(state: &AppState) -> Response {

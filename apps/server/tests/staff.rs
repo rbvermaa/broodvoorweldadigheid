@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod support;
+mod visitor;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -113,8 +114,22 @@ async fn get_with(app: &Router, path: &str, cookie: Option<&str>) -> Reply {
     send(app, builder.body(Body::empty()).expect("request")).await
 }
 
+/// A form post as a browser sends it from one of our own pages.
 async fn post_form(app: &Router, path: &str, cookie: Option<&str>, body: &str) -> Reply {
-    let mut builder = Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
+    post_form_from(app, path, cookie, body, "same-origin").await
+}
+
+/// `fetch_site` is the browser's `Sec-Fetch-Site`: where the page with the form lives.
+async fn post_form_from(
+    app: &Router,
+    path: &str,
+    cookie: Option<&str>,
+    body: &str,
+    fetch_site: &str,
+) -> Reply {
+    let mut builder = Request::post(path)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", fetch_site);
     if let Some(cookie) = cookie {
         builder = builder.header(COOKIE, cookie);
     }
@@ -308,27 +323,28 @@ fn assert_email_form_only(reply: &Reply) {
     assert!(!reply.body.contains(&english("staff-dev-login-title")));
 }
 
-/// Opens the dev login page; the session cookie and the form's CSRF token.
-async fn dev_login_page(app: &Router) -> (String, String) {
-    let reply = get_with(app, staff::LOGIN_PATH, None).await;
+/// Opens the dev login page as a visitor who already has a session, say from the shop:
+/// that session's cookie.
+async fn dev_login_page(app: &Router, pool: &PgPool) -> String {
+    let cookie = visitor::stored_session(pool).await;
+    let reply = get_with(app, staff::LOGIN_PATH, Some(&cookie)).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(reply.body.contains(&english("staff-dev-login-title")));
     assert!(reply.body.contains("name=\"staff_id\""));
-    let cookie = reply.cookie().expect("the page starts a session");
-    (cookie, token_in(&reply.body))
+    cookie
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn dev_login_signs_in_with_a_new_session_id(pool: PgPool) {
     let baker = add(&pool, "uuid-baker", "Bakker Bas", Role::Baker).await;
-    let app = app(pool, DEV_LOGIN);
-    let (before, token) = dev_login_page(&app).await;
+    let app = app(pool.clone(), DEV_LOGIN);
+    let before = dev_login_page(&app, &pool).await;
 
     let reply = post_form(
         &app,
         staff::DEV_LOGIN_PATH,
         Some(&before),
-        &format!("{}={token}&staff_id={}", csrf::FIELD, baker.id.get()),
+        &format!("staff_id={}", baker.id.get()),
     )
     .await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
@@ -339,7 +355,7 @@ async fn dev_login_signs_in_with_a_new_session_id(pool: PgPool) {
     let page = get_with(&app, "/staff", Some(&after)).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Bakker Bas"));
-    assert_ne!(token_in(&page.body), token, "the old CSRF token is gone");
+    assert_eq!(token_in(&page.body).len(), 43, "signed in, so with a token");
 
     let old = get_with(&app, "/staff", Some(&before)).await;
     assert_eq!(
@@ -350,18 +366,42 @@ async fn dev_login_signs_in_with_a_new_session_id(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn dev_login_needs_the_csrf_token(pool: PgPool) {
-    let baker = add(&pool, "uuid-baker", "Bas", Role::Baker).await;
+async fn a_first_time_visitor_signs_in_with_the_dev_login_in_one_step(pool: PgPool) {
+    let baker = add(&pool, "uuid-baker", "Bakker Bas", Role::Baker).await;
     let app = app(pool, DEV_LOGIN);
-    let (cookie, _) = dev_login_page(&app).await;
+    let page = get_with(&app, staff::LOGIN_PATH, None).await;
+    assert_eq!(page.cookie(), None, "the sign-in page starts no session");
     let reply = post_form(
         &app,
         staff::DEV_LOGIN_PATH,
-        Some(&cookie),
+        None,
         &format!("staff_id={}", baker.id.get()),
     )
     .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let cookie = reply.cookie().expect("signed in");
+    assert_eq!(
+        get_with(&app, "/staff", Some(&cookie)).await.status,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn dev_login_from_another_site_is_refused(pool: PgPool) {
+    let baker = add(&pool, "uuid-baker", "Bas", Role::Baker).await;
+    let app = app(pool.clone(), DEV_LOGIN);
+    let cookie = dev_login_page(&app, &pool).await;
+    for elsewhere in ["cross-site", "same-site", "none"] {
+        let reply = post_form_from(
+            &app,
+            staff::DEV_LOGIN_PATH,
+            Some(&cookie),
+            &format!("staff_id={}", baker.id.get()),
+            elsewhere,
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{elsewhere}");
+    }
     assert_eq!(
         get_with(&app, "/staff", Some(&cookie)).await.status,
         StatusCode::SEE_OTHER
@@ -372,18 +412,18 @@ async fn dev_login_needs_the_csrf_token(pool: PgPool) {
 async fn dev_login_refuses_unknown_and_inactive_staff(pool: PgPool) {
     let baker = add(&pool, "uuid-baker", "Bas", Role::Baker).await;
     deactivate(&pool, &baker).await;
-    let app = app(pool, DEV_LOGIN);
+    let app = app(pool.clone(), DEV_LOGIN);
     for staff_id in [
         baker.id.get().to_string(),
         "999999".to_string(),
         "bas".to_string(),
     ] {
-        let (cookie, token) = dev_login_page(&app).await;
+        let cookie = dev_login_page(&app, &pool).await;
         let reply = post_form(
             &app,
             staff::DEV_LOGIN_PATH,
             Some(&cookie),
-            &format!("{}={token}&staff_id={staff_id}", csrf::FIELD),
+            &format!("staff_id={staff_id}"),
         )
         .await;
         assert_page(
@@ -403,7 +443,7 @@ async fn dev_login_refuses_unknown_and_inactive_staff(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn dev_login_refuses_requests_from_elsewhere_or_through_a_proxy(pool: PgPool) {
     let baker = add(&pool, "uuid-baker", "Bas", Role::Baker).await;
-    let app = app(pool, DEV_LOGIN);
+    let app = app(pool.clone(), DEV_LOGIN);
     let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 5000);
 
     let mut request = Request::get(staff::LOGIN_PATH)
@@ -424,11 +464,12 @@ async fn dev_login_refuses_requests_from_elsewhere_or_through_a_proxy(pool: PgPo
         assert_email_form_only(&send(&app, request).await);
     }
 
-    let (cookie, token) = dev_login_page(&app).await;
-    let body = format!("{}={token}&staff_id={}", csrf::FIELD, baker.id.get());
+    let cookie = dev_login_page(&app, &pool).await;
+    let body = format!("staff_id={}", baker.id.get());
     let mut request = Request::post(staff::DEV_LOGIN_PATH)
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(COOKIE, &cookie)
+        .header("sec-fetch-site", "same-origin")
         .body(Body::from(body.clone()))
         .expect("request");
     request.extensions_mut().insert(ConnectInfo(remote));
@@ -436,6 +477,7 @@ async fn dev_login_refuses_requests_from_elsewhere_or_through_a_proxy(pool: PgPo
     let request = Request::post(staff::DEV_LOGIN_PATH)
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(COOKIE, &cookie)
+        .header("sec-fetch-site", "same-origin")
         .header(HOST, "evil.example")
         .body(Body::from(body.clone()))
         .expect("request");
@@ -443,6 +485,7 @@ async fn dev_login_refuses_requests_from_elsewhere_or_through_a_proxy(pool: PgPo
     let request = Request::post(staff::DEV_LOGIN_PATH)
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(COOKIE, &cookie)
+        .header("sec-fetch-site", "same-origin")
         .header("x-forwarded-for", "192.0.2.10")
         .body(Body::from(body))
         .expect("request");

@@ -2,6 +2,8 @@
 //! in with it, the order overview and signing out.
 #![forbid(unsafe_code)]
 
+mod visitor;
+
 use db::audit::Actor;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -100,36 +102,56 @@ async fn send(app: &App, ip: &str, mut request: Request<Body>) -> Reply {
 
 async fn get(app: &App, path: &str, cookie: Option<&str>) -> Reply {
     let mut request = Request::get(path);
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, "192.0.2.7", request.body(Body::empty()).unwrap()).await
 }
 
+/// A form post as a browser sends it from one of our own pages.
 async fn post_from(app: &App, ip: &str, path: &str, cookie: Option<&str>, body: &str) -> Reply {
+    let request = form_post(path, cookie).header("sec-fetch-site", "same-origin");
+    send(app, ip, request.body(Body::from(body.to_owned())).unwrap()).await
+}
+
+fn form_post(path: &str, cookie: Option<&str>) -> axum::http::request::Builder {
     let mut request = Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
-    send(app, ip, request.body(Body::from(body.to_owned())).unwrap()).await
+    request
 }
 
 async fn post(app: &App, path: &str, cookie: Option<&str>, body: &str) -> Reply {
     post_from(app, "192.0.2.7", path, cookie, body).await
 }
 
+/// A form post as it arrives from a page on another site.
+async fn post_from_elsewhere(app: &App, path: &str, cookie: Option<&str>, body: &str) -> Reply {
+    let request = form_post(path, cookie).header("sec-fetch-site", "cross-site");
+    send(
+        app,
+        "192.0.2.7",
+        request.body(Body::from(body.to_owned())).unwrap(),
+    )
+    .await
+}
+
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
 fn csrf_of(body: &str) -> String {
     let marker = "name=\"_csrf\" value=\"";
-    let start = body.find(marker).expect("csrf field") + marker.len();
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
     let end = start + body[start..].find('"').unwrap();
     body[start..end].to_owned()
 }
 
-/// A session cookie and its CSRF token, from `path`.
+/// The session cookie, if `path` set one, and the page's CSRF token.
 async fn session_at(app: &App, path: &str) -> (String, String) {
     let page = get(app, path, None).await;
     assert_eq!(page.status, StatusCode::OK, "{path}");
-    (page.cookie.expect("session"), csrf_of(&page.body))
+    (page.cookie.unwrap_or_default(), csrf_of(&page.body))
 }
 
 async fn ask_from(app: &App, ip: &str, email: &str) -> Reply {
@@ -179,7 +201,7 @@ async fn logins(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_login_page_asks_for_an_email_with_a_csrf_token(pool: PgPool) {
+async fn the_login_page_asks_for_an_email_and_starts_no_session(pool: PgPool) {
     let app = app(&pool).await;
     let page = get(&app, "/inloggen", None).await;
     assert_eq!(page.status, StatusCode::OK);
@@ -190,14 +212,15 @@ async fn the_login_page_asks_for_an_email_with_a_csrf_token(pool: PgPool) {
     ] {
         assert!(page.body.contains(&dutch(id)), "{id}");
     }
-    assert!(page.body.contains("name=\"_csrf\""));
+    assert!(page.cookie.is_none());
+    assert!(!page.body.contains("name=\"_csrf\""));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn asking_for_a_link_needs_the_csrf_token(pool: PgPool) {
+async fn asking_for_a_link_from_another_site_is_refused(pool: PgPool) {
     customer(&pool, KNOWN).await;
     let app = app(&pool).await;
-    let reply = post(&app, "/inloggen", None, "email=klant%40example.nl").await;
+    let reply = post_from_elsewhere(&app, "/inloggen", None, "email=klant%40example.nl").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert!(login_mails(&pool).await.is_empty());
 }
@@ -271,7 +294,10 @@ async fn the_link_signs_in_once_on_a_new_session(pool: PgPool) {
     assert!(page.body.contains(&dutch("account-link-submit")));
     assert_eq!(logins(&pool).await, 0, "opening the link does not sign in");
 
-    let (reply, before) = follow(&app, &link).await;
+    let before = visitor::stored_session(&pool).await;
+    let page = get(&app, &link, Some(&before)).await;
+    let body = format!("_csrf={}", csrf_of(&page.body));
+    let reply = post(&app, &link, Some(&before), &body).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(reply.location.as_deref(), Some("/mijn-bestellingen"));
     let after = reply.cookie.expect("a new session id");
@@ -304,13 +330,13 @@ async fn follow_used(app: &App, link: &str) -> (Reply, Reply) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn signing_in_with_the_link_needs_the_csrf_token(pool: PgPool) {
+async fn signing_in_with_the_link_from_another_site_is_refused(pool: PgPool) {
     customer(&pool, KNOWN).await;
     let app = app(&pool).await;
     ask(&app, KNOWN).await;
     let link = last_link(&pool).await;
     let (cookie, _) = session_at(&app, &link).await;
-    let reply = post(&app, &link, Some(&cookie), "").await;
+    let reply = post_from_elsewhere(&app, &link, Some(&cookie), "").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(logins(&pool).await, 0);
     let (reply, _) = follow(&app, &link).await;
@@ -727,4 +753,40 @@ async fn choosing_on_my_orders_needs_a_login(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(reply.location.as_deref(), Some("/inloggen"));
     assert_eq!(donation_charity(&pool, mine).await, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn signing_in_again_replaces_the_session_id_and_the_csrf_token(pool: PgPool) {
+    customer(&pool, KNOWN).await;
+    let app = app(&pool).await;
+    let before = signed_in(&app, &pool).await;
+    let page = get(&app, "/mijn-bestellingen", Some(&before)).await;
+    let old_token = csrf_of(&page.body);
+    assert_eq!(old_token.len(), 43, "signed in, so with a token");
+
+    ask(&app, KNOWN).await;
+    let link = last_link(&pool).await;
+    let page = get(&app, &link, Some(&before)).await;
+    let body = format!("_csrf={}", csrf_of(&page.body));
+    let reply = post(&app, &link, Some(&before), &body).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let after = reply.cookie.expect("a new session id");
+    assert_ne!(after, before);
+
+    let page = get(&app, "/mijn-bestellingen", Some(&after)).await;
+    let new_token = csrf_of(&page.body);
+    assert_eq!(new_token.len(), 43);
+    assert_ne!(new_token, old_token);
+    let refused = post(
+        &app,
+        "/uitloggen",
+        Some(&after),
+        &format!("_csrf={old_token}"),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "the old token is gone"
+    );
 }

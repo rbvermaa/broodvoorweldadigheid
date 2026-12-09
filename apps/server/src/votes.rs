@@ -20,6 +20,7 @@ use serde::Deserialize;
 use tower_sessions::Session;
 
 use crate::account::no_store;
+use crate::bot_trap::{Traps, Verdict};
 use crate::components::{BarChart, SelectOption};
 use crate::pages::{self, Layout};
 use crate::state::AppState;
@@ -37,6 +38,12 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         state,
         VOTE_PERIOD,
         VOTE_BURST,
+    );
+    let vote = rate_limit::apply(
+        vote,
+        state,
+        crate::alerts::CONFIRMATION_PERIOD,
+        crate::alerts::CONFIRMATION_BURST,
     );
     Router::new()
         .route(INDEX_PATH, get(index))
@@ -81,6 +88,8 @@ struct PollPage<'a> {
 
 #[derive(Default)]
 pub struct VoteErrors {
+    /// About the form as a whole, in place of the general "check the fields" text.
+    pub form: String,
     pub choice: String,
     pub email: String,
     pub wish: String,
@@ -88,7 +97,10 @@ pub struct VoteErrors {
 
 impl VoteErrors {
     pub fn is_empty(&self) -> bool {
-        self.choice.is_empty() && self.email.is_empty() && self.wish.is_empty()
+        self.form.is_empty()
+            && self.choice.is_empty()
+            && self.email.is_empty()
+            && self.wish.is_empty()
     }
 }
 
@@ -119,6 +131,8 @@ pub struct VoteForm {
     email: String,
     #[serde(default)]
     wens: String,
+    #[serde(flatten)]
+    traps: Traps,
 }
 
 const CHECK_MAIL: (&str, &str) = ("votes-check-title", "votes-check-text");
@@ -347,6 +361,36 @@ async fn vote(
         Ok(me) => me,
         Err(error) => return server_error(&state, &error),
     };
+    match input.traps.check(state.clock.now()) {
+        Verdict::Person => {}
+        Verdict::Bot => {
+            tracing::info!("bread vote: spam trap filled in, nothing counted or sent");
+            return message(&state, StatusCode::OK, CHECK_MAIL, "info", Some(poll.id));
+        }
+        Verdict::TooFast => {
+            let form = match state.i18n.t("contact-error-too-fast", None) {
+                Ok(form) => form,
+                Err(error) => return server_error(&state, &error),
+            };
+            let filled = Filled {
+                choice: input.keuze,
+                email: input.email,
+                wish: input.wens,
+                errors: VoteErrors {
+                    form,
+                    ..VoteErrors::default()
+                },
+            };
+            return render_poll(
+                &state,
+                &session,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &poll,
+                filled,
+            )
+            .await;
+        }
+    }
     let option = input
         .keuze
         .trim()
@@ -377,6 +421,10 @@ async fn vote(
         }
         Ok(Voted::AlreadyVoted) if me.is_some() => {
             return message(&state, StatusCode::OK, ALREADY, "info", Some(poll.id));
+        }
+        Ok(Voted::CapReached) => {
+            tracing::warn!("bread vote: confirmation email cap reached, nothing sent");
+            return message(&state, StatusCode::OK, CHECK_MAIL, "info", Some(poll.id));
         }
         Ok(_) => return message(&state, StatusCode::OK, CHECK_MAIL, "info", Some(poll.id)),
         Err(PollError::Closed) => {

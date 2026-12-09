@@ -31,28 +31,31 @@
 </dl>
 {% endmacro %}
 
-{# drops: [components::Drop]. One short row per drop: the date, which links to the drop's
-   page, the bestel-deadline and the charity; pickup time and place are on that page. From
-   md the rows share columns under one row of headings. That row is only for the eye: each
-   value carries its own label, shown on a phone and read out on every width. #}
+{# drops: [components::Drop]. One short row per drop: the date, the bestel-deadline and
+   the charity; pickup time and place are on the drop's page. The whole row is one link to
+   that page. From md the rows share columns under one row of headings. That row is only
+   for the eye: each value carries its own label, shown on a phone and read out on every
+   width. #}
 {% macro drop_rows(drops) %}
 {%- let pickup = layout.t("drop-label-pickup")? %}
-{%- let until = layout.t("drop-label-order-until")? %}
+{%- let deadline_label = layout.t("drop-label-deadline")? %}
 {%- let charity_label = layout.t("drop-label-charity")? %}
 <ul class="drop-rows">
-<li class="drop-rows-head" aria-hidden="true"><span class="drop-rows-head-date">{{ pickup }}</span><span class="drop-rows-head-order">{{ until }}</span><span class="drop-rows-head-charity">{{ charity_label }}</span></li>
+<li class="drop-rows-head" aria-hidden="true"><span class="drop-rows-head-date">{{ pickup }}</span><span class="drop-rows-head-order">{{ deadline_label }}</span><span class="drop-rows-head-charity">{{ charity_label }}</span></li>
 {%- for drop in drops %}
 <li class="drop-row">
-<span class="drop-row-date"><span class="visually-hidden">{{ pickup }}</span> <a href="{{ drop.link }}"><time datetime="{{ drop.datetime }}">{{ drop.date }}</time></a></span>
+<a class="drop-row-link" href="{{ drop.link }}">
+<span class="drop-row-date"><span class="visually-hidden">{{ pickup }}</span> <time datetime="{{ drop.datetime }}">{{ drop.date }}</time></span>
 {%- if let Some(status) = drop.status %}<span class="drop-row-status drop-status{% if status.open %} drop-status-open{% endif %}"><span class="pill-dot" aria-hidden="true"></span>{{ status.text }}</span>{% endif %}
 <span class="drop-row-info">
 {%- if let Some(deadline) = drop.deadline %}
-<span class="drop-row-order"><span class="drop-row-label">{{ until }}</span> <time datetime="{{ deadline.datetime }}">{{ deadline.when }}</time>{% if !drop.opens.is_empty() %} <span class="drop-row-more">{{ drop.opens }}</span>{% endif %}</span>
+<span class="drop-row-order"><span class="drop-row-label">{{ drop.deadline_label }}</span> <time datetime="{{ deadline.datetime }}">{{ deadline.when }}</time>{% if !drop.opens.is_empty() %} <span class="drop-row-more">{{ drop.opens }}</span>{% endif %}</span>
 {%- endif %}
 {%- if let Some(charity) = drop.charity %}
 <span class="drop-row-charity"><span class="drop-row-label">{{ charity_label }}</span> {{ charity.name }}</span>
 {%- endif %}
 </span>
+</a>
 </li>
 {%- endfor %}
 </ul>

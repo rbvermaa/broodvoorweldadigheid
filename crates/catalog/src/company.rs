@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use db::audit::{self, Actor};
 use db::time::from_seconds_of_day;
-use domain::{AiProvider, Allergen, Clock, StaffUserId};
+use domain::{AiProvider, Allergen, Clock, DoughLoss, StaffUserId};
 use jiff::civil::Time;
 use sqlx::{Acquire, PgConnection};
 
@@ -387,6 +387,34 @@ pub async fn set_margin_threshold(
     let updated = sqlx::query!(
         "UPDATE company SET margin_threshold_pct = $1",
         i16::from(threshold.0)
+    )
+    .execute(conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
+/// The dough lost between mixing and shaping unless a recipe has its own (ADR 0071).
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn dough_loss(conn: &mut PgConnection) -> Result<DoughLoss, Error> {
+    let loss = sqlx::query_scalar!("SELECT dough_loss_pct_x1000 FROM company")
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| Error::Corrupt("no company row".to_owned()))?;
+    DoughLoss::from_thousandths(i64::from(loss))
+        .ok_or_else(|| Error::Corrupt("company.dough_loss_pct_x1000".to_owned()))
+}
+
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn set_dough_loss(conn: &mut PgConnection, loss: DoughLoss) -> Result<(), Error> {
+    let updated = sqlx::query!(
+        "UPDATE company SET dough_loss_pct_x1000 = $1",
+        i32::from(loss.thousandths())
     )
     .execute(conn)
     .await?;

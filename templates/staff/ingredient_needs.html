@@ -18,6 +18,10 @@
 {% if !ingredients.rows.is_empty() %}
 {% call tb::table(ingredients) %}{% endcall %}
 {% call tb::table(doughs) %}{% endcall %}
+{% if !builds.rows.is_empty() %}
+{% call tb::table(builds) %}{% endcall %}
+<p class="field-hint">{{ layout.t("needs-builds-intro")? }}</p>
+{% endif %}
 {% endif %}
 {% if !missing.rows.is_empty() %}
 {% call tb::table(missing) %}{% endcall %}

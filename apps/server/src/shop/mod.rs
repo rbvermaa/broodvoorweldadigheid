@@ -160,6 +160,14 @@ pub(crate) fn drop_view(
         None => String::new(),
     };
     let deadline = drop.cutoff_at.filter(|_| ordering.is_some()).map(moment);
+    let deadline_label = t.t(
+        if planned {
+            "drop-label-deadline"
+        } else {
+            "drop-label-order-until"
+        },
+        None,
+    )?;
     let ordering = match ordering {
         Some((label, at)) => {
             let at = moment(at);
@@ -208,6 +216,7 @@ pub(crate) fn drop_view(
         pickups,
         ordering,
         deadline,
+        deadline_label,
         opens,
         charity,
         link: if link {

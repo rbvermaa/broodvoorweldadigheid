@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use server::AppState;
 use server::config::Config;
 use server::staff;
-use server::staff_passkey::{PATH, SIGN_IN_PATH};
+use server::staff_passkey::{PATH, SIGN_IN_OPTIONS_PATH, SIGN_IN_PATH};
 use testkit::webauthn::{Alg, Tamper};
 use testkit::{FakeAuthenticator, FakeClock};
 use tower::ServiceExt;
@@ -120,13 +120,20 @@ async fn get(app: &App, path: &str, cookie: Option<&str>) -> Reply {
     send(app, request.body(Body::empty()).unwrap()).await
 }
 
+/// A JSON post. With `csrf` it is sent as app.js does from one of our own pages, with that
+/// page's token (empty on a page for a visitor who is not signed in); without, as a page
+/// on another site would send it.
 async fn post_json(app: &App, path: &str, cookie: &str, csrf: Option<&str>, body: &Value) -> Reply {
-    let mut request = Request::post(path)
-        .header(CONTENT_TYPE, "application/json")
-        .header(COOKIE, cookie);
-    if let Some(csrf) = csrf {
-        request = request.header("x-csrf-token", csrf);
+    let mut request = Request::post(path).header(CONTENT_TYPE, "application/json");
+    if !cookie.is_empty() {
+        request = request.header(COOKIE, cookie);
     }
+    request = match csrf {
+        Some(csrf) => request
+            .header("x-csrf-token", csrf)
+            .header("sec-fetch-site", "same-origin"),
+        None => request.header("sec-fetch-site", "cross-site"),
+    };
     send(app, request.body(Body::from(body.to_string())).unwrap()).await
 }
 
@@ -155,11 +162,37 @@ fn options_of(body: &str) -> Option<Value> {
     Some(serde_json::from_str(&unescape(&body[start..end])).expect("options JSON"))
 }
 
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
 fn csrf_of(body: &str) -> String {
     let marker = "name=\"csrf-token\" content=\"";
-    let start = body.find(marker).expect("csrf meta") + marker.len();
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
     let end = start + body[start..].find('"').unwrap();
     body[start..end].to_owned()
+}
+
+/// What app.js does when the sign-in page shows: asks for the sign-in options, which
+/// starts the session that holds the challenge. The session cookie and the options.
+async fn sign_in_options(app: &App) -> (String, Value) {
+    let page = get(app, staff::LOGIN_PATH, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.cookie, None, "the sign-in page starts no session");
+    assert!(
+        page.body
+            .contains(&format!("data-options-from=\"{SIGN_IN_OPTIONS_PATH}\""))
+    );
+    let reply = post_json(
+        app,
+        SIGN_IN_OPTIONS_PATH,
+        "",
+        Some(&csrf_of(&page.body)),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let options = reply.json()["options"].clone();
+    (reply.cookie.expect("session"), options)
 }
 
 /// Opens "Your passkeys" as `staff` and adds a passkey called `name` with `fake`.
@@ -185,17 +218,14 @@ async fn register(
     .await
 }
 
-/// Opens the sign-in page in a new session and answers its challenge.
+/// Opens the sign-in page as a first-time visitor and answers its challenge.
 async fn sign_in_with(
     app: &App,
     fake: &mut FakeAuthenticator,
     tamper: &Tamper,
 ) -> (Reply, String, String, Value) {
-    let page = get(app, staff::LOGIN_PATH, None).await;
-    assert_eq!(page.status, StatusCode::OK);
-    let cookie = page.cookie.clone().expect("session");
-    let csrf = csrf_of(&page.body);
-    let options = options_of(&page.body).expect("sign-in options");
+    let (cookie, options) = sign_in_options(app).await;
+    let csrf = String::new();
     let credential = fake.get_with(&options, tamper);
     let body = json!({ "credential": credential });
     let reply = post_json(app, SIGN_IN_PATH, &cookie, Some(&csrf), &body).await;
@@ -235,13 +265,31 @@ async fn the_sign_in_page_offers_a_passkey_with_options_for_our_rp_id(pool: PgPo
     let app = app(&pool);
     let page = get(&app, staff::LOGIN_PATH, None).await;
     assert!(page.body.contains(&english("staff-login-passkey")));
-    let options = options_of(&page.body).expect("options");
-    assert_eq!(options["rpId"], "broodvoorweldadigheid.nl");
-    assert_eq!(options["userVerification"], "required");
     assert!(
         page.body
             .contains(&format!("data-action=\"{SIGN_IN_PATH}\""))
     );
+    assert!(page.body.contains("data-options=\"\""));
+    let (_, options) = sign_in_options(&app).await;
+    assert_eq!(options["rpId"], "broodvoorweldadigheid.nl");
+    assert_eq!(options["userVerification"], "required");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_in_options_are_only_given_to_our_own_page(pool: PgPool) {
+    let app = app(&pool);
+    let reply = post_json(&app, SIGN_IN_OPTIONS_PATH, "", None, &Value::Null).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.cookie, None);
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM http_session")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0);
+
+    let lan = app_at(&pool, "https://192.168.1.20:8443");
+    let reply = post_json(&lan, SIGN_IN_OPTIONS_PATH, "", Some(""), &Value::Null).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -327,45 +375,30 @@ async fn a_challenge_expires_after_5_minutes(pool: PgPool) {
     let app = app(&pool);
     let mut fake = fake();
     register(&app, &pool, &bas, &mut fake, "Key").await;
-    let page = get(&app, staff::LOGIN_PATH, None).await;
-    let cookie = page.cookie.clone().unwrap();
-    let options = options_of(&page.body).unwrap();
+    let (cookie, options) = sign_in_options(&app).await;
     app.clock.advance(SignedDuration::from_mins(5));
     let body = json!({ "credential": fake.get(&options) });
-    let reply = post_json(
-        &app,
-        SIGN_IN_PATH,
-        &cookie,
-        Some(&csrf_of(&page.body)),
-        &body,
-    )
-    .await;
+    let reply = post_json(&app, SIGN_IN_PATH, &cookie, Some(""), &body).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert_eq!(reply.json()["error"], english("staff-passkey-expired"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn passkey_posts_need_the_csrf_header(pool: PgPool) {
+async fn passkey_posts_from_elsewhere_or_without_the_token_are_refused(pool: PgPool) {
     let bas = add(&pool, "Bas", Some("bas@example.org"), Role::Baker).await;
     let app = app(&pool);
     let mut fake = fake();
     register(&app, &pool, &bas, &mut fake, "Key").await;
-    let page = get(&app, staff::LOGIN_PATH, None).await;
-    let options = options_of(&page.body).unwrap();
+    let (cookie, options) = sign_in_options(&app).await;
     let body = json!({ "credential": fake.get(&options) });
-    let reply = post_json(
-        &app,
-        SIGN_IN_PATH,
-        page.cookie.as_deref().unwrap(),
-        None,
-        &body,
-    )
-    .await;
+    let reply = post_json(&app, SIGN_IN_PATH, &cookie, None, &body).await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
 
     let (cookie, _) = support::signed_in_at(&pool, &bas, start()).await;
-    let reply = post_json(&app, PATH, &cookie, None, &json!({ "credential": {} })).await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    for csrf in [None, Some(""), Some("bogus")] {
+        let reply = post_json(&app, PATH, &cookie, csrf, &json!({ "credential": {} })).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{csrf:?}");
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

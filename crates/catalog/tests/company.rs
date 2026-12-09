@@ -306,6 +306,36 @@ async fn the_margin_threshold_is_40_percent_until_set_within_0_to_100(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_dough_loss_is_zero_until_set_within_0_to_10_percent(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let loss = |thousandths| domain::DoughLoss::from_thousandths(thousandths).unwrap();
+    assert_eq!(
+        company::dough_loss(&mut conn).await.unwrap(),
+        domain::DoughLoss::NONE
+    );
+    for thousandths in [1_500, 10_000, 0] {
+        company::set_dough_loss(&mut conn, loss(thousandths))
+            .await
+            .unwrap();
+        assert_eq!(
+            company::dough_loss(&mut conn).await.unwrap(),
+            loss(thousandths)
+        );
+    }
+    for refused in [-100, 10_100, 1_550] {
+        let refused = sqlx::query("UPDATE company SET dough_loss_pct_x1000 = $1")
+            .bind(refused)
+            .execute(&mut *conn)
+            .await;
+        assert!(
+            refused.is_err(),
+            "the database keeps the range and step too"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn every_kitchen_approval_is_logged_and_a_refused_one_is_not(
     mut conn: PoolConnection<Postgres>,
 ) {

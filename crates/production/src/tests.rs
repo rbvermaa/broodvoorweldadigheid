@@ -36,6 +36,7 @@ fn production_list() -> ProductionList {
                     freezer: 6,
                     sumup: 0,
                     samples: 2,
+                    spare: 1,
                     other: 0,
                 },
             },
@@ -267,6 +268,9 @@ fn ingredient_needs() -> IngredientNeeds {
                     dough_g_per_piece: 450,
                 },
             ],
+            net_g: 11_700,
+            loss: domain::DoughLoss::NONE,
+            preferments: Vec::new(),
             grams: DoughGrams {
                 ingredients: vec![
                     (flour.clone(), 6_667),
@@ -285,6 +289,9 @@ fn ingredient_needs() -> IngredientNeeds {
                 pieces: 1,
                 dough_g_per_piece: 500,
             }],
+            net_g: 500,
+            loss: domain::DoughLoss::NONE,
+            preferments: Vec::new(),
             grams: DoughGrams {
                 ingredients: vec![(flour, 290), (water, 210)],
             },
@@ -295,6 +302,7 @@ fn ingredient_needs() -> IngredientNeeds {
         basis: Basis::Recipes,
         ingredients: recipes::shopping_list(doughs.iter().map(|d| &d.grams)),
         doughs,
+        builds: Vec::new(),
         missing: vec![Missing {
             product_id: ProductId::new(2),
             name: "Granola".to_owned(),
@@ -317,6 +325,136 @@ fn ingredient_needs_on_paper() {
     let (document, warnings) = pdf::layout(&pdf::NEEDS, &data).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     insta::assert_snapshot!(pdf::text(&document));
+}
+
+/// Flour 100, water 72, salt 2 and a 1:1 levain at 20%, for 20 pieces of 900 g with 1.5%
+/// dough loss; the levain is built with 100 g extra.
+fn needs_with_loss_and_levain() -> IngredientNeeds {
+    use std::collections::HashMap;
+
+    use domain::{DoughLoss, IngredientId, RecipeId, RecipeVersionId};
+    use recipes::{
+        BuildExtra, Formula, IngredientRef, IngredientRole, Line, Part, Pct, RecipeKind, SubRecipe,
+    };
+
+    let line = |id: i64, name: &str, role, percent: u32| Line {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: Part::Ingredient(IngredientRef {
+            id: IngredientId::new(id),
+            name: name.to_owned(),
+            role,
+            hydration: None,
+        }),
+    };
+    let levain = Line {
+        pct: Pct::from_thousandths(20_000),
+        part: Part::Sub(SubRecipe {
+            version_id: RecipeVersionId::new(10),
+            recipe_id: RecipeId::new(10),
+            name: "Levain".to_owned(),
+            version: 2,
+            kind: RecipeKind::Preferment,
+            formula: Formula {
+                lines: vec![
+                    line(1, "Tarwebloem", IngredientRole::Flour, 100),
+                    line(2, "Water", IngredientRole::Water, 100),
+                ],
+            },
+        }),
+    };
+    let formula = Formula {
+        lines: vec![
+            line(1, "Tarwebloem", IngredientRole::Flour, 100),
+            line(2, "Water", IngredientRole::Water, 72),
+            line(3, "Zeezout", IngredientRole::Other, 2),
+            levain,
+        ],
+    };
+    let products = vec![DoughProduct {
+        product_id: ProductId::new(1),
+        name: "Desem".to_owned(),
+        pieces: 20,
+        dough_g_per_piece: 900,
+    }];
+    let loss = DoughLoss::from_thousandths(1_500).unwrap();
+    let name = (None, "Desem".to_owned(), 3);
+    let dough = Dough::weigh(&formula, 18_000, loss, name, products).unwrap();
+    let extras = HashMap::from([(RecipeId::new(10), BuildExtra::Grams(100))]);
+    let builds = recipes::build::builds([dough.preferments.as_slice()], &extras);
+    IngredientNeeds {
+        day: day(),
+        basis: Basis::Recipes,
+        ingredients: recipes::shopping_list(
+            std::iter::once(&dough.grams).chain(builds.iter().map(|b| &b.keep)),
+        ),
+        doughs: vec![dough],
+        builds,
+        missing: Vec::new(),
+    }
+}
+
+#[test]
+fn a_dough_loss_and_a_levain_extra_are_on_paper_in_plain_words() {
+    let needs = needs_with_loss_and_levain();
+    assert_eq!(needs.doughs[0].net_g, 18_000);
+    assert_eq!(needs.doughs[0].grams.total(), 18_270);
+    assert_eq!(needs.builds[0].use_g, 1_883);
+    assert_eq!(needs.builds[0].keep_g(), 100);
+    assert_eq!(
+        needs.ingredients.iter().map(|n| n.grams).sum::<u64>(),
+        18_370
+    );
+
+    let data = paper::needs(&needs, &english()).unwrap();
+    let (document, warnings) = pdf::layout(&pdf::NEEDS, &data).unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    let text = pdf::text(&document);
+    for line in [
+        "18.000 kg for 20 pieces + 1.5% loss = 18.270 kg",
+        "Total | 18.370 kg",
+        "Preferments to build",
+        "Preferment | Build | Use in the dough | Keep",
+        "Levain (version 2) | 1.983 kg | 1.883 kg | 100 g",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+
+    let dutch = pdf::text(
+        &pdf::layout(&pdf::NEEDS, &paper::needs(&needs, &dutch()).unwrap())
+            .unwrap()
+            .0,
+    );
+    assert!(
+        dutch.contains("18,000 kg voor 20 stuks + 1,5% verlies = 18,270 kg"),
+        "{dutch}"
+    );
+
+    let csv = crate::ingredient_needs_csv(&needs, &english()).unwrap();
+    assert!(csv.contains("Tarwebloem;10410\r\n"), "{csv}");
+}
+
+#[test]
+fn a_dough_without_loss_or_extra_reads_as_before() {
+    let needs = ingredient_needs();
+    let data = paper::needs(&needs, &english()).unwrap();
+    assert_eq!(data["doughs"][0]["loss"], "");
+    assert_eq!(data["builds"], serde_json::json!([]));
+    let text = pdf::text(&pdf::layout(&pdf::NEEDS, &data).unwrap().0);
+    assert!(!text.contains("loss"), "{text}");
+    assert!(!text.contains("Preferments to build"), "{text}");
+}
+
+#[test]
+fn one_piece_and_a_whole_percentage_read_naturally() {
+    let mut needs = needs_with_loss_and_levain();
+    needs.doughs[0].products[0].pieces = 1;
+    needs.doughs[0].products[0].dough_g_per_piece = 18_000;
+    let note = crate::needs::loss_note(&english(), &needs.doughs[0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(note, "18.000 kg for 1 piece + 1.5% loss = 18.270 kg");
+    let whole = domain::DoughLoss::from_thousandths(2_000).unwrap();
+    assert_eq!(crate::needs::loss_text(&english(), whole), "2");
 }
 
 #[test]

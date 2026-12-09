@@ -62,6 +62,21 @@ drop page; slice 3 the order, checkout, charity, FAQ, contact and account pages.
 | Footer: Bread Drop-alerts (while the shop takes sign-ups, ADR 0065), Giften (when switched on), Nieuwsbrief (when a link is set) and Instagram, all in the style of the menu. The alerts pages pass the settings they read to the footer, so both agree | The alerts page had no link from any page |
 | Removed from `app.css` and `components.css`: `.site-header-hero`, `.drop-feature-title`, `.drop-row-pickup` and `.home-drops` | No template, script or Rust source names them, so no page, email, label or PDF can use them. `.split-aside-first` stays: the `l::split` macro still offers it |
 
+## Clarity pass after a walk-through as a first-time customer (2026-12-09)
+
+| Choice | Why |
+|---|---|
+| A drop page that cannot be ordered from shows one info alert above the menu, with a sentence per state: opens at a known time, not open yet, bestel-deadline passed, closed before the deadline, sold out, cancelled. These are the states of `PublicStatus`; "closed" is split on whether the bestel-deadline has passed | "Bestellen kan nu niet" said the same for all of them, and a planned drop without a menu showed no status at all. A drop staff closed early must not blame the deadline |
+| The alert ends with a link to another drop when there is one: the earliest open drop ("Bestellen kan nu voor de Bread Drop van za 19 dec."), else a drop that still opens, the first after this one or else the earliest ("De volgende Bread Drop is op za 19 dec."). A drop that has yet to open itself only points to an open one. The whole sentence is the link | A customer who cannot order here should see where they can. Pointing from one planned drop to another helps nobody. A link that reads as a sentence makes sense out of context |
+| The basket panel and the "Mandje" pill are left out when the drop is not open, unless the session still holds a cart for it. A cart action that fails there shows no second message: the alert says why | An empty basket next to a menu without buttons looks broken. Lines from before the deadline stay visible so they can be removed |
+| In the list a drop that is not open labels its date "Bestel-deadline", an open one "Bestellen tot"; the column heading is "Bestel-deadline"; a later opening reads "bestellen kan vanaf …" | "Bestellen tot do 10 dec 20:00" on a planned drop read as "you can order now" |
+| The whole row of the list is the link (`.drop-row-link`), at least `size.target` high; the date stays underlined | Only the date could be tapped. One link per row, so a screen reader reads the row once |
+| A pay-what-you-want product shows "Richtprijs" above its price and "Kies zelf je prijs" below (`.price-suggested`, `.price-note`). On a card with the price field the second line is left out: the field's hint says it. Fixed prices are unchanged | A bare "€ 6,00" hid that the customer chooses |
+| The three "Zo werkt het" cards get one sentence each; this replaces "a number and a title only" from slice 2. The first names choosing your own price and repeats the lead's sentence about the charity word for word | Owner, 2026-12-09. The charity sentence stays true for normal sales (F4c) and moved donations (F4d) |
+| Home repeats the "Bestellen" button under the menu of the open drop | The cards there have no form, so the menu led nowhere |
+| The footer links to "Veelgestelde vragen" and "Contact" first. No address, registration number or privacy link | Those are not decided |
+| FAQ answers may link to a page of this site (`[tekst](/contact)`); `//host` and anything with a space, quote or backslash stay plain text. A migration puts "Bread Drop" in the first answers that staff did not change and adds four questions | The answers point to the contact form. An absolute link would send a test or local shop to the live site |
+
 Open:
 
 - Real product photos: a field in the back office and a route that serves them; the card

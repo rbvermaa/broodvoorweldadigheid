@@ -175,6 +175,7 @@ async fn components_escape_user_text() {
             name: "<script>alert(\"x\")</script>".to_string(),
             description: "Brood & \"boter\"".to_string(),
             price_cents: 450,
+            pay_what_you_want: false,
             allergens: None,
             sold_out: false,
             remaining: None,

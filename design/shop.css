@@ -310,7 +310,7 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-label, .step-text, .empty-state, .allergen-badge-may) {
+.shop :is(.field-required, .field-hint, .pickup-place, .pickup-note, .drop-fact-detail, .drop-row-more, .drop-row-label, .step-text, .price-note, .empty-state, .allergen-badge-may) {
   color: var(--color-shop-ink-soft);
 }
 
@@ -582,11 +582,15 @@
 }
 
 .shop .drop-row {
-  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: var(--radius-shop-field);
   background: var(--color-shop-card);
   box-shadow: var(--shadow-shop-card);
+}
+
+.shop .drop-row-link {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-shop-field);
 }
 
 .shop .drop-row-date {
@@ -925,6 +929,10 @@
   display: inline-flex;
   align-items: center;
   min-height: var(--size-target);
+}
+
+.shop .product-buy .price-suggested .price {
+  min-height: 0;
 }
 
 .shop .product-buy .field {

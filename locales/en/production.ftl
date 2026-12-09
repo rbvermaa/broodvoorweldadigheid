@@ -5,6 +5,7 @@ production-ordered = Ordered
 production-extra-freezer = Freezer
 production-extra-sumup = SumUp
 production-extra-samples = Tasting
+production-extra-spare = Spare
 production-extra-other = Other
 production-to-bake = To bake
 production-sum = Total
@@ -43,6 +44,18 @@ needs-dough-name = { $recipe } (version { $version })
 needs-dough-batch = Batch { $code }: { $recipe } (version { $version })
 # $pieces is preformatted: 12
 needs-dough-product = { $pieces }× { $product }
+# $net and $total are weights (10.800 kg), $pieces is preformatted (12), $n the same number, $pct: 1.5
+needs-dough-loss = { $net } for { $n ->
+    [one] 1 piece
+   *[other] { $pieces } pieces
+} + { $pct }% loss = { $total }
+needs-dough-loss-column = With dough loss
+needs-builds = Preferments to build
+needs-builds-intro = Build the first amount. The doughs use the second and you keep the third. The shopping list includes what you keep.
+needs-build-preferment = Preferment
+needs-build-build = Build
+needs-build-use = Use in the dough
+needs-build-keep = Keep
 needs-missing = No recipe
 needs-missing-intro = These products aren’t counted in the shopping list.
 needs-product = Product

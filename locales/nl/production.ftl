@@ -5,6 +5,7 @@ production-ordered = Besteld
 production-extra-freezer = Vriezer
 production-extra-sumup = SumUp
 production-extra-samples = Proeverij
+production-extra-spare = Reserve
 production-extra-other = Overig
 production-to-bake = Bakken
 production-sum = Totaal
@@ -43,6 +44,18 @@ needs-dough-name = { $recipe } (versie { $version })
 needs-dough-batch = Batch { $code }: { $recipe } (versie { $version })
 # $pieces is preformatted: 12
 needs-dough-product = { $pieces }× { $product }
+# $net en $total zijn gewichten (10,800 kg), $pieces is al opgemaakt (12), $n hetzelfde getal, $pct: 1,5
+needs-dough-loss = { $net } voor { $n ->
+    [one] 1 stuk
+   *[other] { $pieces } stuks
+} + { $pct }% verlies = { $total }
+needs-dough-loss-column = Met deegverlies
+needs-builds = Voordegen om aan te maken
+needs-builds-intro = Maak de eerste hoeveelheid aan. De degen gebruiken de tweede en de derde houd je over. In de boodschappenlijst zit ook wat je overhoudt.
+needs-build-preferment = Voordeeg
+needs-build-build = Aanmaken
+needs-build-use = In het deeg
+needs-build-keep = Overhouden
 needs-missing = Geen recept
 needs-missing-intro = Deze producten tellen niet mee in de boodschappenlijst.
 needs-product = Product

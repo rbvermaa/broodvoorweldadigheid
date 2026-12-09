@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 use db::audit::Actor;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use bakedays::{NewBakeDay, PickupLocationInput, PickupSlotInput, Schedule, days, pickup};
 use domain::{BakeDayId, CharityId, PickupLocationId};
@@ -57,12 +59,11 @@ fn shop(pool: PgPool) -> Shop {
 }
 
 async fn get(shop: &Shop, path: &str) -> String {
-    let response = shop
-        .app
-        .clone()
-        .oneshot(Request::get(path).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let mut request = Request::get(path).body(Body::empty()).unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "192.0.2.10:5000".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = shop.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "{path}");
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     String::from_utf8(body.to_vec()).unwrap()
@@ -211,11 +212,13 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
     }
     assert!(
         list.contains(&format!(
-            "<a {}><time datetime=\"2026-10-31\">za 31 okt</time></a>",
-            link(open_day)
+            "<a class=\"drop-row-link\" {}>\n<span class=\"drop-row-date\"><span class=\"visually-hidden\">{}</span> <time datetime=\"2026-10-31\">za 31 okt</time></span>",
+            link(open_day),
+            dutch("drop-label-pickup")
         )),
         "{list}"
     );
+    assert_eq!(list.matches("<a ").count(), 6, "{list}");
     assert!(list.contains(">za 9 jan 2027</time>"), "{list}");
     assert!(!list.contains("za 31 okt 2026"), "{list}");
 
@@ -229,7 +232,7 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
     );
     for id in [
         "drop-label-pickup",
-        "drop-label-order-until",
+        "drop-label-deadline",
         "drop-label-charity",
     ] {
         assert!(head.contains(&format!(">{}</span>", dutch(id))), "{head}");
@@ -242,7 +245,7 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
     assert_eq!(list.matches("<li class=\"drop-row\">").count(), 6, "{list}");
     assert_eq!(
         list.matches(&format!(
-            "<span class=\"visually-hidden\">{}</span> <a href=",
+            "<span class=\"visually-hidden\">{}</span> <time datetime=",
             dutch("drop-label-pickup")
         ))
         .count(),
@@ -286,11 +289,15 @@ async fn the_calendar_lists_one_short_row_per_drop(pool: PgPool) {
         "{list}"
     );
 
+    let deadline = format!(
+        "<span class=\"drop-row-label\">{}</span>",
+        dutch("drop-label-deadline")
+    );
     let opens = dutch_with("drop-opens-from", &[("when", "ma 2 nov 09:00")]);
     let row = row_of(list, planned);
     assert!(
         row.contains(&format!(
-            "{until} <time datetime=\"2026-11-05T20:00+01:00\">do 5 nov 20:00</time> <span class=\"drop-row-more\">{opens}</span></span>"
+            "{deadline} <time datetime=\"2026-11-05T20:00+01:00\">do 5 nov 20:00</time> <span class=\"drop-row-more\">{opens}</span></span>"
         )),
         "{row}"
     );
@@ -420,7 +427,7 @@ async fn without_an_open_drop_the_home_page_only_lists(pool: PgPool) {
 
     let html = get(&shop, "/").await;
     assert_eq!(featured(&html), "", "{html}");
-    assert!(!html.contains("step-text"), "{html}");
+    assert!(!steps(&html).contains("<time"), "{html}");
     let list = rows(&html);
     assert!(list.contains(&link(first)), "{html}");
     assert!(list.contains(&link(second)), "{html}");
@@ -563,13 +570,13 @@ async fn the_home_page_has_the_menu_a_hero_and_a_panel_per_section(pool: PgPool)
     }
     assert_eq!(
         steps.matches("<p class=\"step-text\">").count(),
-        1,
+        4,
         "{steps}"
     );
     assert!(
         steps.contains(&format!(
-            "<h3 class=\"step-title\">{}</h3>\n<p class=\"step-text\"><time datetime=\"2026-10-31T11:00+01:00\">za 31 okt 11:00–12:00</time></p>",
-            dutch("home-step-3-title")
+            "<p class=\"step-text\">{}</p>\n<p class=\"step-text\"><time datetime=\"2026-10-31T11:00+01:00\">za 31 okt 11:00–12:00</time></p>",
+            dutch("home-step-3-text")
         )),
         "{steps}"
     );
@@ -660,9 +667,9 @@ async fn a_row_shows_the_day_of_the_first_pickup_moment(pool: PgPool) {
     let row = row_of(rows(&html), day);
     assert!(
         row.contains(&format!(
-            "<span class=\"visually-hidden\">{}</span> <a {}><time datetime=\"2026-11-01\">zo 1 nov</time></a>",
-            dutch("drop-label-pickup"),
-            link(day)
+            "<a class=\"drop-row-link\" {}>\n<span class=\"drop-row-date\"><span class=\"visually-hidden\">{}</span> <time datetime=\"2026-11-01\">zo 1 nov</time></span>",
+            link(day),
+            dutch("drop-label-pickup")
         )),
         "{row}"
     );
@@ -749,4 +756,281 @@ async fn with_more_pickup_moments_the_third_step_shows_the_first_and_counts_the_
         dutch_count("home-step-3-more", 1),
         dutch_count("home-step-3-more", 2)
     );
+}
+
+/// The one status line of a drop page that cannot be ordered from, or "".
+fn notice(html: &str) -> &str {
+    assert!(
+        html.matches("<div class=\"alert alert-info\"").count() <= 1,
+        "{html}"
+    );
+    html.find("<div class=\"alert alert-info\"")
+        .map_or("", |start| {
+            let end = html[start..].find("</div>").unwrap() + start;
+            &html[start..end]
+        })
+}
+
+fn has_no_basket(html: &str) {
+    for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
+}
+
+async fn drop_page(shop: &Shop, day: BakeDayId) -> String {
+    get(shop, &format!("/drops/{}", day.get())).await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_planned_drop_says_ordering_is_not_open_yet_and_has_no_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-11-07", None).await;
+
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(line.contains(&dutch("drop-state-planned")), "{html}");
+    assert!(!line.contains("<a "), "{line}");
+    assert!(html.contains(&dutch("drop-menu-later")), "{html}");
+    has_no_basket(&html);
+
+    opens_at(&mut conn, day, "2026-11-02T08:00:00Z").await;
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(
+        line.contains(&dutch_with(
+            "drop-state-opens",
+            &[("when", "ma 2 nov 09:00")]
+        )),
+        "{html}"
+    );
+    assert!(!line.contains(&dutch("drop-state-planned")), "{line}");
+    has_no_basket(&html);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_planned_drop_points_to_an_open_drop_only(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-11-07", None).await;
+    let later = drop_on(&mut conn, "2026-11-14", None).await;
+
+    let html = drop_page(&shop, day).await;
+    assert!(!notice(&html).contains("<a "), "{html}");
+
+    open(&mut conn, &shop.clock, later).await;
+    let html = drop_page(&shop, day).await;
+    assert!(
+        notice(&html).contains(&format!(
+            "<a {}>{}</a>",
+            link(later),
+            dutch_with("drop-next-open", &[("date", "za 14 nov")])
+        )),
+        "{html}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_open_drop_has_no_status_line_and_shows_the_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, day).await;
+
+    let html = drop_page(&shop, day).await;
+    assert_eq!(notice(&html), "", "{html}");
+    assert!(html.contains("id=\"mandje\""), "{html}");
+    assert!(html.contains("<div class=\"split drop-split\">"), "{html}");
+    assert!(html.contains("site-nav-basket"), "{html}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn after_the_deadline_the_page_says_so_and_names_the_next_drop(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, day).await;
+    shop.clock.set(ts("2026-10-29T19:00:00Z"));
+
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(
+        line.contains(&dutch("drop-state-deadline-passed")),
+        "{html}"
+    );
+    assert!(!line.contains("<a "), "{line}");
+    has_no_basket(&html);
+
+    let planned = drop_on(&mut conn, "2026-11-07", None).await;
+    let html = drop_page(&shop, day).await;
+    assert!(
+        notice(&html).contains(&format!(
+            "<a {}>{}</a>",
+            link(planned),
+            dutch_with("drop-next-upcoming", &[("date", "za 7 nov")])
+        )),
+        "{html}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_drop_closed_before_its_deadline_does_not_blame_the_deadline(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, day).await;
+    days::close(&mut conn, shop.clock.as_ref(), day, Actor::System("test"))
+        .await
+        .unwrap();
+
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(line.contains(&dutch("drop-state-closed")), "{html}");
+    assert!(
+        !line.contains(&dutch("drop-state-deadline-passed")),
+        "{line}"
+    );
+    has_no_basket(&html);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_cancelled_drop_says_so_and_prefers_an_open_drop_to_point_to(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let day = drop_on(&mut conn, "2026-10-31", None).await;
+    days::cancel(
+        &mut conn,
+        shop.clock.as_ref(),
+        day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
+    let planned = drop_on(&mut conn, "2026-11-07", None).await;
+    let open_day = drop_on(&mut conn, "2026-11-14", None).await;
+    open(&mut conn, &shop.clock, open_day).await;
+
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(line.contains(&dutch("drop-state-cancelled")), "{html}");
+    assert!(
+        line.contains(&format!(
+            "<a {}>{}</a>",
+            link(open_day),
+            dutch_with("drop-next-open", &[("date", "za 14 nov")])
+        )),
+        "{line}"
+    );
+    assert!(!line.contains(&link(planned)), "{line}");
+    assert_eq!(line.matches("<a ").count(), 1, "{line}");
+    has_no_basket(&html);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_row_labels_the_deadline_until_the_drop_is_open(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let open_day = drop_on(&mut conn, "2026-10-31", None).await;
+    open(&mut conn, &shop.clock, open_day).await;
+    let planned = drop_on(&mut conn, "2026-11-07", None).await;
+
+    let html = get(&shop, "/drops").await;
+    let list = rows(&html);
+    let label = |id: &str| format!("<span class=\"drop-row-label\">{}</span>", dutch(id));
+    let row = row_of(list, open_day);
+    assert!(row.contains(&label("drop-label-order-until")), "{row}");
+    assert!(!row.contains(&label("drop-label-deadline")), "{row}");
+    let row = row_of(list, planned);
+    assert!(row.contains(&label("drop-label-deadline")), "{row}");
+    assert!(!row.contains(&dutch("drop-label-order-until")), "{row}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_step_on_the_home_page_has_a_sentence(pool: PgPool) {
+    let shop = shop(pool);
+    let html = get(&shop, "/").await;
+    let cards = steps(&html);
+    for n in 1..=3 {
+        assert!(
+            cards.contains(&format!(
+                "<h3 class=\"step-title\">{}</h3>\n<p class=\"step-text\">{}</p>",
+                dutch(&format!("home-step-{n}-title")),
+                dutch(&format!("home-step-{n}-text"))
+            )),
+            "{cards}"
+        );
+    }
+    assert!(
+        dutch("home-step-1-text").contains("kies je zelf je prijs"),
+        "the first step names pay what you want"
+    );
+    assert!(
+        dutch("home-step-1-text").contains("goede doel"),
+        "the first step names the charity"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_footer_links_to_the_faq_and_the_contact_page(pool: PgPool) {
+    let shop = shop(pool);
+    let html = get(&shop, "/").await;
+    let footer = part(&html, "<footer class=\"site-footer\">", "</footer>");
+    assert!(
+        footer.contains(&format!(
+            "<li><a href=\"/faq\">{}</a></li>",
+            dutch("faq-title")
+        )),
+        "{footer}"
+    );
+    assert!(
+        footer.contains(&format!(
+            "<li><a href=\"/contact\">{}</a></li>",
+            dutch("site-nav-contact")
+        )),
+        "{footer}"
+    );
+    for gone in ["KvK", "privacy", "Privacy"] {
+        assert!(!footer.contains(gone), "{gone} in {footer}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_next_drop_is_the_first_one_after_this_drop(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let earlier = drop_on(&mut conn, "2026-11-07", None).await;
+    let day = drop_on(&mut conn, "2026-11-14", None).await;
+    days::cancel(
+        &mut conn,
+        shop.clock.as_ref(),
+        day,
+        "Ziek",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
+
+    let html = drop_page(&shop, day).await;
+    assert!(
+        notice(&html).contains(&format!(
+            "<a {}>{}</a>",
+            link(earlier),
+            dutch_with("drop-next-upcoming", &[("date", "za 7 nov")])
+        )),
+        "{html}"
+    );
+
+    let later = drop_on(&mut conn, "2026-11-21", None).await;
+    let html = drop_page(&shop, day).await;
+    let line = notice(&html);
+    assert!(
+        line.contains(&format!(
+            "<a {}>{}</a>",
+            link(later),
+            dutch_with("drop-next-upcoming", &[("date", "za 21 nov")])
+        )),
+        "{html}"
+    );
+    assert_eq!(line.matches("<a ").count(), 1, "{line}");
 }

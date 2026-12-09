@@ -4,9 +4,9 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
 use bakedays::BakeDay;
-use domain::{BakeDayId, Clock, ProductId, RecipeVersionId};
+use domain::{BakeDayId, Clock, DoughLoss, ProductId, RecipeId, RecipeVersionId};
 use i18n::{FluentArgs, Translator, spreadsheet_text};
-use recipes::{DoughGrams, Formula, Need, ProductRecipe};
+use recipes::{Build, DoughGrams, Formula, Need, ProductRecipe, ScaleError, SubRecipe};
 use sqlx::PgConnection;
 
 use crate::batches::{self, BatchCode};
@@ -17,9 +17,13 @@ use crate::{Error, ProductTotal, paper, pdf};
 pub struct IngredientNeeds {
     pub day: BakeDay,
     pub basis: Basis,
-    /// By name; each [`Need::parts`] index points into `doughs`.
+    /// By name; each [`Need::parts`] index points into `doughs`, and from the number of
+    /// doughs on into `builds`, for what is kept of a preferment.
     pub ingredients: Vec<Need>,
     pub doughs: Vec<Dough>,
+    /// The preferments with a build extra (ADR 0071): what the doughs use and what is
+    /// kept. The doughs hold the use; the kept part comes on top of them.
+    pub builds: Vec<Build>,
     /// Products with something to bake that add nothing to `ingredients`, by name.
     pub missing: Vec<Missing>,
 }
@@ -52,7 +56,46 @@ pub struct Dough {
     pub recipe: String,
     pub version: i32,
     pub products: Vec<DoughProduct>,
+    /// Pieces × dough per piece: what the pieces are scaled at.
+    pub net_g: u64,
+    /// The dough lost between mixing and shaping, added on top of `net_g` (ADR 0071).
+    pub loss: DoughLoss,
+    /// The ingredients; they add up to `net_g` plus the loss exactly.
     pub grams: DoughGrams,
+    /// The preferments in the dough with the grams it uses of each.
+    pub preferments: Vec<(SubRecipe, u64)>,
+}
+
+impl Dough {
+    #[must_use]
+    pub fn pieces(&self) -> u64 {
+        self.products.iter().map(|p| p.pieces).sum()
+    }
+
+    /// A dough of `net_g` for the pieces plus the loss, from `formula`.
+    pub(crate) fn weigh(
+        formula: &Formula,
+        net_g: u64,
+        loss: DoughLoss,
+        name: (Option<BatchCode>, String, i32),
+        products: Vec<DoughProduct>,
+    ) -> Result<Self, (ScaleError, Vec<DoughProduct>)> {
+        let scaled = match formula.scale(loss.with_loss(net_g)) {
+            Ok(scaled) => scaled,
+            Err(error) => return Err((error, products)),
+        };
+        let (batch, recipe, version) = name;
+        Ok(Self {
+            batch,
+            recipe,
+            version,
+            products,
+            net_g,
+            loss,
+            grams: DoughGrams::from_scaled(&scaled),
+            preferments: recipes::build::uses(&scaled),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,16 +143,28 @@ pub(crate) struct Plan {
     pub missing: Vec<Missing>,
 }
 
+fn empty_recipe(products: Vec<DoughProduct>) -> impl Iterator<Item = Missing> {
+    products.into_iter().map(|p| Missing {
+        product_id: p.product_id,
+        name: p.name,
+        pieces: p.pieces,
+        reason: MissingReason::EmptyRecipe,
+    })
+}
+
 /// Groups the products by the recipe version they use and scales each version once, to
-/// the sum of pieces × dough weight of its products.
+/// the sum of pieces × dough weight of its products plus the dough loss: the recipe's own,
+/// or else `bakery_loss`.
 pub(crate) fn plan(
     products: &[ProductTotal],
     recipes: &[ProductRecipe],
     formulas: &HashMap<RecipeVersionId, Formula>,
+    bakery_loss: DoughLoss,
 ) -> Plan {
     let recipes: HashMap<ProductId, &ProductRecipe> =
         recipes.iter().map(|r| (r.product_id, r)).collect();
-    let mut groups: BTreeMap<RecipeVersionId, (&str, i32, Vec<DoughProduct>)> = BTreeMap::new();
+    let mut groups: BTreeMap<RecipeVersionId, (&str, i32, DoughLoss, Vec<DoughProduct>)> =
+        BTreeMap::new();
     let mut missing = Vec::new();
     for product in products.iter().filter(|p| p.to_bake() > 0) {
         let lacking = |reason| Missing {
@@ -135,8 +190,15 @@ pub(crate) fn plan(
         }
         groups
             .entry(version_id)
-            .or_insert_with(|| (recipe.name.as_str(), version, Vec::new()))
-            .2
+            .or_insert_with(|| {
+                (
+                    recipe.name.as_str(),
+                    version,
+                    recipe.dough_loss.unwrap_or(bakery_loss),
+                    Vec::new(),
+                )
+            })
+            .3
             .push(DoughProduct {
                 product_id: product.product_id,
                 name: product.name.clone(),
@@ -145,28 +207,19 @@ pub(crate) fn plan(
             });
     }
     let mut doughs = Vec::with_capacity(groups.len());
-    for (version_id, (recipe, version, products)) in groups {
-        let target = products
+    for (version_id, (recipe, version, loss, products)) in groups {
+        let net_g = products
             .iter()
             .map(|p| p.pieces * u64::from(p.dough_g_per_piece))
             .sum();
-        match formulas
-            .get(&version_id)
-            .and_then(|formula| DoughGrams::from_formula(formula, target).ok())
-        {
-            Some(grams) => doughs.push(Dough {
-                batch: None,
-                recipe: recipe.to_owned(),
-                version,
-                products,
-                grams,
-            }),
-            None => missing.extend(products.into_iter().map(|p| Missing {
-                product_id: p.product_id,
-                name: p.name,
-                pieces: p.pieces,
-                reason: MissingReason::EmptyRecipe,
-            })),
+        let Some(formula) = formulas.get(&version_id) else {
+            missing.extend(empty_recipe(products));
+            continue;
+        };
+        let name = (None, recipe.to_owned(), version);
+        match Dough::weigh(formula, net_g, loss, name, products) {
+            Ok(dough) => doughs.push(dough),
+            Err((_, products)) => missing.extend(empty_recipe(products)),
         }
     }
     doughs.sort_by(|a, b| {
@@ -225,20 +278,10 @@ async fn doughs(
         for product in &products {
             *batched.entry(product.product_id).or_default() += product.pieces;
         }
-        match DoughGrams::from_formula(&batch.formula, batch.dough_g) {
-            Ok(grams) => doughs.push(Dough {
-                batch: Some(batch.code),
-                recipe: batch.recipe_name,
-                version: batch.version,
-                products,
-                grams,
-            }),
-            Err(_) => missing.extend(products.into_iter().map(|p| Missing {
-                product_id: p.product_id,
-                name: p.name,
-                pieces: p.pieces,
-                reason: MissingReason::EmptyRecipe,
-            })),
+        let name = (Some(batch.code), batch.recipe_name, batch.version);
+        match Dough::weigh(&batch.formula, batch.net_g, batch.loss, name, products) {
+            Ok(dough) => doughs.push(dough),
+            Err((_, products)) => missing.extend(empty_recipe(products)),
         }
     }
     let rest: Vec<ProductTotal> = products
@@ -276,7 +319,31 @@ async fn recipe_doughs(conn: &mut PgConnection, products: &[ProductTotal]) -> Re
             slot.insert(recipes::recipes::formula(&mut *conn, version_id).await?);
         }
     }
-    Ok(plan(products, &recipes, &formulas))
+    let bakery_loss = catalog::company::dough_loss(&mut *conn).await?;
+    Ok(plan(products, &recipes, &formulas, bakery_loss))
+}
+
+/// The preferments to build for `doughs`: those whose recipe has a build extra.
+///
+/// # Errors
+/// [`Error::Recipes`].
+pub async fn builds<'a>(
+    conn: &mut PgConnection,
+    doughs: impl IntoIterator<Item = &'a [(SubRecipe, u64)]> + Clone,
+) -> Result<Vec<Build>, Error> {
+    let mut ids: Vec<RecipeId> = doughs
+        .clone()
+        .into_iter()
+        .flatten()
+        .map(|(sub, _)| sub.recipe_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let extras = recipes::recipes::build_extras(conn, &ids).await?;
+    Ok(recipes::build::builds(doughs, &extras))
 }
 
 /// The ingredient needs of a bake day: orders (paid, confirmed, picked up) plus extra
@@ -296,15 +363,63 @@ pub async fn ingredient_needs(
     let list = crate::production::totals(&mut tx, day).await?;
     let (basis, Plan { doughs, missing }) =
         doughs(&mut tx, &list.day, &list.products, clock).await?;
+    let builds = builds(&mut tx, doughs.iter().map(|d| d.preferments.as_slice())).await?;
     tx.commit().await?;
-    let ingredients = recipes::shopping_list(doughs.iter().map(|d| &d.grams));
+    let ingredients = recipes::shopping_list(
+        doughs
+            .iter()
+            .map(|d| &d.grams)
+            .chain(builds.iter().map(|b| &b.keep)),
+    );
     Ok(IngredientNeeds {
         day: list.day,
         basis,
         ingredients,
         doughs,
+        builds,
         missing,
     })
+}
+
+/// A dough loss as shown: `1.5` or `2` (Dutch `1,5`), without the percent sign.
+#[must_use]
+pub fn loss_text(t: &Translator, loss: DoughLoss) -> String {
+    let tenths = i64::from(loss.thousandths() / 100);
+    if tenths % 10 == 0 {
+        t.decimal(tenths / 10, 0)
+    } else {
+        t.decimal(tenths, 1)
+    }
+}
+
+/// How a dough with a loss comes to its weight, in words: `10.800 kg for 12 pieces + 1.5%
+/// loss = 10.962 kg`. `None` for a dough without loss.
+///
+/// # Errors
+/// [`Error::I18n`].
+pub fn loss_note(t: &Translator, dough: &Dough) -> Result<Option<String>, Error> {
+    if dough.loss.is_none() {
+        return Ok(None);
+    }
+    let mut args = FluentArgs::new();
+    args.set("net", weight(t, dough.net_g)?);
+    let pieces = i64::try_from(dough.pieces()).unwrap_or(i64::MAX);
+    args.set("n", pieces);
+    args.set("pieces", t.decimal(pieces, 0));
+    args.set("pct", loss_text(t, dough.loss));
+    args.set("total", weight(t, dough.grams.total())?);
+    Ok(Some(t.t("needs-dough-loss", Some(&args))?))
+}
+
+/// A preferment's name: its recipe and version.
+///
+/// # Errors
+/// [`Error::I18n`].
+pub fn build_name(t: &Translator, build: &Build) -> Result<String, Error> {
+    let mut args = FluentArgs::new();
+    args.set("recipe", build.name.as_str());
+    args.set("version", build.version.to_string());
+    Ok(t.t("needs-dough-name", Some(&args))?)
 }
 
 /// A dough's name: its recipe and version, with the batch code for a batch.
@@ -464,11 +579,12 @@ mod tests {
                         version: (which < 3).then(|| {
                             (RecipeVersionId::new(i64::try_from(which).unwrap()), 1)
                         }),
+                        dough_loss: None,
                     }),
                 })
                 .collect();
 
-            let plan = plan(&totals, &recipes, &formulas);
+            let plan = plan(&totals, &recipes, &formulas, DoughLoss::NONE);
             let list = recipes::shopping_list(plan.doughs.iter().map(|d| &d.grams));
 
             let mut expected = 0;
@@ -505,6 +621,124 @@ mod tests {
         }
     }
 
+    fn loss(thousandths: i64) -> DoughLoss {
+        DoughLoss::from_thousandths(thousandths).unwrap()
+    }
+
+    /// One product of `pieces` at `dough` grams on version 0, whose recipe has `own` loss.
+    fn one_product(
+        pieces: u64,
+        dough: u32,
+        own: Option<DoughLoss>,
+    ) -> (Vec<ProductTotal>, Vec<ProductRecipe>) {
+        let totals = vec![ProductTotal {
+            product_id: ProductId::new(1),
+            name: "Landbrood".to_owned(),
+            ordered: pieces,
+            extras: Extras::default(),
+        }];
+        let recipes = vec![ProductRecipe {
+            product_id: ProductId::new(1),
+            dough_g_per_piece: dough,
+            recipe: Some(RecipeInUse {
+                recipe_id: RecipeId::new(1),
+                name: "Landbrood".to_owned(),
+                version: Some((RecipeVersionId::new(0), 4)),
+                dough_loss: own,
+            }),
+        }];
+        (totals, recipes)
+    }
+
+    fn bread() -> HashMap<RecipeVersionId, Formula> {
+        HashMap::from([(
+            RecipeVersionId::new(0),
+            formula(&[(1, 100_000), (2, 72_000), (3, 2_000)]),
+        )])
+    }
+
+    #[test]
+    fn twelve_loaves_of_900_g_with_one_and_a_half_percent_loss() {
+        let (totals, recipes) = one_product(12, 900, None);
+        let plan = plan(&totals, &recipes, &bread(), loss(1_500));
+        let dough = &plan.doughs[0];
+        assert_eq!(dough.net_g, 10_800);
+        assert_eq!(dough.loss, loss(1_500));
+        assert_eq!(dough.grams.total(), 10_962);
+        assert_eq!(dough.pieces(), 12);
+        assert_eq!(dough.products[0].dough_g_per_piece, 900);
+        let t = Translator::english().unwrap();
+        assert_eq!(
+            loss_note(&t, dough).unwrap().as_deref(),
+            Some("10.800 kg for 12 pieces + 1.5% loss = 10.962 kg")
+        );
+    }
+
+    #[test]
+    fn a_recipes_own_loss_beats_the_bakerys() {
+        let (totals, recipes) = one_product(12, 900, Some(loss(3_000)));
+        let made = plan(&totals, &recipes, &bread(), loss(1_500));
+        assert_eq!(made.doughs[0].loss, loss(3_000));
+        assert_eq!(made.doughs[0].grams.total(), 10_800 + 324);
+
+        let (totals, recipes) = one_product(12, 900, Some(DoughLoss::NONE));
+        let made = plan(&totals, &recipes, &bread(), loss(1_500));
+        assert_eq!(made.doughs[0].loss, DoughLoss::NONE);
+        assert_eq!(made.doughs[0].grams.total(), 10_800);
+        let t = Translator::english().unwrap();
+        assert_eq!(loss_note(&t, &made.doughs[0]).unwrap(), None);
+    }
+
+    #[test]
+    fn a_spare_piece_is_in_the_dough_weight() {
+        let (mut totals, recipes) = one_product(12, 900, None);
+        totals[0].extras.spare = 1;
+        let plan = plan(&totals, &recipes, &bread(), DoughLoss::NONE);
+        assert_eq!(plan.doughs[0].pieces(), 13);
+        assert_eq!(plan.doughs[0].grams.total(), 13 * 900);
+    }
+
+    #[test]
+    fn losses_show_with_at_most_one_decimal() {
+        let (en, nl) = (Translator::english().unwrap(), Translator::dutch().unwrap());
+        assert_eq!(loss_text(&en, loss(1_500)), "1.5");
+        assert_eq!(loss_text(&nl, loss(1_500)), "1,5");
+        assert_eq!(loss_text(&en, loss(2_000)), "2");
+        assert_eq!(loss_text(&en, loss(10_000)), "10");
+        assert_eq!(loss_text(&en, loss(100)), "0.1");
+        assert_eq!(loss_text(&en, DoughLoss::NONE), "0");
+    }
+
+    proptest! {
+        #[test]
+        fn with_any_loss_the_ingredients_add_up_to_the_dough_with_loss(
+            pieces in 1u64..500,
+            dough in 1u32..2_000,
+            lines in prop::collection::vec((1i64..6, 1u32..200_000), 1..6),
+            bakery in 0i64..=100,
+            own in prop::option::of(0i64..=100),
+        ) {
+            let formulas = HashMap::from([(RecipeVersionId::new(0), formula(&lines))]);
+            let (totals, recipes) = one_product(pieces, dough, own.map(|t| loss(t * 100)));
+            let plan = plan(&totals, &recipes, &formulas, loss(bakery * 100));
+            let used = loss(own.unwrap_or(bakery) * 100);
+            let net = pieces * u64::from(dough);
+            let dough = &plan.doughs[0];
+            prop_assert_eq!(dough.loss, used);
+            prop_assert_eq!(dough.net_g, net);
+            prop_assert_eq!(dough.grams.total(), used.with_loss(net));
+            prop_assert_eq!(
+                recipes::shopping_list([&dough.grams]).iter().map(|n| n.grams).sum::<u64>(),
+                used.with_loss(net)
+            );
+            if used.is_none() {
+                prop_assert_eq!(
+                    &dough.grams,
+                    &DoughGrams::from_formula(&formulas[&RecipeVersionId::new(0)], net).unwrap()
+                );
+            }
+        }
+    }
     #[test]
     fn weights_switch_to_kilograms_at_a_kilogram() {
         let t = Translator::dutch().unwrap();

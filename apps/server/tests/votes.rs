@@ -86,33 +86,55 @@ async fn send(app: &Router, mut request: Request<Body>) -> Reply {
 
 async fn get(app: &Router, path: &str, cookie: Option<&str>) -> Reply {
     let mut request = Request::get(path);
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, request.body(Body::empty()).unwrap()).await
 }
 
+/// A form post as a browser sends it from one of our own pages.
 async fn post(app: &Router, path: &str, cookie: Option<&str>, body: &str) -> Reply {
-    let mut request = Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
+    post_with(app, path, cookie, body, "same-origin").await
+}
+
+/// `fetch_site` is the browser's `Sec-Fetch-Site`: where the page with the form lives.
+async fn post_with(
+    app: &Router,
+    path: &str,
+    cookie: Option<&str>,
+    body: &str,
+    fetch_site: &str,
+) -> Reply {
+    let mut request = Request::post(path)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", fetch_site);
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, request.body(Body::from(body.to_owned())).unwrap()).await
 }
 
-fn meta_csrf(body: &str) -> String {
-    let marker = "name=\"csrf-token\" content=\"";
-    let start = body.find(marker).expect("csrf meta") + marker.len();
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
+fn csrf_of(body: &str) -> String {
+    let marker = "name=\"_csrf\" value=\"";
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
     let end = start + body[start..].find('"').unwrap();
     body[start..end].to_owned()
 }
 
-fn csrf_of(body: &str) -> String {
-    let marker = "name=\"_csrf\" value=\"";
-    let start = body.find(marker).expect("csrf field") + marker.len();
-    let end = start + body[start..].find('"').unwrap();
-    body[start..end].to_owned()
+/// The hidden time field of the form on `page`, as it is sent `after` showing the page.
+fn shown(page: &str, after: SignedDuration) -> String {
+    let marker = "name=\"shown\" value=\"";
+    let start = page.find(marker).expect("shown field") + marker.len();
+    let end = start + page[start..].find('"').unwrap();
+    let at: i64 = page[start..end].parse().unwrap();
+    format!("shown={}", at - i64::try_from(after.as_micros()).unwrap())
 }
+
+/// How long a person takes to fill in the form.
+const A_WHILE: SignedDuration = SignedDuration::from_secs(20);
 
 fn encode(value: &str) -> String {
     value
@@ -158,18 +180,17 @@ async fn poll(pool: &PgPool, closes_in: SignedDuration, public: bool) -> (PollId
     (id, options)
 }
 
-/// Opens the poll page for a session and posts a vote from it.
+/// Opens the poll page as a first-time visitor and posts a vote from it.
 async fn vote(app: &Router, poll: PollId, option: i64, email: &str, wish: &str) -> Reply {
     let path = format!("/stemmen/{}", poll.get());
     let page = get(app, &path, None).await;
-    let cookie = page.cookie.unwrap();
     let body = format!(
-        "_csrf={}&keuze={option}&email={}&wens={}",
-        csrf_of(&page.body),
+        "{}&keuze={option}&email={}&wens={}",
+        shown(&page.body, A_WHILE),
         encode(email),
         encode(wish)
     );
-    post(app, &path, Some(&cookie), &body).await
+    post(app, &path, page.cookie.as_deref(), &body).await
 }
 
 async fn confirmations(pool: &PgPool) -> Vec<String> {
@@ -213,7 +234,7 @@ async fn staff(pool: &PgPool, role: Role) -> (String, String) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_poll_page_offers_the_candidates_and_a_csrf_protected_form(pool: PgPool) {
+async fn the_poll_page_offers_the_candidates_and_refuses_votes_from_elsewhere(pool: PgPool) {
     let (id, options) = poll(&pool, SignedDuration::from_hours(24), false).await;
     let app = app(&pool).await;
     let page = get(&app, &format!("/stemmen/{}", id.get()), None).await;
@@ -222,7 +243,8 @@ async fn the_poll_page_offers_the_candidates_and_a_csrf_protected_form(pool: PgP
     assert!(page.body.contains(&format!("value=\"{}\"", options[0])));
     assert!(page.body.contains("Roggebrood"));
     assert!(page.body.contains(&dutch("votes-wish-hint")));
-    assert!(page.body.contains("name=\"_csrf\""));
+    assert!(page.cookie.is_none(), "showing the poll starts no session");
+    assert!(page.body.contains("name=\"website\""));
     assert!(
         !page.body.contains(&dutch("votes-results")),
         "results are private"
@@ -235,14 +257,19 @@ async fn the_poll_page_offers_the_candidates_and_a_csrf_protected_form(pool: PgP
             .contains(&format!("href=\"/stemmen/{}\"", id.get()))
     );
 
-    let reply = post(
+    let reply = post_with(
         &app,
         &format!("/stemmen/{}", id.get()),
         page.cookie.as_deref(),
-        &format!("keuze={}&email=a%40example.nl", options[0]),
+        &format!(
+            "{}&keuze={}&email=a%40example.nl",
+            shown(&page.body, A_WHILE),
+            options[0]
+        ),
+        "cross-site",
     )
     .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN, "no CSRF token");
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "from another site");
     assert!(confirmations(&pool).await.is_empty());
     assert_eq!(
         get(&app, "/stemmen/999999", None).await.status,
@@ -280,9 +307,9 @@ async fn a_vote_counts_after_the_confirmation_link_and_its_button(pool: PgPool) 
         "opening the link changes nothing"
     );
 
-    let cookie = page.cookie.unwrap();
-    let refused = post(&app, &path, Some(&cookie), "").await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN, "no CSRF token");
+    let cookie = page.cookie.clone().unwrap_or_default();
+    let refused = post_with(&app, &path, Some(&cookie), "", "cross-site").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "from another site");
     let done = post(
         &app,
         &path,
@@ -342,6 +369,85 @@ async fn mistakes_show_the_form_again(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_filled_in_trap_gets_the_usual_answer_and_no_vote_or_mail(pool: PgPool) {
+    let (id, options) = poll(&pool, SignedDuration::from_hours(24), false).await;
+    let app = app(&pool).await;
+    let path = format!("/stemmen/{}", id.get());
+    let page = get(&app, &path, None).await;
+    let body = format!(
+        "{}&keuze={}&email=iemand%40example.nl&website=x",
+        shown(&page.body, A_WHILE),
+        options[0]
+    );
+    let reply = post(&app, &path, None, &body).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains(&dutch("votes-check-text")));
+    assert!(confirmations(&pool).await.is_empty());
+    let votes: i64 = sqlx::query_scalar("SELECT count(*) FROM vote")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(votes, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn voting_right_after_the_form_was_shown_is_refused(pool: PgPool) {
+    let (id, options) = poll(&pool, SignedDuration::from_hours(24), false).await;
+    let app = app(&pool).await;
+    let path = format!("/stemmen/{}", id.get());
+    let page = get(&app, &path, None).await;
+    let just_under = server::bot_trap::MIN_FILL_TIME - SignedDuration::from_micros(1);
+    let vote = format!("keuze={}&email=iemand%40example.nl&wens=Rogge", options[0]);
+    for fields in [shown(&page.body, just_under), "shown=".to_owned()] {
+        let reply = post(&app, &path, None, &format!("{fields}&{vote}")).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{fields}");
+        assert!(reply.body.contains(&dutch("contact-error-too-fast")));
+        assert!(!reply.body.contains(&dutch("form-has-errors")));
+        assert!(reply.body.contains("value=\"iemand@example.nl\""));
+        assert!(reply.body.contains(">Rogge</textarea>"), "{}", reply.body);
+    }
+    assert!(confirmations(&pool).await.is_empty());
+
+    let in_time = shown(&page.body, server::bot_trap::MIN_FILL_TIME);
+    let reply = post(&app, &path, None, &format!("{in_time}&{vote}")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(confirmations(&pool).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn over_the_hourly_cap_the_answer_stays_the_same_and_no_mail_goes_out(pool: PgPool) {
+    let (id, options) = poll(&pool, SignedDuration::from_hours(24), false).await;
+    let app = app(&pool).await;
+    let cap = notify::outbox::CONFIRMATIONS_PER_WINDOW;
+    sqlx::query(
+        "INSERT INTO email_outbox (kind, to_address, subject, text_body, html_body,
+            next_attempt_at, created_at)
+        SELECT 'subscription_confirmation', 'vol' || n || '@example.nl', 'Bevestig', '', '',
+            $2::timestamptz - interval '30 minutes', $2::timestamptz - interval '30 minutes'
+        FROM generate_series(1, $1) AS n",
+    )
+    .bind(cap - 1)
+    .bind(NOW)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let last = vote(&app, id, options[0], "net@example.nl", "").await;
+    assert_eq!(last.status, StatusCode::OK);
+    assert_eq!(confirmations(&pool).await.len(), 1);
+
+    let over = vote(&app, id, options[0], "teveel@example.nl", "").await;
+    assert_eq!(over.status, StatusCode::OK);
+    assert_eq!(over.body, last.body, "no hint that nothing was sent");
+    assert_eq!(confirmations(&pool).await.len(), 1);
+    let votes: i64 = sqlx::query_scalar("SELECT count(*) FROM vote")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(votes, 1, "nothing is stored for it");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_closed_poll_refuses_votes(pool: PgPool) {
     let (id, options) = poll(&pool, SignedDuration::ZERO, false).await;
     let app = app(&pool).await;
@@ -354,11 +460,7 @@ async fn a_closed_poll_refuses_votes(pool: PgPool) {
         &app,
         &path,
         page.cookie.as_deref(),
-        &format!(
-            "_csrf={}&keuze={}&email=a%40example.nl",
-            meta_csrf(&page.body),
-            options[0]
-        ),
+        &format!("shown=1&keuze={}&email=a%40example.nl", options[0]),
     )
     .await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
@@ -402,7 +504,7 @@ async fn a_signed_in_customer_votes_at_once(pool: PgPool) {
     let (id, options) = poll(&pool, SignedDuration::from_hours(24), false).await;
     let app = app(&pool).await;
     let login = get(&app, "/inloggen", None).await;
-    let cookie = login.cookie.unwrap();
+    let cookie = login.cookie.clone().unwrap_or_default();
     post(
         &app,
         "/inloggen",
@@ -431,7 +533,12 @@ async fn a_signed_in_customer_votes_at_once(pool: PgPool) {
     let page = get(&app, &path, Some(&cookie)).await;
     assert!(page.body.contains(&dutch("votes-signed-in")));
     assert!(!page.body.contains("name=\"email\""));
-    let body = format!("_csrf={}&keuze={}", csrf_of(&page.body), options[0]);
+    let body = format!(
+        "_csrf={}&{}&keuze={}",
+        csrf_of(&page.body),
+        shown(&page.body, A_WHILE),
+        options[0]
+    );
     let reply = post(&app, &path, Some(&cookie), &body).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.body.contains(&dutch("votes-counted-title")));
@@ -447,14 +554,11 @@ async fn votes_are_rate_limited(pool: PgPool) {
     let app = app(&pool).await;
     let path = format!("/stemmen/{}", id.get());
     let page = get(&app, &path, None).await;
-    let cookie = page.cookie.unwrap();
-    let token = csrf_of(&page.body);
+    let cookie = page.cookie.clone().unwrap_or_default();
+    let fields = shown(&page.body, A_WHILE);
     let mut statuses = Vec::new();
     for n in 0..6 {
-        let body = format!(
-            "_csrf={token}&keuze={}&email=lid{n}%40example.nl",
-            options[0]
-        );
+        let body = format!("{fields}&keuze={}&email=lid{n}%40example.nl", options[0]);
         statuses.push(post(&app, &path, Some(&cookie), &body).await.status);
     }
     assert_eq!(statuses[..5], [StatusCode::OK; 5]);

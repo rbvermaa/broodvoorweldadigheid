@@ -14,7 +14,7 @@
 {%- endif %}
 <p>{{ when }}</p>
 {%- if open %}
-{% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
+{% if !errors.form.is_empty() %}{% call fb::alert("error", errors.form) %}{% endcall %}{% else if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 <form class="card" method="post" action="{{ action }}" novalidate>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
@@ -26,6 +26,7 @@
 {% call f::field("email", "email", layout.t("votes-email")?, value = email, hint = layout.t("votes-email-hint")?, error = errors.email, required = true) %}{% endcall %}
 {%- endif %}
 {% call f::field("textarea", "wens", layout.t("votes-wish")?, value = wish, hint = layout.t("votes-wish-hint")?, error = errors.wish) %}{% endcall %}
+{% call f::bot_traps(layout.t("contact-trap")?) %}{% endcall %}
 {% call b::button(layout.t("votes-submit")?, kind = "submit") %}{% endcall %}
 </form>
 {%- else %}

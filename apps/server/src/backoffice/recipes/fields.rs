@@ -7,8 +7,9 @@ use auth::Permission;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use domain::DoughLoss;
 use recipes::recipes as store;
-use recipes::{LabelSetting, Recipe, RecipeInput, RecipeKind, Version};
+use recipes::{BuildExtra, LabelSetting, Recipe, RecipeInput, RecipeKind, Version};
 use tower_sessions::Session;
 
 use super::super::form::{Errors, Fields};
@@ -30,6 +31,8 @@ pub enum Field {
     Name,
     Kind,
     DoughWeight,
+    DoughLoss,
+    BuildExtra,
     /// How the recipe shows on labels and its name there: one form, they go together.
     Label,
     LeadTime,
@@ -38,10 +41,12 @@ pub enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Name,
         Self::Kind,
         Self::DoughWeight,
+        Self::DoughLoss,
+        Self::BuildExtra,
         Self::Label,
         Self::LeadTime,
         Self::Notes,
@@ -53,6 +58,8 @@ impl Field {
             Self::Name => "name",
             Self::Kind => "kind",
             Self::DoughWeight => "dough_weight",
+            Self::DoughLoss => "dough_loss",
+            Self::BuildExtra => "build_extra",
             Self::Label => "label",
             Self::LeadTime => "lead_time",
             Self::Notes => "notes",
@@ -70,6 +77,8 @@ impl Field {
             Self::Name => "recipe-name",
             Self::Kind => "recipe-kind",
             Self::DoughWeight => "recipe-dough-weight",
+            Self::DoughLoss => "recipe-dough-loss",
+            Self::BuildExtra => "recipe-build-extra",
             Self::Label => "recipe-label-heading",
             Self::LeadTime => "recipe-lead-time",
             Self::Notes => "recipe-notes",
@@ -100,6 +109,10 @@ pub struct FieldsView {
     pub label_modes: Vec<SelectOption>,
     pub label_name: String,
     pub dough_weight: String,
+    pub dough_loss: String,
+    pub build_extra: String,
+    /// Only a preferment shows its build extra.
+    pub preferment: bool,
     pub errors: Errors,
 }
 
@@ -115,6 +128,15 @@ impl FieldsView {
                 .dough_g_per_piece
                 .map(|g| g.to_string())
                 .unwrap_or_default(),
+            dough_loss: recipe
+                .dough_loss
+                .map(|loss| loss.to_string())
+                .unwrap_or_default(),
+            build_extra: recipe
+                .build_extra
+                .map(|extra| extra.to_string())
+                .unwrap_or_default(),
+            preferment: recipe.kind == RecipeKind::Preferment,
             errors: Errors::default(),
         }
     }
@@ -200,6 +222,26 @@ async fn store_field(
             }
             store::set_dough_per_piece(&mut conn, recipe.id, grams).await
         }
+        Field::DoughLoss => {
+            let raw = fields.text("dough_loss");
+            raw.clone_into(&mut v.dough_loss);
+            let loss = DoughLoss::parse(raw);
+            if loss.is_none() && !raw.is_empty() {
+                errors.add("dough_loss", t(state, "recipe-dough-loss-error"));
+                return Ok(Err(errors));
+            }
+            store::set_dough_loss(&mut conn, recipe.id, loss).await
+        }
+        Field::BuildExtra => {
+            let raw = fields.text("build_extra");
+            raw.clone_into(&mut v.build_extra);
+            let extra = BuildExtra::parse(raw);
+            if extra.is_none() && !raw.is_empty() {
+                errors.add("build_extra", t(state, "recipe-build-extra-error"));
+                return Ok(Err(errors));
+            }
+            store::set_build_extra(&mut conn, recipe.id, extra).await
+        }
         _ => {
             let mode = fields.text("op_etiket");
             let compound = LABEL_MODES
@@ -268,6 +310,13 @@ pub async fn save_field(
         let outcome = store_field(&state, &before, field, &fields, &mut v).await?;
         match (outcome, is_htmx(&headers)) {
             (Ok(after), false) => Ok(redirect(&headers, recipe_path(after.id))),
+            // The build extra field is on the page only for a preferment.
+            (Ok(after), true)
+                if (after.kind == RecipeKind::Preferment)
+                    != (before.kind == RecipeKind::Preferment) =>
+            {
+                Ok(redirect(&headers, recipe_path(after.id)))
+            }
             (Ok(after), true) => {
                 let page = FieldPage {
                     layout: layout(&state, &session).await?,
