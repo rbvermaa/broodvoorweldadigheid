@@ -664,6 +664,44 @@ async fn payment_audit(
     .await
 }
 
+/// One payment of an order and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentState {
+    pub reference: String,
+    pub status: PaymentStatus,
+    pub refund_reason: Option<RefundReason>,
+}
+
+/// Every payment of `order`, in the order they were started.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn payments_of(
+    conn: &mut PgConnection,
+    order: OrderId,
+) -> Result<Vec<PaymentState>, Error> {
+    sqlx::query!(
+        "SELECT provider_payment_id, status, refund_reason FROM payment WHERE order_id = $1
+        ORDER BY id",
+        order.get(),
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(PaymentState {
+            reference: row.provider_payment_id,
+            status: status_from_db(&row.status)?,
+            refund_reason: row
+                .refund_reason
+                .as_deref()
+                .map(RefundReason::parse)
+                .transpose()?,
+        })
+    })
+    .collect()
+}
+
 /// The status of the order's most recently started or reported payment, if any.
 ///
 /// # Errors
