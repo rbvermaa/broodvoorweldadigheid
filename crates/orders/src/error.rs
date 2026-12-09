@@ -35,6 +35,8 @@ pub enum Error {
     WrongStatus(crate::OrderStatus),
     #[error("the order is invoiced")]
     Invoiced,
+    #[error("too many orders are waiting for payment for this email or client address")]
+    TooManyHolds,
     #[error("the order total is zero")]
     FreeOrder,
     #[error("the customer has no business account that may order on account")]

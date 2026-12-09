@@ -317,9 +317,10 @@ impl Cell {
 }
 
 impl Product {
-    /// The `max` of the amount field: the pieces left, or empty without a limit.
+    /// The `max` of the amount field: the pieces left, up to the most one order can take.
     pub fn max_qty(&self) -> String {
-        self.remaining.map(|n| n.to_string()).unwrap_or_default()
+        let most = i64::from(orders::limits::SHOP_MAX_QTY);
+        self.remaining.map_or(most, |n| n.min(most)).to_string()
     }
 }
 

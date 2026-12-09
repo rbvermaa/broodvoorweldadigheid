@@ -491,6 +491,23 @@ fn status_from_db(text: &str) -> Result<PaymentStatus, Error> {
     .ok_or_else(|| Error::Corrupt(format!("payment status {text:?}")))
 }
 
+/// The order a payment is recorded for, if we know the payment.
+///
+/// # Errors
+/// [`Error::Db`].
+pub async fn payment_order(
+    conn: &mut PgConnection,
+    reference: &str,
+) -> Result<Option<OrderId>, Error> {
+    Ok(sqlx::query_scalar!(
+        "SELECT order_id FROM payment WHERE provider_payment_id = $1",
+        reference,
+    )
+    .fetch_optional(conn)
+    .await?
+    .map(OrderId::new))
+}
+
 async fn find_status(
     conn: &mut PgConnection,
     reference: &str,
