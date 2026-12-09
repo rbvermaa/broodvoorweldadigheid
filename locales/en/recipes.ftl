@@ -18,6 +18,12 @@ ingredient-role-starter = Starter
 ingredient-hydration = Starter hydration (%)
 ingredient-hydration-hint = Only for starter: grams of water per 100 grams of flour. 100 means equal flour and water.
 ingredient-error-hydration = Enter the starter’s hydration, from 0 to 500, for example 100.
+ingredient-starter-flour = Fed with
+ingredient-starter-flour-hint = The flour you feed this starter. The shopping list then buys its flour and water, and costing prices it from that flour. The dough still weighs the starter.
+ingredient-error-starter-flour = Choose a flour, or leave it empty.
+ingredient-error-role-starter-flour = A starter is fed with this flour. Choose another flour for that starter first.
+# $flour: an ingredient name, $allergens: a list such as Gluten (rye)
+ingredient-starter-flour-allergens = { $flour } contains { $allergens }, which this starter doesn’t list. Check the starter’s allergens.
 ingredient-supplier = Supplier
 ingredient-allergens = Allergens
 ingredient-allergens-hint = Tick what it contains.

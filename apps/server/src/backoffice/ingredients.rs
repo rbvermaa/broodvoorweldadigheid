@@ -65,6 +65,8 @@ pub struct IngredientForm {
     pub role: String,
     pub hydration: String,
     pub supplier: String,
+    /// The id of the flour a starter is fed with, or empty.
+    pub starter_flour: String,
     pub allergens: Vec<AllergenBox>,
 }
 
@@ -88,15 +90,17 @@ pub enum Field {
     Allergens,
     Supplier,
     LabelName,
+    StarterFlour,
 }
 
 impl Field {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Name,
         Self::Role,
         Self::Allergens,
         Self::Supplier,
         Self::LabelName,
+        Self::StarterFlour,
     ];
 
     const fn slug(self) -> &'static str {
@@ -106,6 +110,7 @@ impl Field {
             Self::Allergens => "allergens",
             Self::Supplier => "supplier",
             Self::LabelName => "label_name",
+            Self::StarterFlour => "starter_flour",
         }
     }
 
@@ -120,6 +125,7 @@ impl Field {
             Self::Allergens => "ingredient-allergens",
             Self::Supplier => "ingredient-supplier",
             Self::LabelName => "ingredient-label-name",
+            Self::StarterFlour => "ingredient-starter-flour",
         }
     }
 
@@ -131,6 +137,7 @@ impl Field {
             Self::Allergens => &["allergens"],
             Self::Supplier => &["supplier"],
             Self::LabelName => &["label_name"],
+            Self::StarterFlour => &["starter_flour"],
         }
     }
 }
@@ -142,6 +149,7 @@ enum Change {
     Allergens(BTreeSet<Allergen>),
     Supplier(String),
     LabelName(String),
+    StarterFlour(Option<IngredientId>),
 }
 
 impl Change {
@@ -159,6 +167,7 @@ impl Change {
             Self::Allergens(allergens) => input.allergens = allergens,
             Self::Supplier(supplier) => input.supplier_name = supplier,
             Self::LabelName(label) => input.label_name = label,
+            Self::StarterFlour(_) => {}
         }
         input
     }
@@ -172,6 +181,7 @@ impl IngredientForm {
             role: String::new(),
             hydration: String::new(),
             supplier: String::new(),
+            starter_flour: String::new(),
             allergens: boxes(|_| false),
         }
     }
@@ -186,6 +196,10 @@ impl IngredientForm {
                 .map(bakers_pct_value)
                 .unwrap_or_default(),
             supplier: ingredient.supplier_name.clone(),
+            starter_flour: ingredient
+                .starter_flour
+                .map(|id| id.get().to_string())
+                .unwrap_or_default(),
             allergens: boxes(|a| ingredient.allergens.contains(&a)),
         }
     }
@@ -211,6 +225,9 @@ impl IngredientForm {
             }
             Field::Supplier => self.supplier = fields.text("supplier").to_owned(),
             Field::LabelName => self.label_name = fields.text("label_name").to_owned(),
+            Field::StarterFlour => {
+                self.starter_flour = fields.text("starter_flour").to_owned();
+            }
         }
     }
 
@@ -250,6 +267,16 @@ impl IngredientForm {
             Field::Allergens => Change::Allergens(self.checked_allergens()),
             Field::Supplier => Change::Supplier(self.supplier.clone()),
             Field::LabelName => Change::LabelName(self.label_name.clone()),
+            Field::StarterFlour => match self.starter_flour.as_str() {
+                "" => Change::StarterFlour(None),
+                id => match id.parse::<i64>() {
+                    Ok(id) => Change::StarterFlour(Some(IngredientId::new(id))),
+                    Err(_) => {
+                        errors.add("starter_flour", t(state, "ingredient-error-starter-flour"));
+                        Change::StarterFlour(None)
+                    }
+                },
+            },
         };
         if errors.is_empty() {
             Ok(change)
@@ -327,19 +354,77 @@ pub struct FieldsView {
     pub form: IngredientForm,
     pub errors: Errors,
     pub roles: Vec<SelectOption>,
+    /// The flours a starter can be fed with.
+    pub flours: Vec<SelectOption>,
+    /// The allergens of the starter's flour that the starter does not list, in words; or
+    /// empty.
+    pub flour_warning: String,
+    /// The ingredient is a starter as saved, so it can be fed with a flour.
+    pub stored_starter: bool,
     /// The id of the input that gets `autofocus`, or empty.
     pub focus: String,
 }
 
 impl FieldsView {
-    fn new(state: &AppState, id: IngredientId, form: IngredientForm, errors: Errors) -> Self {
-        Self {
-            path: ingredient_path(id),
+    /// What the fields show for `stored`, the ingredient as saved: `form` and `errors` as
+    /// typed or as stored.
+    async fn new(
+        state: &AppState,
+        stored: &Ingredient,
+        form: IngredientForm,
+        errors: Errors,
+    ) -> Step<Self> {
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+        let all = ingredients::list(&mut conn)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let fed_with = stored
+            .starter_flour
+            .and_then(|id| all.iter().find(|i| i.id == id));
+        let flour_warning = fed_with
+            .filter(|_| stored.role == IngredientRole::Starter)
+            .map(|flour| {
+                let lacking: BTreeSet<Allergen> = flour
+                    .allergens
+                    .difference(&stored.allergens)
+                    .copied()
+                    .collect();
+                if lacking.is_empty() {
+                    String::new()
+                } else {
+                    t_with(
+                        state,
+                        "ingredient-starter-flour-allergens",
+                        &[
+                            ("flour", flour.name.clone()),
+                            ("allergens", allergen_names(state, &lacking)),
+                        ],
+                    )
+                }
+            })
+            .unwrap_or_default();
+        let flours = all
+            .iter()
+            .filter(|i| i.role == IngredientRole::Flour && i.id != stored.id)
+            .map(|i| {
+                let value = i.id.get().to_string();
+                SelectOption {
+                    selected: value == form.starter_flour,
+                    value,
+                    label: i.name.clone(),
+                }
+            })
+            .collect();
+        Ok(Self {
+            path: ingredient_path(stored.id),
             roles: form.role_options(state),
+            flours,
+            flour_warning,
+            stored_starter: stored.role == IngredientRole::Starter,
             form,
             errors,
             focus: String::new(),
-        }
+        })
     }
 
     pub fn action(&self, field: &str) -> String {
@@ -403,6 +488,9 @@ struct FieldPage<'a> {
     field: &'static str,
     v: FieldsView,
     saved: Option<(Head, Aside)>,
+    /// The ingredient became a starter or stopped being one, so its flour field comes or
+    /// goes. Otherwise that field is left alone, so a save of it still queued is kept.
+    starter_changed: bool,
     toast: String,
     toast_id: String,
     toast_href: String,
@@ -746,7 +834,7 @@ pub async fn detail(
         require(&state, &staff, Permission::EditAllergens)?;
         let ingredient = load(&state, &id).await?;
         let form = IngredientForm::of(&ingredient);
-        let mut v = FieldsView::new(&state, ingredient.id, form, Errors::default());
+        let mut v = FieldsView::new(&state, &ingredient, form, Errors::default()).await?;
         if query.nieuw.is_some() {
             v.focus = v.form.first_empty();
         }
@@ -786,6 +874,12 @@ fn refused(
         recipes::Error::Invalid("hydration") => {
             errors.add("hydration", t(state, "ingredient-error-hydration"));
         }
+        recipes::Error::Invalid("starter_flour") if field == Field::Role => {
+            errors.add("role", t(state, "ingredient-error-role-starter-flour"));
+        }
+        recipes::Error::Invalid("starter_flour") => {
+            errors.add("starter_flour", t(state, "ingredient-error-starter-flour"));
+        }
         recipes::Error::NotFound => return Err(not_found(state).into()),
         other => return Err(fail(state, &other).into()),
     }
@@ -813,9 +907,18 @@ pub async fn save_field(
             Err(errors) => Err(errors),
             Ok(change) => {
                 let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-                match ingredients::change(&mut conn, ingredient.id, |current| change.apply(current))
-                    .await
-                {
+                let saving = match change {
+                    Change::StarterFlour(flour) => {
+                        ingredients::set_starter_flour(&mut conn, ingredient.id, flour).await
+                    }
+                    change => {
+                        ingredients::change(&mut conn, ingredient.id, |current| {
+                            change.apply(current)
+                        })
+                        .await
+                    }
+                };
+                match saving {
                     Ok(saved) => Ok(saved),
                     Err(error) => Err(refused(&state, error, field, &ingredient, &form)?),
                 }
@@ -830,10 +933,11 @@ pub async fn save_field(
                     field: field.slug(),
                     v: FieldsView::new(
                         &state,
-                        saved.id,
+                        &saved,
                         IngredientForm::of(&saved),
                         Errors::default(),
-                    ),
+                    )
+                    .await?,
                     saved: Some((
                         head(&state, &saved),
                         aside(&state, &staff, &saved, &usage).await?,
@@ -841,6 +945,8 @@ pub async fn save_field(
                     toast: String::new(),
                     toast_id: String::new(),
                     toast_href: String::new(),
+                    starter_changed: (saved.role == IngredientRole::Starter)
+                        != (ingredient.role == IngredientRole::Starter),
                 };
                 Ok(pages::render(&state, StatusCode::OK, &page))
             }
@@ -856,7 +962,7 @@ pub async fn save_field(
                     .find(|message| !message.is_empty())
                     .unwrap_or_default()
                     .to_owned();
-                let mut v = FieldsView::new(&state, ingredient.id, form, errors);
+                let mut v = FieldsView::new(&state, &ingredient, form, errors).await?;
                 if asking {
                     v.focus = "hydration".to_owned();
                 }
@@ -876,6 +982,7 @@ pub async fn save_field(
                     toast_href: format!("#veld-{}", field.slug()),
                     v,
                     saved: None,
+                    starter_changed: false,
                 };
                 Ok(pages::render(
                     &state,
@@ -884,7 +991,7 @@ pub async fn save_field(
                 ))
             }
             (Err(errors), false) => {
-                let v = FieldsView::new(&state, ingredient.id, form, errors);
+                let v = FieldsView::new(&state, &ingredient, form, errors).await?;
                 render_detail(
                     &state,
                     &staff,
@@ -921,10 +1028,11 @@ pub async fn delete(
             Err(recipes::Error::InUse) => {
                 let v = FieldsView::new(
                     &state,
-                    ingredient.id,
+                    &ingredient,
                     IngredientForm::of(&ingredient),
                     Errors::default(),
-                );
+                )
+                .await?;
                 render_detail(
                     &state,
                     &staff,

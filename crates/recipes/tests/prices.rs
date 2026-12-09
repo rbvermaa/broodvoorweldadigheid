@@ -441,16 +441,8 @@ async fn standard_cost_is_the_version_in_use_at_the_prices_of_a_date(
         .unwrap();
     assert_eq!(costs.len(), 5, "an unknown product is left out");
     let of = |id: ProductId| costs.iter().find(|c| c.product.product_id == id).unwrap();
-    assert_eq!(of(bread).per_piece(), None, "water has no price yet");
-    let missing: Vec<IngredientId> = of(bread)
-        .cost
-        .as_ref()
-        .unwrap()
-        .dough
-        .missing()
-        .map(|i| i.id)
-        .collect();
-    assert_eq!(missing, [water]);
+    // 900 g of dough is 100 parts flour in 180: 500 g at €1,00 per kg, water at €0.
+    assert_eq!(of(bread).per_piece(), Some(Money::from_cents(50)));
     assert_eq!(of(no_dough).cost, Err(NoCost::NoDough));
     assert_eq!(of(no_recipe).cost, Err(NoCost::NoRecipe));
     assert_eq!(of(empty).cost, Err(NoCost::NoLines));
@@ -461,12 +453,20 @@ async fn standard_cost_is_the_version_in_use_at_the_prices_of_a_date(
     let costs = prices::standard_costs(&mut conn, &[bread], date(2026, 12, 1))
         .await
         .unwrap();
-    // 900 g of dough is 100 parts flour in 180: 500 g at €1,00 per kg.
     assert_eq!(costs[0].per_piece(), Some(Money::from_cents(50)));
     let before = prices::standard_costs(&mut conn, &[bread], date(2026, 11, 30))
         .await
         .unwrap();
     assert_eq!(before[0].per_piece(), None);
+    let missing: Vec<IngredientId> = before[0]
+        .cost
+        .as_ref()
+        .unwrap()
+        .dough
+        .missing()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(missing, [flour]);
 
     let gaps = |without_recipe, without_cost| prices::CostGaps {
         without_recipe,

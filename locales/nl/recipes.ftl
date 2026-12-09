@@ -18,6 +18,12 @@ ingredient-role-starter = Desem/starter
 ingredient-hydration = Hydratatie desem (%)
 ingredient-hydration-hint = Alleen voor desem/starter: gram water per 100 gram bloem. 100 is evenveel bloem als water.
 ingredient-error-hydration = Vul de hydratatie van de desem in, van 0 tot 500, bijvoorbeeld 100.
+ingredient-starter-flour = Gevoed met
+ingredient-starter-flour-hint = De bloem waarmee je deze desem voedt. De boodschappenlijst koopt dan zijn bloem en water, en de kostprijs rekent met die bloem. Het deeg weegt nog steeds de desem.
+ingredient-error-starter-flour = Kies een bloem, of laat het leeg.
+ingredient-error-role-starter-flour = Een desem wordt met deze bloem gevoed. Kies eerst een andere bloem voor die desem.
+# $flour: een ingrediënt, $allergens: een lijst zoals Gluten (rogge)
+ingredient-starter-flour-allergens = { $flour } bevat { $allergens }, en dat staat niet bij deze desem. Controleer de allergenen van de desem.
 ingredient-supplier = Leverancier
 ingredient-allergens = Allergenen
 ingredient-allergens-hint = Vink aan wat erin zit.

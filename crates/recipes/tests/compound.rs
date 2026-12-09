@@ -51,6 +51,7 @@ fn known(id: i64, label: &str, allergens: &[Allergen]) -> Ingredient {
         label_name: label.to_owned(),
         role: IngredientRole::Other,
         hydration: None,
+        starter_flour: None,
         supplier_name: String::new(),
         allergens: allergens.iter().copied().collect(),
     }

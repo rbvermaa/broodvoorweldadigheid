@@ -19,7 +19,10 @@
     align: (left, right),
     stroke: 0.5pt,
     table.header(strong(l.ingredient), strong(l.amount)),
-    ..data.ingredients.map(i => (i.name, i.amount)).flatten(),
+    ..data.ingredients.map(i => (
+      if i.at("note", default: "") == "" { i.name } else { [#i.name #linebreak() #i.note] },
+      i.amount,
+    )).flatten(),
     table.footer(strong(l.sum), strong(data.sum)),
   )
 }

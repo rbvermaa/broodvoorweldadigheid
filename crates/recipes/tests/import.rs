@@ -26,6 +26,7 @@ fn ingredient(id: i64, name: &str, role: IngredientRole, hydration: Option<u32>)
         label_name: String::new(),
         role,
         hydration: hydration.map(pct),
+        starter_flour: None,
         supplier_name: String::new(),
         allergens: BTreeSet::new(),
     }

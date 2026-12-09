@@ -32,7 +32,9 @@ pub use formula::{
 };
 pub use ingredients::{Ingredient, IngredientInput};
 pub use method::{Method, MethodKind, Step, StepEdit};
-pub use needs::{DoughGrams, Need, ProductRecipe, RecipeInUse, shopping_list};
+pub use needs::{
+    DoughGrams, Need, ProductRecipe, RecipeInUse, StarterFlours, buying_list, shopping_list,
+};
 pub use recipes::{
     DraftInput, LabelSetting, LineEdit, LineInput, LinePart, LineRow, LinkedProduct, Promotion,
     Recipe, RecipeInput, RecipeSummary, SubChoice, Version,

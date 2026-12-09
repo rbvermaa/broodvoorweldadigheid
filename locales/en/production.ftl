@@ -53,6 +53,11 @@ needs-dough-loss = { $net } for { $n ->
    *[other] { $pieces } pieces
 } + { $pct }% loss = { $total }
 needs-dough-loss-column = With dough loss
+# $starter: an ingredient name, Desem
+needs-starter-water = Water for { $starter }
+# $flour and $total are weights (928 g, 1.856 kg), $starter an ingredient name
+needs-starter-flour = includes { $flour } for { $total } { $starter }
+needs-starter-column = For starters
 needs-builds = Preferments to build
 needs-builds-intro = Build the first amount. The doughs use the second and you keep the third. The shopping list includes what you keep.
 needs-build-preferment = Preferment

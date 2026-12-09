@@ -8022,3 +8022,139 @@ mod instagram {
         );
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_starter_fed_with_a_flour_is_bought_and_priced_as_that_flour(pool: PgPool) {
+    use recipes::prices::{self, NewPrice};
+    use recipes::{
+        DraftInput, IngredientInput, IngredientRole, LineInput, LinePart, Pct, RecipeInput,
+        RecipeKind, ingredients, recipes as store,
+    };
+
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    let bread = paid.order.lines[0].product_id;
+    let mut conn = pool.acquire().await.expect("conn");
+    extras::add(
+        &mut conn,
+        paid.day,
+        bread,
+        &ExtraInput {
+            qty: 3,
+            purpose: Purpose::Freezer,
+            note: None,
+        },
+        &bakedays::NoOrders,
+    )
+    .await
+    .expect("extra");
+    let mut ingredient = async |name: &str, role, hydration| {
+        ingredients::create(
+            &mut conn,
+            &IngredientInput {
+                name: name.to_owned(),
+                label_name: String::new(),
+                role,
+                hydration,
+                supplier_name: String::new(),
+                allergens: std::collections::BTreeSet::new(),
+            },
+        )
+        .await
+        .expect("ingredient")
+        .id
+    };
+    let flour = ingredient("Tarwebloem", IngredientRole::Flour, None).await;
+    let water = ingredient("Water", IngredientRole::Water, None).await;
+    let starter = ingredient(
+        "Desem",
+        IngredientRole::Starter,
+        Some(Pct::from_thousandths(100_000)),
+    )
+    .await;
+    let (recipe, version) = store::create(
+        &mut conn,
+        &RecipeInput {
+            name: "Wit".to_owned(),
+            kind: RecipeKind::Dough,
+        },
+    )
+    .await
+    .expect("recipe");
+    let line = |percent: u32, id| LineInput {
+        pct: Pct::from_thousandths(percent * 1000),
+        part: LinePart::Ingredient(id),
+    };
+    store::save_draft(
+        &mut conn,
+        version.id,
+        &DraftInput {
+            lines: vec![line(100, flour), line(72, water), line(20, starter)],
+            lead_time_hours: None,
+            notes: String::new(),
+        },
+    )
+    .await
+    .expect("lines");
+    store::link_product(&mut conn, recipe.id, bread)
+        .await
+        .expect("link");
+    ingredients::set_starter_flour(&mut conn, starter, Some(flour))
+        .await
+        .expect("fed with");
+    prices::add(
+        &mut conn,
+        app.clock.as_ref(),
+        &NewPrice {
+            ingredient_id: flour,
+            price: recipes::cost::UnitPrice::per_kg(Money::from_cents(100)),
+            valid_from: date(2026, 1, 1),
+            by: None,
+        },
+    )
+    .await
+    .expect("price");
+    drop(conn);
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/bake-days/{}/ingredients", paid.day.get());
+    // 5 × 900 g = 4500 g at 192%: flour 2344 g, water 1687 g, starter 469 g, which is
+    // 235 g flour and 234 g water.
+    let page = baker.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    let note = english_with(
+        "needs-starter-flour",
+        &[("flour", "235 g"), ("total", "469 g"), ("starter", "Desem")],
+    );
+    page.shows(&english("needs-starter-column"));
+    page.shows(&format!(
+        "<td>Tarwebloem</td><td>{note}</td><td class=\"table-number\">2.579 kg</td>"
+    ));
+    page.shows("<td>Water</td><td></td><td class=\"table-number\">1.687 kg</td>");
+    page.shows(&format!(
+        "<td>{}</td><td></td><td class=\"table-number\">234 g</td>",
+        english_with("needs-starter-water", &[("starter", "Desem")])
+    ));
+    page.shows("4.500 kg");
+
+    let csv = baker.get(&format!("{path}/csv")).await;
+    assert!(
+        csv.text
+            .contains("Tarwebloem;2579\r\nWater;1687\r\nWater for Desem;234\r\n"),
+        "{}",
+        csv.text
+    );
+
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let cost = owner
+        .get(&format!("/staff/costing/products/{}", bread.get()))
+        .await;
+    assert_eq!(cost.status, StatusCode::OK, "{}", cost.text);
+    cost.shows(&english("costing-price-from-flour"));
+    cost.shows(&english("costing-price-water"));
+    cost.lacks(&english("costing-no-price"));
+    let overview = owner.get("/staff/costing").await;
+    assert_eq!(overview.status, StatusCode::OK, "{}", overview.text);
+    overview.shows(&english("costing-price-from-flour"));
+    overview.shows(&english("costing-price-water"));
+}
