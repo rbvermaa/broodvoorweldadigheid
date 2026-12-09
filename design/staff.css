@@ -2030,9 +2030,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.staff-shell .pickup-done {
+.staff-shell .pickup-card {
   padding: var(--space-4);
   border-radius: var(--radius-md);
+}
+
+.staff-shell .pickup-done {
   background: var(--color-staff-muted);
   color: var(--color-staff-text-muted);
 }

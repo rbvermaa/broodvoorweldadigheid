@@ -25,7 +25,7 @@
 {% if slot.orders.is_empty() %}<p>{{ layout.t("pickup-list-empty")? }}</p>{% endif %}
 {% call l::card_grid() %}
 {%- for order in slot.orders %}
-<article id="{{ order.anchor }}"{% if order.picked_up %} class="pickup-done"{% endif %}>
+<article id="{{ order.anchor }}" class="pickup-card{% if order.picked_up %} pickup-done{% endif %}">
 <h3>{% if order.erased %}<span class="field-hint">{{ order.name }}</span>{% else %}{{ order.name }}{% endif %}</h3>
 <p>{{ layout.t("pickup-list-number")? }} <a href="{{ order.link }}">{{ order.number }}</a>
 {%- if !order.phone.is_empty() %} · <a href="tel:{{ order.phone_href }}">{{ order.phone }}</a>{% endif %}</p>
