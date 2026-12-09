@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use domain::{
-    Money, NewPayment, OrderId, PaymentProvider, ProviderPaymentId, RefundId, StaffUserId,
+    Clock, Money, NewPayment, OrderId, PaymentId, PaymentProvider, ProviderPaymentId, RefundId,
+    StaffUserId,
 };
 use orders::audit;
 use orders::{
-    CancelReason, Error, Order, OrderStatus, PaidOutcome, PaymentReceived, RefundState, cancel_day,
-    cancel_paid, day_preview, issue, mark_paid, of_order, open_of_day,
+    CancelReason, Error, Order, OrderStatus, PaidOutcome, PaymentReceived, RefundReason,
+    RefundState, cancel_day, cancel_paid, day_preview, issue, mark_paid, of_order, open_of_day,
+    refund_due_payment, to_do,
 };
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, PgPool, Postgres};
@@ -511,4 +513,238 @@ async fn a_refund_after_an_earlier_one_takes_the_rest_and_is_not_mistaken_for_se
             .await
             .unwrap();
     assert_eq!(total, 900);
+}
+
+/// Starts and pays another payment of `order`'s total at the fake provider and reports it.
+async fn pay_again(
+    conn: &mut PgConnection,
+    clock: &FakeClock,
+    mollie: &FakePaymentProvider,
+    order: &Order,
+) -> (PaidOutcome, ProviderPaymentId) {
+    let created = mollie
+        .create_payment(&NewPayment {
+            amount: order.total,
+            description: format!("Bestelling {}", order.number),
+            redirect_url: "https://shop.test/bestelling".into(),
+            webhook_url: "https://shop.test/webhooks/mollie".into(),
+            order: order.id,
+            methods: Vec::new(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    mollie.pay(&created.id);
+    let outcome = mark_paid(
+        conn,
+        clock,
+        order.id,
+        &PaymentReceived {
+            reference: created.id.to_string(),
+            amount: order.total,
+        },
+    )
+    .await
+    .unwrap();
+    (outcome, created.id)
+}
+
+async fn payment_id(conn: &mut PgConnection, reference: &ProviderPaymentId) -> PaymentId {
+    PaymentId::new(
+        sqlx::query_scalar("SELECT id FROM payment WHERE provider_payment_id = $1")
+            .bind(reference.as_str())
+            .fetch_one(conn)
+            .await
+            .unwrap(),
+    )
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_payment_made_twice_is_refunded_in_full_once(mut conn: PoolConnection<Postgres>) {
+    let clock = wednesday();
+    let mollie = FakePaymentProvider::new();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let (order, first) = paid(&mut conn, &clock, &shop, bread, &mollie, 2).await;
+    let (outcome, second) = pay_again(&mut conn, &clock, &mollie, &order).await;
+    assert!(
+        matches!(
+            outcome,
+            PaidOutcome::RefundDue {
+                reason: RefundReason::PaidTwice,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let surplus = payment_id(&mut conn, &second).await;
+
+    let listed = to_do(&mut conn, clock.now()).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].order_id, order.id);
+    assert_eq!(listed[0].amount, Money::from_cents(900));
+    assert_eq!(listed[0].reason, Some(RefundReason::PaidTwice));
+    assert_eq!(listed[0].refund, None);
+
+    let accepted = payment_id(&mut conn, &first).await;
+    assert!(matches!(
+        refund_due_payment(&mut conn, &clock, order.id, accepted, BAS).await,
+        Err(Error::NotRefundDue)
+    ));
+    assert!(matches!(
+        refund_due_payment(
+            &mut conn,
+            &clock,
+            OrderId::new(order.id.get() + 1),
+            surplus,
+            BAS
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+
+    let refund = refund_due_payment(&mut conn, &clock, order.id, surplus, BAS)
+        .await
+        .unwrap();
+    assert_eq!(refund.state, RefundState::Requested);
+    assert_eq!(refund.amount, Money::from_cents(900));
+    assert_eq!(refund.payment_id, surplus);
+    assert_eq!(refund.surplus, Some(RefundReason::PaidTwice));
+    assert_eq!(refund.requested_by, "staff:7");
+    assert_eq!(
+        actions(&mut conn, order.id).await.last().unwrap(),
+        "refund_requested"
+    );
+    let pressed_again = refund_due_payment(&mut conn, &clock, order.id, surplus, BAS)
+        .await
+        .unwrap();
+    assert_eq!(pressed_again, refund);
+    assert_eq!(of_order(&mut conn, order.id).await.unwrap().len(), 1);
+
+    let done = send(&mut conn, &mollie, &clock, refund.id).await;
+    assert_eq!(done.state, RefundState::Done);
+    assert_eq!(mollie.refunds(&second), [Money::from_cents(900)]);
+    assert!(mollie.refunds(&first).is_empty());
+    let replayed = refund_due_payment(&mut conn, &clock, order.id, surplus, BAS)
+        .await
+        .unwrap();
+    assert_eq!(send(&mut conn, &mollie, &clock, replayed.id).await, done);
+    assert_eq!(mollie.refunds(&second).len(), 1);
+    assert!(to_do(&mut conn, clock.now()).await.unwrap().is_empty());
+    assert_eq!(
+        orders::order::get(&mut conn, order.id)
+            .await
+            .unwrap()
+            .status,
+        OrderStatus::Paid,
+        "the order keeps its first payment"
+    );
+
+    let cancelled = cancel_paid(&mut conn, &clock, order.id, BAS).await.unwrap();
+    assert_eq!(cancelled.refunded(), Some(Money::from_cents(900)));
+    assert_eq!(cancelled.refunds.len(), 1);
+    assert_eq!(cancelled.refunds[0].payment_id, accepted);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_late_payment_and_a_failed_refund_stay_on_the_list(mut conn: PoolConnection<Postgres>) {
+    let clock = wednesday();
+    let mollie = FakePaymentProvider::new();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let late = order_as_guest(&mut conn, &clock, &shop, &[(bread, 1, None)])
+        .await
+        .unwrap();
+    clock.advance(orders::HOLD + jiff::SignedDuration::from_secs(1));
+    let (outcome, payment) = pay_again(&mut conn, &clock, &mollie, &late).await;
+    assert!(
+        matches!(
+            outcome,
+            PaidOutcome::RefundDue {
+                reason: RefundReason::HoldExpired,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let listed = to_do(&mut conn, clock.now()).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].reason, Some(RefundReason::HoldExpired));
+    assert_eq!(listed[0].amount, Money::from_cents(450));
+
+    let surplus = payment_id(&mut conn, &payment).await;
+    let refund = refund_due_payment(&mut conn, &clock, late.id, surplus, BAS)
+        .await
+        .unwrap();
+    assert!(
+        to_do(&mut conn, clock.now()).await.unwrap().is_empty(),
+        "a refund being sent is not listed"
+    );
+    mollie.refuse_refunds(true);
+    let failed = send(&mut conn, &mollie, &clock, refund.id).await;
+    assert_eq!(failed.state, RefundState::Failed);
+    let listed = to_do(&mut conn, clock.now()).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].reason, Some(RefundReason::HoldExpired));
+    let (state, error) = listed[0].refund.clone().unwrap();
+    assert_eq!(state, RefundState::Failed);
+    assert!(error.unwrap().contains("refused"));
+    assert!(
+        open_of_day(&mut conn, shop.day.id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a sick-day retry leaves refund due payments alone"
+    );
+
+    let (order, _) = paid(&mut conn, &clock, &shop, bread, &mollie, 1).await;
+    let accepted = cancel_paid(&mut conn, &clock, order.id, BAS)
+        .await
+        .unwrap()
+        .refunds[0]
+        .id;
+    let listed = to_do(&mut conn, clock.now()).await.unwrap();
+    assert_eq!(listed.len(), 1, "a refund just asked for is on its way");
+    clock.advance(orders::UNSENT_AFTER + jiff::SignedDuration::from_secs(1));
+    let listed = to_do(&mut conn, clock.now()).await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].order_id, order.id);
+    assert_eq!(listed[1].reason, None);
+    assert_eq!(listed[1].refund, Some((RefundState::Requested, None)));
+
+    mollie.refuse_refunds(false);
+    send(&mut conn, &mollie, &clock, refund.id).await;
+    send(&mut conn, &mollie, &clock, accepted).await;
+    assert!(to_do(&mut conn, clock.now()).await.unwrap().is_empty());
+    assert_eq!(mollie.refunds(&payment), [Money::from_cents(450)]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refund_due_payment_is_refunded_in_full_or_not_at_all(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = wednesday();
+    let mollie = FakePaymentProvider::new();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let (order, _) = paid(&mut conn, &clock, &shop, bread, &mollie, 1).await;
+    let (_, second) = pay_again(&mut conn, &clock, &mollie, &order).await;
+    let surplus = payment_id(&mut conn, &second).await;
+    let insert = |cents: i64, before: i64| {
+        sqlx::query(
+            "INSERT INTO refund (payment_id, amount_cents, refunded_before_cents, status,
+                requested_by, requested_at, updated_at)
+            VALUES ($1, $2, $3, 'requested', 'staff:7', now(), now())",
+        )
+        .bind(surplus.get())
+        .bind(cents)
+        .bind(before)
+    };
+    assert!(insert(449, 0).execute(&mut *conn).await.is_err());
+    assert!(insert(450, 1).execute(&mut *conn).await.is_err());
+    insert(450, 0).execute(&mut *conn).await.unwrap();
+    assert!(insert(450, 0).execute(&mut *conn).await.is_err());
 }

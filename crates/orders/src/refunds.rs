@@ -14,6 +14,7 @@ use crate::Error;
 use crate::audit::{self, Actor, Entry};
 use crate::checkout::lock_day;
 use crate::order::{self, CancelReason, Order, OrderNumber, OrderStatus};
+use crate::payment::RefundReason;
 
 /// Where a refund stands. Reports subtract a refund in every state (ADR 0028).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,6 +61,9 @@ pub struct Refund {
     pub last_error: Option<String>,
     pub requested_by: String,
     pub requested_at: Timestamp,
+    /// Why the payment was refund due (ADR 0012) when it is one: money that never was a
+    /// sale, refunded in full.
+    pub surplus: Option<RefundReason>,
 }
 
 struct RefundRow {
@@ -76,6 +80,7 @@ struct RefundRow {
     last_error: Option<String>,
     requested_by: String,
     requested_at_us: i64,
+    refund_reason: Option<String>,
 }
 
 fn refund_from_row(row: RefundRow) -> Result<Refund, Error> {
@@ -95,6 +100,11 @@ fn refund_from_row(row: RefundRow) -> Result<Refund, Error> {
         last_error: row.last_error,
         requested_by: row.requested_by,
         requested_at: from_micros(row.requested_at_us)?,
+        surplus: row
+            .refund_reason
+            .as_deref()
+            .map(RefundReason::parse)
+            .transpose()?,
     })
 }
 
@@ -107,7 +117,7 @@ pub async fn of_order(conn: &mut PgConnection, order: OrderId) -> Result<Vec<Ref
         RefundRow,
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
-            r.last_error, r.requested_by,
+            r.last_error, r.requested_by, p.refund_reason,
             (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
@@ -131,12 +141,12 @@ pub async fn open_of_day(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<
         RefundRow,
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
-            r.last_error, r.requested_by,
+            r.last_error, r.requested_by, p.refund_reason,
             (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
         JOIN "order" o ON o.id = p.order_id
-        WHERE o.bake_day_id = $1 AND r.status <> 'done' ORDER BY r.id"#,
+        WHERE o.bake_day_id = $1 AND r.status <> 'done' AND NOT p.refund_due ORDER BY r.id"#,
         day.get(),
     )
     .fetch_all(conn)
@@ -157,7 +167,7 @@ async fn get(conn: &mut PgConnection, id: RefundId, lock: bool) -> Result<Refund
         RefundRow,
         r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
             o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
-            r.last_error, r.requested_by,
+            r.last_error, r.requested_by, p.refund_reason,
             (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
         FROM refund r
         JOIN payment p ON p.id = r.payment_id
@@ -301,7 +311,11 @@ pub async fn cancel_paid(
     )
     .await?;
     let order = order::get(&mut tx, id).await?;
-    let refunds = of_order(&mut tx, id).await?;
+    let refunds = of_order(&mut tx, id)
+        .await?
+        .into_iter()
+        .filter(|r| r.surplus.is_none())
+        .collect();
     tx.commit().await?;
     Ok(Cancelled { order, refunds })
 }
@@ -468,6 +482,167 @@ async fn send(
         .map_err(|e| e.to_string())
 }
 
+/// Records a refund of the whole of `payment`, a payment of `order` marked refund due
+/// (ADR 0012), asked for by `staff`, with an audit entry. Send it with [`issue`] after the
+/// commit. When the payment already has its refund, that refund is returned and nothing
+/// changes, so a second press never refunds twice. Locks the payment row.
+///
+/// # Errors
+/// [`Error::NotFound`] when `payment` is not a paid payment of `order`;
+/// [`Error::NotRefundDue`] when the order accepted the payment.
+pub async fn refund_due_payment(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    order: OrderId,
+    payment: PaymentId,
+    staff: StaffUserId,
+) -> Result<Refund, Error> {
+    let mut tx = conn.begin().await?;
+    let row = sqlx::query!(
+        "SELECT amount_cents, refund_reason FROM payment
+        WHERE id = $1 AND order_id = $2 AND status = 'paid'
+        FOR UPDATE",
+        payment.get(),
+        order.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let Some(reason) = row.refund_reason else {
+        return Err(Error::NotRefundDue);
+    };
+    let earlier = sqlx::query_scalar!(
+        "SELECT id FROM refund WHERE payment_id = $1 ORDER BY id LIMIT 1",
+        payment.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = earlier {
+        let refund = get(&mut tx, RefundId::new(id), false).await?;
+        tx.commit().await?;
+        return Ok(refund);
+    }
+    let now = clock.now();
+    let id = sqlx::query_scalar!(
+        "INSERT INTO refund (payment_id, amount_cents, status, requested_by, requested_at,
+            updated_at)
+        VALUES ($1, $2, 'requested', $3,
+            timestamptz 'epoch' + $4::bigint * interval '1 microsecond',
+            timestamptz 'epoch' + $4::bigint * interval '1 microsecond')
+        RETURNING id",
+        payment.get(),
+        row.amount_cents,
+        Actor::Staff(staff).to_db(),
+        to_micros(now),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        &Entry {
+            entity: "order",
+            entity_id: order.get(),
+            action: "refund_requested",
+            before: None,
+            after: Some(serde_json::json!({
+                "refund_id": id,
+                "payment_id": payment.get(),
+                "amount_cents": row.amount_cents,
+                "refund_reason": reason,
+            })),
+            actor: Actor::Staff(staff),
+            at: now,
+        },
+    )
+    .await?;
+    let refund = get(&mut tx, RefundId::new(id), false).await?;
+    tx.commit().await?;
+    Ok(refund)
+}
+
+/// A refund still requested this long after it was asked for was never sent.
+pub const UNSENT_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
+
+/// Money that has to go back and has not: a refund due payment nobody refunded yet, or a
+/// refund that failed or was never sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefundToDo {
+    pub order_id: OrderId,
+    pub order_number: OrderNumber,
+    pub amount: Money,
+    /// Why the payment is refund due; `None` for a refund of a payment the order accepted.
+    pub reason: Option<RefundReason>,
+    /// The refund that failed or was never sent, with its error; `None` while nothing was
+    /// asked of the provider.
+    pub refund: Option<(RefundState, Option<String>)>,
+    /// When the payment came in, or when the refund was asked for.
+    pub since: Timestamp,
+}
+
+/// Everything [`RefundToDo`] lists at `now`, oldest first.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn to_do(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<RefundToDo>, Error> {
+    let due = sqlx::query!(
+        r#"SELECT p.order_id, o.number_year, o.number_seq, p.amount_cents,
+            p.refund_reason AS "refund_reason!",
+            (extract(epoch FROM p.received_at) * 1000000)::bigint AS "received_at_us!"
+        FROM payment p JOIN "order" o ON o.id = p.order_id
+        WHERE p.refund_due AND p.status = 'paid' AND p.refunded_cents < p.amount_cents
+            AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = p.id)
+        ORDER BY p.received_at, p.id"#,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut list = due
+        .into_iter()
+        .map(|row| {
+            Ok(RefundToDo {
+                order_id: OrderId::new(row.order_id),
+                order_number: OrderNumber {
+                    year: row.number_year,
+                    seq: row.number_seq,
+                },
+                amount: Money::from_cents(row.amount_cents),
+                reason: Some(RefundReason::parse(&row.refund_reason)?),
+                refund: None,
+                since: from_micros(row.received_at_us)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let unsent_before = now.checked_sub(UNSENT_AFTER).unwrap_or(now);
+    let stuck = sqlx::query_as!(
+        RefundRow,
+        r#"SELECT r.id, r.payment_id, p.provider_payment_id, p.order_id, o.number_year,
+            o.number_seq, r.amount_cents, r.status, r.provider_refund_id, r.attempts,
+            r.last_error, r.requested_by, p.refund_reason,
+            (extract(epoch FROM r.requested_at) * 1000000)::bigint AS "requested_at_us!"
+        FROM refund r
+        JOIN payment p ON p.id = r.payment_id
+        JOIN "order" o ON o.id = p.order_id
+        WHERE r.status = 'failed' OR (r.status = 'requested'
+            AND r.updated_at < timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+        ORDER BY r.id"#,
+        to_micros(unsent_before),
+    )
+    .fetch_all(conn)
+    .await?;
+    for row in stuck {
+        let refund = refund_from_row(row)?;
+        list.push(RefundToDo {
+            order_id: refund.order_id,
+            order_number: refund.order_number,
+            amount: refund.amount,
+            reason: refund.surplus,
+            refund: Some((refund.state, refund.last_error)),
+            since: refund.requested_at,
+        });
+    }
+    list.sort_by_key(|item| item.since);
+    Ok(list)
+}
+
 /// What a sick-day cancel did. Lists the whole day, also what an earlier run did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayCancelled {
@@ -547,7 +722,8 @@ pub async fn cancel_day(
     }
     let orders = sqlx::query!(
         r#"SELECT o.id, (SELECT sum(r.amount_cents) FROM refund r JOIN payment p
-                ON p.id = r.payment_id WHERE p.order_id = o.id)::bigint AS refunded
+                ON p.id = r.payment_id WHERE p.order_id = o.id AND NOT p.refund_due)::bigint
+                AS refunded
         FROM "order" o
         WHERE o.bake_day_id = $1 AND o.status = 'cancelled' AND o.cancel_reason = 'day_cancelled'
         ORDER BY o.id"#,
@@ -648,6 +824,7 @@ mod tests {
             last_error: None,
             requested_by: "staff:1".to_owned(),
             requested_at: Timestamp::UNIX_EPOCH,
+            surplus: None,
         }
     }
 

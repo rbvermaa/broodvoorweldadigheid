@@ -68,7 +68,7 @@ impl RefundReason {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
         Self::ALL
             .into_iter()
             .find(|r| r.as_str() == text)
