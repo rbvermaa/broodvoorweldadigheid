@@ -356,7 +356,10 @@ async fn my_orders(
     };
     let again = match again_links(&state, &mut conn, me.id).await {
         Ok(again) => again,
-        Err(error) => return server_error(&state, &error),
+        Err(error) => {
+            tracing::error!(%error, "Mijn bestellingen without Bestel opnieuw");
+            HashMap::new()
+        }
     };
     let saved =
         match orders::donations::saved_of_customer(&mut conn, me.id, state.clock.now()).await {
@@ -439,15 +442,26 @@ async fn again_links(
         .collect();
     let mut links = HashMap::new();
     for (order, products) in candidates {
-        let drops: Vec<&PublicDrop> = open
-            .iter()
-            .filter(|drop| {
-                drop.menu
-                    .iter()
-                    .flatten()
-                    .any(|item| products.contains(&item.product_id))
-            })
-            .collect();
+        let mut drops: Vec<&PublicDrop> = Vec::new();
+        let mut earlier = None;
+        for drop in &open {
+            let on_menu = drop
+                .menu
+                .iter()
+                .flatten()
+                .any(|item| products.contains(&item.product_id));
+            if !on_menu {
+                continue;
+            }
+            if earlier.is_none() {
+                earlier = orders::again::own_order(conn, customer, order).await?;
+            }
+            if let Some(earlier) = &earlier
+                && crate::shop::fills_again(state, conn, drop, earlier).await?
+            {
+                drops.push(drop);
+            }
+        }
         let several = drops.len() > 1;
         let mut list = Vec::with_capacity(drops.len());
         for drop in drops {

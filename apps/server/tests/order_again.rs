@@ -963,3 +963,54 @@ async fn the_charity_choice_of_last_time_is_the_default(pool: PgPool) {
         checkout.body
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_link_to_a_drop_where_none_of_the_breads_can_be_ordered(pool: PgPool) {
+    let shop = shop(pool);
+    let bakery = bakery(&shop).await;
+    let (_, order) = bought_as_guest(&shop, &bakery, "vaste@example.org").await;
+    let customer = signed_in(&shop, "vaste@example.org").await;
+    shop.clock.set(ts("2026-10-30T12:00:00Z"));
+    let href = format!(
+        "{}?opnieuw={}#bestel-hetzelfde",
+        drop_path(&bakery.next),
+        order.get()
+    );
+    assert!(
+        customer
+            .get("/mijn-bestellingen")
+            .await
+            .body
+            .contains(&href)
+    );
+
+    sqlx::query(
+        "UPDATE product SET allergens_approved_by = NULL, allergens_approved_at = NULL
+        WHERE id = $1",
+    )
+    .bind(bakery.landbrood.get())
+    .execute(&shop.pool)
+    .await
+    .unwrap();
+    let list = customer.get("/mijn-bestellingen").await.body;
+    assert!(!list.contains("opnieuw="), "{list}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn clearing_the_remembered_details_also_clears_the_choices_of_last_time(pool: PgPool) {
+    let shop = shop(pool);
+    let bakery = bakery(&shop).await;
+    let (browser, order) = bought_as_guest(&shop, &bakery, "gast@example.org").await;
+    browser.again(&bakery.next, Some(order), true).await;
+    let forget = format!("/drops/{}/afrekenen/wissen", bakery.next.day.get());
+    let reply = browser.post(&forget, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let session: Vec<u8> = sqlx::query_scalar("SELECT data FROM http_session")
+        .fetch_one(&shop.pool)
+        .await
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&session).contains("order_again"),
+        "the choices are gone"
+    );
+}

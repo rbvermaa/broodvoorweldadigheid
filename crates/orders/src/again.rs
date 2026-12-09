@@ -186,7 +186,8 @@ async fn orderable_again(conn: &mut PgConnection, order: &Order) -> Result<bool,
     let row = sqlx::query!(
         r#"SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $2) AS "business!",
             COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p
-                WHERE p.order_id = $1), 0)::bigint AS "refunded!""#,
+                WHERE p.order_id = $1 AND p.status = 'paid' AND NOT p.refund_due), 0)::bigint
+                AS "refunded!""#,
         order.id.get(),
         order.customer_id.get(),
     )
@@ -244,7 +245,8 @@ pub async fn candidates(
             AND c.erased_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM business_account b WHERE b.customer_id = $1)
             AND COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p
-                WHERE p.order_id = o.id), 0) < o.total_cents
+                WHERE p.order_id = o.id AND p.status = 'paid' AND NOT p.refund_due), 0)
+                < o.total_cents
         GROUP BY o.id
         ORDER BY max(o.created_at) DESC, o.id DESC"#,
         customer.get(),

@@ -499,6 +499,7 @@ async fn remember_guest_order(session: &Session, order: OrderId) {
 /// "Niet jij? Wis gegevens": the next checkout in this browser starts empty.
 pub async fn forget(Path(id): Path<i64>, session: Session) -> Response {
     forget_last_order(&session).await;
+    super::again::forget_defaults(&session).await;
     Redirect::to(&format!("{}/afrekenen", drop_path(BakeDayId::new(id)))).into_response()
 }
 

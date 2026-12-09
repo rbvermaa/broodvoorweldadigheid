@@ -151,6 +151,16 @@ async fn cancelled_and_fully_refunded_orders_do_not_count(mut conn: PoolConnecti
     .await
     .unwrap();
 
+    sqlx::query(
+        "INSERT INTO payment (order_id, provider_payment_id, amount_cents, status, refund_due,
+            refund_reason, received_at, refunded_cents)
+        SELECT id, 'tr_twice', total_cents, 'paid', true, 'paid_twice', now(), total_cents
+        FROM \"order\" WHERE id = $1",
+    )
+    .bind(partly.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
     assert_eq!(ids(&mut conn, refunded.customer_id).await, [partly.id]);
     assert!(
         again::remembered(&mut conn, refunded.id)

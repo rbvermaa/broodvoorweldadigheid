@@ -33,7 +33,7 @@ use crate::state::AppState;
 pub(crate) const ORDER_FIELD: &str = "bestelling";
 pub(crate) const QUERY: &str = "opnieuw";
 /// The checkout defaults of the last "Bestel hetzelfde", for its drop only.
-const DEFAULTS_KEY: &str = "order_again";
+pub(crate) const DEFAULTS_KEY: &str = "order_again";
 
 /// Whose earlier orders this session may use.
 #[derive(Default)]
@@ -128,6 +128,16 @@ async fn plan(
         },
     );
     Ok((plan, shelf))
+}
+
+/// Whether "Bestel hetzelfde" with `earlier` would put anything in the basket of `drop`.
+pub(crate) async fn fills(
+    state: &AppState,
+    conn: &mut PgConnection,
+    drop: &PublicDrop,
+    earlier: &Order,
+) -> Result<bool, Error> {
+    Ok(!plan(state, conn, drop, earlier).await?.0.lines.is_empty())
 }
 
 fn name(shelf: &Shelf, id: ProductId) -> Option<String> {

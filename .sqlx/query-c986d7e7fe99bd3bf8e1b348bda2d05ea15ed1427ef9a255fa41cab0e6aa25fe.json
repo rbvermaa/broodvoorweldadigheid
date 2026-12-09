@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $2) AS \"business!\",\n            COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p\n                WHERE p.order_id = $1), 0)::bigint AS \"refunded!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM business_account WHERE customer_id = $2) AS \"business!\",\n            COALESCE((SELECT sum(payment_refunded_cents(p.id)) FROM payment p\n                WHERE p.order_id = $1 AND p.status = 'paid' AND NOT p.refund_due), 0)::bigint\n                AS \"refunded!\"",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       null
     ]
   },
-  "hash": "65a512b93729eb9b0c12df28128164a83118443d21dfd44be1ad636cf97fead0"
+  "hash": "c986d7e7fe99bd3bf8e1b348bda2d05ea15ed1427ef9a255fa41cab0e6aa25fe"
 }
