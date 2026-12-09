@@ -227,6 +227,7 @@ pub async fn enqueue_confirmation(
             drop_date: details.drop_date,
             pickup: pickup(details),
             lines: order_lines(details),
+            note: details.order.note.clone(),
             donation: match (saved, details.charity.clone()) {
                 (Some(saved), _) => Donation::Saved {
                     choose_url: format!(
@@ -300,6 +301,7 @@ fn order_lines(details: &OrderDetails) -> Vec<notify::OrderLine> {
             unit_price: line.unit_price,
             vat_rate: line.vat_rate,
             pay_what_you_want: line.suggested_price.is_some(),
+            sliced: line.sliced,
         })
         .collect()
 }

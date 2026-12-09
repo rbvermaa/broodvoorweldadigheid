@@ -479,6 +479,16 @@ expression: without_asset_hashes(&gallery_html(&state))
 </div>
 
 </div>
+
+<div class="field field-check">
+
+
+<input class="field-checkbox" type="checkbox" id="gesneden-1" name="gesneden-1" value="ja" checked>
+
+<label class="field-label" for="gesneden-1">Gesneden</label>
+
+</div>
+
 <p class="product-status">
 <span class="pill pill-ok"><span class="pill-dot" aria-hidden="true"></span>In je mandje: 2</span></p>
 
@@ -695,6 +705,25 @@ expression: without_asset_hashes(&gallery_html(&state))
 <p class="cart-total"><span>Totaal</span>
 <span class="price">€ 13,00</span>
 </p>
+<form class="cart-actions" method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit">
+<input type="hidden" name="_csrf" value="test-token">
+<input type="hidden" name="product" value="1">
+<input type="hidden" name="snijden" value="ja">
+<input type="hidden" name="bron" value="mandje">
+
+<div class="field field-check">
+
+
+<input class="field-checkbox" type="checkbox" id="mandje-gesneden-1" name="mandje-gesneden-1" value="ja" checked>
+
+<label class="field-label" for="mandje-gesneden-1">Zuurdesemvolkorenbrood met zonnebloempitten gesneden</label>
+
+</div>
+
+
+<button type="submit" class="button button-secondary button-small"><span class="button-label">Opslaan</span></button>
+
+</form>
 <div class="cart-actions">
 <form method="post" action="/gallery" hx-post="/gallery" hx-target="#mandje" hx-swap="outerHTML">
 <input type="hidden" name="_csrf" value="test-token">

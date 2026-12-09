@@ -19,6 +19,9 @@
 <p class="order-summary-head"><span>{{ status.number }}</span>{% call fb::pill(status.pill, status.pill_tone) %}{% endcall %}</p>
 {% call o::lines(status.lines) %}{% endcall %}
 {% call o::total(status.total_cents) %}{% endcall %}
+{%- if !status.note.is_empty() %}
+{% call o::note(layout.t("order-note")?, status.note) %}{% endcall %}
+{%- endif %}
 {%- if let Some(drop) = status.pickup %}
 {% call dr::drop_facts(drop) %}{% endcall %}
 {%- endif %}

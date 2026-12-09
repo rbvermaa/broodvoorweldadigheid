@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO product (\n            name_nl, description_nl, photo_path, price_incl_cents, vat_rate,\n            pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,\n            dough_g_per_piece, freezer_days, allergens,\n            ingredient_text, packaged, sold_online, estimated_cost_cents, active\n        ) VALUES ($1, $2, $3, $4, $5::bigint, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)\n        RETURNING id, name_nl, description_nl, photo_path, price_incl_cents, vat_rate,\n            pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,\n            dough_g_per_piece, freezer_days, allergens,\n            ingredient_text, allergens_approved_by,\n            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS allergens_approved_at_us,\n            allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,\n            ingredient_depth,\n            recipe_id IS NOT NULL AS \"has_recipe!\",\n            packaged, sold_online, estimated_cost_cents, active",
+  "query": "SELECT id, name_nl, description_nl, photo_path, price_incl_cents, vat_rate,\n            pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,\n            dough_g_per_piece, freezer_days, allergens,\n            ingredient_text, allergens_approved_by,\n            (extract(epoch FROM allergens_approved_at) * 1000000)::bigint AS allergens_approved_at_us,\n            allergens_cleared_reason, allergens_recipe_rev, ingredient_names, ingredient_emphasis,\n            ingredient_depth,\n            recipe_id IS NOT NULL AS \"has_recipe!\",\n            packaged, sold_online, estimated_cost_cents, active, sliceable\n        FROM product WHERE active ORDER BY name_nl, id",
   "describe": {
     "columns": [
       {
@@ -278,28 +278,21 @@
             "name": "active"
           }
         }
+      },
+      {
+        "ordinal": 26,
+        "name": "sliceable",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "sliceable"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": [
-        "Text",
-        "Text",
-        "Text",
-        "Int8",
-        "Int8",
-        "Bool",
-        "Int8",
-        "Int8",
-        "Int4",
-        "Int4",
-        "Int4",
-        "TextArray",
-        "Text",
-        "Bool",
-        "Bool",
-        "Int8",
-        "Bool"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -327,8 +320,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "92816238a2e43e8bde81176fb5442d0333163d5753b4b8d5354a8b6a8ed33a54"
+  "hash": "09ea7d9d8e91764f952db15f8ff9b09a621beda122d60610596144ee4965651e"
 }

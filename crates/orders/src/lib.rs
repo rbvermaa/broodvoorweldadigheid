@@ -25,7 +25,7 @@ mod source;
 
 pub use cart::{Cart, CartError, CartLine, PricedLine};
 pub use checkout::{
-    HOLD, OrderedBy, check_customer, checkout, checkout_in_shop, checkout_on_account,
+    HOLD, InShop, OrderedBy, check_customer, checkout, checkout_in_shop, checkout_on_account,
     checkout_replacing, same_as_order, slot_orders,
 };
 pub use customer::{Contact, CustomerInput, contact_of_customer, contact_of_order};

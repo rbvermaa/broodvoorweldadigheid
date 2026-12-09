@@ -7,6 +7,7 @@ mod donations;
 mod holds;
 mod limits;
 mod manage;
+mod notes;
 mod on_account;
 mod order_again;
 mod pay_again;

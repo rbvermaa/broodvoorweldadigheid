@@ -3,7 +3,8 @@
    as a temperature, typed as text) or textarea. `readonly` (text and textarea) shows a
    text to select and copy; `rows` is the height of a textarea. `autocomplete` (text, email,
    tel) tells the browser what to fill in, such as name, email or tel. `optional` says in
-   the label that the field may stay empty. #}
+   the label that the field may stay empty. `maxlength` (textarea) caps what the browser lets
+   one type; the server counts again. #}
 {% macro label(name, label, required, currency = false, optional = false) %}
 <label class="field-label" for="{{ name }}">{{ label }}
 {%- if currency %} <span class="visually-hidden">{{ layout.t("field-currency")? }}</span>{% endif %}
@@ -22,12 +23,12 @@
 {%- if disabled %} disabled{% endif %}
 {%- endmacro %}
 
-{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false, readonly = false, rows = "3", autocomplete = "", optional = false) %}
+{% macro field(kind, name, label, value = "", hint = "", error = "", required = false, disabled = false, autofocus = false, readonly = false, rows = "3", autocomplete = "", optional = false, maxlength = "") %}
 <div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
 {% call label(name, label, required, kind == "money", optional) %}{% endcall %}
 {% call help(name, hint, error) %}{% endcall %}
 {%- if kind == "textarea" %}
-<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
+<textarea class="field-input" id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if !maxlength.is_empty() %} maxlength="{{ maxlength }}"{% endif %}{% if autofocus %} autofocus{% endif %}{% if readonly %} readonly{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}>{{ value }}</textarea>
 {%- else if kind == "money" %}
 <div class="field-money"><span class="field-prefix" aria-hidden="true">€</span><input class="field-input" type="text" inputmode="decimal" autocomplete="off" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if autofocus %} autofocus{% endif %}{% call described(name, hint, error, required, disabled) %}{% endcall %}></div>
 {%- else if kind == "whole" %}

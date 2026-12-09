@@ -38,6 +38,7 @@
 {%- if let Some(donation) = donation %}
 {% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true, autofocus = focus == "donatie") %}{% endcall %}
 {%- endif %}
+{% call f::field("textarea", "opmerking", layout.t("checkout-note")?, value = form.note, hint = note_hint, error = form.note_error, autofocus = focus == "opmerking", optional = true, maxlength = note_max) %}{% endcall %}
 {%- if layout.drop_alerts() %}
 {% call f::checkbox("nieuwsbrief", layout.t("checkout-marketing")?, checked = form.marketing) %}{% endcall %}
 {%- endif %}

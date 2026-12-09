@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id FROM \"order\" o\n        WHERE o.payment_mode = 'online' AND o.status = 'cancelled'\n            AND o.paid_at IS NULL AND o.manual_invoice_id IS NULL\n            AND o.hold_expires_at\n                <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n            AND (o.customer_name <> $3 OR o.customer_phone IS NOT NULL\n                OR o.marketing_opt_in OR o.note IS NOT NULL)\n            AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id\n                AND (p.status IN ('paid', 'authorized') OR p.refund_due))\n            AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)\n        ORDER BY o.id\n        LIMIT $2\n        FOR UPDATE OF o SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f4f62f5ffd1c859dd8412781ba5d2add47a76589f133d192eeb40051e4fa0052"
+}

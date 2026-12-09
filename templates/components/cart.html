@@ -1,5 +1,6 @@
 {% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
 {% import "components/product.html" as p %}
 {% import "components/table.html" as t %}
 
@@ -18,6 +19,18 @@
 {%- else %}
 {% call t::table(cart.lines) %}{% endcall %}
 <p class="cart-total"><span>{{ layout.t("cart-total")? }}</span>{% call p::price(cart.total_cents) %}{% endcall %}</p>
+{%- for slice in cart.slices %}
+<form class="cart-actions" method="post" action="{{ cart.action }}" hx-post="{{ cart.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-trigger="change, submit">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+<input type="hidden" name="product" value="{{ slice.product_id }}">
+<input type="hidden" name="snijden" value="ja">
+<input type="hidden" name="bron" value="mandje">
+{% call f::checkbox(slice.name(), slice.label, checked = slice.sliced) %}{% endcall %}
+{% call b::button(layout.t("cart-sliced-save")?, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+</form>
+{%- endfor %}
 <div class="cart-actions">
 {%- for remove in cart.removes %}
 <form method="post" action="{{ cart.action }}" hx-post="{{ cart.action }}" hx-target="#mandje" hx-swap="outerHTML">

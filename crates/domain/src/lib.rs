@@ -6,6 +6,7 @@ mod clock;
 mod dough;
 mod ids;
 mod money;
+mod note;
 mod payment;
 mod pwyw;
 pub mod retention;
@@ -19,6 +20,7 @@ pub use clock::{Clock, bakery_time_zone, in_bakery_time};
 pub use dough::DoughLoss;
 pub use ids::*;
 pub use money::{Money, MoneyError};
+pub use note::{NoteTooLong, OrderNote};
 pub use payment::{
     CreatedPayment, CreatedRefund, FeeCursor, FeeKind, FeePage, IdempotencyKey, InvalidToken,
     NewPayment, PaymentError, PaymentFee, PaymentMethod, PaymentProvider, PaymentSnapshot,

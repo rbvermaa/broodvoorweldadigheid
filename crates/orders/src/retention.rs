@@ -128,8 +128,8 @@ pub async fn erase_unpaid_only(
     }
 }
 
-/// Blanks the name, phone number and marketing wish of at most `limit` orders that were
-/// never paid and ran out of their hold at or before `cutoff`, gives them a new status
+/// Blanks the name, phone number, note and marketing wish of at most `limit` orders that
+/// were never paid and ran out of their hold at or before `cutoff`, gives them a new status
 /// link, and writes an audit entry for each. Returns how many. Safe to repeat.
 ///
 /// # Errors
@@ -148,7 +148,7 @@ pub async fn blank_unpaid_orders(
             AND o.hold_expires_at
                 <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
             AND (o.customer_name <> $3 OR o.customer_phone IS NOT NULL
-                OR o.marketing_opt_in)
+                OR o.marketing_opt_in OR o.note IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id
                 AND (p.status IN ('paid', 'authorized') OR p.refund_due))
             AND NOT EXISTS (SELECT 1 FROM donation_allocation a WHERE a.order_id = o.id)
@@ -165,7 +165,8 @@ pub async fn blank_unpaid_orders(
     // by now; the select above may not have seen it, this new statement does.
     let ids = sqlx::query_scalar!(
         r#"UPDATE "order" o SET customer_name = $2, customer_phone = NULL,
-            marketing_opt_in = false, status_token = gen_random_uuid()
+            marketing_opt_in = false, note = NULL,
+            status_token = gen_random_uuid()
         WHERE o.id = ANY($1)
             AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id
                 AND (p.status IN ('paid', 'authorized') OR p.refund_due))

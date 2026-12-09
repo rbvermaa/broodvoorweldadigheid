@@ -56,6 +56,12 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro sliceable() %}
+{% call st::autosave("sliceable", v.action("sliceable"), layout.t("product-sliceable")?) %}
+{% call f::checkbox("sliceable", layout.t("product-sliceable")?, checked = v.form.sliceable) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro active() %}
 {% call st::autosave("active", v.action("active"), layout.t("product-active")?) %}
 {% call f::checkbox("active", layout.t("product-active")?, checked = v.form.active) %}{% endcall %}
@@ -117,6 +123,7 @@
 {%- else if which == "unit_weight" %}{% call unit_weight() %}{% endcall %}
 {%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
 {%- else if which == "sold_online" %}{% call sold_online() %}{% endcall %}
+{%- else if which == "sliceable" %}{% call sliceable() %}{% endcall %}
 {%- else if which == "active" %}{% call active() %}{% endcall %}
 {%- else if which == "allergens" %}{% call allergens() %}{% endcall %}
 {%- else if which == "ingredient_text" %}{% call ingredient_text() %}{% endcall %}

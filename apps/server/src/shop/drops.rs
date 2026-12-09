@@ -336,6 +336,9 @@ pub(crate) async fn menu_tiles(
                     price,
                     error: String::new(),
                     in_cart: in_cart.map(|line| i64::from(line.qty)),
+                    sliced: product
+                        .sliceable
+                        .then(|| in_cart.is_some_and(|line| line.sliced)),
                 })
             }
             _ => None,
@@ -362,6 +365,8 @@ pub(crate) struct Answer {
     pub message: Message,
     pub qty: String,
     pub price: Option<String>,
+    /// The "Gesneden" box as posted.
+    pub sliced: bool,
 }
 
 impl Answer {
@@ -374,6 +379,9 @@ impl Answer {
             order.qty = self.qty;
             if let (Some(choice), Some(price)) = (&mut order.price, self.price) {
                 choice.value = price;
+            }
+            if let Some(sliced) = &mut order.sliced {
+                *sliced = self.sliced;
             }
         }
         tile.feedback = Some(self.message);

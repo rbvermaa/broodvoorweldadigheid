@@ -84,6 +84,7 @@ pub enum Field {
     UnitWeight,
     DoughWeight,
     SoldOnline,
+    Sliceable,
     Active,
     Allergens,
     IngredientText,
@@ -91,7 +92,7 @@ pub enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Name,
         Self::Description,
         Self::Price,
@@ -99,6 +100,7 @@ impl Field {
         Self::UnitWeight,
         Self::DoughWeight,
         Self::SoldOnline,
+        Self::Sliceable,
         Self::Active,
         Self::Allergens,
         Self::IngredientText,
@@ -114,6 +116,7 @@ impl Field {
             Self::UnitWeight => "unit_weight",
             Self::DoughWeight => "dough_weight",
             Self::SoldOnline => "sold_online",
+            Self::Sliceable => "sliceable",
             Self::Active => "active",
             Self::Allergens => "allergens",
             Self::IngredientText => "ingredient_text",
@@ -134,6 +137,7 @@ impl Field {
             Self::UnitWeight => "product-unit-weight",
             Self::DoughWeight => "product-dough-weight",
             Self::SoldOnline => "product-sold-online",
+            Self::Sliceable => "product-sliceable",
             Self::Active => "product-active",
             Self::Allergens => "product-allergens",
             Self::IngredientText => "product-ingredient-text",
@@ -151,6 +155,7 @@ impl Field {
             Self::UnitWeight => &["unit_weight"],
             Self::DoughWeight => &["dough_weight"],
             Self::SoldOnline => &["sold_online"],
+            Self::Sliceable => &["sliceable"],
             Self::Active => &["active"],
             Self::Allergens => &["allergens"],
             Self::IngredientText => &["ingredient_text"],
@@ -168,6 +173,7 @@ enum Change {
     UnitWeight(i32),
     DoughWeight(i32),
     SoldOnline(bool),
+    Sliceable(bool),
     Active(bool),
     Allergens(BTreeSet<Allergen>),
     IngredientText(String),
@@ -189,6 +195,7 @@ impl Change {
             Self::UnitWeight(grams) => input.unit_weight_g = grams,
             Self::DoughWeight(grams) => input.dough_g_per_piece = grams,
             Self::SoldOnline(on) => input.sold_online = on,
+            Self::Sliceable(on) => input.sliceable = on,
             Self::Active(on) => input.active = on,
             Self::Allergens(allergens) => input.allergen_info.allergens = allergens,
             Self::IngredientText(text) => input.allergen_info.ingredient_text = text,
@@ -210,6 +217,7 @@ pub struct ProductForm {
     pub unit_weight: String,
     pub dough_weight: String,
     pub sold_online: bool,
+    pub sliceable: bool,
     pub active: bool,
     pub allergens: Vec<AllergenBox>,
     pub ingredient_text: String,
@@ -230,6 +238,7 @@ impl ProductForm {
             unit_weight: String::new(),
             dough_weight: String::new(),
             sold_online: false,
+            sliceable: false,
             active: true,
             allergens: boxes("allergen", |_| false),
             ingredient_text: String::new(),
@@ -257,6 +266,7 @@ impl ProductForm {
             unit_weight: product.unit_weight_g.to_string(),
             dough_weight: product.dough_g_per_piece.to_string(),
             sold_online: product.sold_online,
+            sliceable: product.sliceable,
             active: product.active,
             allergens: boxes("allergen", |a| info.allergens.contains(&a)),
             ingredient_text: info.ingredient_text.clone(),
@@ -279,6 +289,7 @@ impl ProductForm {
             Field::UnitWeight => self.unit_weight = fields.text("unit_weight").to_owned(),
             Field::DoughWeight => self.dough_weight = fields.text("dough_weight").to_owned(),
             Field::SoldOnline => self.sold_online = fields.checked("sold_online"),
+            Field::Sliceable => self.sliceable = fields.checked("sliceable"),
             Field::Active => self.active = fields.checked("active"),
             Field::Allergens => {
                 self.allergens = boxes("allergen", |a| {
@@ -395,6 +406,7 @@ impl ProductForm {
             Field::UnitWeight => Change::UnitWeight(self.unit_weight(state, &mut errors)),
             Field::DoughWeight => Change::DoughWeight(self.dough_weight(state, &mut errors)),
             Field::SoldOnline => Change::SoldOnline(self.sold_online),
+            Field::Sliceable => Change::Sliceable(self.sliceable),
             Field::Active => Change::Active(self.active),
             Field::Allergens => Change::Allergens(self.checked_allergens()),
             Field::IngredientText => Change::IngredientText(self.ingredient_text.trim().to_owned()),
@@ -443,6 +455,7 @@ impl ProductForm {
             sold_online: false,
             estimated_cost: None,
             active: true,
+            sliceable: false,
         })
     }
 

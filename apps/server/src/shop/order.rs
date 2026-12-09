@@ -87,6 +87,8 @@ struct StatusView {
     thanks: String,
     lines: Vec<SummaryLine>,
     total_cents: i64,
+    /// The lines of the customer's note to the baker; empty for none.
+    note: Vec<String>,
     /// When and where to pick up, and the charity; only for an order that is still on.
     pickup: Option<components::Drop>,
     /// Where "Betaal opnieuw" posts; empty when the order cannot be paid again.
@@ -399,7 +401,8 @@ fn status_view(
         .zip(&details.products)
         .map(|(line, name)| {
             let amount = line.unit_price.cents().saturating_mul(i64::from(line.qty));
-            super::summary_line(t, line.qty, name, i18n::money(amount))
+            let name = super::line_name(t, name, line.sliced)?;
+            super::summary_line(t, line.qty, &name, i18n::money(amount))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let pickup = if matches!(shown, Shown::Waiting | Shown::Paid | Shown::Failed) {
@@ -458,6 +461,7 @@ fn status_view(
         thanks,
         lines,
         total_cents: order.total.cents(),
+        note: components::note_lines(order.note.as_deref()),
         pickup,
         pay_again: if offered {
             format!("/bestelling/{}/betalen", answer.token)

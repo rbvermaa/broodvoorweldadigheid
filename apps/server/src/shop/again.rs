@@ -384,6 +384,7 @@ pub async fn fill(
             line.product_id,
             line.qty,
             line.price.chosen(),
+            line.sliced,
         )
         .await;
         match checked {
@@ -391,6 +392,7 @@ pub async fn fill(
                 if let Err(err) = next.set(change.product, change.qty, change.price) {
                     return server_error(&state, "cart refused a checked quantity", &err);
                 }
+                next.set_sliced(change.product, change.sliced);
             }
             Ok(Err(reason)) => refused.push((line.product_id, reason)),
             Err(response) => return *response,

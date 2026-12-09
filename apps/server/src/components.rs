@@ -119,6 +119,9 @@ pub struct ProductOrder {
     pub error: String,
     /// The pieces of it in the cart; the button then updates the amount.
     pub in_cart: Option<i64>,
+    /// The "Gesneden" checkbox, ticked or not; `None` for a product the baker does not
+    /// slice.
+    pub sliced: Option<bool>,
 }
 
 pub struct PriceChoice {
@@ -341,6 +344,10 @@ impl ProductOrder {
         format!("prijs-{}", self.product_id)
     }
 
+    pub fn sliced_name(&self) -> String {
+        format!("gesneden-{}", self.product_id)
+    }
+
     pub fn button_id(&self) -> String {
         format!("knop-{}", self.product_id)
     }
@@ -419,6 +426,7 @@ pub struct Cart {
     pub summary: Vec<SummaryLine>,
     pub total_cents: i64,
     pub removes: Vec<CartRemove>,
+    pub slices: Vec<CartSlice>,
     /// The checkout page; empty hides the button.
     pub checkout: String,
     pub message: Option<Message>,
@@ -469,6 +477,20 @@ pub struct Again {
 pub struct CartRemove {
     pub product_id: i64,
     pub label: String,
+}
+
+/// The "gesneden" box of a basket line whose product the baker slices.
+pub struct CartSlice {
+    pub product_id: i64,
+    pub sliced: bool,
+    pub label: String,
+}
+
+impl CartSlice {
+    /// Not `gesneden-N`: the product's card on the same page has that box.
+    pub fn name(&self) -> String {
+        format!("mandje-gesneden-{}", self.product_id)
+    }
 }
 
 pub struct Message {
@@ -649,4 +671,10 @@ mod tests {
         assert!(chart.bars.is_empty());
         assert_eq!(chart.height, 60);
     }
+}
+
+/// A customer's note to the baker as lines, for the `note` macro; empty for no note.
+pub fn note_lines(note: Option<&str>) -> Vec<String> {
+    note.map(|note| note.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
 }

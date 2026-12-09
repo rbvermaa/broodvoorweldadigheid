@@ -292,6 +292,7 @@ async fn doughs(
             ordered: product
                 .to_bake()
                 .saturating_sub(batched.get(&product.product_id).copied().unwrap_or(0)),
+            sliced: 0,
             extras: crate::Extras::default(),
         })
         .collect();
@@ -600,6 +601,7 @@ mod tests {
                     product_id: ProductId::new(i64::try_from(i).unwrap()),
                     name: format!("Product {i}"),
                     ordered: u64::from(ordered),
+                    sliced: 0,
                     extras: Extras { freezer: u64::from(extra), ..Extras::default() },
                 })
                 .collect();
@@ -671,6 +673,7 @@ mod tests {
             product_id: ProductId::new(1),
             name: "Landbrood".to_owned(),
             ordered: pieces,
+            sliced: 0,
             extras: Extras::default(),
         }];
         let recipes = vec![ProductRecipe {

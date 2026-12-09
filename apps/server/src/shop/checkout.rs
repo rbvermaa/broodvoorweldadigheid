@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use askama::Template;
 use axum::extract::{ConnectInfo, Form, Path, State};
@@ -8,13 +8,15 @@ use axum::response::{IntoResponse, Redirect, Response};
 use bakedays::calendar::PublicDrop;
 use bakedays::{BakeDayStatus, PublicStatus, days};
 use domain::{
-    BakeDayId, CharityId, CustomerId, IdempotencyKey, NewPayment, OrderId, PaymentMethod,
-    PaymentStatus, PickupSlotId,
+    BakeDayId, CharityId, CustomerId, IdempotencyKey, NewPayment, OrderId, OrderNote,
+    PaymentMethod, PaymentStatus, PickupSlotId,
 };
 use i18n::{Amsterdam, FluentArgs};
 use orders::donations::{self, DonationChoice};
 use orders::limits::SHOP_MAX_QTY;
-use orders::{Cart, CartError, Contact, CustomerInput, Error as OrderError, Order, OrderStatus};
+use orders::{
+    Cart, CartError, Contact, CustomerInput, Error as OrderError, InShop, Order, OrderStatus,
+};
 use sqlx::{Acquire, PgConnection};
 use tower_sessions::Session;
 
@@ -47,6 +49,9 @@ struct CheckoutPage<'a> {
     pickup_focus: usize,
     pay_label: String,
     pay_note: String,
+    /// The hint under the note to the baker, with its most characters.
+    note_hint: String,
+    note_max: String,
     /// Where "Wis gegevens" posts, when the form shows a guest's remembered details.
     forget: Option<String>,
 }
@@ -77,11 +82,14 @@ struct Fields {
     slot: String,
     marketing: bool,
     donation: String,
+    /// The note to the baker as typed.
+    note: String,
     name_error: String,
     email_error: String,
     phone_error: String,
     slot_error: String,
     donation_error: String,
+    note_error: String,
     /// Filled in from the last order of a guest in this browser.
     remembered: bool,
     /// The status page of this browser's own order that waits for payment, linked from
@@ -109,6 +117,7 @@ impl Fields {
             slot: get("ophaalmoment"),
             marketing: form.get("nieuwsbrief").is_some_and(|v| v == "ja"),
             donation: get("donatie"),
+            note: get("opmerking"),
             ..Self::default()
         }
     }
@@ -118,7 +127,8 @@ impl Fields {
             && self.email_error.is_empty()
             && self.phone_error.is_empty()
             && self.slot_error.is_empty()
-            && self.donation_error.is_empty())
+            && self.donation_error.is_empty()
+            && self.note_error.is_empty())
     }
 }
 
@@ -262,6 +272,7 @@ fn invalid_fields(
         (&form.email_error, "email", "checkout-email"),
         (&form.phone_error, "telefoon", "checkout-phone"),
         (&form.donation_error, "donatie", "checkout-donation-short"),
+        (&form.note_error, "opmerking", "checkout-note-short"),
     ];
     let invalid: Vec<InvalidField> = fields
         .iter()
@@ -359,6 +370,12 @@ async fn render_page(
             action: format!("{}/bestellen", drop_path(drop.bake_day_id)),
             pay_label: text(state, "checkout-pay", Some(&args)),
             pay_note: pay_note(state),
+            note_hint: {
+                let mut args = FluentArgs::new();
+                args.set("max", OrderNote::MAX_CHARS);
+                text(state, "checkout-note-hint", Some(&args))
+            },
+            note_max: OrderNote::MAX_CHARS.to_string(),
             cart,
             forget: form
                 .remembered
@@ -540,6 +557,21 @@ fn check_fields(state: &AppState, form: &mut Fields) -> Option<PickupSlotId> {
     slot
 }
 
+/// The note to the baker, counted after trimming; a note that is too long gets its error
+/// and counts as none.
+fn check_note(state: &AppState, form: &mut Fields) -> Option<OrderNote> {
+    match OrderNote::parse(&form.note) {
+        Ok(note) => note,
+        Err(too_long) => {
+            let mut args = FluentArgs::new();
+            args.set("chars", too_long.chars);
+            args.set("max", OrderNote::MAX_CHARS);
+            form.note_error = text(state, "checkout-error-note", Some(&args));
+            None
+        }
+    }
+}
+
 /// The message for an order the shop refused; field errors go into `form`.
 async fn refusal(
     state: &AppState,
@@ -717,12 +749,11 @@ async fn place(
     conn: &mut PgConnection,
     clock: &dyn domain::Clock,
     (cart, customer, slot): (&Cart, &CustomerInput, PickupSlotId),
-    old: Option<OrderId>,
+    shop: InShop<'_>,
     choice: DonationChoice,
-    client: IpAddr,
 ) -> Result<Order, OrderError> {
     let mut tx = conn.begin().await?;
-    let order = orders::checkout_in_shop(&mut tx, clock, cart, customer, slot, old, client).await?;
+    let order = orders::checkout_in_shop(&mut tx, clock, cart, customer, slot, shop).await?;
     donations::choose_at_checkout(&mut tx, order.id, choice).await?;
     tx.commit().await?;
     Ok(order)
@@ -764,6 +795,7 @@ pub async fn submit(
         Err(err) => return server_error(&state, "cannot read the drop alert switch", &err),
     }
     let slot = check_fields(&state, &mut form);
+    let note = check_note(&state, &mut form);
     let choice = match donation_choice(&mut conn, &drop, &form.donation).await {
         Ok(Some(choice)) => choice,
         Ok(None) => {
@@ -796,7 +828,8 @@ pub async fn submit(
         marketing_opt_in: form.marketing,
     };
     if let Some(unpaid) = &unpaid {
-        match orders::same_as_order(&mut conn, unpaid, &cart, &customer, slot).await {
+        match orders::same_as_order(&mut conn, unpaid, &cart, &customer, slot, note.as_ref()).await
+        {
             Ok(true) => {
                 match donations::choose_at_checkout(&mut conn, unpaid.id, choice).await {
                     Ok(()) => {}
@@ -836,12 +869,15 @@ pub async fn submit(
         &mut conn,
         clock,
         (&cart, &customer, slot),
-        unpaid.as_ref().map(|old| old.id),
+        InShop {
+            replaces: unpaid.as_ref().map(|old| old.id),
+            client: ClientIp {
+                trusted_proxy: state.config.trusted_proxy,
+            }
+            .quota_key(peer.ip(), &headers),
+            note: note.as_ref(),
+        },
         choice,
-        ClientIp {
-            trusted_proxy: state.config.trusted_proxy,
-        }
-        .quota_key(peer.ip(), &headers),
     )
     .await;
     let order = match placed {

@@ -5,7 +5,7 @@ use jiff::SignedDuration;
 
 const HOURS_PER_DAY: i64 = 24;
 
-/// An online order that was never paid keeps its customer's name and phone number this
+/// An online order that was never paid keeps its customer's name, phone number and note this
 /// long after its hold ran out.
 pub const UNPAID_ORDER: SignedDuration = SignedDuration::from_hours(30 * HOURS_PER_DAY);
 /// A drop-alert sign-up or bread vote nobody confirmed is deleted when its confirmation

@@ -18,6 +18,7 @@ product-add = Add to basket
 product-update = Update basket
 product-in-cart = In your basket: { $n }
 product-qty = Quantity
+product-sliced = Sliced
 product-your-price = Your price each
 product-price-suggested = Suggested price
 product-price-choose = Choose your own price

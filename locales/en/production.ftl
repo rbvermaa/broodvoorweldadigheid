@@ -9,6 +9,8 @@ production-extra-spare = Spare
 production-extra-other = Other
 production-to-bake = To bake
 production-sum = Total
+# $n is preformatted: 3
+production-sliced = { $product } ({ $n } to slice)
 production-empty = Nothing to bake yet.
 
 pickup-list-title = Pickup list
@@ -22,6 +24,8 @@ pickup-list-done = Picked up
 pickup-list-empty = No orders.
 # $qty is preformatted: 2
 pickup-list-line = { $qty }× { $product }
+pickup-list-line-sliced = { $qty }× { $product }, sliced
+pickup-list-note = Note: { $note }
 pickup-list-status-paid = Paid
 pickup-list-status-confirmed = Confirmed
 pickup-list-status-on-account = On account

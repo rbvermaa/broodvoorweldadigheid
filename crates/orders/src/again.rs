@@ -46,6 +46,8 @@ pub struct Line {
     pub product_id: ProductId,
     pub qty: u32,
     pub price: Price,
+    /// Sliced last time, and the baker still slices it.
+    pub sliced: bool,
 }
 
 /// Why a product of the earlier order is left out.
@@ -167,6 +169,7 @@ pub fn plan(earlier: &[OrderLine], offer: &Offer<'_>) -> Plan {
             product_id,
             qty,
             price,
+            sliced: line.sliced && product.sliceable,
         });
     }
     plan
@@ -406,6 +409,7 @@ mod tests {
             sold_online: true,
             estimated_cost: None,
             active: true,
+            sliceable: false,
         }
     }
 
@@ -428,6 +432,7 @@ mod tests {
             unit_price: eur(paid),
             suggested_price: suggested.map(eur),
             vat_rate: VatRate::Nine,
+            sliced: false,
         }
     }
 
@@ -494,11 +499,13 @@ mod tests {
                         product_id: LANDBROOD,
                         qty: 2,
                         price: Price::Own(eur(800)),
+                        sliced: false,
                     },
                     Line {
                         product_id: ROZIJNEN,
                         qty: 1,
                         price: Price::Fixed,
+                        sliced: false,
                     },
                 ],
                 skipped: vec![],

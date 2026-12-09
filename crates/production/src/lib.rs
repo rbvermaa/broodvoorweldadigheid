@@ -26,7 +26,9 @@ pub use needs::{
     Dough, DoughProduct, IngredientNeeds, Missing, MissingReason, ingredient_needs,
     ingredient_needs_csv, ingredient_needs_pdf, weight,
 };
-pub use pickup::{PickupLine, PickupList, PickupOrder, SlotPickups, pickup_list, pickup_pdf};
+pub use pickup::{
+    PickupLine, PickupList, PickupOrder, SlotPickups, line_text, pickup_list, pickup_pdf,
+};
 pub use production::{Extras, ProductTotal, ProductionList, production_list, production_pdf};
 
 /// A read-only transaction in which every query sees the same committed data.

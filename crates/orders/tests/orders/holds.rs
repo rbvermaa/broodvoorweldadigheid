@@ -307,7 +307,7 @@ async fn the_same_checkout_matches_its_order_and_any_change_does_not(
     ];
     for (case, (cart, input), expected) in cases {
         assert_eq!(
-            same_as_order(&mut conn, &order, &cart, &input, shop.slot)
+            same_as_order(&mut conn, &order, &cart, &input, shop.slot, None)
                 .await
                 .unwrap(),
             expected,
@@ -321,7 +321,8 @@ async fn the_same_checkout_matches_its_order_and_any_change_does_not(
             &order,
             &cart(&shop, &lines),
             &customer,
-            other_slot
+            other_slot,
+            None
         )
         .await
         .unwrap()
@@ -484,7 +485,8 @@ async fn an_order_is_no_longer_the_same_once_the_kitchen_list_lost_its_approval(
             &order,
             &cart(&shop, &lines),
             &customer,
-            shop.slot
+            shop.slot,
+            None
         )
         .await
         .unwrap()
@@ -500,7 +502,8 @@ async fn an_order_is_no_longer_the_same_once_the_kitchen_list_lost_its_approval(
             &order,
             &cart(&shop, &lines),
             &customer,
-            shop.slot
+            shop.slot,
+            None
         )
         .await
         .unwrap(),

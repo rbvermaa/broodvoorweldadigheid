@@ -7,7 +7,7 @@ use orders::audit::Actor;
 use orders::limits::{MAX_HOLDS_PER_CLIENT, MAX_HOLDS_PER_EMAIL, SHOP_MAX_QTY};
 use orders::privacy::{self, Erase};
 use orders::{
-    CancelReason, CartError, CustomerInput, Error, HOLD, Order, OrderStatus, OrderedBy,
+    CancelReason, CartError, CustomerInput, Error, HOLD, InShop, Order, OrderStatus, OrderedBy,
     PaymentReceived, cancel_pending, checkout, checkout_in_shop, checkout_on_account, mark_paid,
     release_expired_holds,
 };
@@ -43,8 +43,11 @@ async fn order(
         &cart(shop, &[(*bread, 1, None)]),
         &guest(email),
         shop.slot,
-        None,
-        client,
+        InShop {
+            replaces: None,
+            client: client,
+            note: None,
+        },
     )
     .await
 }
@@ -82,8 +85,11 @@ async fn the_thirteenth_piece_on_a_shop_line_is_refused(mut conn: PoolConnection
         &cart(&shop, &[(bread, SHOP_MAX_QTY + 1, None)]),
         &guest("klant@example.org"),
         shop.slot,
-        None,
-        ip(1),
+        InShop {
+            replaces: None,
+            client: ip(1),
+            note: None,
+        },
     )
     .await;
     assert!(
@@ -98,8 +104,11 @@ async fn the_thirteenth_piece_on_a_shop_line_is_refused(mut conn: PoolConnection
         &cart(&shop, &[(bread, SHOP_MAX_QTY, None)]),
         &guest("klant@example.org"),
         shop.slot,
-        None,
-        ip(1),
+        InShop {
+            replaces: None,
+            client: ip(1),
+            note: None,
+        },
     )
     .await
     .unwrap();
@@ -319,8 +328,11 @@ async fn replacing_an_unpaid_order_does_not_count_it(mut conn: PoolConnection<Po
         &cart(&shop.0, &[(shop.1, 2, None)]),
         &guest("klant@example.org"),
         shop.0.slot,
-        Some(last),
-        ip(1),
+        InShop {
+            replaces: Some(last),
+            client: ip(1),
+            note: None,
+        },
     )
     .await
     .expect("the replaced order is cancelled first");

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate\n        FROM order_line WHERE order_id = $1 ORDER BY id",
+  "query": "SELECT id, product_id, qty, unit_price_cents, suggested_price_cents, vat_rate, sliced\n        FROM order_line WHERE order_id = $1 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "vat_rate"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "sliced",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "order_line",
+            "name": "sliced"
+          }
+        }
       }
     ],
     "parameters": {
@@ -81,8 +92,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "a67d45b378d1dc7be37925bf7b66075b39005a9b02eef5b9cb9bb73009f87606"
+  "hash": "74e9309adf1852dc576078e0178f14a0fc5647934f4b86c5faeb465133712356"
 }

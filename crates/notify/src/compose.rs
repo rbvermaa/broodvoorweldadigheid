@@ -68,6 +68,8 @@ pub struct OrderLine {
     pub unit_price: Money,
     pub vat_rate: VatRate,
     pub pay_what_you_want: bool,
+    /// Every piece is to be sliced.
+    pub sliced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +102,8 @@ pub struct OrderConfirmation {
     pub donation: Donation,
     /// The order's status page.
     pub status_url: String,
+    /// The customer's note to the baker, as they typed it.
+    pub note: Option<String>,
 }
 
 /// F11a: an order staff placed on account for a business customer. It has no status page link.
@@ -360,6 +364,10 @@ impl<'a> Composer<'a> {
             Block::Facts(self.order_facts(number, order.drop_date, &order.pickup)?),
             Block::Lines(self.lines(&order.lines)?),
         ];
+        if let Some(note) = &order.note {
+            blocks.push(Block::Paragraph(self.t("email-order-note", &[])?));
+            blocks.push(Block::Quote(note.lines().map(str::to_owned).collect()));
+        }
         match &order.donation {
             Donation::NormalSale => {}
             Donation::Charity { name } => blocks.push(Block::Paragraph(self.t(
@@ -1016,6 +1024,11 @@ impl<'a> Composer<'a> {
             .collect();
         let mut rows = Vec::with_capacity(lines.len());
         for (line, domain_line) in lines.iter().zip(&sold) {
+            let product = if line.sliced {
+                self.t("email-line-sliced", &[("product", line.product.clone())])?
+            } else {
+                line.product.clone()
+            };
             let price = i18n::money(line.unit_price.cents());
             let amount = i18n::money(domain_line.total()?.cents());
             let id = if line.pay_what_you_want {
@@ -1027,7 +1040,7 @@ impl<'a> Composer<'a> {
                 id,
                 &[
                     ("qty", line.qty.to_string()),
-                    ("product", line.product.clone()),
+                    ("product", product.clone()),
                     ("amount", amount.clone()),
                     ("price", price.clone()),
                 ],
@@ -1038,7 +1051,7 @@ impl<'a> Composer<'a> {
                 None
             };
             rows.push(Row {
-                product: line.product.clone(),
+                product,
                 note,
                 qty: line.qty.to_string(),
                 price,

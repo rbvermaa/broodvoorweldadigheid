@@ -129,7 +129,11 @@ fn production_table(state: &AppState, list: &ProductionList) -> Table {
             sum.samples += p.extras.samples;
             sum.spare += p.extras.spare;
             sum.other += p.extras.other;
-            let mut row = vec![Cell::text(p.name.clone()), Cell::number(count(p.ordered))];
+            let name = p.label(&state.staff_i18n).unwrap_or_else(|error| {
+                tracing::error!(%error, "missing text");
+                p.name.clone()
+            });
+            let mut row = vec![Cell::text(name), Cell::number(count(p.ordered))];
             row.extend(Purpose::ALL.map(|purpose| Cell::number(count(p.extras.get(purpose)))));
             row.push(Cell::number(count(p.to_bake())));
             row
@@ -475,6 +479,8 @@ pub struct OrderCard {
     pub phone: String,
     pub phone_href: String,
     pub lines: Vec<String>,
+    /// "Note: …", the customer's note to the baker; empty for none.
+    pub note: String,
     pub status: String,
     pub picked_up: bool,
     pub action: String,
@@ -649,16 +655,17 @@ fn card(
             .lines
             .iter()
             .map(|line| {
-                t_with(
-                    state,
-                    "pickup-list-line",
-                    &[
-                        ("qty", count(u64::from(line.qty))),
-                        ("product", line.name.clone()),
-                    ],
-                )
+                production::line_text(&state.staff_i18n, line).unwrap_or_else(|error| {
+                    tracing::error!(%error, "missing text");
+                    line.name.clone()
+                })
             })
             .collect(),
+        note: order
+            .note
+            .as_ref()
+            .map(|note| t_with(state, "pickup-list-note", &[("note", note.clone())]))
+            .unwrap_or_default(),
         status: t(state, status_text(order)),
         picked_up: order.picked_up,
         action: format!(

@@ -9,7 +9,7 @@ use i18n::Translator;
 
 use crate::backoffice::SearchBox;
 use crate::components::{
-    ApprovedAllergens, BarChart, Cart, CartRemove, Cell, CharityCard, Drop, DropCharity,
+    ApprovedAllergens, BarChart, Cart, CartRemove, CartSlice, Cell, CharityCard, Drop, DropCharity,
     DropMoment, DropOrdering, DropPickup, DropStatus, Message, PickupWindow, PriceChoice, Product,
     ProductOrder, SelectOption, Table, Tone,
 };
@@ -125,6 +125,7 @@ impl<'a> Gallery<'a> {
                         }),
                         error: String::new(),
                         in_cart: Some(2),
+                        sliced: Some(true),
                     }),
                     feedback: Some(Message {
                         kind: "success",
@@ -167,6 +168,7 @@ impl<'a> Gallery<'a> {
                         price: None,
                         error: t("gallery-amount-error")?,
                         in_cart: None,
+                        sliced: None,
                     }),
                     feedback: None,
                 },
@@ -369,6 +371,11 @@ impl<'a> Gallery<'a> {
                 removes: vec![CartRemove {
                     product_id: 1,
                     label: t("gallery-cart-remove")?,
+                }],
+                slices: vec![CartSlice {
+                    product_id: 1,
+                    sliced: true,
+                    label: with("cart-sliced", "product", long.clone())?,
                 }],
                 checkout: "/gallery".to_string(),
                 message: Some(Message {

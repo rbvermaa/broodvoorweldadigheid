@@ -18,6 +18,7 @@ product-add = In je mandje
 product-update = Mandje bijwerken
 product-in-cart = In je mandje: { $n }
 product-qty = Aantal
+product-sliced = Gesneden
 product-your-price = Jouw prijs per stuk
 product-price-suggested = Richtprijs
 product-price-choose = Kies zelf je prijs

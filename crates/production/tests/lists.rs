@@ -995,3 +995,79 @@ async fn open_when_ready(conn: &mut PgConnection, day: BakeDayId) {
             .unwrap();
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_lists_show_what_to_slice_and_the_note(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
+    let shop = shop(&mut conn, "2026-10-31").await;
+    let desem = product(&mut conn, "Desem", true).await;
+    on_range(&mut conn, shop.day, desem).await;
+    sqlx::query("UPDATE product SET sliceable = true WHERE id = $1")
+        .bind(desem.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let mut cart = Cart::new(shop.day);
+    cart.set(desem, 2, None).unwrap();
+    cart.set_sliced(desem, true);
+    let note = domain::OrderNote::parse("Ophalen door de buurman")
+        .unwrap()
+        .unwrap();
+    let sliced = orders::checkout_in_shop(
+        &mut conn,
+        &clock,
+        &cart,
+        &CustomerInput {
+            email: "anna.test@example.org".to_owned(),
+            name: "Anna Test".to_owned(),
+            phone: None,
+            marketing_opt_in: false,
+        },
+        shop.first,
+        orders::InShop {
+            replaces: None,
+            client: std::net::IpAddr::from([192, 0, 2, 1]),
+            note: Some(&note),
+        },
+    )
+    .await
+    .unwrap();
+    orders::mark_paid(
+        &mut conn,
+        &clock,
+        sliced.id,
+        &PaymentReceived {
+            reference: "tr_sliced".to_owned(),
+            amount: sliced.total,
+        },
+    )
+    .await
+    .unwrap();
+    paid(
+        &mut conn,
+        &clock,
+        &shop,
+        shop.first,
+        "Bob Test",
+        None,
+        &[(desem, 3)],
+    )
+    .await;
+
+    let production = production_list(&mut conn, shop.day).await.unwrap();
+    assert_eq!(
+        production
+            .products
+            .iter()
+            .map(|p| (p.name.as_str(), p.ordered, p.sliced))
+            .collect::<Vec<_>>(),
+        [("Desem", 5, 2)]
+    );
+    let pickups = pickup_list(&mut conn, shop.day).await.unwrap();
+    let orders = &pickups.slots[0].orders;
+    assert_eq!(orders[0].customer_name, "Anna Test");
+    assert_eq!(orders[0].note.as_deref(), Some("Ophalen door de buurman"));
+    assert!(orders[0].lines[0].sliced);
+    assert_eq!(orders[1].note, None);
+    assert!(!orders[1].lines[0].sliced);
+}

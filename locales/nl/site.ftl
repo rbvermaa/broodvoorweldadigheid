@@ -59,7 +59,7 @@ privacy-page-company-kvk = KvK { $value }
 privacy-page-who = Wij zijn verantwoordelijk voor wat er met je gegevens gebeurt. Een vraag? [Stuur ons een bericht](/contact).
 privacy-page-collect-title = Wat we bewaren en waarom
 privacy-page-collect =
-    - **Bestellen:** je naam, e-mailadres en, als je wilt, je telefoonnummer. Daarmee zetten we je bestelling klaar, mailen we je over je bestelling en bellen we je als er iets is. We bewaren ook wat je bestelt, je ophaalmoment, je keuze voor een goed doel en of je mails over nieuwe Bread Drops wilt.
+    - **Bestellen:** je naam, e-mailadres en, als je wilt, je telefoonnummer. Daarmee zetten we je bestelling klaar, mailen we je over je bestelling en bellen we je als er iets is. We bewaren ook wat je bestelt, je ophaalmoment, je keuze voor een goed doel en of je mails over nieuwe Bread Drops wilt. Schrijf je een opmerking voor de bakker, dan bewaren we die bij je bestelling, zodat we er bij het bakken en ophalen rekening mee houden.
     - **Afrekenen:** het internetadres (IP-adres) van je verbinding, zolang je bestelling op betaling wacht. Zo kan niemand alle broden vasthouden zonder te betalen.
     - **Contactformulier:** je naam, e-mailadres en bericht, om je te antwoorden.
     - **Bread Drop-alerts:** je e-mailadres, om je te mailen over een nieuwe Bread Drop. Pas nadat je dat via een mail of in Mijn bestellingen hebt bevestigd.
@@ -87,7 +87,7 @@ privacy-page-cookies =
 privacy-page-keep-title = Hoe lang we het bewaren
 privacy-page-keep =
     - **Betaalde bestellingen:** minstens { $years } jaar, want dat vraagt de wet voor de boekhouding.
-    - **Bestellingen die nooit betaald zijn:** { $unpaid_days } dagen nadat ze vervielen halen we je naam en telefoonnummer eraf. Heb je verder niets bij ons besteld, dan wissen we ook je account met je e-mailadres, tenzij je bent ingelogd of je hebt aangemeld voor Bread Drop-alerts.
+    - **Bestellingen die nooit betaald zijn:** { $unpaid_days } dagen nadat ze vervielen halen we je naam, telefoonnummer en opmerking eraf. Heb je verder niets bij ons besteld, dan wissen we ook je account met je e-mailadres, tenzij je bent ingelogd of je hebt aangemeld voor Bread Drop-alerts.
     - **IP-adres bij het afrekenen:** alleen zolang je bestelling op betaling wacht, ongeveer { $hold_minutes } minuten.
     - **E-mails van de webshop en berichten via het contactformulier:** een kopie blijft { $email_days } dagen in de webshop. Je bericht zelf komt in onze mailbox.
     - **Bread Drop-alerts:** zolang je ze wilt. Bevestig je je aanmelding niet, dan wissen we je adres na { $unconfirmed_days } dagen. Meld je je af, dan blijft alleen je adres staan met de aantekening dat je bent afgemeld.
@@ -95,7 +95,7 @@ privacy-page-keep =
     - **Back-ups:** die zijn versleuteld. Wat we in de webshop wissen, kan nog in een oudere back-up staan.
 privacy-page-rights-title = Wat je zelf kunt doen
 privacy-page-rights =
-    - Besteld bij ons? Log in bij [Mijn bestellingen](/mijn-bestellingen). Daar download je je gegevens en verwijder je je account. Dat kan zodra geen bestelling meer op betaling of ophalen wacht. Betaalde bestellingen blijven dan voor de boekhouding bewaard, zonder je naam, e-mailadres en telefoonnummer. Bestel je als bedrijf, vraag het ons dan.
+    - Besteld bij ons? Log in bij [Mijn bestellingen](/mijn-bestellingen). Daar download je je gegevens en verwijder je je account. Dat kan zodra geen bestelling meer op betaling of ophalen wacht. Betaalde bestellingen blijven dan voor de boekhouding bewaard, zonder je naam, e-mailadres, telefoonnummer en opmerking. Bestel je als bedrijf, vraag het ons dan.
     - Afmelden voor Bread Drop-alerts doe je met de link onder elke alert.
     - Je mag je gegevens inzien, laten verbeteren of laten wissen, bezwaar maken, vragen of we ze even niet gebruiken, en ze meekrijgen. [Stuur ons een bericht](/contact).
     - Ben je het niet eens met hoe we met je gegevens omgaan? Dan kun je een klacht indienen bij de [Autoriteit Persoonsgegevens](https://autoriteitpersoonsgegevens.nl).
