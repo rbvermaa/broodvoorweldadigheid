@@ -353,6 +353,12 @@ async fn contact_page_has_the_form_and_a_hidden_trap(pool: PgPool) {
             .body
             .contains("name=\"website\" value=\"\" tabindex=\"-1\" autocomplete=\"off\"")
     );
+    for expected in [
+        "type=\"text\" autocomplete=\"name\" id=\"name\" name=\"name\"",
+        "type=\"email\" autocomplete=\"email\" id=\"email\" name=\"email\"",
+    ] {
+        assert!(reply.body.contains(expected), "{expected}: {}", reply.body);
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

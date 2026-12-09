@@ -244,6 +244,12 @@ async fn the_poll_page_offers_the_candidates_and_refuses_votes_from_elsewhere(po
     assert!(page.body.contains("Roggebrood"));
     assert!(page.body.contains(&dutch("votes-wish-hint")));
     assert!(page.cookie.is_none(), "showing the poll starts no session");
+    assert!(
+        page.body
+            .contains("type=\"email\" autocomplete=\"email\" id=\"email\" name=\"email\""),
+        "{}",
+        page.body
+    );
     assert!(page.body.contains("name=\"website\""));
     assert!(
         !page.body.contains(&dutch("votes-results")),
