@@ -84,6 +84,9 @@ staff-name-save = Save
 # Back office: shared
 staff-nav-label = Back office
 staff-nav-compact = Compact menu
+staff-bar-label = Main sections
+staff-more = More
+staff-more-account = Your account
 staff-nav-bake-days = Bread Drops
 staff-nav-orders = Orders
 staff-nav-products = Products

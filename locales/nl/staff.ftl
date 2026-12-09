@@ -84,6 +84,9 @@ staff-name-save = Opslaan
 # Back office: shared
 staff-nav-label = Beheer
 staff-nav-compact = Smal menu
+staff-bar-label = Hoofdonderdelen
+staff-more = Meer
+staff-more-account = Jouw account
 staff-nav-bake-days = Bread Drops
 staff-nav-orders = Bestellingen
 staff-nav-products = Producten

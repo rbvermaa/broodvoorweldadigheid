@@ -280,7 +280,7 @@
 <div class="gallery-row">
 {%- for (compact, name) in [(false, "gallery-staff-nav"), (true, "gallery-staff-nav-narrow")] %}
 <nav class="staff-rail{% if compact %} staff-rail-compact{% endif %}" aria-label="{{ layout.t(name)? }}">
-<a class="staff-rail-brand" href="#gallery-staff">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
+<a class="staff-rail-brand" href="#gallery-staff" title="{{ layout.t("app-name")? }}">{% call brand::logo() %}{% endcall %}<span class="staff-rail-label">{{ layout.t("app-name")? }}</span></a>
 <ul class="staff-nav">
 {%- for entry in crate::backoffice::nav::entries() %}
 {%- let label = layout.t(entry.label)? %}
@@ -290,6 +290,15 @@
 </nav>
 {%- endfor %}
 </div>
+{%- let bar_label = layout.t("gallery-staff-bar")? %}
+<nav class="staff-bar" aria-label="{{ bar_label }}">
+<ul class="staff-bar-list">
+{%- for entry in crate::backoffice::nav::bar_for(Some(auth::Role::Owner)) %}
+<li><a class="staff-bar-link" href="#gallery-staff"{% if entry.path == "/staff/bake-days" %} aria-current="page"{% endif %}><span class="staff-bar-icon">{{ layout.icon(entry.icon)? }}</span>{{ layout.t(entry.label)? }}</a></li>
+{%- endfor %}
+<li><a class="staff-bar-link" href="#gallery-staff"><span class="staff-bar-icon">{{ layout.icon("menu")? }}</span>{{ layout.t("staff-more")? }}</a></li>
+</ul>
+</nav>
 
 <h3>{{ layout.t("gallery-buttons")? }}</h3>
 <div class="gallery-row">
