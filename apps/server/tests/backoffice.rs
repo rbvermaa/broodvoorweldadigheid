@@ -4207,6 +4207,295 @@ async fn pickup_ticks_need_the_token_and_an_order_of_that_day(pool: PgPool) {
     );
 }
 
+/// A paid order of one loaf of `paid`'s bread in `slot` of `day`, for `name`.
+async fn paid_by(
+    app: &App,
+    paid: &PaidOrder,
+    day: BakeDayId,
+    slot: domain::PickupSlotId,
+    name: &str,
+    email: &str,
+) -> orders::Order {
+    let mut conn = app.pool.acquire().await.expect("conn");
+    let mut cart = orders::Cart::new(day);
+    cart.set(paid.order.lines[0].product_id, 1, None)
+        .expect("cart");
+    let order = orders::checkout(
+        &mut conn,
+        app.clock.as_ref(),
+        &cart,
+        &orders::CustomerInput {
+            email: email.to_owned(),
+            name: name.to_owned(),
+            phone: None,
+            marketing_opt_in: false,
+        },
+        slot,
+        orders::OrderedBy::Guest,
+    )
+    .await
+    .expect("order");
+    let payment = pay_at_mollie(app, &order).await;
+    orders::mark_paid(
+        &mut conn,
+        app.clock.as_ref(),
+        order.id,
+        &orders::PaymentReceived {
+            reference: payment.to_string(),
+            amount: order.total,
+        },
+    )
+    .await
+    .expect("paid");
+    order
+}
+
+/// The pickup list of [`paid_order`] with three more orders: Anna Jansen and Zoë Çelik
+/// next to Test Klant in the first slot, Bram Brink alone at Markt Vledder.
+struct Counter {
+    paid: PaidOrder,
+    list: String,
+    slot: domain::PickupSlotId,
+    anna: orders::Order,
+    zoe: orders::Order,
+    bram: orders::Order,
+}
+
+async fn busy_counter(app: &App) -> Counter {
+    let paid = paid_order(app).await;
+    let slot = paid.order.pickup_slot_id;
+    let day = paid.day;
+    let anna = paid_by(app, &paid, day, slot, "Anna Jansen", "anna@example.org").await;
+    let zoe = paid_by(app, &paid, day, slot, "Zoë Çelik", "zoe@example.org").await;
+    let bram = paid_by(
+        app,
+        &paid,
+        day,
+        paid.markt_slot,
+        "Bram Brink",
+        "bram@example.org",
+    )
+    .await;
+    Counter {
+        list: format!("/staff/bake-days/{}/pickup-list", day.get()),
+        paid,
+        slot,
+        anna,
+        zoe,
+        bram,
+    }
+}
+
+fn picked_up_of(done: &str, total: &str) -> String {
+    english_with("pickup-list-progress", &[("done", done), ("total", total)])
+}
+
+fn card_of(order: &orders::Order) -> String {
+    format!("id=\"bestelling-{}\"", order.id.get())
+}
+
+#[track_caller]
+fn position(reply: &Reply, text: &str) -> usize {
+    reply
+        .text
+        .find(text)
+        .unwrap_or_else(|| panic!("expected {text:?} in:\n{}", reply.text))
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_pickup_list_counts_pickups_per_slot_and_for_the_drop(pool: PgPool) {
+    let app = app(pool.clone());
+    let c = busy_counter(&app).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let all = "id=\"voortgang\"";
+    let slot = format!("id=\"voortgang-{}\"", c.slot.get());
+    let markt = format!("id=\"voortgang-{}\"", c.paid.markt_slot.get());
+
+    let page = counter.get(&c.list).await;
+    page.shows(&format!("{all}>{}<", picked_up_of("0", "4")));
+    page.shows(&format!("{slot}>{}<", picked_up_of("0", "3")));
+    page.shows(&format!("{markt}>{}<", picked_up_of("0", "1")));
+
+    let n = c.anna.id.get();
+    let ticked = counter
+        .htmx(&format!("{}/{n}/picked-up", c.list), &[])
+        .await;
+    assert_eq!(ticked.status, StatusCode::OK);
+    ticked.shows(&format!(
+        "hx-select-oob=\"#voortgang, #voortgang-{}\"",
+        c.slot.get()
+    ));
+    ticked.shows(&format!("{all}>{}<", picked_up_of("1", "4")));
+    ticked.shows(&format!("{slot}>{}<", picked_up_of("1", "3")));
+    ticked.shows(&format!("{markt}>{}<", picked_up_of("0", "1")));
+
+    let reloaded = counter.get(&c.list).await;
+    reloaded.shows(&format!("{all}>{}<", picked_up_of("1", "4")));
+    reloaded.shows(&format!("{slot}>{}<", picked_up_of("1", "3")));
+
+    let undone = counter.htmx(&format!("{}/{n}/undo", c.list), &[]).await;
+    assert_eq!(undone.status, StatusCode::OK);
+    undone.shows(&format!("{all}>{}<", picked_up_of("0", "4")));
+    undone.shows(&format!("{slot}>{}<", picked_up_of("0", "3")));
+
+    let m = c.bram.id.get();
+    counter
+        .post(&format!("{}/{m}/picked-up", c.list), &[])
+        .await
+        .redirects_to(&format!("{}?opgeslagen=1#bestelling-{m}", c.list));
+    let plain = counter.get(&c.list).await;
+    plain.shows(&format!("{all}>{}<", picked_up_of("1", "4")));
+    plain.shows(&format!("{slot}>{}<", picked_up_of("0", "3")));
+    plain.shows(&format!("{markt}>{}<", picked_up_of("1", "1")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn picked_up_orders_look_done_and_sort_after_the_open_ones(pool: PgPool) {
+    let app = app(pool.clone());
+    let c = busy_counter(&app).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+    let anna = card_of(&c.anna);
+    let klant = card_of(&c.paid.order);
+    let zoe = card_of(&c.zoe);
+
+    let before = counter.get(&c.list).await;
+    assert!(position(&before, &anna) < position(&before, &klant));
+    assert!(position(&before, &klant) < position(&before, &zoe));
+    before.lacks("pickup-done");
+    before.shows(&format!(
+        "<span class=\"pill\">{}</span>",
+        english("pickup-list-status-paid")
+    ));
+    before.shows("class=\"pickup-actions\"");
+
+    let n = c.anna.id.get();
+    let ticked = counter
+        .htmx(&format!("{}/{n}/picked-up", c.list), &[])
+        .await;
+    ticked.shows(&format!("<article {anna} class=\"pickup-done\">"));
+
+    let after = counter.get(&c.list).await;
+    after.shows(&format!("<article {anna} class=\"pickup-done\">"));
+    after.shows(&format!("<article {klant}>"));
+    after.shows(&format!(
+        "<span class=\"pill pill-ok\">{}</span>",
+        english("pickup-list-status-picked-up")
+    ));
+    assert!(position(&after, &klant) < position(&after, &zoe));
+    assert!(position(&after, &zoe) < position(&after, &anna));
+    assert!(position(&after, &anna) < position(&after, &card_of(&c.bram)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_pickup_list_searches_this_drop_by_name_and_order_number(pool: PgPool) {
+    let app = app(pool.clone());
+    let c = busy_counter(&app).await;
+    let counter = client(&app, "Toonbank Tineke", Role::Counter).await;
+
+    let mut conn = pool.acquire().await.expect("conn");
+    let other = saturday_after(&pool).await;
+    range::set_product(
+        &mut conn,
+        other,
+        &BakeDayProduct {
+            product_id: c.paid.order.lines[0].product_id,
+            max_qty: None,
+        },
+    )
+    .await
+    .expect("range");
+    let stored = days::get(&mut conn, other).await.expect("day");
+    days::update_schedule(
+        &mut conn,
+        other,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: None,
+            opens_at: Some(ts("2026-11-20T08:00:00Z")),
+            cutoff_at: stored.cutoff_at,
+        },
+    )
+    .await
+    .expect("schedule");
+    days::open(&mut conn, app.clock.as_ref(), other, Actor::System("test"))
+        .await
+        .expect("open");
+    let other_slot = days::list_slots(&mut conn, other).await.expect("slots")[0].id;
+    drop(conn);
+    let elsewhere = paid_by(
+        &app,
+        &c.paid,
+        other,
+        other_slot,
+        "Anna Elders",
+        "elders@example.org",
+    )
+    .await;
+
+    let n = c.anna.id.get();
+    counter
+        .post(&format!("{}/{n}/picked-up", c.list), &[])
+        .await
+        .redirects_to(&format!("{}?opgeslagen=1#bestelling-{n}", c.list));
+
+    let page = counter.get(&c.list).await;
+    page.shows(&format!("hx-get=\"{}\"", c.list));
+    page.shows("id=\"resultaten\"");
+
+    let by_part = counter.get(&format!("{}?q=JANS", c.list)).await;
+    assert_eq!(by_part.status, StatusCode::OK);
+    by_part.shows(&card_of(&c.anna));
+    by_part.lacks(&card_of(&c.paid.order));
+    by_part.lacks(&card_of(&c.zoe));
+    by_part.lacks(&card_of(&c.bram));
+    by_part.lacks(&format!("id=\"voortgang-{}\"", c.paid.markt_slot.get()));
+    by_part.shows(&english_count("search-count", 1));
+    by_part.shows(&format!("id=\"voortgang\">{}<", picked_up_of("1", "4")));
+    by_part.shows(&format!(
+        "id=\"voortgang-{}\">{}<",
+        c.slot.get(),
+        picked_up_of("1", "3")
+    ));
+
+    let accents = counter.get(&format!("{}?q=zoe+CELIK", c.list)).await;
+    accents.shows(&card_of(&c.zoe));
+    accents.lacks(&card_of(&c.anna));
+
+    let number = c.paid.order.number.to_string();
+    let by_number = counter
+        .get(&format!("{}?q={}", c.list, encode(&number)))
+        .await;
+    by_number.shows(&card_of(&c.paid.order));
+    by_number.lacks(&card_of(&c.anna));
+    by_number.lacks(&card_of(&c.zoe));
+
+    let only_here = counter.get(&format!("{}?q=anna", c.list)).await;
+    only_here.shows(&card_of(&c.anna));
+    only_here.lacks(&card_of(&elsewhere));
+    only_here.lacks("Anna Elders");
+    only_here.lacks(&elsewhere.number.to_string());
+
+    let none = counter.get(&format!("{}?q=nobody", c.list)).await;
+    assert_eq!(none.status, StatusCode::OK);
+    none.shows(&english_with("search-none", &[("q", "nobody")]));
+    none.shows(&format!(
+        "<a href=\"{}\">{}</a>",
+        c.list,
+        english("pickup-list-search-clear")
+    ));
+    none.lacks(&card_of(&c.paid.order));
+    none.shows(&format!("id=\"voortgang\">{}<", picked_up_of("1", "4")));
+
+    let anonymous = Client {
+        app: &app,
+        cookie: String::new(),
+        token: String::new(),
+    };
+    let refused = anonymous.get(&format!("{}?q=anna", c.list)).await;
+    assert_eq!(refused.status, StatusCode::SEE_OTHER);
+    assert_eq!(refused.header("location"), "/staff/login");
+}
+
 /// A draft drop on Saturday 12 December.
 async fn saturday_after(pool: &PgPool) -> BakeDayId {
     let mut conn = pool.acquire().await.expect("conn");

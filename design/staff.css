@@ -2013,3 +2013,32 @@
 .staff-shell .import-clip > .button {
   align-self: flex-start;
 }
+
+/* Pickup list (F8): how many orders are picked up, a picked-up order muted, and buttons
+   a finger can hit at the counter. */
+.staff-shell .pickup-progress {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .pickup-slot-progress {
+  display: block;
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-shell .pickup-done {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-staff-muted);
+  color: var(--color-staff-text-muted);
+}
+
+@media (pointer: coarse) {
+  .staff-shell .pickup-actions .button {
+    min-height: var(--size-target);
+  }
+}
