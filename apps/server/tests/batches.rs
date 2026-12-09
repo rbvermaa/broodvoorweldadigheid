@@ -1508,3 +1508,43 @@ async fn a_test_loaf_weighs_its_yeast_in_tenths_of_a_gram(pool: PgPool) {
     assert_eq!(grams("Gist"), "0.5", "the total per ingredient too");
     page.shows(&english("batch-fine-note"));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn flour_set_to_zero_still_warns_and_can_be_restored(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = batch_path(b.day, id);
+    let wheat = stored(&pool, id).await.lines[0].id;
+    let mut conn = pool.acquire().await.expect("conn");
+    batches::adjust(
+        &mut conn,
+        id,
+        &batches::Adjustment {
+            lines: vec![(wheat, Pct::from_thousandths(0))],
+            ..batches::Adjustment::default()
+        },
+        orders::audit::Actor::System("test"),
+        app.clock.as_ref(),
+    )
+    .await
+    .expect("adjust");
+    drop(conn);
+
+    let page = baker.get(&path).await;
+    page.shows(&english_with("batch-flour-under", &[("pct", "0%")]));
+    assert_eq!(
+        cells(row(&page.text, &english("batch-health-main-flour")))[1..],
+        ["0%", "100%"]
+    );
+    page.shows(&format!("action=\"{path}/flour\""));
+    baker
+        .post(
+            &format!("{path}/flour"),
+            &[("from", &wheat.get().to_string())],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    assert_eq!(stored(&pool, id).await.lines[0].actual_pct, Pct::HUNDRED);
+}

@@ -1208,6 +1208,11 @@ pub async fn add_line_from(
     }
     let batch = get(&mut tx, id).await?;
     let from_line = flour_line(&batch, from)?;
+    // Held to commit: a role change waits for it and then sees the new batch line.
+    sqlx::query("SELECT 1 FROM ingredient WHERE id = $1 FOR SHARE")
+        .bind(ingredient.get())
+        .execute(&mut *tx)
+        .await?;
     if recipes::ingredients::get(&mut tx, ingredient).await?.role != recipes::IngredientRole::Flour
     {
         return Err(Error::Invalid("take_from"));

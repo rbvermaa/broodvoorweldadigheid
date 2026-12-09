@@ -527,11 +527,16 @@ fn health_row(state: &AppState, label: &str, own: String, recipe: Option<String>
 
 /// Main flour, all flour, hydration and salt of the batch next to its recipe's (ADR 0042,
 /// "Formula check"), from the same analysis as the recipe table's footer.
-fn health_table(state: &AppState, own: &Health, recipe: Option<&Health>) -> Table {
+fn health_table(
+    state: &AppState,
+    own: &Health,
+    recipe: Option<&Health>,
+    flour_lines: bool,
+) -> Table {
     let none = || t(state, "batch-line-none");
     let opt = |pct: Option<Pct>| pct.map_or_else(none, pct_text);
     let mut rows = Vec::new();
-    if own.analysis.base == Base::MainFlour {
+    if flour_lines || own.analysis.base == Base::MainFlour {
         rows.push(health_row(
             state,
             "batch-health-main-flour",
@@ -585,10 +590,10 @@ fn health_table(state: &AppState, own: &Health, recipe: Option<&Health>) -> Tabl
 }
 
 /// The warning when the batch's own flour is not 100%; empty when it is or the batch has
-/// no flour lines of its own.
-fn flour_warning(state: &AppState, health: &Health) -> String {
+/// no flour lines of its own, not even at 0%.
+fn flour_warning(state: &AppState, health: &Health, flour_lines: bool) -> String {
     let main = health.analysis.main_flour;
-    if health.analysis.base != Base::MainFlour || main == Pct::HUNDRED {
+    if !(flour_lines || health.analysis.base == Base::MainFlour) || main == Pct::HUNDRED {
         return String::new();
     }
     let id = if main > Pct::HUNDRED {
@@ -704,6 +709,7 @@ async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
     drop(conn);
     let exact = fine::exact(&formula, dough).unwrap_or_default();
     let own = health::of(&formula).ok();
+    let flour_lines = batch.lines.iter().any(|line| share(line).flour);
     let recipe = health::of(&batches::base_formula(batch, &formula)).ok();
     let mut rows = Vec::new();
     let mut fine_shown = false;
@@ -751,10 +757,10 @@ async fn grams(state: &AppState, batch: &Batch) -> Step<Weighed> {
     Ok(Weighed {
         health: own
             .as_ref()
-            .map(|own| health_table(state, own, recipe.as_ref())),
+            .map(|own| health_table(state, own, recipe.as_ref(), flour_lines)),
         flour_warning: own
             .as_ref()
-            .map(|own| flour_warning(state, own))
+            .map(|own| flour_warning(state, own, flour_lines))
             .unwrap_or_default(),
         fine: fine_shown,
         lines: Some(Table {
@@ -926,12 +932,12 @@ fn empty_add() -> AddForm {
     }
 }
 
-/// The batch's flour lines above 0% as choices, `selected` chosen.
-fn flour_options(state: &AppState, batch: &Batch, selected: &str) -> Vec<SelectOption> {
+/// The batch's flour lines as choices, `selected` chosen; with `zero`, also those at 0%.
+fn flour_options(state: &AppState, batch: &Batch, selected: &str, zero: bool) -> Vec<SelectOption> {
     batch
         .lines
         .iter()
-        .filter(|line| share(line).flour && line.actual_pct.thousandths() > 0)
+        .filter(|line| share(line).flour && (zero || line.actual_pct.thousandths() > 0))
         .map(|line| SelectOption {
             value: line.id.get().to_string(),
             label: t_with(
@@ -1026,7 +1032,7 @@ async fn render_batch(
     let (add, add_errors) = add;
     let editable = !locked && !day.status.is_final();
     let flour_lines = if editable && adjusting.is_none() && !flour_warning.is_empty() {
-        flour_options(state, &stored, "")
+        flour_options(state, &stored, "", true)
     } else {
         Vec::new()
     };
@@ -1035,7 +1041,7 @@ async fn render_batch(
         label: t(state, "batch-add-from-none"),
         selected: add.take_from.is_empty(),
     })
-    .chain(flour_options(state, &stored, &add.take_from))
+    .chain(flour_options(state, &stored, &add.take_from, false))
     .collect();
     let ingredients = all_ingredients
         .iter()

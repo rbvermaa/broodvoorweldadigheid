@@ -8,8 +8,14 @@ use crate::formula::{
 /// Words that name salt as a whole word or the end of one: "zeezout", "sea salt".
 const SALT: [&str; 2] = ["zout", "salt"];
 
-/// Salts that are not table salt: baker's ammonia, curing salt.
-const NOT_SALT: [&str; 3] = ["hertshoorn", "nitriet", "ammonium"];
+/// Salts that are not table salt: baker's ammonia, curing salt, baking soda.
+const NOT_SALT: [&str; 5] = [
+    "hertshoorn",
+    "nitriet",
+    "ammonium",
+    "zuiverings",
+    "bicarbonaat",
+];
 
 /// Whether an ingredient name says salt.
 #[must_use]
