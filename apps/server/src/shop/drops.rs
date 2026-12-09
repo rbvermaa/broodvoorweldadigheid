@@ -383,7 +383,8 @@ pub(crate) async fn menu_page(
     };
     let orderable = drop.status == PublicStatus::Open;
     let menu_ids = cart::menu_ids(&drop);
-    let cart = session_cart(session).await.filter(|c| c.bake_day() == day);
+    let session_cart = session_cart(session).await;
+    let cart = session_cart.clone().filter(|c| c.bake_day() == day);
     let ordering = Ordering {
         action: format!("{}/mandje", drop_path(day)),
         cart: cart.as_ref(),
@@ -423,14 +424,12 @@ pub(crate) async fn menu_page(
         }
     }
     let basket = orderable || cart.as_ref().is_some_and(|c| !c.is_empty());
-    let layout = Layout::new(state).with_csrf_token(token);
+    let layout = Layout::new(state)
+        .with_csrf_token(token)
+        .with_basket_link(super::basket_link(day, session_cart.as_ref(), basket));
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {
-            layout: if basket {
-                layout.with_basket(cart.as_ref().map_or(0, super::pieces))
-            } else {
-                layout
-            },
+            layout,
             notice: notice(state, &drop, &view, &others)?,
             drop: view,
             menu: tiles,

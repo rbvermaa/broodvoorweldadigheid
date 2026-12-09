@@ -200,6 +200,14 @@ impl<'a> Layout<'a> {
         self
     }
 
+    /// For a page that knows the basket better than the session did when the request came
+    /// in: `None` leaves the link out.
+    #[must_use]
+    pub fn with_basket_link(mut self, link: Option<BasketLink>) -> Self {
+        self.basket = link;
+        self
+    }
+
     pub fn t(&self, id: &str) -> askama::Result<String> {
         self.i18n.t(id, None).map_err(askama::Error::custom)
     }

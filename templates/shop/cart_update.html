@@ -1,5 +1,5 @@
 {#- The answer to a change in the cart with htmx: the panel, then out of band the product's
-    card and the basket link in the shop menu. -#}
+    card, empty notes for the other cards, and the basket link in the shop menu. -#}
 {% import "components/cart.html" as c %}
 {% import "components/product.html" as p %}
 {% call c::cart_panel(cart, focus) %}{% endcall %}
@@ -7,6 +7,9 @@
 {% call p::product_buy(product, true) %}{% endcall %}
 {% call p::product_feedback(product, true) %}{% endcall %}
 {%- endif %}
+{%- for id in others %}
+<div id="melding-{{ id }}" hx-swap-oob="innerHTML"></div>
+{%- endfor %}
 {%- if let Some(link) = layout.basket() %}
 {% call c::basket_link(link.href, link.pieces, true) %}{% endcall %}
 {%- endif %}

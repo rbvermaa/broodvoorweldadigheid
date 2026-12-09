@@ -261,6 +261,29 @@ pub(crate) async fn session_basket(session: &Session) -> Option<(BakeDayId, i64)
         .map(|cart| (cart.bake_day(), pieces(&cart)))
 }
 
+/// The shop menu's basket link on the page of `day`: to this page's own cart while it holds
+/// something or `panel` shows it anyway, else to the cart of another drop, else none.
+pub(crate) fn basket_link(
+    day: BakeDayId,
+    cart: Option<&orders::Cart>,
+    panel: bool,
+) -> Option<crate::pages::BasketLink> {
+    match cart.filter(|cart| !cart.is_empty()) {
+        Some(cart) if cart.bake_day() == day => Some(crate::pages::BasketLink {
+            href: "#mandje".to_string(),
+            pieces: pieces(cart),
+        }),
+        Some(cart) => Some(crate::pages::BasketLink {
+            href: format!("{}#mandje", drop_path(cart.bake_day())),
+            pieces: pieces(cart),
+        }),
+        None => panel.then(|| crate::pages::BasketLink {
+            href: "#mandje".to_string(),
+            pieces: 0,
+        }),
+    }
+}
+
 pub(crate) async fn save_cart(
     session: &Session,
     cart: &orders::Cart,

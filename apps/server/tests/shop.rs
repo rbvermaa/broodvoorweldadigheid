@@ -3596,7 +3596,7 @@ async fn a_tile_shows_on_load_that_its_bread_is_in_the_basket(pool: PgPool) {
     );
     assert!(
         tile.contains(&format!(
-            "action=\"{path}/mandje#product-{id}\" hx-post=\"{path}/mandje\""
+            "action=\"{path}/mandje#product-{id}\" hx-post=\"{path}/mandje\" hx-target=\"#mandje\" hx-swap=\"outerHTML\" hx-sync=\"this:replace\""
         )),
         "{tile}"
     );
@@ -3723,7 +3723,7 @@ async fn removing_in_the_basket_moves_focus_to_its_heading(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK);
     let cart = panel(&reply.body);
     assert!(
-        cart.contains("<h2 class=\"cart-title\" id=\"mandje-titel\" tabindex=\"-1\" autofocus>"),
+        cart.contains("<h2 class=\"cart-title\" id=\"mandje-titel\" tabindex=\"-1\" aria-describedby=\"mandje-melding\" autofocus>"),
         "{cart}"
     );
     assert!(cart.contains(&dutch("cart-removed")), "{cart}");
@@ -3774,4 +3774,60 @@ async fn removing_the_last_line_on_a_closed_drop_reloads_without_the_basket(pool
     for gone in ["id=\"mandje\"", "site-nav-basket", "drop-split"] {
         assert!(!html.contains(gone), "{gone} in {html}");
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn another_drops_page_keeps_the_pill_on_the_basket(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let first = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let second = open_drop(
+        &mut conn,
+        &shop.clock,
+        &NewBakeDay {
+            date: "2026-11-07".parse().unwrap(),
+            ..saturday(None, true)
+        },
+    )
+    .await;
+    let bread = product(&mut conn, &BREAD).await;
+    let other = product(
+        &mut conn,
+        &Spec {
+            name: "Rogge",
+            ..BREAD
+        },
+    )
+    .await;
+    for day in [first.day, second.day] {
+        on_range(&mut conn, day, bread, None).await;
+        on_range(&mut conn, day, other, None).await;
+    }
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", first.day.get())).await;
+    browser.add(first.day, bread, "2", None).await;
+    let reply = browser.add(first.day, other, "1", None).await;
+    let cleared = oob(&reply.body, "div", &format!("melding-{}", bread.get()));
+    assert!(
+        !cleared.contains("alert"),
+        "the earlier note goes: {cleared}"
+    );
+
+    let link = format!(
+        "<a class=\"site-nav-basket\" id=\"mandje-link\" href=\"/drops/{}#mandje\">",
+        first.day.get()
+    );
+    let page = browser.get(&format!("/drops/{}", second.day.get())).await;
+    let header = &page.body[..page.body.find("</header>").expect("header")];
+    assert!(header.contains(&link), "{header}");
+    assert!(header.contains(">3</span>"), "{header}");
+
+    let reply = browser.add(second.day, bread, "0", None).await;
+    let note = oob(&reply.body, "div", &format!("melding-{}", bread.get()));
+    assert!(note.contains(&dutch("cart-unchanged")), "{note}");
+    let pill = oob(&reply.body, "a", "mandje-link");
+    assert!(
+        pill.contains(&format!("href=\"/drops/{}#mandje\"", first.day.get())),
+        "{pill}"
+    );
+    assert!(pill.contains(">3</span>"), "{pill}");
 }

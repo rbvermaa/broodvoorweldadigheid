@@ -7,8 +7,8 @@
    `focus` puts the focus on its heading, after a line was removed with htmx. #}
 {% macro cart_panel(cart, focus = false) %}
 <section class="cart" id="mandje" aria-labelledby="mandje-titel">
-<h2 class="cart-title" id="mandje-titel"{% if focus %} tabindex="-1" autofocus{% endif %}>{{ layout.icon("shopping-basket")? }}{{ layout.t("cart-title")? }}</h2>
-<div role="status">
+<h2 class="cart-title" id="mandje-titel"{% if focus %} tabindex="-1" aria-describedby="mandje-melding" autofocus{% endif %}>{{ layout.icon("shopping-basket")? }}{{ layout.t("cart-title")? }}</h2>
+<div id="mandje-melding" role="status">
 {%- if let Some(message) = cart.message %}
 {% call fb::alert(message.kind, message.text) %}{% endcall %}
 {%- endif %}
@@ -42,5 +42,5 @@
    an htmx out-of-band swap after a change. #}
 {% macro basket_link(href, pieces, oob = false) %}
 <a class="site-nav-basket" id="mandje-link" href="{{ href }}"{% if oob %} hx-swap-oob="true"{% endif %}>{{ layout.icon("shopping-basket")? }}{{ layout.t("site-nav-basket")? }}
-{%- if pieces > 0 %}<span class="site-nav-count" aria-hidden="true">{{ pieces }}</span><span class="visually-hidden">{{ layout.t_count("site-nav-basket-count", pieces)? }}</span>{% endif %}</a>
+{%- if pieces > 0 %}<span class="site-nav-count" aria-hidden="true">{{ pieces }}</span><span class="visually-hidden"> {{ layout.t_count("site-nav-basket-count", pieces)? }}</span>{% endif %}</a>
 {%- endmacro %}

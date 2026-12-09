@@ -28,6 +28,8 @@ struct CartUpdate<'a> {
     layout: Layout<'a>,
     cart: components::Cart,
     focus: bool,
+    /// The other products on the menu, whose notes from earlier changes go.
+    others: Vec<i64>,
     tile: Option<components::Product>,
 }
 
@@ -262,7 +264,9 @@ async fn check(
 
 /// What a change did to the cart, as the id of its message.
 fn change_text(before: Option<CartLine>, change: &Change, replaced: bool) -> &'static str {
-    if change.qty == 0 {
+    if change.qty == 0 && before.is_none() {
+        "cart-unchanged"
+    } else if change.qty == 0 {
         "cart-removed"
     } else if replaced {
         "cart-replaced"
@@ -368,6 +372,7 @@ pub async fn update(
             Redirect::to(&format!("{}#product-{}", drop_path(day), product.get())).into_response()
         };
     }
+    let link = super::basket_link(day, cart.as_ref(), true);
     let cart = cart.filter(|c| c.bake_day() == day);
     let orderable = drop.status == PublicStatus::Open;
     if !orderable && cart.as_ref().is_none_or(Cart::is_empty) {
@@ -413,9 +418,14 @@ pub async fn update(
             &CartUpdate {
                 layout: Layout::new(&state)
                     .with_csrf_token(token)
-                    .with_basket(cart.as_ref().map_or(0, super::pieces)),
+                    .with_basket_link(link),
                 cart: panel,
                 focus: from_panel,
+                others: menu
+                    .iter()
+                    .map(|id| id.get())
+                    .filter(|id| *id != product.get())
+                    .collect(),
                 tile,
             },
         ),

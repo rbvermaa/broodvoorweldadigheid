@@ -85,7 +85,7 @@
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
 </div>
 {%- else if let Some(order) = product.order %}
-<form class="product-order" id="bestel-{{ product.id }}" method="post" action="{{ order.action }}#product-{{ product.id }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML"{% if oob %} hx-swap-oob="true"{% endif %}>
+<form class="product-order" id="bestel-{{ product.id }}" method="post" action="{{ order.action }}#product-{{ product.id }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-sync="this:replace"{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
