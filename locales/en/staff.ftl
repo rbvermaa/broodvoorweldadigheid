@@ -346,6 +346,9 @@ range-left = Left
 range-actions = Actions
 range-table-hint = Change a maximum and press Enter or click outside it; then it’s saved.
 day-lists = Lists for this Bread Drop
+# $n: the number of orders, in any status
+day-orders-link = Orders ({ $n })
+day-promo = Promotion texts to copy
 day-paid-title = Paid on this Bread Drop
 day-paid-totals = Totals
 day-paid-orders = Orders

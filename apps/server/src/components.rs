@@ -8,6 +8,8 @@ pub struct SelectOption {
 }
 
 pub struct Product {
+    /// The catalog id: the tile's anchor and the ids htmx swaps.
+    pub id: i64,
     pub name: String,
     pub description: String,
     pub price_cents: i64,
@@ -20,6 +22,8 @@ pub struct Product {
     pub remaining: Option<i64>,
     /// The add-to-cart form; `None` shows the button disabled.
     pub order: Option<ProductOrder>,
+    /// What the last change to this product in the cart did, shown next to its button.
+    pub feedback: Option<Message>,
 }
 
 /// Allergen data the baker approved (spec: allergen approval flow): the product's own
@@ -113,6 +117,8 @@ pub struct ProductOrder {
     /// For pay what you want (F4b): the chosen price field.
     pub price: Option<PriceChoice>,
     pub error: String,
+    /// The pieces of it in the cart; the button then updates the amount.
+    pub in_cart: Option<i64>,
 }
 
 pub struct PriceChoice {
@@ -333,6 +339,10 @@ impl ProductOrder {
 
     pub fn price_name(&self) -> String {
         format!("prijs-{}", self.product_id)
+    }
+
+    pub fn button_id(&self) -> String {
+        format!("knop-{}", self.product_id)
     }
 }
 

@@ -247,6 +247,43 @@ pub(crate) async fn session_cart(session: &Session) -> Option<orders::Cart> {
     }
 }
 
+/// The pieces in `cart`, for the basket link in the shop menu.
+pub(crate) fn pieces(cart: &orders::Cart) -> i64 {
+    cart.lines().map(|(_, line)| i64::from(line.qty)).sum()
+}
+
+/// The bake day of the session's basket and the pieces in it; `None` without one. Reads
+/// nothing for a visitor without a session cookie.
+pub(crate) async fn session_basket(session: &Session) -> Option<(BakeDayId, i64)> {
+    session_cart(session)
+        .await
+        .filter(|cart| !cart.is_empty())
+        .map(|cart| (cart.bake_day(), pieces(&cart)))
+}
+
+/// The shop menu's basket link on the page of `day`: to this page's own cart while it holds
+/// something or `panel` shows it anyway, else to the cart of another drop, else none.
+pub(crate) fn basket_link(
+    day: BakeDayId,
+    cart: Option<&orders::Cart>,
+    panel: bool,
+) -> Option<crate::pages::BasketLink> {
+    match cart.filter(|cart| !cart.is_empty()) {
+        Some(cart) if cart.bake_day() == day => Some(crate::pages::BasketLink {
+            href: "#mandje".to_string(),
+            pieces: pieces(cart),
+        }),
+        Some(cart) => Some(crate::pages::BasketLink {
+            href: format!("{}#mandje", drop_path(cart.bake_day())),
+            pieces: pieces(cart),
+        }),
+        None => panel.then(|| crate::pages::BasketLink {
+            href: "#mandje".to_string(),
+            pieces: 0,
+        }),
+    }
+}
+
 pub(crate) async fn save_cart(
     session: &Session,
     cart: &orders::Cart,

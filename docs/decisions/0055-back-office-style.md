@@ -27,3 +27,8 @@ in later slices. The shop keeps style Stempel and is unchanged.
 Open:
 
 - The `/staff` entry is still "Medewerkers"; slice C turns it into the Vandaag dashboard.
+
+Changed 2026-12-09: on a touch screen (`pointer: coarse`) buttons, small buttons, fields,
+selects, link rows, tabs, chips, toast buttons and the rail's menu rows are at least
+`size.target` (44px) high, from one rule set at the end of `design/staff.css`. With a mouse
+the denser 36px and 32px sizes stay. The pickup list's own rule from F8 went into it.

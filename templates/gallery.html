@@ -37,7 +37,7 @@
 <nav class="site-nav" aria-label="{{ nav_label }}">
 <a href="#gallery-brand" aria-current="page">{{ layout.t("site-nav-drops")? }}</a>
 <a href="#gallery-brand">{{ layout.t("site-nav-faq")? }}</a>
-<a class="site-nav-basket" href="#gallery-brand">{{ layout.icon("shopping-basket")? }}{{ layout.t("gallery-cart")? }}</a>
+{% call c::basket_link("#gallery-brand", basket_pieces) %}{% endcall %}
 </nav>
 {% call brand::rule() %}{% endcall %}
 </section>
@@ -343,6 +343,9 @@
 <h3>{{ layout.t("gallery-tables")? }}</h3>
 {% call t::table(staff_table, "#batches-caption") %}{% endcall %}
 <div class="card"><h3>{{ layout.t("gallery-card-title")? }}</h3><p>{{ layout.t("gallery-card-text")? }}</p></div>
+{% call s::disclosure(layout.t("gallery-card-title")?) %}
+<p>{{ layout.t("gallery-card-text")? }}</p>
+{% endcall %}
 
 <h3>{{ layout.t("gallery-alerts")? }}</h3>
 {% call fb::alert("info", layout.t("gallery-alert-info")?) %}{% endcall %}
