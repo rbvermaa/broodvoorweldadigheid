@@ -134,12 +134,12 @@ pub fn passkey_sign_in_ok(body: &str) -> bool {
     body.contains("data-passkey=\"sign-in\"")
 }
 
-/// `written` is curl's `--write-out "%{http_code} %{redirect_url}"`.
 /// Every connection from another container is `bvw_server`, which has no extra rights.
 pub fn server_login_ok(stdout: &str) -> bool {
     stdout.trim() == "bvw_server false"
 }
 
+/// `written` is curl's `--write-out "%{http_code} %{redirect_url}"`.
 pub fn redirect_ok(written: &str, location: &str) -> bool {
     written.split_once(' ').is_some_and(|(status, url)| {
         matches!(status, "301" | "302" | "307" | "308") && url == location

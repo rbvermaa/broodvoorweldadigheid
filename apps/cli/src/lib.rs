@@ -55,7 +55,8 @@ pub enum Command {
 /// its rights on every table.
 #[derive(Debug, Args)]
 pub struct ServerRoleArgs {
-    #[arg(long = "server-role", env = "SERVER_DB_ROLE", default_value = db::server_role::NAME)]
+    /// Tests only: restores always grant to `db::server_role::NAME`.
+    #[arg(long = "server-role", hide = true, default_value = db::server_role::NAME)]
     pub role: String,
     #[arg(
         long = "server-password-file",

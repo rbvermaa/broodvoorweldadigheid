@@ -243,16 +243,17 @@ Run these from another machine, with `D` the domain and `IP4` the host's IPv4 ad
 
 The server logs in as `bvw_server`, which may only read and write rows in the shop's
 tables (ADR 0075). `postgres` stays the owner: the migrate job, backups and restores use
-it. Nothing to set up by hand: `make up` writes `deploy/secrets/server-db-password` and
-`deploy/secrets/server-database.env` when they are missing, and the migrate job creates
-the role, sets its password and gives it its rights on every start.
+it. Nothing to set up by hand after `make images`: the next `make up` (or any other stack
+target) writes `deploy/secrets/server-db-password` and `deploy/secrets/server-database.env`
+when they are missing, and the migrate job creates the role, sets its password and gives it
+its rights on every start.
 
 - [ ] **to do** After `make up PROD=1`, check that the server uses its own login and that
   it has no extra rights:
 
       docker compose --file deploy/compose.yaml --project-name bvw exec postgres \
         psql -U postgres -Atc "SELECT DISTINCT usename FROM pg_stat_activity WHERE client_addr IS NOT NULL AND NOT client_addr <<= '127.0.0.0/8'"
-      # prints bvw_server only
+      # prints bvw_server; also postgres while a backup or a make staff-* command runs
       docker compose --file deploy/compose.yaml --project-name bvw exec postgres \
         psql -U postgres -Atc "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'bvw_server'"
       # prints f|f|f

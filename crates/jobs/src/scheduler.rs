@@ -75,9 +75,10 @@ pub struct TickOutcome {
     pub cleaned: CleanupReport,
 }
 
-/// Creates or upgrades the apalis tables in their own `apalis` schema. When every apalis
-/// migration is already applied it changes nothing, so the server, whose login may not
-/// create anything (ADR 0075), can call it after `cli migrate` has done the work.
+/// Creates or upgrades the apalis tables in their own `apalis` schema. When the ledger holds
+/// exactly the apalis migrations, each applied with its checksum, it changes nothing, so the
+/// server, whose login may not create anything (ADR 0075), can call it after `cli migrate`
+/// has done the work. Anything else goes through apalis' setup, which rejects a changed history.
 ///
 /// # Errors
 /// [`Error::Queue`] when the apalis migrations fail.
@@ -96,14 +97,27 @@ async fn up_to_date(pool: &PgPool) -> Result<bool, Error> {
     if !ledger {
         return Ok(false);
     }
-    let applied: Vec<i64> =
-        sqlx::query_scalar("SELECT version FROM apalis._sqlx_migrations WHERE success")
+    let applied: Vec<(i64, bool, Vec<u8>)> =
+        sqlx::query_as("SELECT version, success, checksum FROM apalis._sqlx_migrations")
             .fetch_all(pool)
             .await?;
-    Ok(PostgresStorage::<()>::migrations()
+    let migrator = PostgresStorage::<()>::migrations();
+    let expected: Vec<_> = migrator
         .iter()
         .filter(|migration| migration.migration_type.is_up_migration())
-        .all(|migration| applied.contains(&migration.version)))
+        .collect();
+    let all_known = applied.iter().all(|(version, success, checksum)| {
+        *success
+            && expected.iter().any(|migration| {
+                migration.version == *version && *migration.checksum == checksum[..]
+            })
+    });
+    Ok(all_known
+        && expected.iter().all(|migration| {
+            applied
+                .iter()
+                .any(|(version, ..)| *version == migration.version)
+        }))
 }
 
 /// `bake-day-tick:2026-10-29T19:00:00Z`

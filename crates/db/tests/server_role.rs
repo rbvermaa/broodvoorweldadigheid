@@ -213,6 +213,17 @@ async fn ensure_repairs_a_role_that_was_given_too_much(pool: PgPool) {
         "DO $$ BEGIN
             EXECUTE format('ALTER ROLE %I CREATEDB CREATEROLE', current_setting('bvw.role'));
             EXECUTE format('GRANT pg_read_server_files TO %I', current_setting('bvw.role'));
+            EXECUTE format('CREATE ROLE %I', current_setting('bvw.role') || '_grantor');
+            EXECUTE format('GRANT pg_signal_backend TO %I WITH ADMIN OPTION',
+                current_setting('bvw.role') || '_grantor');
+            EXECUTE format('GRANT pg_signal_backend TO %I GRANTED BY %I',
+                current_setting('bvw.role'), current_setting('bvw.role') || '_grantor');
+            EXECUTE format('GRANT CREATE ON SCHEMA public TO %I', current_setting('bvw.role'));
+            EXECUTE format('GRANT TRUNCATE ON faq_entry TO %I', current_setting('bvw.role'));
+            EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO %I',
+                current_database(), current_setting('bvw.role'));
+            EXECUTE format('CREATE TABLE widened_by_hand (id int)');
+            EXECUTE format('ALTER TABLE widened_by_hand OWNER TO %I', current_setting('bvw.role'));
         END $$",
     )
     .execute(&mut *conn)
@@ -236,7 +247,23 @@ async fn ensure_repairs_a_role_that_was_given_too_much(pool: PgPool) {
     .expect("attributes");
     assert!(!createdb && !createrole);
     assert_eq!(memberships, 0);
+    let (create, truncate, database, owner): (bool, bool, bool, String) = sqlx::query_as(
+        "SELECT has_schema_privilege($1, 'public', 'CREATE'),
+            has_table_privilege($1, 'faq_entry', 'TRUNCATE'),
+            has_database_privilege($1, current_database(), 'CREATE, TEMPORARY'),
+            pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'widened_by_hand'",
+    )
+    .bind(&role)
+    .fetch_one(&pool)
+    .await
+    .expect("rights");
+    assert!(
+        !create && !truncate && !database,
+        "{create} {truncate} {database}"
+    );
+    assert_ne!(owner, role);
     drop_role(&pool, &role).await;
+    drop_role(&pool, &format!("{role}_grantor")).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

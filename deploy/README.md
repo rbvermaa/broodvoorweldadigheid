@@ -23,7 +23,8 @@ shop's tables; it cannot create or change tables, read other schemas or run prog
 | `server-db-password`, `server-database.env` | the migrate job, which creates `bvw_server` and sets its password; the server |
 
 `dev-secrets` writes all of them. A secrets directory from before `bvw_server` gets the
-two `server-*` files on the next `make up`: it runs `cli dev-secrets --add-missing` from
+two `server-*` files on the next stack target (`make up`, `down`, `backup`, …; run
+`make images` first): it runs `cli dev-secrets --add-missing` from
 the `bvw-backup` image, which only adds missing files and never reads the others. Every
 start of the migrate job then creates or repairs the role and gives it its rights on every
 table, also on tables a new migration adds. A restore gives them again.
