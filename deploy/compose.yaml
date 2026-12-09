@@ -94,7 +94,8 @@ services:
     env_file:
       # bvw_server, which may only read and write rows (ADR 0075). Optional only so that Compose
       # loads a secrets directory from before it (make backup, down); make up adds it first.
-      - path: ${BVW_SECRETS_DIR:-./secrets}/server-database.env
+      # An image from before ADR 0075 needs BVW_SERVER_DATABASE_ENV=database.env.
+      - path: ${BVW_SECRETS_DIR:-./secrets}/${BVW_SERVER_DATABASE_ENV:-server-database.env}
         required: false
       # Optional API keys for reading recipe photos (ADR 0061, deploy/README.md).
       - path: ${BVW_SECRETS_DIR:-./secrets}/ai.env

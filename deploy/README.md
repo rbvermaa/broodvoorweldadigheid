@@ -29,6 +29,10 @@ two `server-*` files on the next `make up`, `make staff-*` or `make restore-loca
 and never reads the others. Every start of the migrate job then creates or repairs the role
 and gives it its rights on every table, also on tables a new migration adds. A restore gives them again.
 
+Rolling back to an image from before `bvw_server` (ADR 0075): also set
+`BVW_SERVER_DATABASE_ENV=database.env`, so that server logs in as `postgres` again; its job
+queue setup creates tables, which `bvw_server` may not.
+
 Ports bind to 127.0.0.1; `make up LAN=1` binds them on 0.0.0.0. `make up` uses the
 subnet 10.89.0.0/24 and `make smoke` 10.89.1.0/24, so both can run at once; `BVW_SUBNET` and
 `BVW_CADDY_IP` change them if they clash with another network.

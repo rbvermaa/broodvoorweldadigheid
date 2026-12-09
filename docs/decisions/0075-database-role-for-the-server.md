@@ -29,6 +29,9 @@ Consequences:
 - A backup run only by `postgres` could later move to a role with read rights only
   (`pg_read_all_data`); not done here.
 - `make staff-*` run as `postgres` through the migrate service, as before.
+- Rolling back the server to an image from before this change needs the owner login again: its
+  apalis setup always runs DDL. `BVW_SERVER_DATABASE_ENV=database.env` together with the old
+  `BVW_IMAGE_TAG` does that; without it the server starts but its background jobs stop.
 - `bvw_server` keeps `CONNECT` on every database, also the `postgres_before_*` copies a restore
   keeps, where its old grants still apply.
 - `cli migrate --server-role` (hidden) exists for tests; restores always grant to `bvw_server`.
