@@ -8,6 +8,7 @@ use sqlx::{Acquire, PgConnection};
 use crate::Error;
 use crate::orders::OrderSource;
 use crate::pickup;
+use crate::ready;
 use crate::schedule::{self, LeadTimeWarning};
 use crate::status::{self, BakeDayStatus, PublicStatus, StatusFacts, Transition};
 
@@ -490,7 +491,41 @@ pub async fn next_deadline(
     .transpose()
 }
 
-async fn has_slots(conn: &mut PgConnection, id: BakeDayId) -> Result<bool, Error> {
+/// Online drafts not past their deadline that are meant to open, or whose deadline falls,
+/// by `until`; by deadline.
+///
+/// # Errors
+/// [`Error::Db`] or [`Error::Corrupt`].
+pub async fn planned_by(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    until: Timestamp,
+) -> Result<Vec<BakeDay>, Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id, date - date 'epoch' AS "date_days!", online_ordering, charity_id,
+            (extract(epoch FROM menu_publish_at) * 1000000)::bigint AS menu_publish_at_us,
+            (extract(epoch FROM opens_at) * 1000000)::bigint AS opens_at_us,
+            (extract(epoch FROM cutoff_at) * 1000000)::bigint AS cutoff_at_us,
+            (extract(epoch FROM bake_starts_at) * 1000000)::bigint AS "bake_starts_at_us!",
+            status, cancel_message
+        FROM bake_day
+        WHERE online_ordering AND status = 'draft'
+            AND cutoff_at > timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+            AND (cutoff_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+                OR opens_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
+        ORDER BY cutoff_at, id"#,
+        to_micros(now),
+        to_micros(until),
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(BakeDay::try_from)
+    .collect()
+}
+
+pub(crate) async fn has_slots(conn: &mut PgConnection, id: BakeDayId) -> Result<bool, Error> {
     Ok(sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM pickup_slot WHERE bake_day_id = $1) AS "exists!""#,
         id.get(),
@@ -610,8 +645,11 @@ async fn transition(
     let day = get_for_update(&mut tx, id).await?;
     let now = clock.now();
     let next = status::next_status(day.status_facts(), transition, now)?;
-    if transition == Transition::Open && !has_slots(&mut tx, id).await? {
-        return Err(Error::NoPickupSlot);
+    if transition == Transition::Open {
+        let readiness = ready::check(&ready::facts(&mut tx, &day).await?, now);
+        if !readiness.ready() {
+            return Err(Error::NotReady(readiness.must_fix));
+        }
     }
     sqlx::query!(
         "UPDATE bake_day SET status = $2, cancel_message = $3 WHERE id = $1",
@@ -639,11 +677,12 @@ async fn transition(
     Ok(day)
 }
 
-/// Opens ordering: draft to open, before the deadline.
+/// Opens ordering: draft to open, before the deadline, once nothing on the "Ready to open?"
+/// checklist must be fixed ([`ready::check`]).
 ///
 /// # Errors
-/// [`Error::NotFound`], [`Error::Transition`], or [`Error::NoPickupSlot`] when customers
-/// could not pick up.
+/// [`Error::NotFound`], [`Error::Transition`], or [`Error::NotReady`] with every check
+/// that fails.
 pub async fn open(
     conn: &mut PgConnection,
     clock: &dyn Clock,

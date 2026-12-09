@@ -2,6 +2,7 @@ use domain::ProductId;
 use jiff::civil::{Date, Weekday};
 
 use crate::capacity::Exceeded;
+use crate::ready::MustFix;
 use crate::status::TransitionRefused;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +23,9 @@ pub enum Error {
     Final,
     #[error("the bake day has no pickup slot")]
     NoPickupSlot,
+    /// Opening refused: the "must fix" lines of the "Ready to open?" checklist.
+    #[error("the bake day is not ready to open: {0:?}")]
+    NotReady(Vec<MustFix>),
     #[error("orders use this pickup slot")]
     SlotHasOrders,
     /// Something still names the object, so it cannot be deleted.

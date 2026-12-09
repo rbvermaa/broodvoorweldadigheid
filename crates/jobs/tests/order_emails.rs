@@ -86,9 +86,6 @@ async fn shop(conn: &mut PgConnection) -> Shop {
     )
     .await
     .unwrap();
-    days::open(conn, &clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     let product = bread(conn).await;
     bakedays::range::set_product(
@@ -101,6 +98,9 @@ async fn shop(conn: &mut PgConnection) -> Shop {
     )
     .await
     .unwrap();
+    days::open(conn, &clock, day.id, Actor::System("test"))
+        .await
+        .unwrap();
     let mut cart = Cart::new(day.id);
     cart.set(product, 2, None).unwrap();
     Shop {

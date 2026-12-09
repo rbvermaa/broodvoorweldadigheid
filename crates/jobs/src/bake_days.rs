@@ -34,7 +34,7 @@ impl Clock for Frozen {
 ///
 /// # Errors
 /// [`Error::Db`], or [`Error::BakeDays`] for anything but a refused transition or a day
-/// without pickup slots.
+/// that is not ready to open.
 pub async fn tick(conn: &mut PgConnection, clock: &dyn Clock) -> Result<TickReport, Error> {
     let clock = Frozen(clock.now());
     let now = to_micros(clock.0);
@@ -83,11 +83,8 @@ fn record(
             tracing::warn!(bake_day = id.get(), %reason, "bake day transition refused");
             refused.push(id);
         }
-        Err(bakedays::Error::NoPickupSlot) => {
-            tracing::warn!(
-                bake_day = id.get(),
-                "bake day has no pickup slot; not opened"
-            );
+        Err(bakedays::Error::NotReady(must_fix)) => {
+            tracing::warn!(bake_day = id.get(), ?must_fix, "bake day not ready; not opened");
             refused.push(id);
         }
         Err(err) => return Err(err.into()),

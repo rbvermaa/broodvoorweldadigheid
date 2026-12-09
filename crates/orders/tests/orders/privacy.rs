@@ -419,7 +419,8 @@ async fn an_erased_customers_saved_donation_still_moves_but_without_an_email(
     let mut day = saturday();
     day.date = "2027-02-06".parse().unwrap();
     day.charity_id = Some(food_bank);
-    open_day(&mut conn, &next, &day).await;
+    let next_drop = open_day(&mut conn, &next, &day).await;
+    on_range(&mut conn, &next_drop, bread, None).await;
     match donations::move_next_expired(&mut conn, later)
         .await
         .unwrap()

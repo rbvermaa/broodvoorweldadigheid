@@ -415,7 +415,7 @@ async fn a_signed_in_customer_chooses_only_their_own_donations(mut conn: PoolCon
 
 /// A published drop, open for orders.
 async fn drop_on(conn: &mut PgConnection, date: &str, charity: Option<CharityId>) {
-    open_day(
+    let shop = open_day(
         conn,
         &wednesday(),
         &NewBakeDay {
@@ -425,6 +425,8 @@ async fn drop_on(conn: &mut PgConnection, date: &str, charity: Option<CharityId>
         },
     )
     .await;
+    let bread = product(conn, &BREAD).await;
+    on_range(conn, &shop, bread, Some(10)).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

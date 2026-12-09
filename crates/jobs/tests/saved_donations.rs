@@ -51,7 +51,8 @@ async fn charity(conn: &mut PgConnection, name: &str) -> CharityId {
 
 async fn bread(conn: &mut PgConnection) -> ProductId {
     let id: i64 = sqlx::query_scalar(
-        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker') RETURNING id),
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
             may_contain_approved_at = '2026-08-01T10:00:00Z')
          INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
@@ -64,8 +65,13 @@ async fn bread(conn: &mut PgConnection) -> ProductId {
     ProductId::new(id)
 }
 
-/// A drop open for orders at the clock's time.
-async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDay) -> BakeDayId {
+/// A drop with `product` on its range, open for orders at the clock's time.
+async fn open_drop(
+    conn: &mut PgConnection,
+    clock: &FakeClock,
+    input: &NewBakeDay,
+    product: ProductId,
+) -> BakeDayId {
     let day = days::create(conn, input).await.unwrap();
     days::update_schedule(
         conn,
@@ -75,6 +81,16 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
             menu_publish_at: None,
             opens_at: Some(ts("2026-10-01T00:00:00Z")),
             cutoff_at: day.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    bakedays::range::set_product(
+        conn,
+        day.id,
+        &bakedays::BakeDayProduct {
+            product_id: product,
+            max_qty: None,
         },
     )
     .await
@@ -93,19 +109,9 @@ async fn saved_order(conn: &mut PgConnection, clock: &FakeClock) -> (OrderId, Sa
         .await
         .unwrap();
     let voedselbank = charity(conn, "Voedselbank").await;
-    let day = open_drop(conn, clock, &saturday("2026-10-31", Some(voedselbank))).await;
-    let slot = days::list_slots(conn, day).await.unwrap()[0].id;
     let product = bread(conn).await;
-    bakedays::range::set_product(
-        conn,
-        day,
-        &bakedays::BakeDayProduct {
-            product_id: product,
-            max_qty: None,
-        },
-    )
-    .await
-    .unwrap();
+    let day = open_drop(conn, clock, &saturday("2026-10-31", Some(voedselbank)), product).await;
+    let slot = days::list_slots(conn, day).await.unwrap()[0].id;
     let mut cart = Cart::new(day);
     cart.set(product, 2, None).unwrap();
     let order = orders::checkout(
@@ -201,7 +207,14 @@ async fn the_tick_moves_an_unchosen_donation_once_and_mails_the_customer(
     let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
     let (order, saved) = saved_order(&mut conn, &clock).await;
     let hospice = charity(&mut conn, "Hospice").await;
-    open_drop(&mut conn, &clock, &saturday("2027-02-06", Some(hospice))).await;
+    let loaf = bread(&mut conn).await;
+    open_drop(
+        &mut conn,
+        &clock,
+        &saturday("2027-02-06", Some(hospice)),
+        loaf,
+    )
+    .await;
 
     clock.set(saved.choose_by - SignedDuration::from_secs(1));
     let report = tick(&mut conn, &clock, &emails()).await.unwrap();
