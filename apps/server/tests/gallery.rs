@@ -128,6 +128,7 @@ async fn gallery_shows_every_component_and_state() {
         "<div class=\"staff-shell\" data-accent=\"terracotta\">",
         "<nav class=\"staff-rail\" aria-label=",
         "<nav class=\"staff-rail staff-rail-compact\" aria-label=",
+        "<nav class=\"staff-bar\" aria-label=",
         "<span class=\"mono-label\">",
         "<span class=\"pill\">",
         "<span class=\"pill pill-ok\">",

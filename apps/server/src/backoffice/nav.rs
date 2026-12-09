@@ -130,6 +130,37 @@ pub fn entries_for(role: Option<Role>) -> Vec<Entry> {
     entries
 }
 
+/// The "More" page: on a phone, the sections that are not in the bottom bar.
+pub const MORE_PATH: &str = "/staff/menu";
+
+/// The sections in the bottom bar on a phone, which a baker opens on a bake or pickup day.
+const BAR: [&str; 4] = [
+    "/staff",
+    "/staff/bake-days",
+    "/staff/orders",
+    "/staff/recipes",
+];
+
+/// The bottom bar entries `role` may open, in menu order. Without a section the bar is
+/// shorter; no other section takes its place.
+pub fn bar_for(role: Option<Role>) -> Vec<Entry> {
+    let mut entries = entries_for(role);
+    entries.retain(|entry| BAR.contains(&entry.path));
+    entries
+}
+
+/// The entries `role` may open that are not in the bottom bar, in menu order.
+pub fn more_for(role: Option<Role>) -> Vec<Entry> {
+    let mut entries = entries_for(role);
+    entries.retain(|entry| !BAR.contains(&entry.path));
+    entries
+}
+
+/// Whether `path` lies in a section that the bottom bar leaves to "More".
+pub fn under_more(path: &str) -> bool {
+    path == MORE_PATH || current(path).is_some_and(|entry| !BAR.contains(&entry))
+}
+
 /// The entry whose section holds `path`: the longest entry path that equals it or is a
 /// parent of it, so `/staff` marks only the staff home.
 pub fn current(path: &str) -> Option<&'static str> {
@@ -246,5 +277,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_bar_and_more_split_the_menu_of_every_role() {
+        let paths =
+            |entries: Vec<Entry>| -> Vec<&str> { entries.iter().map(|entry| entry.path).collect() };
+        assert_eq!(
+            paths(bar_for(Some(Role::Owner))),
+            [
+                "/staff",
+                "/staff/bake-days",
+                "/staff/orders",
+                "/staff/recipes"
+            ]
+        );
+        for role in [
+            None,
+            Some(Role::Owner),
+            Some(Role::Baker),
+            Some(Role::Counter),
+        ] {
+            let bar = paths(bar_for(role));
+            let more = paths(more_for(role));
+            assert!(bar.iter().all(|path| BAR.contains(path)), "{role:?}");
+            assert!(bar.iter().all(|path| !more.contains(path)), "{role:?}");
+            let mut both = [bar, more].concat();
+            both.sort_unstable();
+            let mut all = paths(entries_for(role));
+            all.sort_unstable();
+            assert_eq!(both, all, "{role:?}");
+        }
+        assert!(!paths(more_for(Some(Role::Counter))).contains(&"/staff/logboek"));
+    }
+
+    #[test]
+    fn more_is_current_on_its_page_and_the_sections_it_lists() {
+        assert!(under_more(MORE_PATH));
+        assert!(under_more("/staff/settings"));
+        assert!(under_more("/staff/logboek/2026-11-30"));
+        assert!(!under_more("/staff"));
+        assert!(!under_more("/staff/bake-days/3/pickup-list"));
+        assert!(!under_more("/staff/recipes/2"));
+        assert!(!under_more("/staff/name"));
     }
 }

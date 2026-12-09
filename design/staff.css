@@ -455,8 +455,8 @@
   text-decoration: none;
 }
 
-/* The side rail: icons only on a phone, icons and labels from lg, narrow again when
-   the toggle left the staff_nav cookie. */
+/* The side rail from md (a phone gets the bottom bar): icons only, icons and labels from
+   lg, narrow again when the toggle left the staff_nav cookie. */
 .staff-rail {
   display: flex;
   flex-direction: column;
@@ -654,6 +654,101 @@
 .staff-rail .staff-rail-search {
   border: var(--border-thin) solid var(--color-staff-line);
   background: var(--color-staff-frame);
+}
+
+/* The bottom bar on a phone: four sections and "More" in place of the rail. Its height is
+   size.target plus space.4; the page, the toasts and scrolled-to controls keep clear of
+   it. */
+.staff-shell .staff-bar {
+  border-top: var(--border-thin) solid var(--color-staff-line);
+  background: var(--color-staff-nav);
+}
+
+.staff-shell .staff-bar-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-shell .staff-bar-list > li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.staff-shell .staff-bar-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: calc(var(--size-target) + var(--space-4));
+  padding: var(--space-1);
+  color: var(--color-staff-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  text-align: center;
+  text-decoration: none;
+}
+
+.staff-shell .staff-bar-link:hover {
+  color: var(--color-staff-text);
+}
+
+.staff-shell .staff-bar-link[aria-current] {
+  color: var(--color-staff-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.staff-shell .staff-bar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1) var(--space-4);
+  border: var(--border-thin) solid transparent;
+  border-radius: var(--radius-full);
+}
+
+.staff-app .staff-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (min-width: 48rem) {
+  .staff-app .staff-bar {
+    display: none;
+  }
+}
+
+/* More: the sections the bottom bar leaves out, then the staff member's own links. */
+.staff-shell .staff-more {
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  border-top: var(--border-thin) solid var(--color-staff-line);
+  list-style: none;
+}
+
+.staff-shell .staff-more-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-target);
+  padding: 0 var(--space-2);
+  border-bottom: var(--border-thin) solid var(--color-staff-line);
+  color: var(--color-staff-text);
+  text-decoration: none;
+}
+
+.staff-shell .staff-more-link:hover {
+  background: var(--color-staff-muted);
+}
+
+.staff-shell .staff-more-account {
+  margin: var(--space-6) 0 0;
 }
 
 /* Page patterns (ADR 0056): list header and toolbar, the detail page, inline delete,
@@ -1031,61 +1126,61 @@
 
 /* The section accent (nav::Accent): primary buttons, the current menu entry, the current
    tab and the chosen chip. Black where a section has no colour. */
-.staff-shell :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-staff-text);
   background: var(--color-staff-text);
   color: var(--color-staff-frame);
 }
 
-.staff-shell[data-accent="blue"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="blue"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-blue-bg);
   background: var(--color-section-blue-bg);
   color: var(--color-section-blue-text);
 }
 
-.staff-shell[data-accent="butter"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="butter"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-butter-bg);
   background: var(--color-section-butter-bg);
   color: var(--color-section-butter-text);
 }
 
-.staff-shell[data-accent="cocoa"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="cocoa"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-cocoa-bg);
   background: var(--color-section-cocoa-bg);
   color: var(--color-section-cocoa-text);
 }
 
-.staff-shell[data-accent="lilac"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="lilac"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-lilac-bg);
   background: var(--color-section-lilac-bg);
   color: var(--color-section-lilac-text);
 }
 
-.staff-shell[data-accent="mint"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="mint"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-mint-bg);
   background: var(--color-section-mint-bg);
   color: var(--color-section-mint-text);
 }
 
-.staff-shell[data-accent="peach"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="peach"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-peach-bg);
   background: var(--color-section-peach-bg);
   color: var(--color-section-peach-text);
 }
 
-.staff-shell[data-accent="sage"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="sage"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-sage-bg);
   background: var(--color-section-sage-bg);
   color: var(--color-section-sage-text);
 }
 
-.staff-shell[data-accent="taupe"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="taupe"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-taupe-bg);
   background: var(--color-section-taupe-bg);
   color: var(--color-section-taupe-text);
 }
 
-.staff-shell[data-accent="terracotta"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new) {
+.staff-shell[data-accent="terracotta"] :is(.button-primary:not(:disabled), .staff-nav-link[aria-current], .segmented-item[aria-current], .chip[aria-current], .list-toolbar-new, :where(.staff-bar-link[aria-current]) .staff-bar-icon) {
   border-color: var(--color-section-terracotta-bg);
   background: var(--color-section-terracotta-bg);
   color: var(--color-section-terracotta-text);
@@ -1095,7 +1190,9 @@
 .staff-shell :is(.segmented-item, .chip)[aria-current],
 .staff-shell[data-accent] :is(.segmented-item, .chip)[aria-current],
 .staff-shell .list-toolbar-new,
-.staff-shell[data-accent] .list-toolbar-new {
+.staff-shell[data-accent] .list-toolbar-new,
+.staff-shell .staff-bar-link[aria-current] .staff-bar-icon,
+.staff-shell[data-accent] .staff-bar-link[aria-current] .staff-bar-icon {
   border-color: currentColor;
 }
 
@@ -1554,7 +1651,7 @@
   .staff-shell .toast-region {
     right: 0;
     bottom: 0;
-    left: var(--size-rail);
+    left: 0;
     gap: 0;
     max-height: calc(var(--space-8) + var(--space-7));
     overflow-y: auto;
@@ -1570,8 +1667,30 @@
     font-size: var(--font-size-xs);
   }
 
+  /* The bottom bar replaces the rail. */
+  .staff-app {
+    background: var(--color-staff-frame);
+  }
+
+  .staff-app .staff-rail {
+    display: none;
+  }
+
+  .staff-app .staff-main {
+    margin-left: 0;
+    padding-bottom: calc(var(--size-target) + var(--space-4) + var(--space-5) + env(safe-area-inset-bottom));
+  }
+
+  .staff-app .staff-main * {
+    scroll-margin-bottom: calc(var(--size-target) + var(--space-4) + var(--space-2) + env(safe-area-inset-bottom));
+  }
+
+  .staff-app .toast-region {
+    bottom: calc(var(--size-target) + var(--space-4) + env(safe-area-inset-bottom));
+  }
+
   .staff-app:has(.toast-region .toast) .staff-main {
-    padding-bottom: calc(var(--space-8) + var(--space-7));
+    padding-bottom: calc(var(--space-8) + var(--space-7) + var(--size-target) + var(--space-4) + env(safe-area-inset-bottom));
   }
 }
 

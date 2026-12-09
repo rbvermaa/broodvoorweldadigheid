@@ -1,0 +1,26 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/staff.html" as st %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("staff-more")? }}{% endblock %}
+{% block page %}
+{% call st::page_header(layout.t("staff-more")?, "") %}{% endcall %}
+<ul class="staff-more">
+{% for entry in layout.staff_more() -%}
+<li><a class="staff-more-link" href="{{ entry.path }}">{{ layout.icon(entry.icon)? }}<span>{{ layout.t(entry.label)? }}</span></a></li>
+{% endfor -%}
+<li><a class="staff-more-link" href="/staff/zoeken">{{ layout.icon("search")? }}<span>{{ layout.t("quick-search-open")? }}</span></a></li>
+</ul>
+<section class="staff-more-account" aria-labelledby="staff-more-account">
+<h2 id="staff-more-account">{{ layout.t("staff-more-account")? }}</h2>
+<p>{{ layout.t("staff-signed-in-as")? }} <strong>{{ name }}</strong> ({{ layout.t(role)? }})</p>
+<ul class="staff-more">
+<li><a class="staff-more-link" href="/staff/name">{{ layout.icon("pencil")? }}<span>{{ layout.t("staff-name-link")? }}</span></a></li>
+<li><a class="staff-more-link" href="/staff/passkeys">{{ layout.icon("lock")? }}<span>{{ layout.t("staff-passkeys-link")? }}</span></a></li>
+</ul>
+<form method="post" action="/staff/logout">
+{% call s::csrf() %}{% endcall %}
+{% call b::button(layout.t("staff-logout")?, variant = "secondary", kind = "submit") %}{% endcall %}
+</form>
+</section>
+{% endblock %}

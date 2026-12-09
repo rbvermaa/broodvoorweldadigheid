@@ -299,6 +299,28 @@ impl<'a> Layout<'a> {
         crate::backoffice::nav::entries_for(self.staff_role)
     }
 
+    /// The bottom bar entries this staff member may open, for a phone.
+    pub fn staff_bar(&self) -> Vec<crate::backoffice::nav::Entry> {
+        crate::backoffice::nav::bar_for(self.staff_role)
+    }
+
+    /// The menu entries this staff member may open that the bottom bar leaves to "More".
+    pub fn staff_more(&self) -> Vec<crate::backoffice::nav::Entry> {
+        crate::backoffice::nav::more_for(self.staff_role)
+    }
+
+    /// The `aria-current` value of the bottom bar's "More": `page` on the More page, `true`
+    /// in a section it lists, empty elsewhere.
+    pub fn more_current(&self) -> &'static str {
+        if self.path == crate::backoffice::nav::MORE_PATH {
+            "page"
+        } else if crate::backoffice::nav::under_more(&self.path) {
+            "true"
+        } else {
+            ""
+        }
+    }
+
     /// Whether the staff side rail shows icons only, as its toggle last left it.
     pub fn staff_nav_compact(&self) -> bool {
         self.staff_nav_compact
