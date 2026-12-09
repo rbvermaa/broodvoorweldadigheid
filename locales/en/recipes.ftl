@@ -375,3 +375,7 @@ import-starter-ingredient = Starter
 import-starter-new = New starter
 import-starter-existing = { $name } ({ $hydration })
 import-starter-name = Name of the new starter
+
+# Recipe page: the latest "Next time" note from a bake record (ADR 0072). $code: 261205-2
+recipe-next-time = Next time
+recipe-next-time-from = From batch { $code }

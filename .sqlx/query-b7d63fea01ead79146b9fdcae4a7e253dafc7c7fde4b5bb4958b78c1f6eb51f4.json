@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT dough_temp_tenths_c, water_temp_tenths_c, room_temp_tenths_c, bulk_minutes,\n            oven_note, bake_result, next_time, notes\n        FROM batch WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dough_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "dough_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "water_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "water_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "room_temp_tenths_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "room_temp_tenths_c"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "bulk_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bulk_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "oven_note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "oven_note"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "bake_result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "bake_result"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "next_time",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "next_time"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batch",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "b7d63fea01ead79146b9fdcae4a7e253dafc7c7fde4b5bb4958b78c1f6eb51f4"
+}

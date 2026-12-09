@@ -138,3 +138,40 @@ batch-promote-draft-exists = Er is al een concept: versie { $n }. Zet dat eerst 
 # Version notes of a version saved from a batch. $code: 261205-2, $n: 3
 batch-promote-note = Opgeslagen uit batch { $code } (gemaakt met versie { $n }).
 batch-promote-reasons = Redenen voor de aanpassing:
+
+# Batch page: the bake record (F14a, ADR 0072)
+batch-record-title = Bakverslag
+batch-record-hint = Vul in wat je meet en ziet. Elk veld slaat zichzelf op, ook na het mengen.
+batch-record-dough-temp = Deegtemperatuur na het mengen (°C)
+batch-record-water-temp = Watertemperatuur (°C)
+batch-record-room-temp = Ruimtetemperatuur (°C)
+# $temp: 21,5
+batch-record-room-hint = Het logboek heeft { $temp } °C in de keuken die dag.
+batch-record-bulk = Bulkrijs
+batch-record-bulk-hours = Bulkrijs: uren
+batch-record-bulk-minutes = Bulkrijs: minuten
+batch-record-oven = Oven
+batch-record-oven-hint = Temperatuur, stoom, tijd.
+batch-record-result = Resultaat
+batch-record-result-good = Goed
+batch-record-result-okay = Redelijk
+batch-record-result-poor = Matig
+batch-record-next-time = Volgende keer
+batch-record-next-time-hint = Wat je anders doet. Je ziet het bij de volgende batch van dit recept.
+batch-record-notes = Notities
+batch-record-error-temp = Vul een temperatuur in van -5 tot 60 °C, zoals 24,5.
+batch-record-error-bulk = Vul uren en minuten (0 tot 59) in, tot 72 uur.
+# $n: 200
+batch-record-error-long = Houd het bij { $n } tekens.
+batch-record-warm-dough = Boven de 40 °C: klopt dat?
+# $temp: 25,5
+batch-record-temp = { $temp } °C
+# $h: 4, $m: 05
+batch-record-bulk-time = { $h }:{ $m } u
+# "Last time" at the top of a batch page. $code: 261205-2, $date: za 5 dec
+batch-last-title = Vorige keer: batch { $code }, { $date }
+batch-last-dough-temp = Deeg
+batch-last-bulk = Bulkrijs
+batch-last-result = Resultaat
+batch-last-next-time = Volgende keer
+batch-last-link = Open die batch
