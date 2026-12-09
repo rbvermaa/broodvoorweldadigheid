@@ -107,3 +107,29 @@ Smaller choices in the same change:
 - Dates travel as days since 1970-01-01 (`db::time`), like the other jiff types.
 - `bake_starts_at` is entered per day. The spec has no default rule for it. Replaced by
   ADR 0027: the server derives it (05:00 on the bake date).
+
+**Update 2026-12-09: "Ready to open?"** A planned Bread Drop that sells online shows a
+checklist near the top of its page (`bakedays::ready`). Opening (`days::open`, by staff or
+by the job at `opens_at`) runs the same `ready::check` on the row it locked and refuses with
+`Error::NotReady` and every "must fix" line, so the card and the action cannot disagree.
+The job reports such a day as refused and tries again on the next tick.
+
+| Must fix (blocks opening) | Why |
+|---|---|
+| A pickup slot | Customers could not pick up (already enforced) |
+| The order deadline has not passed | Already enforced by the status rule above |
+| A product on the range that is active and sold online | Otherwise there is nothing to order |
+| The kitchen-wide may-contain list is approved | Checkout refuses every order without it (ADR 0038) |
+| Each active product sold online on the range has approved allergens | Checkout refuses it; allergens are never published unapproved (F10, F17) |
+
+Worth a look, never blocking: the deadline less than a calendar day away in Amsterdam, no
+charity (a normal sale, F4c), a product on the range that is not in the shop, no maximum,
+a maximum of 0, and a maximum under half or over twice the one on the last earlier Bread
+Drop that was not cancelled. The data model keeps `max_qty` optional, so a missing maximum
+does not block. Labels (F18) are per batch after baking and a recipe is optional (F10), so
+neither is checked here. An open Bread Drop is never re-checked: a check that fails after
+opening does not close it.
+
+Vandaag lists the planned Bread Drops whose opening time or deadline falls within 7 days
+and that have something to fix, with a link to the card; each counts once in "things need
+attention".

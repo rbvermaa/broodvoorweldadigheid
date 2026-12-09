@@ -240,7 +240,12 @@ fn saturday(charity: Option<CharityId>, online: bool) -> NewBakeDay {
     }
 }
 
-async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDay) -> Drop {
+/// When drops of [`open_drop`] open: [`on_range`] opens such a drop once it has
+/// something to order; drops with another opening time stay planned.
+const OPEN_DROP_OPENS: &str = "2026-10-01T00:00:00Z";
+
+/// A drop opening on 1 October; [`on_range`] opens it once it has something to order.
+async fn open_drop(conn: &mut PgConnection, input: &NewBakeDay) -> Drop {
     let day = days::create(conn, input).await.unwrap();
     days::update_schedule(
         conn,
@@ -248,15 +253,12 @@ async fn open_drop(conn: &mut PgConnection, clock: &FakeClock, input: &NewBakeDa
         &Schedule {
             online_ordering: day.online_ordering,
             menu_publish_at: None,
-            opens_at: Some(ts("2026-10-01T00:00:00Z")),
+            opens_at: Some(ts(OPEN_DROP_OPENS)),
             cutoff_at: day.cutoff_at,
         },
     )
     .await
     .unwrap();
-    days::open(conn, clock, day.id, Actor::System("test"))
-        .await
-        .unwrap();
     let slot = days::list_slots(conn, day.id).await.unwrap()[0].id;
     Drop {
         day: day.id,
@@ -325,6 +327,18 @@ async fn on_range(conn: &mut PgConnection, day: BakeDayId, product: ProductId, m
     )
     .await
     .unwrap();
+    let draft = days::get(conn, day).await.unwrap();
+    if draft.status == bakedays::BakeDayStatus::Draft
+        && let Some(opens_at) = draft.opens_at.filter(|at| *at == ts(OPEN_DROP_OPENS))
+        && bakedays::ready::readiness(conn, day, opens_at)
+            .await
+            .unwrap()
+            .ready()
+    {
+        days::open(conn, &FakeClock::new(opens_at), day, Actor::System("test"))
+            .await
+            .unwrap();
+    }
 }
 
 async fn charity(conn: &mut PgConnection, name: &str) -> CharityId {
@@ -385,7 +399,9 @@ async fn the_calendar_shows_public_drops_only(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     let voedselbank = charity(&mut conn, "Voedselbank Drenthe").await;
-    let charity_drop = open_drop(&mut conn, &shop.clock, &saturday(Some(voedselbank), true)).await;
+    let charity_drop = open_drop(&mut conn, &saturday(Some(voedselbank), true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, charity_drop.day, bread, Some(10)).await;
     let normal = days::create(
         &mut conn,
         &NewBakeDay {
@@ -443,7 +459,7 @@ async fn the_calendar_shows_public_drops_only(pool: PgPool) {
 async fn the_ical_feed_is_text_calendar(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let reply = send(
         &shop.app,
         Request::get("/drops.ics").body(Body::empty()).unwrap(),
@@ -469,7 +485,7 @@ async fn the_ical_feed_is_text_calendar(pool: PgPool) {
 async fn the_menu_shows_approved_allergens_only_and_hides_offline_products(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let unapproved = product(
         &mut conn,
@@ -540,7 +556,7 @@ async fn the_menu_shows_approved_allergens_only_and_hides_offline_products(pool:
 async fn every_product_shows_the_kitchen_may_contain_list_once_approved(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     for change in [
@@ -568,7 +584,7 @@ async fn every_product_shows_the_kitchen_may_contain_list_once_approved(pool: Pg
 async fn nothing_can_be_ordered_while_the_kitchen_list_is_unapproved(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -612,7 +628,7 @@ async fn nothing_can_be_ordered_while_the_kitchen_list_is_unapproved(pool: PgPoo
 async fn a_recipe_change_blocks_checkout_until_the_baker_approves_again(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (recipe, v1) = recipes::recipes::create(
@@ -675,7 +691,7 @@ async fn a_recipe_change_blocks_checkout_until_the_baker_approves_again(pool: Pg
 async fn cart_and_checkout_need_the_csrf_token_but_the_webhook_does_not(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -723,7 +739,7 @@ async fn a_charity_order_goes_from_cart_through_mollie_to_paid(pool: PgPool) {
     company_details(&mut conn).await;
     drop_alerts(&shop.pool, true).await;
     let voedselbank = charity(&mut conn, "Voedselbank").await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(Some(voedselbank), true)).await;
+    let drop = open_drop(&mut conn, &saturday(Some(voedselbank), true)).await;
     let loaf = product(
         &mut conn,
         &Spec {
@@ -982,7 +998,7 @@ async fn a_payment_after_the_hold_is_recorded_as_refund_due(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1052,7 +1068,7 @@ async fn a_payment_after_the_hold_is_recorded_as_refund_due(pool: PgPool) {
 async fn without_kvk_details_the_payment_counts_but_no_email_is_queued(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1070,7 +1086,7 @@ async fn without_kvk_details_the_payment_counts_but_no_email_is_queued(pool: PgP
 async fn ordered_one(shop: &Shop) -> (Browser<'_>, Drop, orders::Order, String) {
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1464,7 +1480,7 @@ async fn a_signed_in_customer_pays_again_with_the_form_token(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     sqlx::query(
@@ -1538,7 +1554,7 @@ async fn a_signed_in_customer_pays_again_with_the_form_token(pool: PgPool) {
 async fn the_status_page_asks_mollie_when_the_webhook_is_late(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1562,7 +1578,7 @@ async fn the_status_page_asks_mollie_when_the_webhook_is_late(pool: PgPool) {
 async fn checkout_after_the_deadline_is_refused_in_dutch(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1588,7 +1604,7 @@ async fn checkout_after_the_deadline_is_refused_in_dutch(pool: PgPool) {
 async fn checkout_checks_the_form_and_survives_a_mollie_outage(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1645,7 +1661,7 @@ async fn checkout_checks_the_form_and_survives_a_mollie_outage(pool: PgPool) {
 async fn checkout_is_rate_limited_per_client(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
     let path = format!("/drops/{}/bestellen", drop.day.get());
     for _ in 0..server::shop::CHECKOUT_BURST {
@@ -1662,10 +1678,9 @@ async fn checkout_is_rate_limited_per_client(pool: PgPool) {
 async fn removing_from_another_drop_keeps_the_cart(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let first = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let first = open_drop(&mut conn, &saturday(None, true)).await;
     let second = open_drop(
         &mut conn,
-        &shop.clock,
         &NewBakeDay {
             date: "2026-11-07".parse().unwrap(),
             ..saturday(None, true)
@@ -1686,7 +1701,7 @@ async fn removing_from_another_drop_keeps_the_cart(pool: PgPool) {
 async fn a_failed_payment_can_be_retried_when_its_hold_has_the_last_bread(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, Some(1)).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1715,8 +1730,7 @@ async fn a_failed_payment_can_be_retried_when_its_hold_has_the_last_bread(pool: 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn pages_with_a_session_work_with_a_single_connection(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
-    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
-    let drop = open_drop(&mut conn, &clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     std::mem::drop(conn);
@@ -1738,7 +1752,7 @@ async fn pages_with_a_session_work_with_a_single_connection(pool: PgPool) {
 async fn a_cart_that_costs_nothing_is_refused_before_any_hold(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let sample = product(
         &mut conn,
         &Spec {
@@ -1771,7 +1785,7 @@ async fn a_cart_that_costs_nothing_is_refused_before_any_hold(pool: PgPool) {
 async fn a_line_that_left_the_menu_stays_in_the_cart_as_unavailable(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let rye = product(
         &mut conn,
@@ -1872,7 +1886,7 @@ impl PaymentProvider for SlowMollie {
 async fn a_slow_mollie_does_not_hold_a_database_connection(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let clock = Arc::new(FakeClock::new(ts("2026-10-28T12:00:00Z")));
-    let drop = open_drop(&mut conn, &clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     std::mem::drop(conn);
@@ -1923,7 +1937,7 @@ async fn a_slow_mollie_does_not_hold_a_database_connection(pool: PgPool) {
 async fn a_failed_payment_can_be_retried_past_the_deadline_while_its_hold_runs(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1948,7 +1962,7 @@ async fn a_failed_payment_can_be_retried_past_the_deadline_while_its_hold_runs(p
 async fn a_failed_payment_is_not_retried_after_its_hold(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -1975,7 +1989,7 @@ async fn the_status_page_finds_a_late_payment_after_the_hold(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2024,7 +2038,7 @@ async fn order_statuses(pool: &PgPool) -> Vec<(String, Option<String>)> {
 async fn a_changed_cart_replaces_the_unpaid_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, Some(3)).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2065,7 +2079,7 @@ async fn a_changed_cart_replaces_the_unpaid_order(pool: PgPool) {
 async fn a_changed_email_replaces_the_unpaid_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2104,7 +2118,7 @@ async fn a_changed_email_replaces_the_unpaid_order(pool: PgPool) {
 async fn an_unchanged_checkout_pays_the_same_unpaid_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2130,7 +2144,7 @@ async fn a_late_payment_of_a_replaced_order_is_refunded(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2191,7 +2205,7 @@ async fn held_order_is_intact(shop: &Shop) {
 async fn a_changed_retry_past_the_deadline_keeps_the_held_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2223,7 +2237,7 @@ async fn a_changed_retry_past_the_deadline_keeps_the_held_order(pool: PgPool) {
 async fn a_changed_retry_with_an_invalid_email_keeps_the_held_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2244,7 +2258,7 @@ async fn a_changed_retry_with_an_invalid_email_keeps_the_held_order(pool: PgPool
 async fn a_changed_retry_exceeding_stock_keeps_the_held_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let rye = product(
         &mut conn,
@@ -2289,7 +2303,7 @@ async fn a_changed_retry_exceeding_stock_keeps_the_held_order(pool: PgPool) {
 async fn a_retry_after_paying_elsewhere_shows_the_paid_order(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2320,7 +2334,7 @@ async fn a_retry_after_paying_elsewhere_shows_the_paid_order(pool: PgPool) {
 async fn the_status_page_asks_mollie_at_most_once_per_ten_seconds(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2362,7 +2376,7 @@ async fn a_payment_for_a_cancelled_day_gets_the_refund_email(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2435,7 +2449,7 @@ async fn a_donation_saved_at_checkout_is_chosen_later_through_its_link(pool: PgP
         .execute(&mut *conn)
         .await
         .unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(Some(voedselbank), true)).await;
+    let drop = open_drop(&mut conn, &saturday(Some(voedselbank), true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
 
@@ -2549,7 +2563,7 @@ async fn a_donation_saved_at_checkout_is_chosen_later_through_its_link(pool: PgP
 async fn a_normal_sale_asks_nothing_about_donations(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2568,7 +2582,7 @@ async fn a_normal_sale_asks_nothing_about_donations(pool: PgPool) {
 async fn a_computed_ingredient_list_shows_allergens_in_bold(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     for change in [
@@ -2593,7 +2607,7 @@ async fn a_computed_ingredient_list_shows_allergens_in_bold(pool: PgPool) {
 async fn a_compound_ingredient_shows_its_parts_in_brackets(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     for change in [
@@ -2620,7 +2634,7 @@ async fn the_drop_page_is_titled_bread_drop_and_its_date(pool: PgPool) {
     let shop = shop(pool);
     let drop = {
         let mut conn = shop.pool.acquire().await.unwrap();
-        open_drop(&mut conn, &shop.clock, &saturday(None, true)).await
+        open_drop(&mut conn, &saturday(None, true)).await
     };
     let (_, reply) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
     assert!(
@@ -2653,7 +2667,7 @@ fn tile_of<'a>(html: &'a str, name: &str) -> &'a str {
 async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let free = product(
         &mut conn,
@@ -2763,7 +2777,7 @@ async fn the_menu_is_a_grid_of_cards_with_a_stepper_and_the_cart_beside_it(pool:
 async fn a_sold_out_product_shows_a_pill_and_cannot_be_ordered(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let other = product(
         &mut conn,
@@ -2813,7 +2827,7 @@ async fn a_sold_out_product_shows_a_pill_and_cannot_be_ordered(pool: PgPool) {
 async fn the_home_page_shows_the_menu_of_the_open_drop_to_look_at(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let unapproved = product(
         &mut conn,
@@ -2895,7 +2909,7 @@ async fn the_home_page_shows_the_menu_of_the_open_drop_to_look_at(pool: PgPool) 
 async fn a_card_shows_what_is_in_the_cart(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let loaf = product(
         &mut conn,
         &Spec {
@@ -2936,7 +2950,7 @@ async fn checkout_asking_for_alerts(pool: PgPool, on: bool) -> (Reply, orders::O
     let shop = shop(pool);
     drop_alerts(&shop.pool, on).await;
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, Some(3)).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -2998,7 +3012,7 @@ async fn switching_alerts_off_keeps_the_retry_of_a_held_order(pool: PgPool) {
     let shop = shop(pool);
     drop_alerts(&shop.pool, true).await;
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3034,7 +3048,7 @@ async fn switching_alerts_off_keeps_the_retry_of_a_held_order(pool: PgPool) {
 async fn a_card_says_when_its_price_is_a_suggestion(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let fixed = product(&mut conn, &BREAD).await;
     let free = product(
         &mut conn,
@@ -3086,7 +3100,7 @@ async fn a_card_says_when_its_price_is_a_suggestion(pool: PgPool) {
 async fn a_sold_out_drop_says_so_in_one_line_and_has_no_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, Some(1)).await;
     let path = format!("/drops/{}", drop.day.get());
@@ -3123,7 +3137,7 @@ async fn a_sold_out_drop_says_so_in_one_line_and_has_no_basket(pool: PgPool) {
 async fn a_cart_from_before_the_deadline_stays_visible_after_it(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let path = format!("/drops/{}", drop.day.get());
@@ -3213,7 +3227,7 @@ async fn a_drop_with_a_menu_that_is_not_open_yet_says_when_it_opens(pool: PgPool
 async fn the_webhook_asks_mollie_only_about_payments_we_started(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3293,7 +3307,7 @@ async fn the_webhook_is_rate_limited_per_client(pool: PgPool) {
 async fn the_shop_takes_at_most_twelve_pieces_of_a_product(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let buns = product(
         &mut conn,
@@ -3334,7 +3348,7 @@ async fn the_shop_takes_at_most_twelve_pieces_of_a_product(pool: PgPool) {
 async fn a_third_unpaid_order_from_one_email_must_wait_for_an_earlier_payment(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3405,7 +3419,7 @@ async fn a_third_unpaid_order_from_one_email_must_wait_for_an_earlier_payment(po
 async fn a_fifth_unpaid_order_from_one_address_must_wait(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3474,7 +3488,7 @@ fn checkout_path(drop: &Drop) -> String {
 async fn the_checkout_form_helps_the_browser_and_names_the_amount(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3517,7 +3531,7 @@ async fn the_checkout_form_helps_the_browser_and_names_the_amount(pool: PgPool) 
 async fn after_a_failed_submit_the_alert_links_the_fields_and_the_first_gets_focus(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3586,7 +3600,7 @@ async fn after_a_failed_submit_the_alert_links_the_fields_and_the_first_gets_foc
 async fn a_returning_guest_finds_the_form_filled_in_and_can_clear_it(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3649,7 +3663,7 @@ async fn erasing_the_customer_ends_the_remembered_details(pool: PgPool) {
     use domain::Clock as _;
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -3693,7 +3707,7 @@ async fn a_signed_in_customer_finds_their_record_filled_in(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     sqlx::query(
@@ -3775,7 +3789,7 @@ async fn signing_in_forgets_the_guest_details_and_no_checkout_is_cached(pool: Pg
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     company_details(&mut conn).await;
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     sqlx::query(
@@ -3855,7 +3869,7 @@ async fn a_payment_created_after_the_hold_ran_out_is_not_handed_out(pool: PgPool
     let mut conn = pool.acquire().await.unwrap();
     company_details(&mut conn).await;
     let clock = Arc::new(FakeClock::new(ts("2026-10-28T12:00:00Z")));
-    let drop = open_drop(&mut conn, &clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     std::mem::drop(conn);
@@ -3911,7 +3925,7 @@ async fn a_payment_created_after_the_hold_ran_out_is_not_handed_out(pool: PgPool
 async fn checkout_and_paying_again_share_one_rate_limit(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let (browser, _) = Browser::open(&shop, "/drops").await;
     let checkout = format!("/drops/{}/bestellen", drop.day.get());
     let path = "/bestelling/0b5e7c2a-1111-4222-8333-944455556666/betalen";
@@ -4000,7 +4014,7 @@ async fn remove_in_panel(
 async fn an_htmx_add_answers_in_the_tile_the_pill_and_the_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -4076,7 +4090,7 @@ async fn an_htmx_add_answers_in_the_tile_the_pill_and_the_basket(pool: PgPool) {
 async fn each_cart_error_lands_in_the_tile_with_what_was_typed(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let loaf = product(
         &mut conn,
         &Spec {
@@ -4146,7 +4160,7 @@ async fn each_cart_error_lands_in_the_tile_with_what_was_typed(pool: PgPool) {
 async fn a_tile_shows_on_load_that_its_bread_is_in_the_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let other = product(
         &mut conn,
@@ -4207,7 +4221,7 @@ async fn a_tile_shows_on_load_that_its_bread_is_in_the_basket(pool: PgPool) {
 async fn without_javascript_the_answer_lands_at_the_tile(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, Some(2)).await;
     let path = format!("/drops/{}", drop.day.get());
@@ -4255,7 +4269,7 @@ async fn without_javascript_the_answer_lands_at_the_tile(pool: PgPool) {
 async fn the_pill_follows_the_basket_to_every_page(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
 
@@ -4296,7 +4310,7 @@ async fn the_pill_follows_the_basket_to_every_page(pool: PgPool) {
 async fn removing_in_the_basket_moves_focus_to_its_heading(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
     let (browser, page) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
@@ -4332,7 +4346,7 @@ async fn removing_in_the_basket_moves_focus_to_its_heading(pool: PgPool) {
 async fn removing_the_last_line_on_a_closed_drop_reloads_without_the_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     let other = product(
         &mut conn,
@@ -4371,10 +4385,9 @@ async fn removing_the_last_line_on_a_closed_drop_reloads_without_the_basket(pool
 async fn another_drops_page_keeps_the_pill_on_the_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
-    let first = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let first = open_drop(&mut conn, &saturday(None, true)).await;
     let second = open_drop(
         &mut conn,
-        &shop.clock,
         &NewBakeDay {
             date: "2026-11-07".parse().unwrap(),
             ..saturday(None, true)

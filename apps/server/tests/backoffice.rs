@@ -377,6 +377,55 @@ async fn saturday_for(pool: &PgPool, charity_id: Option<CharityId>) -> BakeDayId
     .id
 }
 
+/// Puts a product with approved allergens on the day's range, with a maximum, and
+/// approves the kitchen-wide may-contain list, so the day can open.
+async fn sellable(pool: &PgPool, day: BakeDayId) -> ProductId {
+    let id: i64 = sqlx::query_scalar(
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
+            VALUES ('test-approver', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-11-01T10:00:00Z')
+         INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
+            dough_g_per_piece, allergens_approved_by, allergens_approved_at)
+         VALUES ('Klaar brood', 450, 9, 800, 900, (SELECT id FROM baker),
+            '2026-11-01T10:00:00Z') RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("product");
+    let product = ProductId::new(id);
+    let mut conn = pool.acquire().await.expect("conn");
+    range::set_product(
+        &mut conn,
+        day,
+        &BakeDayProduct {
+            product_id: product,
+            max_qty: Some(10),
+        },
+    )
+    .await
+    .expect("range");
+    product
+}
+
+/// Approves the product's allergens and the kitchen-wide may-contain list.
+async fn approve(pool: &PgPool, product: ProductId) {
+    sqlx::query(
+        "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
+            VALUES ('test-approver', 'Testbakker', 'baker')
+            ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            may_contain_approved_at = '2026-11-01T10:00:00Z')
+         UPDATE product SET allergens_approved_by = (SELECT id FROM baker),
+            allergens_approved_at = '2026-11-01T10:00:00Z' WHERE id = $1",
+    )
+    .bind(product.get())
+    .execute(pool)
+    .await
+    .expect("approve");
+}
+
 /// Nieuw for a product (ADR 0056): its name and weight. Returns its id.
 async fn new_product(baker: &Client<'_>, name: &str) -> i64 {
     baker
@@ -2523,6 +2572,7 @@ async fn copy_and_repeat_make_new_drops_and_refuse_taken_dates(pool: PgPool) {
 async fn opening_and_closing_ask_first_and_follow_the_rules(pool: PgPool) {
     let app = app(pool.clone());
     let day = saturday(&pool).await;
+    sellable(&pool, day).await;
     let user = staff(&pool, "Bakker Bas", Role::Baker).await;
     let baker = sign_in(&app, &user).await;
     let path = format!("/staff/bake-days/{}", day.get());
@@ -7590,6 +7640,7 @@ async fn the_bake_day_page_offers_the_alert_as_newsletter_mail_to_copy(pool: PgP
         assert!(!mail.text.contains("fmeld"), "{}", mail.text);
     }
 
+    approve(&pool, bread).await;
     baker.htmx(&format!("{path}/open"), &[]).await;
     let open = baker.get(&path).await;
     open.shows(&title);
