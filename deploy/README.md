@@ -33,11 +33,30 @@ The live shop runs with one switch, `PROD=1` (ADR 0070):
 | Ports | 8080 and 8443 on 127.0.0.1 | 80 and 443 on every address |
 | Mailpit | runs, at `mail.localhost` | does not exist |
 | `BVW_DOMAIN`, `BVW_SMTP_HOST`, `BVW_CONTACT_EMAIL` | have local defaults | must be set (`deploy/.env`); Compose stops when one is missing |
+| `secrets/mollie-api-key` | optional: without it checkout cannot take payments | must exist; `make up` stops without it |
 
 The server also refuses to start when its public address is not a local one and the relay
-is `mailpit`, the contact address is a placeholder at `example.org`, or the Mollie key is a
-`test_` key. The steps and the checks for the live host are in
+is `mailpit`, the contact address is a placeholder at `example.org`, or the Mollie key is
+missing or a `test_` key. The steps and the checks for the live host are in
 [docs/go-live.md](../docs/go-live.md), "Proxy and TLS".
+
+## Payments (Mollie)
+
+The server reads the Mollie API key from `secrets/mollie-api-key`, one line. When the file
+exists, `make` adds `compose.mollie.yaml`, which mounts it into the server as a secret; the
+key never goes in an environment variable, `deploy/.env` or a log. Keep it out of git;
+`deploy/secrets/` is ignored. The server runs as uid 1000, so the file must be readable by
+others, as the SMTP password is:
+
+    (umask 022; cat > deploy/secrets/mollie-api-key)    # paste, Enter, Ctrl-D
+    make down && make up
+
+Use the `test_` key from the Mollie dashboard for the local stack: payments go to Mollie's
+test mode. The live shop needs the `live_` key; the server refuses a `test_` key there.
+Without the file the local stack and `make smoke` run as before: the shop
+shows drops, checkout says payments are not possible right now, and the server log says
+"MOLLIE_API_KEY_FILE is not set". In production mode (`PROD=1`) `make up` stops without the
+file, and a server started another way refuses a live address without a key.
 
 ## Staff sign-in by email link (F13)
 

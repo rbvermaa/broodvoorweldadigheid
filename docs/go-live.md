@@ -164,10 +164,14 @@ login. Never put that one on a public address.
 
   `BVW_SMTP_HOST` and `BVW_CONTACT_EMAIL` have no default in production mode. Compose
   stops and names the one that is missing.
-- [ ] **to do** The Mollie key. `compose.yaml` passes `BVW_MOLLIE_API_KEY_FILE` to the
-  server as a path inside the container, but mounts no file there yet. Until that is
-  added, the live shop starts without payments and the server log says
-  "MOLLIE_API_KEY_FILE is not set". When it is added, the file must hold the `live_` key.
+- [ ] **to do** Put the `live_` API key from the Mollie dashboard
+  in `deploy/secrets/mollie-api-key` (one line):
+
+      (umask 022; cat > deploy/secrets/mollie-api-key)    # paste, Enter, Ctrl-D
+
+  `make` then adds `deploy/compose.mollie.yaml`, which mounts it into the server as a
+  secret (deploy/README.md, "Payments"). Without the file `make up PROD=1` stops and names
+  it; a server started another way refuses to start on a live address without a key.
 
 ### Start
 
@@ -182,6 +186,7 @@ which one (`docker compose --file deploy/compose.yaml --project-name bvw logs se
 | `SMTP_HOST is mailpit, the local mail catcher, but PUBLIC_URL … is not a local address` | Set `BVW_SMTP_HOST` to the relay |
 | `BAKERY_CONTACT_EMAIL … is a placeholder` | Set `BVW_CONTACT_EMAIL` to the mailbox that receives replies |
 | `MOLLIE_API_KEY_FILE holds a test_ key` | Put the `live_` key in the file |
+| `MOLLIE_API_KEY_FILE is not set, but PUBLIC_URL … is not a local address` | Put the `live_` key in `deploy/secrets/mollie-api-key` |
 
 ### Checks on the live host
 
