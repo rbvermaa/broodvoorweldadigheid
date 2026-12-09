@@ -290,7 +290,7 @@ async fn unpaid_orders_lose_their_name_30_days_after_their_hold_and_paid_ones_ne
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_signed_in_or_subscribed_customer_keeps_their_address(pool: PgPool) {
+async fn a_signed_in_or_subscribed_customer_or_one_with_a_link_keeps_their_address(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let shop = Shop::new(&mut conn).await;
     let signed_in = shop.order(&mut conn, "ingelogd@example.org").await;
@@ -340,11 +340,19 @@ async fn a_signed_in_or_subscribed_customer_keeps_their_address(pool: PgPool) {
     assert_eq!(
         tick(&mut conn, &shop.clock).await.unwrap(),
         CleanupReport {
-            unpaid_orders: 4,
+            unpaid_customers: 1,
+            unpaid_orders: 3,
             ..CleanupReport::default()
         }
     );
-    for order in [signed_in, subscribed, consenting, waiting] {
+    assert!(
+        orders::order::get(&mut conn, consenting)
+            .await
+            .unwrap()
+            .customer_erased,
+        "the consent flag alone keeps nothing: the subscription decides"
+    );
+    for order in [signed_in, subscribed, waiting] {
         let order = orders::order::get(&mut conn, order).await.unwrap();
         assert!(!order.customer_erased);
         assert_eq!(order.customer_name, "-");

@@ -17,8 +17,8 @@ use crate::privacy::{self, ERASED_NAME, Erase};
 const ACTOR: Actor = Actor::System("retention");
 
 /// Customers whose every order was never paid and ran out of its hold at or before
-/// `cutoff`, who are not signed in or waiting for a sign-in link, gave no marketing consent, get no drop alerts and are
-/// not business customers. At most `limit`, oldest first.
+/// `cutoff`, who are not signed in, hold no unexpired sign-in link (also a just used one),
+/// get no drop alerts and are not business customers. At most `limit`, oldest first.
 ///
 /// # Errors
 /// [`Error::Db`].
@@ -40,7 +40,7 @@ async fn qualifying(
 ) -> Result<Vec<CustomerId>, Error> {
     Ok(sqlx::query_scalar!(
         r#"SELECT c.id FROM customer c
-        WHERE c.erased_at IS NULL AND NOT c.marketing_consent
+        WHERE c.erased_at IS NULL
             AND ($3::bigint IS NULL OR c.id = $3)
             AND EXISTS (SELECT 1 FROM "order" o WHERE o.customer_id = c.id)
             AND NOT EXISTS (
@@ -58,7 +58,6 @@ async fn qualifying(
             )
             AND NOT EXISTS (SELECT 1 FROM customer_login l WHERE l.customer_id = c.id)
             AND NOT EXISTS (SELECT 1 FROM customer_login_link k WHERE k.customer_id = c.id
-                AND k.used_at IS NULL
                 AND k.expires_at > timestamptz 'epoch' + $4::bigint * interval '1 microsecond')
             AND NOT EXISTS (SELECT 1 FROM business_account b WHERE b.customer_id = c.id)
             AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'business_account'

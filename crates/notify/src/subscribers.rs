@@ -439,10 +439,13 @@ pub async fn delete_unconfirmed(
 ) -> Result<u64, SubscriberError> {
     Ok(sqlx::query!(
         "DELETE FROM subscriber WHERE id IN (
-            SELECT id FROM subscriber WHERE confirmed_at IS NULL
-                AND (confirm_expires_at IS NULL
-                    OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
-            ORDER BY id LIMIT $2)",
+                SELECT id FROM subscriber WHERE confirmed_at IS NULL
+                    AND (confirm_expires_at IS NULL
+                        OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')
+                ORDER BY id LIMIT $2)
+            AND confirmed_at IS NULL
+            AND (confirm_expires_at IS NULL
+                OR confirm_expires_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
         micros(clock.now()),
         limit,
     )
