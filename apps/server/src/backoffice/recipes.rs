@@ -18,12 +18,13 @@ use catalog::products as catalog_products;
 use domain::{ProductId, RecipeId, RecipeVersionId, in_bakery_time};
 use fields::FieldsView;
 use jiff::Timestamp;
+use recipes::fine::{self, Weight};
 use recipes::recipes::{self as store, RecipeUsage};
-use recipes::{Formula, Recipe, RecipeInput, RecipeKind, Version, wholegrain};
+use recipes::{Formula, Pct, Recipe, RecipeInput, RecipeKind, Version, wholegrain};
 use serde::Deserialize;
 use tower_sessions::Session;
 
-use super::form::{Errors, Fields, pct_text};
+use super::form::{Errors, Fields, pct_text, pct_value};
 use super::{
     Flash, Outcome, Rejection, SavedRow, Search, SearchBox, Step, fail, invalid_status, layout,
     not_found, path_id, redirect, require, saved, t, t_count, t_with,
@@ -885,6 +886,27 @@ pub struct Link {
 
 fn grams_text(grams: u64) -> String {
     crate::backoffice::decimal(i64::try_from(grams).unwrap_or(i64::MAX), 0)
+}
+
+/// A line of `grams` whole grams whose exact share is `micrograms`, as shown: tenths of a
+/// gram for a small line (ADR 0037, "Tenths of a gram").
+pub fn weight_text(state: &AppState, grams: u64, micrograms: u64) -> String {
+    match fine::weight(grams, micrograms) {
+        Weight::Grams(grams) => grams_text(grams),
+        Weight::Tenths(tenths) => {
+            crate::backoffice::decimal(i64::try_from(tenths).unwrap_or(i64::MAX), 1)
+        }
+        Weight::UnderTenth => t(state, "recipe-under-tenth"),
+    }
+}
+
+/// A flour sum that is off: with three decimals when one would round to 100%.
+pub fn off_text(pct: Pct) -> String {
+    if pct.tenths() == Pct::HUNDRED.tenths() {
+        format!("{}%", pct_value(pct))
+    } else {
+        pct_text(pct)
+    }
 }
 
 fn sub_label(state: &AppState, name: &str, version: i32) -> String {

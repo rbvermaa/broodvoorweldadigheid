@@ -74,6 +74,33 @@ batch-add = Toevoegen
 batch-add-error-ingredient = Kies een ingrediënt.
 batch-add-error-pct = Vul een percentage in van meer dan 0 tot 1000.
 batch-add-error-full = Deze batch heeft al het maximale aantal regels.
+# $name: Tarwebloem, $pct: 100%
+batch-flour-option = { $name } ({ $pct })
+batch-add-from = Haal het van
+batch-add-from-none = Niets: komt erbij
+batch-add-from-hint = Voor een bloem: verlaag deze bloem met hetzelfde percentage, zodat de bloem op 100% blijft.
+batch-add-error-from = Alleen een bloem kan zijn deel van een andere bloem halen.
+# $name: Tarwebloem, $pct: 10%
+batch-add-error-short = { $name } heeft maar { $pct }. Kies een lager percentage of een andere bloem.
+batch-health-caption = Deegcontrole
+batch-health-figure = Cijfer
+batch-health-same = Gelijk
+batch-health-main-flour = Bloem hoofddeeg
+batch-health-total-flour = Totaal bloem incl. desem/voordeeg
+batch-health-hydration = Hydratatie
+batch-health-salt-main = Zout, % van bloem hoofddeeg
+batch-health-salt-all = Zout, % van alle bloem incl. desem
+# $pct: 120%
+batch-flour-over = De bloem in deze batch is samen { $pct }, niet 100%. Elke andere regel is een percentage van 100% bloem en het deeggewicht blijft gelijk, dus dit deeg is droger en minder zout dan de percentages zeggen. Laat het zo als je dat wilt, of laat één bloem het teveel inleveren.
+# $pct: 90%
+batch-flour-under = De bloem in deze batch is samen { $pct }, niet 100%. Elke andere regel is een percentage van 100% bloem en het deeggewicht blijft gelijk, dus dit deeg is natter en zouter dan de percentages zeggen. Laat het zo als je dat wilt, of laat één bloem het verschil aanvullen.
+batch-flour-from = Bloem die verandert
+batch-flour-from-hint = Alleen deze bloem verandert, zodat de bloem weer samen 100% is.
+batch-flour-fix = Bloem naar 100%
+batch-flour-choose = Kies een bloem uit deze batch.
+# $name: Roggemeel, $pct: 10%
+batch-flour-short = { $name } heeft maar { $pct }. Kies een andere bloem, of pas de regels zelf aan.
+batch-fine-note = Regels onder 20 g staan op 0,1 g: weeg ze op een fijne weegschaal. Het deeggewicht hierboven blijft het totaal.
 batch-mix = Gemengd
 # $code: 261205-2
 batch-mix-text = Na het mengen liggen de regels en stuks van batch { $code } vast. Je kunt ze daarna niet meer aanpassen.

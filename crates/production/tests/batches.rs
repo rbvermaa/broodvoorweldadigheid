@@ -8,7 +8,7 @@ use domain::{BakeDayId, IngredientId, PickupLocationId, ProductId, RecipeId, Sta
 use orders::Orders;
 use orders::audit::{self, Actor};
 use production::Error;
-use production::batches::{self, Actual, Adjustment, LineRef, Status};
+use production::batches::{self, Actual, Adjustment, FlourFrom, LineRef, Status};
 use recipes::method;
 use recipes::recipes::{self as store};
 use recipes::{
@@ -1467,4 +1467,223 @@ async fn a_recipe_keeps_its_dough_loss_and_build_extra(pool: PgPool) {
             "{refused}"
         );
     }
+}
+
+fn health_of(formula: &recipes::Formula) -> (Pct, Option<Pct>, Option<Pct>) {
+    let health = recipes::health::of(formula).unwrap();
+    (
+        health.analysis.main_flour,
+        health.analysis.hydration,
+        health.salt_of_main,
+    )
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rye_on_top_dilutes_the_dough_until_the_wheat_gives_way(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let rye = ingredient(&mut conn, "Roggemeel", IngredientRole::Flour).await;
+    let id = batches::start_manual(&mut conn, k.day, k.bread, 12, BAKER, &clock())
+        .await
+        .unwrap();
+    batches::add_line(&mut conn, id, rye, pct(20), None, BAKER, &clock())
+        .await
+        .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    let formula = batches::formula(&mut conn, &batch).await.unwrap();
+    assert_eq!(
+        health_of(&formula),
+        (
+            pct(120),
+            Some(Pct::from_thousandths(62_500)),
+            Some(Pct::from_thousandths(1_667))
+        )
+    );
+    assert_eq!(
+        health_of(&batches::base_formula(&batch, &formula)),
+        (pct(100), Some(pct(75)), Some(pct(2)))
+    );
+
+    let wheat = batch.lines[0].id;
+    batches::flour_to_hundred(&mut conn, id, wheat, Some("rogge erbij"), BAKER, &clock())
+        .await
+        .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    assert_eq!(batch.lines[0].actual_pct, pct(80));
+    assert_eq!(batch.lines[0].reason.as_deref(), Some("rogge erbij"));
+    let formula = batches::formula(&mut conn, &batch).await.unwrap();
+    assert_eq!(health_of(&formula), (pct(100), Some(pct(75)), Some(pct(2))));
+    batches::flour_to_hundred(&mut conn, id, wheat, None, BAKER, &clock())
+        .await
+        .unwrap();
+    let history = audit::history(&mut conn, "batch", id.get()).await.unwrap();
+    let actions: Vec<&str> = history.iter().map(|h| h.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["create", "add_line", "line"],
+        "already 100%: no change"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_flour_added_can_take_its_share_from_another_flour(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let rye = ingredient(&mut conn, "Roggemeel", IngredientRole::Flour).await;
+    let seeds = ingredient(&mut conn, "Zonnebloempitten", IngredientRole::Other).await;
+    let id = batches::start_manual(&mut conn, k.day, k.bread, 12, BAKER, &clock())
+        .await
+        .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    let (wheat, water) = (batch.lines[0].id, batch.lines[1].id);
+
+    let refused = batches::add_line_from(
+        &mut conn,
+        id,
+        FlourFrom {
+            ingredient: rye,
+            pct: pct(120),
+            from: wheat,
+        },
+        None,
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("short"))),
+        "{refused:?}"
+    );
+    let refused = batches::add_line_from(
+        &mut conn,
+        id,
+        FlourFrom {
+            ingredient: rye,
+            pct: pct(20),
+            from: water,
+        },
+        None,
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("take_from"))),
+        "{refused:?}"
+    );
+    let refused = batches::add_line_from(
+        &mut conn,
+        id,
+        FlourFrom {
+            ingredient: seeds,
+            pct: pct(5),
+            from: wheat,
+        },
+        None,
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("take_from"))),
+        "{refused:?}"
+    );
+    assert_eq!(batches::get(&mut conn, id).await.unwrap().lines.len(), 3);
+
+    batches::add_line_from(
+        &mut conn,
+        id,
+        FlourFrom {
+            ingredient: rye,
+            pct: pct(20),
+            from: wheat,
+        },
+        Some("rogge"),
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    let pcts: Vec<Pct> = batch.lines.iter().map(|l| l.actual_pct).collect();
+    assert_eq!(pcts, [pct(80), pct(75), pct(2), pct(20)]);
+    assert_eq!(batch.status, Status::Adjusted);
+    let formula = batches::formula(&mut conn, &batch).await.unwrap();
+    assert_eq!(health_of(&formula), (pct(100), Some(pct(75)), Some(pct(2))));
+
+    let refused = batches::flour_to_hundred(&mut conn, id, water, None, BAKER, &clock()).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("take_from"))),
+        "{refused:?}"
+    );
+    batches::mark_mixed(&mut conn, id, BAKER, &clock())
+        .await
+        .unwrap();
+    let refused = batches::add_line_from(
+        &mut conn,
+        id,
+        FlourFrom {
+            ingredient: rye,
+            pct: pct(5),
+            from: wheat,
+        },
+        None,
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(matches!(refused, Err(Error::Locked)), "{refused:?}");
+    let refused = batches::flour_to_hundred(&mut conn, id, wheat, None, BAKER, &clock()).await;
+    assert!(matches!(refused, Err(Error::Locked)), "{refused:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn flour_back_to_hundred_needs_enough_in_the_chosen_flour(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let rye = ingredient(&mut conn, "Roggemeel", IngredientRole::Flour).await;
+    let id = batches::start_manual(&mut conn, k.day, k.bread, 12, BAKER, &clock())
+        .await
+        .unwrap();
+    batches::add_line(&mut conn, id, rye, pct(10), None, BAKER, &clock())
+        .await
+        .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    let rye_line = batch.lines[3].id;
+    batches::adjust(
+        &mut conn,
+        id,
+        &Adjustment {
+            lines: vec![(batch.lines[0].id, pct(60))],
+            ..Adjustment::default()
+        },
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    // 60 + 10 = 70%: the rye takes the missing 30%.
+    batches::flour_to_hundred(&mut conn, id, rye_line, None, BAKER, &clock())
+        .await
+        .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    assert_eq!(batch.lines[3].actual_pct, pct(40));
+    batches::adjust(
+        &mut conn,
+        id,
+        &Adjustment {
+            lines: vec![(batch.lines[0].id, pct(160))],
+            ..Adjustment::default()
+        },
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    // 160 + 40 = 200%: the rye has only 40%.
+    let refused = batches::flour_to_hundred(&mut conn, id, rye_line, None, BAKER, &clock()).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("short"))),
+        "{refused:?}"
+    );
 }

@@ -109,6 +109,7 @@ fn decode(html: &str) -> String {
         .replace("&#39;", "'")
         .replace("&quot;", "\"")
         .replace("&lt;", "<")
+        .replace("&#60;", "<")
         .replace("&gt;", ">")
         .replace("&#38;", "&")
         .replace("&amp;", "&")
@@ -1274,8 +1275,11 @@ async fn warnings_sit_on_the_line_they_are_about(pool: PgPool) {
         )
         .await
         .shows(&english("recipe-flour-only"));
-    let tiny = baker.get(&format!("{version}?gewicht=10")).await;
+    let tiny = baker.get(&format!("{version}/edit?gewicht=10")).await;
     tiny.shows(&english("recipe-warning-zero"));
+    let tiny = baker.get(&format!("{version}?gewicht=1")).await;
+    tiny.shows(&english("recipe-warning-under-tenth"));
+    tiny.shows(&english("recipe-under-tenth"));
     let (empty, empty_v1) = recipe(&pool, "Leeg", RecipeKind::Dough).await;
     baker
         .get(&version_path(empty, empty_v1))
@@ -3804,4 +3808,23 @@ async fn the_recipe_page_shows_the_version_in_use(pool: PgPool) {
         .get(&page_path)
         .await
         .shows(&english_with("recipe-lines-caption", &[("grams", "885")]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn small_lines_show_in_tenths_of_a_gram(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    desembrood(&pool, &k).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let version = version_path(k.dough, k.dough_v1);
+    // 90 g over 177%: flour 45.8, water 33.1, salt 1.02, levain 10.2 of 5.1 flour and water.
+    let page = baker.get(&format!("{version}?gewicht=90&open=3")).await;
+    let cell = |grams: &str| format!("<td class=\"recipe-grams\">{grams}</td>");
+    for shown in ["46", "33", "1.0", "10.2", "5.1"] {
+        page.shows(&cell(shown));
+    }
+    page.lacks(&cell("1"));
+    page.lacks(&cell("10"));
+    page.shows(&cell("90"));
+    page.lacks(&english("recipe-warning-under-tenth"));
 }

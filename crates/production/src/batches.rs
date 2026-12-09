@@ -1129,6 +1129,145 @@ pub async fn add_line(
     Ok(())
 }
 
+fn is_flour_line(line: &BatchLine) -> bool {
+    matches!(&line.part, LineRef::Ingredient(i) if i.role == recipes::IngredientRole::Flour)
+}
+
+/// The batch's own flour lines added up: its main flour (ADR 0053).
+#[must_use]
+pub fn main_flour(batch: &Batch) -> u64 {
+    batch
+        .lines
+        .iter()
+        .filter(|line| is_flour_line(line))
+        .map(|line| u64::from(line.actual_pct.thousandths()))
+        .sum()
+}
+
+/// The formula of the recipe version the batch was made from, in the shape of `formula`
+/// (the batch's own, from [`formula`]): its lines at their base percentages, without the
+/// lines the baker added.
+#[must_use]
+pub fn base_formula(batch: &Batch, formula: &Formula) -> Formula {
+    Formula {
+        lines: batch
+            .lines
+            .iter()
+            .zip(&formula.lines)
+            .filter_map(|(line, own)| {
+                line.base_pct.map(|pct| Line {
+                    pct,
+                    part: own.part.clone(),
+                })
+            })
+            .collect(),
+    }
+}
+
+/// The flour line `from` of the batch, which must be a flour.
+fn flour_line(batch: &Batch, from: BatchLineId) -> Result<&BatchLine, Error> {
+    batch
+        .lines
+        .iter()
+        .find(|line| line.id == from && is_flour_line(line))
+        .ok_or(Error::Invalid("take_from"))
+}
+
+/// A flour to add at `pct` that takes its share from the flour line `from`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlourFrom {
+    pub ingredient: IngredientId,
+    pub pct: Pct,
+    pub from: BatchLineId,
+}
+
+/// Adds a flour at its percentage and lowers the flour line `from` by the same percentage, so
+/// the main flour stays where it was. One transaction; both changes are audited with the
+/// reason.
+///
+/// # Errors
+/// As [`add_line`]; [`Error::Invalid`] with `take_from` when the ingredient or the line
+/// `from` is not a flour or the line is not in this batch, `short` when `from` has less
+/// than `new_pct`.
+pub async fn add_line_from(
+    conn: &mut PgConnection,
+    id: BatchId,
+    added: FlourFrom,
+    reason: Option<&str>,
+    actor: Actor,
+    clock: &dyn Clock,
+) -> Result<(), Error> {
+    let FlourFrom {
+        ingredient,
+        pct: new_pct,
+        from,
+    } = added;
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, id).await?.is_locked() {
+        return Err(Error::Locked);
+    }
+    let batch = get(&mut tx, id).await?;
+    let from_line = flour_line(&batch, from)?;
+    // Held to commit: a role change waits for it and then sees the new batch line.
+    sqlx::query("SELECT 1 FROM ingredient WHERE id = $1 FOR SHARE")
+        .bind(ingredient.get())
+        .execute(&mut *tx)
+        .await?;
+    if recipes::ingredients::get(&mut tx, ingredient).await?.role != recipes::IngredientRole::Flour
+    {
+        return Err(Error::Invalid("take_from"));
+    }
+    let left = from_line
+        .actual_pct
+        .thousandths()
+        .checked_sub(new_pct.thousandths())
+        .ok_or(Error::Invalid("short"))?;
+    add_line(&mut tx, id, ingredient, new_pct, reason, actor, clock).await?;
+    let lowered = Adjustment {
+        lines: vec![(from, Pct::from_thousandths(left))],
+        pieces: Vec::new(),
+        reason: reason.map(str::to_owned),
+    };
+    adjust(&mut tx, id, &lowered, actor, clock).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Brings the batch's main flour back to 100% by changing only the flour line `from`: it
+/// takes the flour above 100%, or gives what is missing. Nothing changes at 100%.
+///
+/// # Errors
+/// [`Error::Locked`] once mixed; [`Error::Invalid`] with `take_from` when `from` is not a
+/// flour line of this batch, `short` when it has less than the flour above 100%.
+pub async fn flour_to_hundred(
+    conn: &mut PgConnection,
+    id: BatchId,
+    from: BatchLineId,
+    reason: Option<&str>,
+    actor: Actor,
+    clock: &dyn Clock,
+) -> Result<(), Error> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, id).await?.is_locked() {
+        return Err(Error::Locked);
+    }
+    let batch = get(&mut tx, id).await?;
+    let from_line = flour_line(&batch, from)?;
+    let others = main_flour(&batch) - u64::from(from_line.actual_pct.thousandths());
+    let wanted = u64::from(Pct::HUNDRED.thousandths())
+        .checked_sub(others)
+        .ok_or(Error::Invalid("short"))?;
+    let wanted = Pct::from_thousandths(u32::try_from(wanted).map_err(|_| Error::Invalid("pct"))?);
+    let fixed = Adjustment {
+        lines: vec![(from, wanted)],
+        pieces: Vec::new(),
+        reason: reason.map(str::to_owned),
+    };
+    adjust(&mut tx, id, &fixed, actor, clock).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Marks the batch mixed; from now on its lines and planned pieces are locked.
 ///
 /// # Errors
