@@ -26,6 +26,7 @@ pub enum Error {
 pub async fn sign_in(state: &AppState, session: &Session, id: CustomerId) -> Result<(), Error> {
     end_login(state, session).await?;
     session.remove::<String>(CUSTOMER_KEY).await?;
+    session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
     csrf::forget(session).await?;
     session.cycle_id().await?;
     let login = customer::start(&state.pool, id, state.clock.now()).await?;
@@ -44,6 +45,7 @@ pub async fn current(state: &AppState, session: &Session) -> Result<Option<Custo
     let found = customer::current(&state.pool, &LoginId::new(login), state.clock.now()).await?;
     if found.is_none() {
         session.remove::<String>(CUSTOMER_KEY).await?;
+        session.remove::<i64>(crate::shop::LAST_ORDER_KEY).await?;
     }
     Ok(found)
 }

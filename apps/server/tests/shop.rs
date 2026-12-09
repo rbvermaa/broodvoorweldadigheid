@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
-use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, Request, StatusCode};
 use bakedays::{NewBakeDay, Schedule, days};
 use domain::PaymentProvider;
@@ -3287,6 +3287,60 @@ async fn a_signed_in_customer_finds_their_record_filled_in(pool: PgPool) {
     assert!(
         page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
         "a signed-in order is not remembered for the next guest: {}",
+        page.body
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn signing_in_forgets_the_guest_details_and_no_checkout_is_cached(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let drop = open_drop(&mut conn, &shop.clock, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    sqlx::query(
+        "INSERT INTO customer (email, name, created_at)
+        VALUES ('vaste@example.org', 'Vaste Klant', now())",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let (browser, token) = signed_in(&shop, "vaste@example.org").await;
+    let reply = browser
+        .post("/uitloggen", &[("_csrf", token.as_str())], false, true)
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser.checkout(drop.day, &drop.slot).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    browser.add(drop.day, bread, "1", None).await;
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert!(page.body.contains("value=\"Test Klant\""), "{}", page.body);
+    assert_eq!(page.header(CACHE_CONTROL), "private, no-store");
+
+    browser
+        .post("/inloggen", &[("email", "vaste@example.org")], false, true)
+        .await;
+    let text: String = sqlx::query_scalar(
+        "SELECT text_body FROM email_outbox WHERE kind = 'login_link' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&shop.pool)
+    .await
+    .unwrap();
+    let start = text.find(&format!("{PUBLIC_URL}/inloggen/")).expect("link") + PUBLIC_URL.len();
+    let link = text[start..start + "/inloggen/".len() + 43].to_owned();
+    let reply = browser.post(&link, &[], false, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    sqlx::query("DELETE FROM customer_login")
+        .execute(&shop.pool)
+        .await
+        .unwrap();
+    let page = browser.get(&checkout_path(&drop)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("id=\"naam\" name=\"naam\" value=\"\""),
+        "the guest's details went with the sign-in, also when the login ends without a sign-out: {}",
         page.body
     );
 }

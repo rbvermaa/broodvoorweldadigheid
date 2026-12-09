@@ -240,7 +240,8 @@ async fn donation_choice(
 }
 
 /// The fields with an error, in the order of the form, the id of the first one, and the
-/// pickup window that gets focus when the pickup slot comes first.
+/// pickup window that gets focus when the pickup slot comes first: the chosen one, else the
+/// first that is not full.
 fn invalid_fields(
     state: &AppState,
     form: &Fields,
@@ -248,7 +249,8 @@ fn invalid_fields(
 ) -> (Vec<InvalidField>, String, usize) {
     let open = windows
         .iter()
-        .position(|window| !window.is_full())
+        .position(|window| window.selected)
+        .or_else(|| windows.iter().position(|window| !window.is_full()))
         .unwrap_or(0)
         + 1;
     let pickup = format!("ophaalmoment-{open}");
@@ -364,7 +366,7 @@ async fn render_page(
         })
     });
     match page {
-        Ok(page) => pages::render(state, status, &page),
+        Ok(page) => crate::account::no_store(pages::render(state, status, &page)),
         Err(err) => server_error(state, "cannot show the checkout", &err),
     }
 }
