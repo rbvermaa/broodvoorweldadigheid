@@ -38,6 +38,9 @@ pub enum Subscribed {
     AlreadyConfirmed,
     /// A confirmation went out less than [`RESEND_AFTER`] ago.
     RecentlySent,
+    /// The shop already queued [`outbox::CONFIRMATIONS_PER_WINDOW`] confirmation emails in the
+    /// last [`outbox::CONFIRMATION_WINDOW`]. Nothing is stored and nothing is sent.
+    CapReached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +142,9 @@ pub async fn subscribe(
     let recent = now.checked_sub(RESEND_AFTER).map_or(0, micros);
     if row.sent_at_us.is_some_and(|sent| sent > recent) {
         return Ok(Subscribed::RecentlySent);
+    }
+    if !outbox::confirmation_fits(&mut tx, clock).await? {
+        return Ok(Subscribed::CapReached);
     }
     let (token, hash) = new_token();
     let expires = now.checked_add(CONFIRM_VALID).unwrap_or(now);

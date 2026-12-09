@@ -115,15 +115,18 @@ async fn send(app: &App, mut request: Request<Body>) -> Reply {
 
 async fn get(app: &App, path: &str, cookie: Option<&str>) -> Reply {
     let mut request = Request::get(path);
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, request.body(Body::empty()).unwrap()).await
 }
 
+/// A form post as a browser sends it from one of our own pages.
 async fn post(app: &App, path: &str, cookie: Option<&str>, body: &str) -> Reply {
-    let mut request = Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
+    let mut request = Request::post(path)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", "same-origin");
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, request.body(Body::from(body.to_owned())).unwrap()).await
@@ -143,9 +146,12 @@ async fn htmx(app: &App, path: &str, cookie: &str, token: &str) -> Reply {
     .await
 }
 
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
 fn csrf_of(body: &str) -> String {
     let marker = "name=\"_csrf\" value=\"";
-    let start = body.find(marker).expect("csrf field") + marker.len();
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
     let end = start + body[start..].find('"').unwrap();
     body[start..end].to_owned()
 }
@@ -154,7 +160,7 @@ fn csrf_of(body: &str) -> String {
 /// "Mijn bestellingen".
 async fn customer_signed_in(app: &App, pool: &PgPool, email: &str) -> (String, String) {
     let page = get(app, "/inloggen", None).await;
-    let cookie = page.cookie.unwrap();
+    let cookie = page.cookie.unwrap_or_default();
     let body = format!(
         "_csrf={}&email={}",
         csrf_of(&page.body),
@@ -170,7 +176,7 @@ async fn customer_signed_in(app: &App, pool: &PgPool, email: &str) -> (String, S
     let start = text.find(&format!("{ORIGIN}/inloggen/")).unwrap() + ORIGIN.len();
     let link = &text[start..start + "/inloggen/".len() + 43];
     let page = get(app, link, None).await;
-    let cookie = page.cookie.unwrap();
+    let cookie = page.cookie.unwrap_or_default();
     let reply = post(
         app,
         link,
@@ -182,7 +188,9 @@ async fn customer_signed_in(app: &App, pool: &PgPool, email: &str) -> (String, S
     let cookie = reply.cookie.unwrap();
     let page = get(app, "/mijn-bestellingen", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK);
-    (cookie, csrf_of(&page.body))
+    let token = csrf_of(&page.body);
+    assert_eq!(token.len(), 43, "signed in, so with a token");
+    (cookie, token)
 }
 
 async fn subscriber(pool: &PgPool, email: &str) -> Option<(bool, bool)> {

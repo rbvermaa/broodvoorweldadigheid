@@ -1,6 +1,8 @@
 //! Staff sign-in by emailed one-time link over HTTP (F13, ADR 0062).
 #![forbid(unsafe_code)]
 
+mod visitor;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -105,7 +107,7 @@ async fn send(app: &App, ip: &str, mut request: Request<Body>) -> Reply {
 
 async fn get_from(app: &App, ip: &str, path: &str, cookie: Option<&str>) -> Reply {
     let mut request = Request::get(path);
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
     send(app, ip, request.body(Body::empty()).unwrap()).await
@@ -115,11 +117,17 @@ async fn get(app: &App, path: &str, cookie: Option<&str>) -> Reply {
     get_from(app, "192.0.2.7", path, cookie).await
 }
 
-async fn post_from(app: &App, ip: &str, path: &str, cookie: Option<&str>, body: &str) -> Reply {
+fn form_post(path: &str, cookie: Option<&str>) -> axum::http::request::Builder {
     let mut request = Request::post(path).header(CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
+    if let Some(cookie) = cookie.filter(|cookie| !cookie.is_empty()) {
         request = request.header(COOKIE, cookie);
     }
+    request
+}
+
+/// A form post as a browser sends it from one of our own pages.
+async fn post_from(app: &App, ip: &str, path: &str, cookie: Option<&str>, body: &str) -> Reply {
+    let request = form_post(path, cookie).header("sec-fetch-site", "same-origin");
     send(app, ip, request.body(Body::from(body.to_owned())).unwrap()).await
 }
 
@@ -127,18 +135,32 @@ async fn post(app: &App, path: &str, cookie: Option<&str>, body: &str) -> Reply 
     post_from(app, "192.0.2.7", path, cookie, body).await
 }
 
+/// A form post as it arrives from a page on another site.
+async fn post_from_elsewhere(app: &App, path: &str, cookie: Option<&str>, body: &str) -> Reply {
+    let request = form_post(path, cookie).header("sec-fetch-site", "cross-site");
+    send(
+        app,
+        "192.0.2.7",
+        request.body(Body::from(body.to_owned())).unwrap(),
+    )
+    .await
+}
+
+/// The page's CSRF token; empty on a page for a visitor who is not signed in.
 fn csrf_of(body: &str) -> String {
     let marker = "name=\"_csrf\" value=\"";
-    let start = body.find(marker).expect("csrf field") + marker.len();
+    let Some(start) = body.find(marker).map(|at| at + marker.len()) else {
+        return String::new();
+    };
     let end = start + body[start..].find('"').unwrap();
     body[start..end].to_owned()
 }
 
-/// A session cookie and its CSRF token, from `path`.
+/// The session cookie, if `path` set one, and the page's CSRF token.
 async fn session_at(app: &App, path: &str) -> (String, String) {
     let page = get(app, path, None).await;
     assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    (page.cookie.expect("session"), csrf_of(&page.body))
+    (page.cookie.unwrap_or_default(), csrf_of(&page.body))
 }
 
 async fn ask_from(app: &App, ip: &str, email: &str) -> Reply {
@@ -196,15 +218,16 @@ async fn the_sign_in_page_asks_for_an_email_in_english(pool: PgPool) {
     ] {
         assert!(page.body.contains(&english(id)), "{id}");
     }
-    assert!(page.body.contains("name=\"_csrf\""));
+    assert!(page.cookie.is_none(), "the sign-in page starts no session");
+    assert!(!page.body.contains("name=\"_csrf\""));
     assert!(page.body.contains("lang=\"en-GB\""));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn asking_for_a_link_needs_the_csrf_token(pool: PgPool) {
+async fn asking_for_a_link_from_another_site_is_refused(pool: PgPool) {
     add(&pool, "uuid-bas", Some(BAS), Role::Baker).await;
     let app = app(&pool).await;
-    let reply = post(&app, staff::LOGIN_PATH, None, "email=bas%40example.org").await;
+    let reply = post_from_elsewhere(&app, staff::LOGIN_PATH, None, "email=bas%40example.org").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert!(mails(&pool).await.is_empty());
 }
@@ -300,14 +323,17 @@ async fn opening_the_link_does_not_sign_in_and_pressing_the_button_does_once(poo
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains(&english("staff-login-link-submit")));
     assert_eq!(page.cache_control.as_deref(), Some("private, no-store"));
-    let opened = page.cookie.expect("the page starts a session");
+    assert!(page.cookie.is_none(), "opening the link starts no session");
     assert_eq!(logins(&pool).await, 0, "opening the link does not sign in");
     assert_eq!(
-        get(&app, "/staff", Some(&opened)).await.status,
+        get(&app, "/staff", None).await.status,
         StatusCode::SEE_OTHER
     );
 
-    let (reply, before) = follow(&app, &link).await;
+    let before = visitor::stored_session(&pool).await;
+    let page = get(&app, &link, Some(&before)).await;
+    let body = format!("_csrf={}", csrf_of(&page.body));
+    let reply = post(&app, &link, Some(&before), &body).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     assert_eq!(reply.location.as_deref(), Some("/staff/passkeys?prompt=1"));
     let after = reply.cookie.expect("a new session id");
@@ -336,13 +362,13 @@ async fn opening_the_link_does_not_sign_in_and_pressing_the_button_does_once(poo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn signing_in_with_the_link_needs_the_csrf_token(pool: PgPool) {
+async fn signing_in_with_the_link_from_another_site_is_refused(pool: PgPool) {
     add(&pool, "uuid-bas", Some(BAS), Role::Baker).await;
     let app = app(&pool).await;
     ask(&app, BAS).await;
     let link = last_link(&pool).await;
     let (cookie, _) = session_at(&app, &link).await;
-    let reply = post(&app, &link, Some(&cookie), "").await;
+    let reply = post_from_elsewhere(&app, &link, Some(&cookie), "").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(logins(&pool).await, 0);
     let (reply, _) = follow(&app, &link).await;

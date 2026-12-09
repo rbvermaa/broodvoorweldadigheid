@@ -4,11 +4,12 @@
 use domain::{BakeDayId, Clock, PollId, PollOptionId};
 use i18n::Translator;
 use jiff::{SignedDuration, Timestamp};
+use notify::outbox::{CONFIRMATION_WINDOW, CONFIRMATIONS_PER_WINDOW};
 use notify::polls::{
     self, Ballot, CONFIRM_VALID, Confirmed, Invalid, KEEP_ADDRESS, Link, NewOption, Poll,
     PollError, PollInput, RESEND_AFTER, Voted,
 };
-use notify::subscribers::Links;
+use notify::subscribers::{self, Links, Subscribed};
 use notify::{Company, Composer};
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
@@ -756,4 +757,109 @@ async fn only_a_poll_without_votes_is_deleted(mut conn: PoolConnection<Postgres>
         Err(PollError::InUse)
     ));
     assert_eq!(polls::get(&mut conn, voted).await.unwrap().options.len(), 2);
+}
+
+async fn sign_up(conn: &mut PgConnection, clock: &FakeClock, email: &str) -> Subscribed {
+    let i18n = Translator::dutch().unwrap();
+    let company = company();
+    subscribers::subscribe(
+        conn,
+        clock,
+        &Composer::new(&i18n, &company),
+        &links(),
+        email,
+    )
+    .await
+    .unwrap()
+}
+
+async fn count(conn: &mut PgConnection, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(conn).await.unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn votes_and_sign_ups_share_an_hourly_cap_on_confirmation_emails(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = now();
+    let (id, first, _) = poll(&mut conn, &clock).await;
+    assert_eq!(
+        sign_up(&mut conn, &clock, "eerste@example.nl").await,
+        Subscribed::ConfirmationQueued
+    );
+    clock.advance(SignedDuration::from_mins(1));
+    for n in 1..CONFIRMATIONS_PER_WINDOW {
+        let email = format!("lid{n}@example.nl");
+        if n % 2 == 0 {
+            assert_eq!(
+                sign_up(&mut conn, &clock, &email).await,
+                Subscribed::ConfirmationQueued
+            );
+        } else {
+            assert_eq!(
+                vote(&mut conn, &clock, id, first, &email, "")
+                    .await
+                    .unwrap(),
+                Voted::ConfirmationQueued
+            );
+        }
+    }
+    let (subscribers, votes) = (
+        count(&mut conn, "SELECT count(*) FROM subscriber").await,
+        count(&mut conn, "SELECT count(*) FROM vote").await,
+    );
+    assert_eq!(subscribers + votes, CONFIRMATIONS_PER_WINDOW);
+
+    assert_eq!(
+        vote(&mut conn, &clock, id, first, "teveel@example.nl", "")
+            .await
+            .unwrap(),
+        Voted::CapReached
+    );
+    assert_eq!(
+        sign_up(&mut conn, &clock, "ook-teveel@example.nl").await,
+        Subscribed::CapReached
+    );
+    assert_eq!(
+        count(&mut conn, "SELECT count(*) FROM subscriber").await,
+        subscribers
+    );
+    assert_eq!(count(&mut conn, "SELECT count(*) FROM vote").await, votes);
+    assert_eq!(
+        count(&mut conn, "SELECT count(*) FROM email_outbox").await,
+        CONFIRMATIONS_PER_WINDOW,
+        "nothing is queued over the cap"
+    );
+    assert_eq!(
+        sign_up(&mut conn, &clock, "lid2@example.nl").await,
+        Subscribed::RecentlySent,
+        "an address that needs no email is not counted"
+    );
+
+    clock
+        .advance(CONFIRMATION_WINDOW - SignedDuration::from_mins(1) - SignedDuration::from_secs(1));
+    assert_eq!(
+        vote(&mut conn, &clock, id, first, "teveel@example.nl", "")
+            .await
+            .unwrap(),
+        Voted::CapReached,
+        "the first email is still within the hour"
+    );
+    clock.advance(SignedDuration::from_secs(1));
+    assert_eq!(
+        vote(&mut conn, &clock, id, first, "teveel@example.nl", "")
+            .await
+            .unwrap(),
+        Voted::ConfirmationQueued,
+        "an hour after the first email one more fits"
+    );
+    assert_eq!(
+        sign_up(&mut conn, &clock, "ook-teveel@example.nl").await,
+        Subscribed::CapReached
+    );
+    clock.advance(SignedDuration::from_mins(1));
+    assert_eq!(
+        sign_up(&mut conn, &clock, "ook-teveel@example.nl").await,
+        Subscribed::ConfirmationQueued
+    );
 }

@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 use db::audit::Actor;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use bakedays::{NewBakeDay, PickupLocationInput, PickupSlotInput, Schedule, days, pickup};
 use domain::{BakeDayId, CharityId, PickupLocationId};
@@ -57,12 +59,11 @@ fn shop(pool: PgPool) -> Shop {
 }
 
 async fn get(shop: &Shop, path: &str) -> String {
-    let response = shop
-        .app
-        .clone()
-        .oneshot(Request::get(path).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let mut request = Request::get(path).body(Body::empty()).unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "192.0.2.10:5000".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = shop.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "{path}");
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     String::from_utf8(body.to_vec()).unwrap()

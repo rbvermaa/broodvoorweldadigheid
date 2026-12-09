@@ -7,8 +7,8 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION,
-    REFERRER_POLICY, RETRY_AFTER, SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, ETAG, HOST, IF_NONE_MATCH,
+    LOCATION, ORIGIN, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::IntoResponse;
@@ -16,7 +16,7 @@ use axum::routing::{get, post};
 use db::PgPool;
 use i18n::Translator;
 use server::config::Config;
-use server::{AppState, assets, csrf, rate_limit};
+use server::{AppState, assets, csrf, customer_session, rate_limit};
 use tower::ServiceExt;
 use tower_sessions::Session;
 
@@ -65,7 +65,17 @@ struct Reply {
     body: String,
 }
 
-async fn send(app: &Router, request: Request<Body>) -> Reply {
+/// Sends from 192.0.2.7 unless the request names another peer.
+async fn send(app: &Router, mut request: Request<Body>) -> Reply {
+    if request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_none()
+    {
+        request.extensions_mut().insert(ConnectInfo(
+            "192.0.2.7:5000".parse::<SocketAddr>().expect("addr"),
+        ));
+    }
     let response = app.clone().oneshot(request).await.expect("response");
     let status = response.status();
     let headers = response.headers().clone();
@@ -125,14 +135,64 @@ async fn home_renders_dutch_text_through_the_layout(pool: PgPool) {
         let asset = assets::find(name).expect(name);
         assert!(reply.body.contains(&asset.url()), "{name} not linked");
     }
-    let cookie = header(&reply, SET_COOKIE);
-    assert!(
-        cookie.starts_with("bvw_session="),
-        "home starts a session: {cookie}"
-    );
-    assert!(reply.body.contains("<meta name=\"csrf-token\" content=\""));
+    assert!(reply.headers.get(SET_COOKIE).is_none());
+    assert!(!reply.body.contains("name=\"csrf-token\""));
 }
 
+async fn sessions(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM http_session")
+        .fetch_one(pool)
+        .await
+        .expect("count sessions")
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_first_visit_sets_no_cookie_and_stores_no_session(pool: PgPool) {
+    sqlx::query("UPDATE company SET drop_alerts = true")
+        .execute(&pool)
+        .await
+        .expect("switch drop alerts on");
+    let app = server::router(state(pool.clone()));
+    for path in [
+        "/",
+        "/contact",
+        "/staff/login",
+        "/faq",
+        "/drops",
+        "/meldingen",
+        "/stemmen",
+        "/inloggen",
+        "/inloggen/no-such-link",
+        "/staff/login/link/no-such-link",
+        "/bestelling/no-such-order",
+        "/nope",
+    ] {
+        let reply = get_path(&app, path).await;
+        assert!(reply.status != StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        assert!(reply.headers.get(SET_COOKIE).is_none(), "{path}");
+        assert!(!reply.body.contains(csrf::FIELD), "{path}");
+    }
+    let login = get_path(&app, "/staff/login").await;
+    assert!(
+        login.body.contains("data-passkey=\"sign-in\""),
+        "with the passkey button: {}",
+        login.body
+    );
+    let meldingen = get_path(&app, "/meldingen").await;
+    assert!(meldingen.body.contains("action=\"/meldingen\""));
+    assert_eq!(sessions(&pool).await, 0);
+
+    let stale = Request::get("/")
+        .header(COOKIE, "bvw_session=AAAAAAAAAAAAAAAAAAAAAA")
+        .body(Body::empty())
+        .expect("request");
+    send(&app, stale).await;
+    assert_eq!(
+        sessions(&pool).await,
+        0,
+        "an unknown cookie starts none either"
+    );
+}
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_footer_links_to_instagram_without_loading_anything_from_it(pool: PgPool) {
     let app = server::router(state(pool));
@@ -291,7 +351,18 @@ async fn every_response_has_the_security_headers() {
     }
 }
 
+/// Signs a made-up customer in on the session and gives its CSRF token.
 async fn issue_token(session: Session) -> String {
+    session
+        .insert(customer_session::CUSTOMER_KEY, "a-login")
+        .await
+        .expect("sign in");
+    csrf::token(&session).await.expect("token")
+}
+
+/// Puts something in the session, as the cart does, and gives the token for its forms.
+async fn fill_cart(session: Session) -> String {
+    session.insert("cart", 1).await.expect("cart");
     csrf::token(&session).await.expect("token")
 }
 
@@ -302,12 +373,13 @@ async fn submitted(body: String) -> String {
 fn form_app(state: AppState) -> Router {
     let routes = Router::new()
         .route("/form", get(issue_token))
+        .route("/cart", post(fill_cart))
         .route("/submit", post(submitted))
         .route("/htmx", post(|| async { "ok".into_response() }));
     server::with_shell(routes, state)
 }
 
-/// A fresh session: its cookie (`name=value`) and its CSRF token.
+/// A fresh session with a login: its cookie (`name=value`) and its CSRF token.
 async fn new_session(app: &Router) -> (String, String) {
     let reply = get_path(app, "/form").await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -433,6 +505,133 @@ async fn csrf_rejects_missing_wrong_and_foreign_tokens(pool: PgPool) {
     assert_forbidden(&send(&app, multipart).await, "multipart needs the header");
 }
 
+/// `request` with the browser's `Sec-Fetch-Site`: where the page that sent it lives.
+fn fetch_site(mut request: Request<Body>, site: &str) -> Request<Body> {
+    request
+        .headers_mut()
+        .insert("sec-fetch-site", site.parse().expect("header"));
+    request
+}
+
+/// `request` from a browser that sends no `Sec-Fetch-Site`, only where the page lives and
+/// which host it asked for.
+fn with_origin(mut request: Request<Body>, origin: &str, host: &str) -> Request<Body> {
+    let headers = request.headers_mut();
+    headers.insert(ORIGIN, origin.parse().expect("origin"));
+    headers.insert(HOST, host.parse().expect("host"));
+    request
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_a_login_a_post_from_our_own_page_still_needs_the_token(pool: PgPool) {
+    let app = form_app(state(pool));
+    let (cookie, token) = new_session(&app).await;
+    let cases = [
+        ("htmx", htmx_post(Some(&cookie), None)),
+        ("form", form_post(&cookie, "naam=Brood".to_string())),
+        ("wrong token", htmx_post(Some(&cookie), Some("bogus"))),
+    ];
+    for (case, request) in cases {
+        let reply = send(&app, fetch_site(request, "same-origin")).await;
+        assert_forbidden(&reply, case);
+    }
+    let reply = send(
+        &app,
+        fetch_site(htmx_post(Some(&cookie), Some(&token)), "same-origin"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn without_a_login_a_post_must_come_from_one_of_our_own_pages(pool: PgPool) {
+    let app = form_app(state(pool.clone()));
+    let (_, token) = new_session(&app).await;
+    let post = || htmx_post(None, None);
+    let cases = [
+        ("no word from the browser", post()),
+        ("another site", fetch_site(post(), "cross-site")),
+        ("a sibling site", fetch_site(post(), "same-site")),
+        ("not from a page", fetch_site(post(), "none")),
+        (
+            "another origin",
+            with_origin(post(), "https://evil.example", "bvw.example"),
+        ),
+        (
+            "another port",
+            with_origin(post(), "https://bvw.example:8443", "bvw.example"),
+        ),
+        (
+            "fetch metadata wins over the origin",
+            fetch_site(
+                with_origin(post(), "https://bvw.example", "bvw.example"),
+                "cross-site",
+            ),
+        ),
+        (
+            "someone else's token",
+            fetch_site(htmx_post(None, Some(&token)), "cross-site"),
+        ),
+    ];
+    for (case, request) in cases {
+        let reply = send(&app, request).await;
+        assert_forbidden(&reply, case);
+    }
+
+    let reply = send(&app, fetch_site(post(), "same-origin")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.headers.get(SET_COOKIE).is_none());
+    let reply = send(
+        &app,
+        with_origin(post(), "https://bvw.example", "bvw.example"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "an older browser");
+    let form = Request::post("/submit")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("naam=Brood"))
+        .expect("request");
+    let reply = send(&app, fetch_site(form, "same-origin")).await;
+    assert_eq!(reply.body, "ontvangen: naam=Brood", "without JavaScript");
+    assert_eq!(sessions(&pool).await, 1, "only the signed-in one");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_session_without_a_login_has_no_token_and_the_same_rule(pool: PgPool) {
+    let app = form_app(state(pool.clone()));
+    let cart = Request::post("/cart").body(Body::empty()).expect("request");
+    let reply = send(&app, fetch_site(cart, "same-origin")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.body, "",
+        "no token for a visitor who is not signed in"
+    );
+    let cookie = header(&reply, SET_COOKIE)
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string();
+    assert!(cookie.starts_with("bvw_session="), "{cookie}");
+    assert_eq!(sessions(&pool).await, 1);
+
+    let reply = send(
+        &app,
+        fetch_site(htmx_post(Some(&cookie), None), "same-origin"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = send(
+        &app,
+        fetch_site(htmx_post(Some(&cookie), None), "cross-site"),
+    )
+    .await;
+    assert_forbidden(&reply, "another site, with the visitor's cookie");
+    assert_forbidden(
+        &send(&app, htmx_post(Some(&cookie), None)).await,
+        "no word from the browser",
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn session_cookie_is_http_only_lax_and_secure(pool: PgPool) {
     let app = form_app(state(pool.clone()));
@@ -534,6 +733,33 @@ async fn rate_limit_trusts_forwarded_for_only_from_the_proxy() {
         StatusCode::TOO_MANY_REQUESTS,
         "a spoofed first entry does not reset the quota"
     );
+}
+
+#[tokio::test]
+async fn every_route_but_health_shares_a_generous_limit_per_client() {
+    let app = server::router(state(unused_pool()));
+    for n in 0..240 {
+        let reply = send(&app, from_peer("/static/app.css", "192.0.2.1")).await;
+        assert_eq!(reply.status, StatusCode::OK, "request {n}");
+    }
+    let mut limited = None;
+    for _ in 0..100 {
+        let reply = send(&app, from_peer("/nope", "192.0.2.1")).await;
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = Some(reply);
+            break;
+        }
+    }
+    let limited = limited.expect("over the limit within 100 more requests");
+    assert!(limited.body.contains(&dutch("error-too-many-title")));
+    assert!(header(&limited, CONTENT_SECURITY_POLICY).contains("default-src 'self'"));
+
+    let other = send(&app, from_peer("/static/app.css", "192.0.2.2")).await;
+    assert_eq!(other.status, StatusCode::OK, "limits are per client");
+    for _ in 0..3 {
+        let reply = send(&app, from_peer("/health", "192.0.2.1")).await;
+        assert_ne!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -658,29 +884,11 @@ async fn gallery_renders_and_its_dialog_posts_back_opgeslagen(pool: PgPool) {
     let reply = get_path(&app, "/gallery").await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.body.contains(&dutch("gallery-long-word")));
-    let cookie = header(&reply, SET_COOKIE)
-        .split(';')
-        .next()
-        .expect("cookie pair")
-        .to_string();
-    let token = reply
-        .body
-        .split("<meta name=\"csrf-token\" content=\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("csrf meta")
-        .to_string();
-    assert!(
-        reply
-            .body
-            .contains(&format!("name=\"_csrf\" value=\"{token}\"")),
-        "dialog form carries the token"
-    );
+    assert!(reply.headers.get(SET_COOKIE).is_none());
     let saved = send(
         &app,
         Request::post("/gallery")
-            .header(COOKIE, &cookie)
-            .header(csrf::HEADER, &token)
+            .header("sec-fetch-site", "same-origin")
             .header("HX-Request", "true")
             .body(Body::empty())
             .expect("request"),
@@ -693,8 +901,7 @@ async fn gallery_renders_and_its_dialog_posts_back_opgeslagen(pool: PgPool) {
     let plain = send(
         &app,
         Request::post("/gallery")
-            .header(COOKIE, &cookie)
-            .header(csrf::HEADER, &token)
+            .header("sec-fetch-site", "same-origin")
             .body(Body::empty())
             .expect("request"),
     )
@@ -792,4 +999,22 @@ async fn the_shop_menu_marks_the_current_page(pool: PgPool) {
             "{menu}"
         );
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_one_click_unsubscribe_is_limited_with_the_security_headers(pool: PgPool) {
+    let app = server::router(state(pool));
+    let mut limited = None;
+    for _ in 0..340 {
+        let mut request = from_peer("/meldingen/afmelden/no-such-link", "192.0.2.1");
+        *request.method_mut() = axum::http::Method::POST;
+        let reply = send(&app, request).await;
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = Some(reply);
+            break;
+        }
+        assert_ne!(reply.status, StatusCode::FORBIDDEN, "no CSRF check here");
+    }
+    let limited = limited.expect("over the limit within 340 requests");
+    assert!(header(&limited, CONTENT_SECURITY_POLICY).contains("default-src 'self'"));
 }

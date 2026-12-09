@@ -186,10 +186,6 @@ pub(crate) async fn login_page(
         Ok(token) => token,
         Err(error) => return server_error(state, &error),
     };
-    let passkey = match crate::staff_passkey::sign_in_button(state, session).await {
-        Ok(passkey) => passkey,
-        Err(error) => return server_error(state, &error),
-    };
     pages::render(
         state,
         status,
@@ -198,7 +194,7 @@ pub(crate) async fn login_page(
             action: LOGIN_PATH,
             email,
             error,
-            passkey,
+            passkey: crate::staff_passkey::sign_in_button(state),
             dev_login: dev_login_allowed(state, peer, headers).then_some(DEV_LOGIN_PATH),
         },
     )

@@ -548,8 +548,8 @@ document.addEventListener("click", (event) => {
   });
 });
 
-// Passkeys (templates/components/button.html passkey_button, ADR 0063). The options come
-// with the page, so the browser's prompt opens straight from the tap: Safari refuses it
+// Passkeys (templates/components/button.html passkey_button, ADR 0063). The options are
+// on the button already, so the browser's prompt opens straight from the tap: Safari refuses it
 // after an await. The answer goes back as JSON; a failure brings fresh options.
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-passkey]");
@@ -564,6 +564,13 @@ document.addEventListener("click", async (event) => {
   const credentials = window.PublicKeyCredential;
   if (!credentials?.parseCreationOptionsFromJSON || !credentials?.parseRequestOptionsFromJSON) {
     say(button.dataset.unsupported);
+    return;
+  }
+  if (!button.dataset.options) {
+    say(button.dataset.failed);
+    if (button.dataset.optionsFrom) {
+      passkeyOptions(button);
+    }
     return;
   }
   const options = JSON.parse(button.dataset.options);
@@ -593,6 +600,21 @@ document.addEventListener("click", async (event) => {
   }
   say(answer?.error ?? button.dataset.failed);
 });
+
+// The sign-in page comes without options, so showing it starts no session (ADR 0073): the
+// button gets them here and cannot be tapped until they are in. When that fails, a tap
+// says so and asks again.
+const passkeyOptions = async (button) => {
+  button.disabled = true;
+  const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+  const response = await fetch(button.dataset.optionsFrom, { method: "POST", headers: { "X-CSRF-Token": token } }).catch(() => null);
+  const answer = await response?.json().catch(() => null);
+  if (answer?.options) {
+    button.dataset.options = JSON.stringify(answer.options);
+  }
+  button.disabled = false;
+};
+window.addEventListener("pageshow", () => document.querySelectorAll("[data-passkey][data-options-from]").forEach(passkeyOptions));
 
 // "Uploading photos…" on the import page: the status line gets its text only while the
 // upload runs, so a screen reader announces it then and not on page load.

@@ -9,22 +9,28 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Form, Router, middleware};
+use axum::{Form, Router};
 use db::PgPool;
 use notify::Composer;
-use notify::subscribers::{self, Links, SubscriberError};
+use notify::subscribers::{self, Links, Subscribed, SubscriberError};
 use serde::Deserialize;
 use sqlx::PgConnection;
 use tokio::time::Instant;
 use tower_sessions::Session;
 
+use crate::bot_trap::{Traps, Verdict};
 use crate::pages::{self, Layout};
 use crate::state::AppState;
-use crate::{csrf, rate_limit, security};
+use crate::{csrf, rate_limit};
 
 /// Sign-ups: a burst of 5, then one every 12 seconds per client (spec, Security).
 pub const SUBSCRIBE_PERIOD: Duration = Duration::from_secs(12);
 pub const SUBSCRIBE_BURST: u32 = 5;
+/// On top of that, for sign-ups and for votes: ten at once, then one more every six
+/// minutes per client and form, so one client stays below
+/// [`notify::outbox::CONFIRMATIONS_PER_WINDOW`] and cannot use it up for everyone.
+pub const CONFIRMATION_PERIOD: Duration = Duration::from_secs(6 * 60);
+pub const CONFIRMATION_BURST: u32 = 10;
 
 /// What the owner set for drop alerts (ADR 0065): whether the shop sends its own and takes
 /// sign-ups, and the link to the newsletter the owner runs elsewhere (empty: none).
@@ -97,6 +103,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         SUBSCRIBE_PERIOD,
         SUBSCRIBE_BURST,
     );
+    let subscribe = rate_limit::apply(subscribe, state, CONFIRMATION_PERIOD, CONFIRMATION_BURST);
     Router::new()
         .route("/meldingen", get(form))
         .route("/meldingen/bevestig/{token}", get(confirm))
@@ -106,11 +113,8 @@ pub fn routes(state: &AppState) -> Router<AppState> {
 
 /// The unsubscribe POST, without session or CSRF check: mail clients send the RFC 8058
 /// one-click POST with neither. The token in the path is the only authority it needs.
-pub fn one_click_routes(state: AppState) -> Router {
-    Router::new()
-        .route("/meldingen/afmelden/{token}", post(unsubscribe))
-        .layer(middleware::map_response(security::headers))
-        .with_state(state)
+pub fn one_click_routes() -> Router<AppState> {
+    Router::new().route("/meldingen/afmelden/{token}", post(unsubscribe))
 }
 
 #[derive(Template)]
@@ -143,6 +147,8 @@ struct UnsubscribePage<'a> {
 pub struct SubscribeForm {
     #[serde(default)]
     email: String,
+    #[serde(flatten)]
+    traps: Traps,
 }
 
 const CHECK_MAIL: (&str, &str) = ("alerts-check-title", "alerts-check-text");
@@ -255,6 +261,28 @@ async fn subscribe(
     if !shown.on {
         return switched_off(&state, &shown);
     }
+    match input.traps.check(state.clock.now()) {
+        Verdict::Person => {}
+        Verdict::Bot => {
+            tracing::info!("drop alerts: spam trap filled in, nothing sent");
+            return message(&state, StatusCode::OK, CHECK_MAIL, "info", false, &shown);
+        }
+        Verdict::TooFast => {
+            drop(conn);
+            let error = match state.i18n.t("contact-error-too-fast", None) {
+                Ok(text) => text,
+                Err(error) => return server_error(&state, &error),
+            };
+            return subscribe_form(
+                &state,
+                &session,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                input.email,
+                error,
+            )
+            .await;
+        }
+    }
     let company = match notify::Company::load(&mut conn).await {
         Ok(company) => company,
         Err(error) => return server_error(&state, &error),
@@ -270,6 +298,10 @@ async fn subscribe(
     )
     .await;
     match result {
+        Ok(Subscribed::CapReached) => {
+            tracing::warn!("drop alerts: confirmation email cap reached, nothing sent");
+            message(&state, StatusCode::OK, CHECK_MAIL, "info", false, &shown)
+        }
         Ok(_) => message(&state, StatusCode::OK, CHECK_MAIL, "info", false, &shown),
         Err(SubscriberError::Address) => {
             let error = match state.i18n.t("alerts-email-error", None) {
