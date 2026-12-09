@@ -49,6 +49,43 @@ pub struct SendReport {
     pub failed: u32,
 }
 
+/// How many confirmation emails the shop queues per [`CONFIRMATION_WINDOW`], drop-alert
+/// sign-ups and bread votes together. These go to whatever address a visitor types, so
+/// the cap bounds what one visitor can make the shop send to strangers.
+pub const CONFIRMATIONS_PER_WINDOW: i64 = 100;
+pub const CONFIRMATION_WINDOW: SignedDuration = SignedDuration::from_hours(1);
+/// Unique among the advisory lock keys the crates use.
+const CONFIRMATION_LOCK: i64 = 0x6276_775f_636f_6e66;
+
+/// Whether one more confirmation email fits under [`CONFIRMATIONS_PER_WINDOW`] now. Call it
+/// in the transaction that queues the email: it takes a lock that lasts until that
+/// transaction ends, so sign-ups at the same moment count each other.
+///
+/// # Errors
+/// When the database cannot be read.
+pub(crate) async fn confirmation_fits(
+    tx: &mut PgConnection,
+    clock: &dyn Clock,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(CONFIRMATION_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let now = clock.now();
+    let since = now.checked_sub(CONFIRMATION_WINDOW).unwrap_or(now);
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_outbox
+        WHERE kind IN ($1, $2)
+            AND created_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'",
+    )
+    .bind(EmailKind::SubscriptionConfirmation.as_str())
+    .bind(EmailKind::VoteConfirmation.as_str())
+    .bind(db::time::to_micros(since))
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(queued < CONFIRMATIONS_PER_WINDOW)
+}
+
 /// Queues an email. Call it inside the transaction of the change the email reports, so
 /// both commit or neither does. With a `dedupe_key` that is already queued, nothing is
 /// added and the result is `None`.

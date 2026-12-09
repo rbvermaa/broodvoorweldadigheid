@@ -142,7 +142,7 @@ pub struct Ballot<'a> {
 }
 
 /// What a vote did. A visitor who is not signed in sees the same answer for
-/// `ConfirmationQueued`, `RecentlySent` and `AlreadyVoted`, so nobody learns whether an
+/// `ConfirmationQueued`, `RecentlySent`, `CapReached` and `AlreadyVoted`, so nobody learns whether an
 /// address voted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Voted {
@@ -152,6 +152,9 @@ pub enum Voted {
     AlreadyVoted,
     /// Counted at once: the address was proven by signing in.
     Counted,
+    /// The shop already queued [`outbox::CONFIRMATIONS_PER_WINDOW`] confirmation emails in the
+    /// last [`outbox::CONFIRMATION_WINDOW`]. Nothing is stored and nothing is sent.
+    CapReached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -608,6 +611,9 @@ pub async fn vote(
     let recent = now.checked_sub(RESEND_AFTER).map_or(0, micros);
     if row.sent_at_us.is_some_and(|sent| sent > recent) {
         return Ok(Voted::RecentlySent);
+    }
+    if !outbox::confirmation_fits(&mut tx, clock).await? {
+        return Ok(Voted::CapReached);
     }
     let (token, hash) = new_token();
     let expires = now
