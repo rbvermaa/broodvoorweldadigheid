@@ -215,6 +215,7 @@ async fn product(pool: &PgPool, name: &str, approved: bool) -> ProductId {
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-11-01T10:00:00Z')
          INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
             allergens_approved_by, allergens_approved_at)
@@ -328,6 +329,72 @@ async fn a_complete_drop_shows_one_calm_line_and_a_prominent_open_action(pool: P
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_owner_can_inspect_mail_and_backup_health(pool: PgPool) {
+    let app = app(pool);
+    let owner = client(&app, "Owner", Role::Owner).await;
+    let counter = client(&app, "Counter", Role::Counter).await;
+    owner.get("/staff").await.shows("/staff/operations");
+    owner
+        .get("/staff/operations")
+        .await
+        .shows(&english("ops-backup-unknown"));
+    assert_eq!(
+        counter.get("/staff/operations").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        counter.post("/staff/operations/mail/1").await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn company_details_are_required_for_online_opening(pool: PgPool) {
+    let app = app(pool.clone());
+    let day = planned(&pool, None).await;
+    let loaf = product(&pool, "Desem", true).await;
+    on_range(&pool, day, loaf, Some(10)).await;
+    sqlx::query("UPDATE company SET kvk = NULL, address = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let owner = client(&app, "Owner", Role::Owner).await;
+    let baker = client(&app, "Baker", Role::Baker).await;
+    let open = format!("{}/open", path(day));
+    assert_eq!(owner.post(&open).await.status, StatusCode::CONFLICT);
+    owner
+        .get(&path(day))
+        .await
+        .shows("/staff/settings#veld-address");
+    let field = "/staff/settings/veld/kvk";
+    assert_eq!(
+        baker.htmx_form(field, "kvk=12345678").await.status,
+        StatusCode::FORBIDDEN
+    );
+    for bad in ["1234", "1234567x", "123456789"] {
+        assert_eq!(
+            owner.htmx_form(field, &format!("kvk={bad}")).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        owner.htmx_form(field, "kvk=01234567").await.status,
+        StatusCode::OK
+    );
+    owner.get("/staff/settings").await.shows("01234567");
+    assert_eq!(owner.post(&open).await.status, StatusCode::CONFLICT);
+    assert_eq!(
+        owner
+            .htmx_form("/staff/settings/veld/address", "address=Teststraat+1")
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(baker.post(&open).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(status(&pool, day).await, BakeDayStatus::Open);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn opening_an_unready_drop_shows_the_same_lines(pool: PgPool) {
     let app = app(pool.clone());
     let day = planned(&pool, None).await;
@@ -419,6 +486,14 @@ async fn vandaag_names_a_drop_due_within_a_week_that_is_not_ready(pool: PgPool) 
     home.shows(&format!("href=\"{}#klaar\"", path(soon)));
     home.lacks(&format!("href=\"{}#klaar\"", path(later)));
     home.shows(&english("vandaag-not-ready-link"));
+    sqlx::query("UPDATE bake_day SET opens_at='2026-12-01T09:00:00Z' WHERE id=$1")
+        .bind(later.get())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let missed = baker.get("/staff").await;
+    missed.shows(&english("vandaag-missed"));
+    missed.shows(&format!("href=\"{}#klaar\"", path(later)));
 
     let bread = product(&pool, "Desem", true).await;
     on_range(&pool, soon, bread, Some(10)).await;

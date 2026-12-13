@@ -59,6 +59,11 @@ pub fn must_line(
 ) -> Line {
     let on_page = |anchor: &str| format!("{}#{anchor}", day_path(day.id));
     let (text, href, link) = match item {
+        MustFix::CompanyDetailsMissing => (
+            t(state, "ready-company"),
+            format!("{}#veld-address", super::settings::PATH),
+            "ready-link-company",
+        ),
         MustFix::NoPickupSlot => (
             t(state, "day-error-no-pickup-slot"),
             on_page("ophaalmomenten"),
@@ -179,11 +184,18 @@ pub fn card(
     day: &BakeDay,
     names: &BTreeMap<ProductId, String>,
     readiness: &Readiness,
+    can_manage_company: bool,
 ) -> Card {
     let must: Vec<Line> = readiness
         .must_fix
         .iter()
-        .map(|&item| must_line(state, day, names, item))
+        .map(|&item| {
+            let mut line = must_line(state, day, names, item);
+            if item == MustFix::CompanyDetailsMissing && !can_manage_company {
+                line.href.clear();
+            }
+            line
+        })
         .collect();
     let look: Vec<Line> = readiness
         .worth_a_look
