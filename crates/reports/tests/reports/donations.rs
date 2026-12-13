@@ -77,6 +77,49 @@ async fn drops_and_charities_report_the_same_money(mut conn: PoolConnection<Post
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn results_exclude_regular_and_cancelled_drops(mut conn: PoolConnection<Postgres>) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let food = charity(&mut conn, "Voedselbank").await;
+    let regular = drop_on(&mut conn, &clock, "2026-10-24", None).await;
+    let campaign = drop_on(&mut conn, &clock, "2026-10-31", Some(food)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    for day in [&regular, &campaign] {
+        sell(&mut conn, day, &[bread]).await;
+        paid_order(&mut conn, &clock, day, &[(bread, 1, None)]).await;
+        bakedays::days::close(&mut conn, &clock, day.day, Actor::System("test"))
+            .await
+            .unwrap();
+    }
+    let actor = Actor::Staff(domain::StaffUserId::new(1));
+    assert!(matches!(
+        reports::public::set_result(&mut conn, &clock, actor, regular.day, true).await,
+        Err(reports::Error::NotFound)
+    ));
+    reports::public::set_result(&mut conn, &clock, actor, campaign.day, true)
+        .await
+        .unwrap();
+    let page = reports::public::donations(&mut conn).await.unwrap();
+    assert_eq!(page.drops.len(), 1);
+    assert!(page.drops[0].published);
+    sqlx::query("UPDATE bake_day SET status='cancelled', cancel_message='Ziek' WHERE id = $1")
+        .bind(campaign.day.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        reports::public::donations(&mut conn)
+            .await
+            .unwrap()
+            .drops
+            .is_empty()
+    );
+    assert!(matches!(
+        reports::public::set_result(&mut conn, &clock, actor, campaign.day, true).await,
+        Err(reports::Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_public_totals_are_the_owner_reports_minus_requested_refunds(
     mut conn: PoolConnection<Postgres>,
 ) {

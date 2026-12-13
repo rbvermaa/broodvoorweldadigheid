@@ -64,6 +64,7 @@ async fn qualifying(
                 AND (a.after ->> 'customer_id')::bigint = c.id)
             AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE lower(s.email) = lower(c.email)
                 AND s.confirmed_at IS NOT NULL AND s.unsubscribed_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM waitlist w WHERE lower(w.email) = lower(c.email))
         ORDER BY c.id
         LIMIT $2"#,
         to_micros(cutoff),
@@ -97,18 +98,18 @@ pub async fn erase_unpaid_only(
     )
     .fetch_optional(&mut *tx)
     .await?;
-    sqlx::query!(
-        r#"SELECT a.id FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
-        WHERE o.customer_id = $1 ORDER BY a.id FOR UPDATE OF a"#,
-        customer.get(),
-    )
-    .fetch_all(&mut *tx)
-    .await?;
     // Payment writers lock the order, not the customer: with the orders locked, a payment
     // that came in meanwhile is seen by the check below.
     sqlx::query!(
         r#"SELECT id FROM "order" WHERE customer_id = $1 ORDER BY id FOR UPDATE"#,
         customer.get()
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"SELECT a.id FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
+        WHERE o.customer_id = $1 ORDER BY a.id FOR UPDATE OF a"#,
+        customer.get(),
     )
     .fetch_all(&mut *tx)
     .await?;

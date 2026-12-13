@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::{BakeDayId, CharityId, Money, OrderId};
+use db::audit::{self, Actor, Entry};
+use domain::{BakeDayId, CharityId, Clock, Money, OrderId};
 use jiff::civil::Date;
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 
-use crate::donations::{per_charity, per_drop};
+use crate::donations::{CharityDonations, DropDonations, per_charity, per_drop};
 use crate::facts::{self, AllocationStatus, DonationFact};
 use crate::{Error, Granularity, Period};
 
@@ -29,6 +30,16 @@ pub struct PublicDrop {
     pub bake_day_id: BakeDayId,
     pub date: Date,
     pub charity: CharityId,
+    pub amount: Amount,
+    pub published: bool,
+    pub transferred: Amount,
+    pub recipients: Vec<Recipient>,
+    pub breads: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    pub charity: Option<CharityId>,
     pub amount: Amount,
 }
 
@@ -54,20 +65,97 @@ pub struct PublicDonations {
 /// # Errors
 /// [`Error::Db`], [`Error::Corrupt`] or [`Error::Money`].
 pub async fn donations(conn: &mut PgConnection) -> Result<PublicDonations, Error> {
-    let closed: BTreeSet<BakeDayId> = sqlx::query_scalar!(
-        "SELECT id FROM bake_day WHERE status IN ('closed', 'done') AND charity_id IS NOT NULL"
+    let closed: BTreeMap<BakeDayId, bool> = sqlx::query!(
+        "SELECT id, result_published FROM bake_day WHERE status IN ('closed', 'done') AND charity_id IS NOT NULL"
     )
     .fetch_all(&mut *conn)
     .await?
     .into_iter()
-    .map(BakeDayId::new)
+    .map(|r| (BakeDayId::new(r.id),r.result_published))
     .collect();
-    let facts: Vec<DonationFact> = facts::donations(conn, None, None)
+    let facts: Vec<DonationFact> = facts::donations(&mut *conn, None, None)
         .await?
         .into_iter()
-        .filter(|f| closed.contains(&f.bake_day_id))
+        .filter(|f| closed.contains_key(&f.bake_day_id))
         .collect();
-    summarize(&facts)
+    let mut totals = summarize(&facts)?;
+    let mut visible = BTreeSet::new();
+    for d in &mut totals.drops {
+        d.published = closed[&d.bake_day_id];
+        if d.published && d.amount != Amount::Hidden {
+            visible.insert(d.bake_day_id);
+        }
+    }
+    let orders: Vec<i64> = facts
+        .iter()
+        .filter(|f| {
+            visible.contains(&f.bake_day_id) && f.refunded == Money::ZERO && f.amount > Money::ZERO
+        })
+        .map(|f| f.order_id.get())
+        .collect();
+    if !orders.is_empty() {
+        let counts = sqlx::query!(
+            r#"SELECT o.bake_day_id, SUM(l.qty)::bigint AS "breads!"
+            FROM "order" o JOIN order_line l ON l.order_id = o.id
+            JOIN product p ON p.id = l.product_id
+            WHERE o.id = ANY($1)
+            GROUP BY o.bake_day_id
+            HAVING COUNT(DISTINCT o.id) >= $2 AND bool_and(p.sliceable OR EXISTS (
+                SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'loaf'))"#,
+            &orders,
+            i64::try_from(MIN_ORDERS).unwrap_or(i64::MAX)
+        )
+        .fetch_all(conn)
+        .await?;
+        for count in counts {
+            if let Some(d) = totals
+                .drops
+                .iter_mut()
+                .find(|d| d.bake_day_id.get() == count.bake_day_id)
+            {
+                d.breads = Some(count.breads);
+            }
+        }
+    }
+    Ok(totals)
+}
+
+/// # Errors
+/// Rejects a missing, open, cancelled or non-charity drop.
+pub async fn set_result(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    actor: Actor,
+    day: BakeDayId,
+    published: bool,
+) -> Result<(), Error> {
+    let mut tx = conn.begin().await?;
+    let changed = sqlx::query!(
+        "UPDATE bake_day SET result_published = $2 WHERE id = $1 AND charity_id IS NOT NULL
+            AND status IN ('closed','done')",
+        day.get(),
+        published
+    )
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(Error::NotFound);
+    }
+    audit::record(
+        &mut tx,
+        &Entry {
+            entity: "bake_day",
+            entity_id: day.get(),
+            action: "publish_result",
+            before: None,
+            after: Some(serde_json::json!({"published": published})),
+            actor,
+            at: clock.now(),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 fn is_saved(fact: &DonationFact) -> bool {
@@ -137,17 +225,21 @@ fn reveals(orders: &[usize], sums: &[Sum], shown: &[bool]) -> Option<usize> {
 /// is hidden too.
 fn suppress(orders: &[usize], sums: &[Sum]) -> Vec<bool> {
     let mut shown: Vec<bool> = orders.iter().map(|&n| n >= MIN_ORDERS).collect();
-    while let Some(s) = reveals(orders, sums, &shown) {
+    protect(orders, sums, &mut shown);
+    shown
+}
+
+fn protect(orders: &[usize], sums: &[Sum], shown: &mut [bool]) {
+    while let Some(s) = reveals(orders, sums, shown) {
         let smallest = |cells: &mut dyn Iterator<Item = usize>| {
             cells.filter(|&i| shown[i]).min_by_key(|&i| (orders[i], i))
         };
         let next = smallest(&mut sums[s].members()).or_else(|| smallest(&mut (0..orders.len())));
         let Some(next) = next else {
-            return shown;
+            return;
         };
         shown[next] = false;
     }
-    shown
 }
 
 /// The sums on the page, for cells laid out as: the total, one per drop, one per charity,
@@ -187,6 +279,88 @@ fn amount(shown: bool, money: Money) -> Amount {
     } else {
         Amount::Hidden
     }
+}
+
+#[derive(Default)]
+struct Split {
+    received: BTreeMap<Option<CharityId>, Money>,
+    cells: Vec<usize>,
+    sent: Money,
+    suppress_transfer: bool,
+}
+
+fn split_cells(
+    facts: &[DonationFact],
+    days: &[DropDonations],
+    charities: &[CharityDonations],
+    orders: &mut Vec<usize>,
+    sums: &mut Vec<Sum>,
+    shown: &mut Vec<bool>,
+) -> Result<BTreeMap<BakeDayId, Split>, Error> {
+    let mut drops = BTreeMap::<BakeDayId, Split>::new();
+    for f in facts {
+        let net = f.net()?;
+        let sent = f.settled()?;
+        let d = drops.entry(f.bake_day_id).or_default();
+        if sent > net {
+            d.suppress_transfer = true;
+        }
+        d.sent = d.sent.checked_add(sent)?;
+        if net > Money::ZERO {
+            let received = d.received.entry(f.charity).or_insert(Money::ZERO);
+            *received = received.checked_add(net)?;
+        }
+    }
+    for ((day, _, _), orders) in givers(facts, |f| {
+        Some((f.bake_day_id, f.charity, f.settled_paid > Money::ZERO))
+    })? {
+        if (1..MIN_ORDERS).contains(&orders.len()) {
+            drops.entry(day).or_default().suppress_transfer = true;
+        }
+    }
+    let recipients = givers(facts, |f| Some((f.bake_day_id, f.charity)))?;
+    let mut columns = BTreeMap::<Option<CharityId>, Vec<usize>>::new();
+    let mut withheld = BTreeSet::new();
+    for (i, day) in days.iter().enumerate() {
+        let d = drops.entry(day.bake_day_id).or_default();
+        let head = 1 + i;
+        for &charity in d.received.keys() {
+            let n = recipients[&(day.bake_day_id, charity)].len();
+            let cell = orders.len();
+            d.cells.push(cell);
+            columns.entry(charity).or_default().push(cell);
+            orders.push(n);
+            shown.push(shown[head] && n >= MIN_ORDERS);
+        }
+        // A group of drop totals minus a group of recipient totals can expose a
+        // single redirected gift even when every sum has several unknown parts.
+        if d.cells.len() > 1 && d.cells.iter().any(|&cell| orders[cell] < MIN_ORDERS) {
+            withheld.extend(d.received.keys().copied());
+        }
+        sums.push(Sum {
+            head,
+            parts: d.cells.clone(),
+        });
+    }
+    let first = 1 + days.len();
+    for (i, charity) in charities
+        .iter()
+        .map(|c| Some(c.charity))
+        .chain([None])
+        .enumerate()
+    {
+        if let Some(parts) = columns.remove(&charity) {
+            if withheld.contains(&charity) {
+                shown[first + i] = false;
+            }
+            sums.push(Sum {
+                head: first + i,
+                parts,
+            });
+        }
+    }
+    protect(orders, sums, shown);
+    Ok(drops)
 }
 
 pub(crate) fn summarize(facts: &[DonationFact]) -> Result<PublicDonations, Error> {
@@ -231,22 +405,44 @@ pub(crate) fn summarize(facts: &[DonationFact]) -> Result<PublicDonations, Error
         orders.push(saved_orders);
     }
 
-    let sums = page_sums(
+    let mut sums = page_sums(
         &drops.iter().map(|d| d.charity).collect::<Vec<_>>(),
         &charities.iter().map(|c| c.charity).collect::<Vec<_>>(),
         orders.len(),
     );
-    let shown = suppress(&orders, &sums);
-
+    let mut shown = suppress(&orders, &sums);
+    let mut breakdown = split_cells(
+        &facts,
+        &drops,
+        &charities,
+        &mut orders,
+        &mut sums,
+        &mut shown,
+    )?;
     let mut public_drops = drops
         .iter()
         .enumerate()
         .map(|(i, d)| {
+            let visible = shown[first_drop + i];
+            let split = breakdown.remove(&d.bake_day_id).unwrap_or_default();
+            let safe = visible && split.cells.iter().all(|&index| shown[index]);
             Ok(PublicDrop {
                 bake_day_id: d.bake_day_id,
                 date: d.date,
                 charity: d.charity,
-                amount: amount(shown[first_drop + i], d.net()?),
+                amount: amount(visible, d.net()?),
+                published: false,
+                breads: None,
+                transferred: amount(safe && !split.suppress_transfer, split.sent),
+                recipients: split
+                    .received
+                    .into_iter()
+                    .filter(|_| safe)
+                    .map(|(charity, net)| Recipient {
+                        charity,
+                        amount: Amount::Shown(net),
+                    })
+                    .collect(),
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -296,6 +492,80 @@ mod tests {
             parts: (1..orders.len()).collect(),
         };
         suppress(&orders, &[sum])[1..].to_vec()
+    }
+
+    #[test]
+    fn public_totals_cannot_reveal_one_gift_redirected_between_drops() {
+        let mut facts: Vec<_> = (1..=5).map(|id| on_drop(id, 1, Some(1), 100)).collect();
+        facts.extend((6..=10).map(|id| on_drop(id, 2, Some(2), 200)));
+        facts.push(on_drop(11, 1, Some(2), 777));
+        let totals = summarize(&facts).unwrap();
+        let a = totals.charities[0].amount;
+        let b = totals.charities[1].amount;
+        let second = totals.drops[0].amount;
+        let first = totals.drops[1].amount;
+        assert!(first == Amount::Hidden || a == Amount::Hidden);
+        assert!(second == Amount::Hidden || b == Amount::Hidden);
+        assert!(totals.total == Amount::Hidden || a == Amount::Hidden || second == Amount::Hidden);
+    }
+
+    #[test]
+    fn grouped_drop_and_recipient_totals_cannot_reveal_one_redirected_gift() {
+        let mut facts = Vec::new();
+        let mut id = 0;
+        for day in 1..=4 {
+            for charity in if day <= 2 { [1, 2] } else { [3, 4] } {
+                for _ in 0..3 {
+                    id += 1;
+                    let mut fact = on_drop(id, day, Some(charity), 100 * charity);
+                    fact.drop_charity = Some(CharityId::new(day));
+                    facts.push(fact);
+                }
+            }
+        }
+        facts.push(on_drop(id + 1, 2, Some(3), 777));
+        let totals = summarize(&facts).unwrap();
+        assert_eq!(totals.total, shown(6777));
+        for day in &totals.drops {
+            assert_ne!(day.amount, Amount::Hidden);
+            assert!(day.recipients.is_empty());
+            assert_eq!(day.transferred, Amount::Hidden);
+        }
+        assert!(totals.charities.iter().all(|c| c.amount == Amount::Hidden));
+    }
+
+    #[test]
+    fn result_breakdown_requires_five_in_each_recipient_and_transfer_group() {
+        let mut facts: Vec<_> = (1..=15)
+            .map(|id| {
+                on_drop(
+                    id,
+                    1,
+                    match id {
+                        1..=5 => Some(1),
+                        6..=10 => Some(2),
+                        _ => None,
+                    },
+                    100,
+                )
+            })
+            .collect();
+        for f in &mut facts[..5] {
+            f.settled_paid = f.amount;
+            f.status = AllocationStatus::Transferred;
+        }
+        let result = summarize(&facts).unwrap().drops.remove(0);
+        assert_eq!(result.transferred, shown(500));
+        assert_eq!(result.recipients.len(), 3);
+        assert_eq!(result.recipients[0].charity, None);
+        assert_eq!(result.recipients[0].amount, shown(500));
+        facts[4].settled_paid = Money::ZERO;
+        facts[4].status = AllocationStatus::Earmarked;
+        let result = summarize(&facts).unwrap().drops.remove(0);
+        assert_eq!(result.transferred, Amount::Hidden);
+        facts.push(on_drop(16, 2, Some(1), 700));
+        let result = summarize(&facts).unwrap().drops.remove(1);
+        assert!(result.recipients.iter().all(|r| r.amount == Amount::Hidden));
     }
 
     #[test]

@@ -34,6 +34,17 @@ pub struct CustomerData {
     pub drop_alerts: Option<DropAlertsRecord>,
     /// Bread votes cast with the same address (F9b), filled in by the caller.
     pub votes: Vec<VoteRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waitlist: Vec<WaitlistRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WaitlistRecord {
+    pub bake_day: String,
+    pub product: String,
+    pub signed_up_at: String,
+    pub confirmed_at: Option<String>,
+    pub notified_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -94,9 +105,52 @@ pub struct PaymentRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DonationRecord {
     pub amount_cents: i64,
+    pub refunded_cents: i64,
+    pub transferred_cents: i64,
     pub status: String,
     pub charity: Option<String>,
     pub choose_by: Option<String>,
+}
+
+pub struct Contribution {
+    order_id: i64,
+    pub number: OrderNumber,
+    pub donation: DonationRecord,
+}
+
+/// # Errors
+/// Returns an error when the customer's own donation history cannot be read.
+pub async fn contributions(
+    conn: &mut PgConnection,
+    customer: CustomerId,
+) -> Result<Vec<Contribution>, Error> {
+    sqlx::query!(
+        r#"SELECT a.order_id, o.number_year, o.number_seq, a.amount_cents, a.status, c.name AS "charity?",
+            (extract(epoch FROM a.choose_by) * 1000000)::bigint AS choose_by_us,
+            LEAST(a.amount_cents, COALESCE(r.amount_cents, (SELECT SUM(payment_refunded_cents(p.id))
+                FROM payment p WHERE p.order_id = a.order_id AND p.status = 'paid' AND NOT p.refund_due), 0))::bigint AS "refunded!",
+            COALESCE((SELECT SUM(t.paid_cents - t.refunded_cents) FROM charity_transfer_allocation t
+                WHERE t.allocation_id = a.id), 0)::bigint AS "transferred!"
+        FROM donation_allocation a
+        JOIN "order" o ON o.id = a.order_id
+        JOIN customer u ON u.id = o.customer_id AND u.erased_at IS NULL
+        LEFT JOIN charity c ON c.id = a.charity_id
+        LEFT JOIN charity_invoice_refund r ON r.order_id = a.order_id
+        WHERE o.customer_id = $1
+        ORDER BY a.id DESC"#,
+        customer.get()
+    ).fetch_all(conn).await?.into_iter().map(|row| Ok(Contribution {
+        order_id: row.order_id,
+        number: OrderNumber { year: row.number_year, seq: row.number_seq },
+        donation: DonationRecord {
+            amount_cents: row.amount_cents,
+            refunded_cents: row.refunded,
+            transferred_cents: row.transferred,
+            charity: row.charity,
+            status: row.status,
+            choose_by: maybe_time(row.choose_by_us)?,
+        },
+    })).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -211,18 +265,7 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
     )
     .fetch_all(&mut *conn)
     .await?;
-    let donations = sqlx::query!(
-        r#"SELECT a.order_id, a.amount_cents, a.status, c.name AS "charity?",
-            (extract(epoch FROM a.choose_by) * 1000000)::bigint AS choose_by_us
-        FROM donation_allocation a
-        JOIN "order" o ON o.id = a.order_id
-        LEFT JOIN charity c ON c.id = a.charity_id
-        WHERE o.customer_id = $1
-        ORDER BY a.id"#,
-        id,
-    )
-    .fetch_all(&mut *conn)
-    .await?;
+    let donations = contributions(conn, customer).await?;
     let mut orders = Vec::new();
     for row in sqlx::query!(
         r#"SELECT o.id, o.number_year, o.number_seq, d.date::text AS "bake_day!", o.status,
@@ -280,15 +323,8 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
             donations: donations
                 .iter()
                 .filter(|a| a.order_id == row.id)
-                .map(|a| {
-                    Ok(DonationRecord {
-                        amount_cents: a.amount_cents,
-                        status: a.status.clone(),
-                        charity: a.charity.clone(),
-                        choose_by: maybe_time(a.choose_by_us)?,
-                    })
-                })
-                .collect::<Result<_, Error>>()?,
+                .map(|a| a.donation.clone())
+                .collect(),
         });
     }
     let logins = sqlx::query!(
@@ -325,6 +361,29 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
         })
     })
     .collect::<Result<_, Error>>()?;
+    let waitlist = sqlx::query!(
+        r#"SELECT d.date - date 'epoch' AS "date!", p.name_nl,
+            (extract(epoch FROM w.created_at) * 1000000)::bigint AS "created!",
+            (extract(epoch FROM w.confirmed_at) * 1000000)::bigint AS confirmed,
+            (extract(epoch FROM e.sent_at) * 1000000)::bigint AS notified
+        FROM waitlist w JOIN bake_day d ON d.id = w.bake_day_id
+        JOIN product p ON p.id = w.product_id LEFT JOIN email_outbox e ON e.id = w.notice_id
+        WHERE lower(w.email) = lower($1) ORDER BY w.id"#,
+        profile.email
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(WaitlistRecord {
+            bake_day: db::time::from_epoch_days(row.date)?.to_string(),
+            product: row.name_nl,
+            signed_up_at: time(row.created)?,
+            confirmed_at: maybe_time(row.confirmed)?,
+            notified_at: maybe_time(row.notified)?,
+        })
+    })
+    .collect::<Result<_, Error>>()?;
     Ok(CustomerData {
         customer: Profile {
             email: profile.email,
@@ -339,6 +398,7 @@ pub async fn export(conn: &mut PgConnection, customer: CustomerId) -> Result<Cus
         login_links,
         drop_alerts: None,
         votes: Vec::new(),
+        waitlist,
     })
 }
 
@@ -410,17 +470,15 @@ pub async fn erase(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::NotFound)?;
-    // Allocations before orders, the order `donations::choose` takes them in; with the
-    // orders locked, a pickup undone meanwhile is seen by the check below.
     sqlx::query!(
-        r#"SELECT a.id FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
-        WHERE o.customer_id = $1 ORDER BY a.id FOR UPDATE OF a"#,
+        r#"SELECT id FROM "order" WHERE customer_id = $1 ORDER BY id FOR UPDATE"#,
         id,
     )
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query!(
-        r#"SELECT id FROM "order" WHERE customer_id = $1 ORDER BY id FOR UPDATE"#,
+        r#"SELECT a.id FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
+        WHERE o.customer_id = $1 ORDER BY a.id FOR UPDATE OF a"#,
         id,
     )
     .fetch_all(&mut *tx)
@@ -480,6 +538,9 @@ pub async fn erase(
     )
     .execute(&mut *tx)
     .await?;
+    sqlx::query!("DELETE FROM waitlist WHERE lower(email) = lower($1)", email)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query!("DELETE FROM customer_login_link WHERE customer_id = $1", id)
         .execute(&mut *tx)
         .await?;
