@@ -13,6 +13,10 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, PaymentEr
 /// A webhook only names a payment; call [`PaymentProvider::get_payment`] and act on
 /// what it returns, never on the webhook itself.
 pub trait PaymentProvider: Send + Sync {
+    fn payment_methods(&self, _amount: Money) -> ProviderFuture<'_, Vec<PaymentMethod>> {
+        Box::pin(async { Err(PaymentError::NotConfigured("payment methods".into())) })
+    }
+
     fn create_payment<'a>(&'a self, request: &'a NewPayment) -> ProviderFuture<'a, CreatedPayment>;
 
     fn get_payment<'a>(&'a self, id: &'a ProviderPaymentId) -> ProviderFuture<'a, PaymentSnapshot>;

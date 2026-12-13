@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use bakedays::OrderSource;
 use db::time::to_micros;
-use domain::{BakeDayId, Clock, ProductId};
+use domain::{BakeDayId, Clock, OrderId, ProductId};
 use sqlx::PgConnection;
 
 /// The orders that take capacity, for bakedays (ADR 0008, ADR 0012): paid, confirmed or
@@ -10,12 +10,22 @@ use sqlx::PgConnection;
 #[derive(Clone, Copy)]
 pub struct Orders<'a> {
     clock: &'a dyn Clock,
+    replaces: Option<OrderId>,
 }
 
 impl<'a> Orders<'a> {
     #[must_use]
     pub const fn new(clock: &'a dyn Clock) -> Self {
-        Self { clock }
+        Self {
+            clock,
+            replaces: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn excluding_hold(mut self, order: Option<OrderId>) -> Self {
+        self.replaces = order;
+        self
     }
 }
 
@@ -36,10 +46,13 @@ impl OrderSource for Orders<'_> {
             WHERE o.bake_day_id = $1
                 AND (o.status IN ('paid', 'confirmed', 'picked_up')
                     OR (o.status = 'pending_payment'
+                        AND (o.id IS DISTINCT FROM $3 OR EXISTS (
+                            SELECT 1 FROM payment p WHERE p.order_id = o.id AND p.status IN ('paid', 'authorized')))
                         AND o.hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))
             GROUP BY l.product_id"#,
             day.get(),
             now,
+            self.replaces.map(OrderId::get),
         )
         .fetch_all(conn)
         .await?

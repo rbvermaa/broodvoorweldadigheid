@@ -3,8 +3,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use domain::{
     CreatedPayment, CreatedRefund, FeeCursor, FeeKind, FeePage, IdempotencyKey, Money, NewPayment,
-    PaymentError, PaymentFee, PaymentProvider, PaymentSnapshot, PaymentStatus, ProviderFuture,
-    ProviderPaymentId, ProviderRefundId, RefundRequest, RefundStatus,
+    PaymentError, PaymentFee, PaymentMethod, PaymentProvider, PaymentSnapshot, PaymentStatus,
+    ProviderFuture, ProviderPaymentId, ProviderRefundId, RefundRequest, RefundStatus,
 };
 
 /// An in-memory payment provider with deterministic ids (`tr_fake1`, `re_fake1`, …).
@@ -19,6 +19,9 @@ pub struct FakePaymentProvider {
 #[derive(Debug, Default)]
 struct State {
     down: bool,
+    methods: Option<Vec<PaymentMethod>>,
+    lose_payment_answer: bool,
+    reject_payment: bool,
     refuse_refunds: bool,
     lose_refund_answer: bool,
     next_payment: u64,
@@ -60,6 +63,18 @@ impl FakePaymentProvider {
     /// While down, every call fails with [`PaymentError::Unavailable`].
     pub fn set_down(&self, down: bool) {
         self.state().down = down;
+    }
+
+    pub fn set_methods(&self, methods: Vec<PaymentMethod>) {
+        self.state().methods = Some(methods);
+    }
+
+    pub fn lose_next_payment_answer(&self) {
+        self.state().lose_payment_answer = true;
+    }
+
+    pub fn reject_next_payment(&self) {
+        self.state().reject_payment = true;
     }
 
     /// # Panics
@@ -171,6 +186,9 @@ impl FakePaymentProvider {
             }
         }
         check_description(&request.description)?;
+        if std::mem::take(&mut state.reject_payment) {
+            return Err(rejected("method", "Payment method unavailable"));
+        }
         if request.amount <= Money::ZERO {
             return Err(rejected("amount", "The amount must be positive"));
         }
@@ -198,6 +216,9 @@ impl FakePaymentProvider {
             state
                 .payment_replays
                 .insert(key.clone(), (request.clone(), created.clone()));
+        }
+        if std::mem::take(&mut state.lose_payment_answer) {
+            return Err(PaymentError::Unavailable("lost answer".into()));
         }
         Ok(created)
     }
@@ -317,6 +338,19 @@ fn rejected(field: &str, detail: &str) -> PaymentError {
 }
 
 impl PaymentProvider for FakePaymentProvider {
+    fn payment_methods(&self, _amount: Money) -> ProviderFuture<'_, Vec<PaymentMethod>> {
+        Box::pin(async {
+            let state = self.state();
+            if state.down {
+                return Err(PaymentError::Unavailable("offline".into()));
+            }
+            Ok(state
+                .methods
+                .clone()
+                .unwrap_or_else(|| PaymentMethod::ALL.to_vec()))
+        })
+    }
+
     fn create_payment<'a>(&'a self, request: &'a NewPayment) -> ProviderFuture<'a, CreatedPayment> {
         let result = self.create(request);
         Box::pin(async move { result })

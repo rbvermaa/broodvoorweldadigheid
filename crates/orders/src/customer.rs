@@ -5,7 +5,7 @@ use sqlx::PgConnection;
 
 use crate::Error;
 
-const MAX_EMAIL_LEN: usize = 254;
+pub const MAX_EMAIL_LEN: usize = 254;
 const MAX_NAME_LEN: usize = 200;
 const MAX_PHONE_LEN: usize = 40;
 
