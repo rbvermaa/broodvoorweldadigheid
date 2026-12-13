@@ -119,8 +119,8 @@ newsletter and its unsubscribe link are MailerLite's.
 
 - [ ] **to do** Look at the Lettermint dashboard every few days: bounces and spam
   complaints should stay near zero.
-- [ ] **to do** Check that no mail is stuck. The back office has no outbox page yet, so ask
-  the database:
+- [ ] **to do** Check mail and backup status at `/staff/operations`. Resolve missing or
+  failed confirmations there. For details of other mail types, run
 
       docker compose --file deploy/compose.yaml --project-name bvw exec postgres \
         psql -U postgres -c "SELECT status, kind, count(*) FROM email_outbox GROUP BY status, kind ORDER BY 1, 2"
@@ -266,6 +266,5 @@ are lost, the next `make up` makes new ones and the migrate job sets the new pas
 | Question | Default if nothing is decided |
 |---|---|
 | Add a `rua` address to DMARC? | No reports |
-| An outbox page in the back office? | The database query above |
 | Serve `www.broodvoorweldadigheid.nl` too (redirect to the bare domain)? | Not served: the address does not answer |
 | Approve the privacy page (`/privacy`, `privacy-page-*` in `locales/nl/site.ftl`)? It is a draft. Fill in the company address and KvK number on `/staff/settings`: the page shows them only once filled in. Once the live host and the off-site backup are chosen, name them on the page if either is a hosted service | The draft goes live, without address and KvK number |

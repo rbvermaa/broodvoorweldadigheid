@@ -60,6 +60,27 @@ pub async fn contact(conn: &mut PgConnection) -> Result<CompanyContact, Error> {
     })
 }
 
+#[must_use]
+pub fn valid_kvk(value: &str) -> bool {
+    value.len() == 8 && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// # Errors
+/// [`Error::Invalid`] for anything other than eight digits, or [`Error::Db`].
+pub async fn set_kvk(conn: &mut PgConnection, value: &str) -> Result<(), Error> {
+    let value = value.trim();
+    if !valid_kvk(value) {
+        return Err(Error::Invalid("kvk"));
+    }
+    let updated = sqlx::query!("UPDATE company SET kvk = $1", value)
+        .execute(conn)
+        .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::Corrupt("no company row".to_owned()));
+    }
+    Ok(())
+}
+
 /// The kitchen-wide "may contain traces of" list (F10, ADR 0038): allergens used in the
 /// kitchen that may end up in any product. Customers see it only once it is approved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -220,6 +241,59 @@ pub async fn set_public_donations(conn: &mut PgConnection, on: bool) -> Result<(
     if updated.rows_affected() == 0 {
         return Err(Error::Corrupt("no company row".to_owned()));
     }
+    Ok(())
+}
+
+/// # Errors
+/// A database error or missing company row.
+pub async fn pickup_changes(conn: &mut PgConnection) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!("SELECT pickup_changes FROM company")
+        .fetch_one(conn)
+        .await?)
+}
+
+/// # Errors
+/// A database error or missing company row.
+pub async fn set_pickup_changes(conn: &mut PgConnection, on: bool) -> Result<(), Error> {
+    sqlx::query_scalar!(
+        "UPDATE company SET pickup_changes = $1 RETURNING pickup_changes",
+        on
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(())
+}
+
+/// # Errors
+/// A database error or missing company row.
+pub async fn waitlist_enabled(conn: &mut PgConnection) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!("SELECT waitlist_enabled FROM company")
+        .fetch_one(conn)
+        .await?)
+}
+
+/// # Errors
+/// A database error or missing company row.
+pub async fn set_waitlist_enabled(conn: &mut PgConnection, on: bool) -> Result<(), Error> {
+    let mut tx = conn.begin().await?;
+    sqlx::query_scalar!(
+        "UPDATE company SET waitlist_enabled = $1 RETURNING waitlist_enabled",
+        on
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !on {
+        sqlx::query!(
+            "DELETE FROM email_outbox WHERE status = 'pending'
+                AND kind IN ('waitlist_confirmation', 'waitlist_notice')"
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("DELETE FROM waitlist")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

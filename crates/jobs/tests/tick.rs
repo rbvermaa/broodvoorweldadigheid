@@ -53,6 +53,7 @@ async fn bread_on(conn: &mut PgConnection, day: &BakeDay) {
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-10-01T10:00:00Z')
         INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
             allergens_approved_by, allergens_approved_at)
@@ -386,6 +387,16 @@ async fn a_day_not_ready_to_open_is_refused_until_it_is(mut conn: PoolConnection
     assert_eq!(status(&mut conn, &day).await, BakeDayStatus::Draft);
 
     bread_on(&mut conn, &day).await;
+    sqlx::query("UPDATE company SET kvk = NULL")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let report = tick_at(&mut conn, &clock, "2026-10-26T08:00:30Z").await;
+    assert_eq!(report.refused, [day.id]);
+    sqlx::query("UPDATE company SET kvk = '12345678'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     let report = tick_at(&mut conn, &clock, "2026-10-26T08:01:00Z").await;
     assert_eq!(report.opened, [day.id]);
     assert_eq!(status(&mut conn, &day).await, BakeDayStatus::Open);

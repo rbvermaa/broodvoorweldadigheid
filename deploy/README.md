@@ -211,12 +211,9 @@ sends one test email the same way. A real relay with a login, the `BVW_SMTP_*` v
 and the go-live checks are in [docs/go-live.md](../docs/go-live.md). Replies from customers go to
 `BVW_CONTACT_EMAIL` (ADR 0068). The mail variables can live in `deploy/.env`.
 
-Order emails need the
-company's address and KvK number, which have no form yet; until they are set, payments
-go through without an email and the server logs why. For the local stack:
-
-    docker compose --file deploy/compose.yaml --project-name bvw exec postgres \
-      psql -U postgres -c "UPDATE company SET address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678'"
+Before opening a Bread Drop online, enter the bakery address and KvK number as the owner
+at `/staff/settings`. Check `/staff/operations` for orders missing confirmation mail and
+the last completed backup. Retry a failed confirmation after correcting the cause.
 
 ## Recipe import (F20)
 

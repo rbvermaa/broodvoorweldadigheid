@@ -19,6 +19,7 @@ pub enum MustFix {
     NothingToOrder,
     /// The kitchen-wide may-contain list is not approved, so no checkout goes through.
     KitchenListNotApproved,
+    CompanyDetailsMissing,
     AllergensNotApproved(ProductId),
 }
 
@@ -65,6 +66,7 @@ pub struct Facts {
     pub has_charity: bool,
     pub has_slots: bool,
     pub kitchen_approved: bool,
+    pub company_complete: bool,
     pub range: Vec<RangeFacts>,
 }
 
@@ -106,6 +108,9 @@ pub fn check(facts: &Facts, now: Timestamp) -> Readiness {
     if !facts.kitchen_approved {
         must_fix.push(MustFix::KitchenListNotApproved);
     }
+    if !facts.company_complete {
+        must_fix.push(MustFix::CompanyDetailsMissing);
+    }
     if !facts.has_charity {
         worth_a_look.push(WorthALook::NoCharity);
     }
@@ -146,11 +151,17 @@ pub async fn facts(conn: &mut PgConnection, day: &BakeDay) -> Result<Facts, Erro
     let has_slots = days::has_slots(conn, day.id).await?;
     let range = range_facts(conn, day.id).await?;
     let kitchen = catalog::company::lock_kitchen_may_contain(conn).await?;
+    let contact = catalog::company::contact(conn).await?;
     Ok(Facts {
         cutoff_at: day.cutoff_at,
         has_charity: day.charity_id.is_some(),
         has_slots,
         kitchen_approved: kitchen.approval.is_some(),
+        company_complete: contact.address.is_some()
+            && contact
+                .kvk
+                .as_deref()
+                .is_some_and(catalog::company::valid_kvk),
         range,
     })
 }
@@ -238,6 +249,7 @@ mod tests {
             has_charity: true,
             has_slots: true,
             kitchen_approved: true,
+            company_complete: true,
             range: vec![bread()],
         }
     }
