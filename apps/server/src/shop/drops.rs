@@ -242,6 +242,38 @@ pub async fn ical(State(state): State<AppState>) -> Response {
     }
 }
 
+pub async fn photo(
+    State(state): State<AppState>,
+    Path((day, product, kind, size)): Path<(i64, i64, String, String)>,
+) -> Response {
+    let missing = || pages::error(&state, StatusCode::NOT_FOUND);
+    let Some(kind) = catalog::showcase::Kind::parse(&kind) else {
+        return missing();
+    };
+    let mut conn = match state.pool.acquire().await {
+        Ok(conn) => conn,
+        Err(err) => return server_error(&state, "no database connection", &err),
+    };
+    let product = ProductId::new(product);
+    match find_drop(&mut conn, &state, BakeDayId::new(day)).await {
+        Ok(Some(drop)) if cart::menu_ids(&drop).contains(&product) => {}
+        Ok(_) => return missing(),
+        Err(err) => return server_error(&state, "cannot load the drop", &err),
+    }
+    match catalog::showcase::photo(&mut conn, product, kind, &size).await {
+        Ok(bytes) => (
+            [
+                (CONTENT_TYPE, "image/jpeg"),
+                (CACHE_CONTROL, "public, max-age=300"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(catalog::Error::NotFound) => missing(),
+        Err(err) => server_error(&state, "cannot load the product photo", &err),
+    }
+}
+
 /// A drop's page: its facts, the menu once published, and the cart (F1a, F4, F4b, F4c).
 pub async fn menu(
     State(state): State<AppState>,
@@ -299,9 +331,16 @@ pub(crate) async fn menu_tiles(
         .into_iter()
         .filter(|id| only.is_none_or(|only| only == *id));
     let shelf = cart::load_products(conn, ids).await?;
+    let mut photos = catalog::showcase::for_products(conn, &cart::menu_ids(drop)).await?;
+    let path = drop_path(drop.bake_day_id);
     let clock = state.clock.as_ref();
     let stock = range::availability(conn, drop.bake_day_id, &Orders::new(clock)).await?;
     let orderable = drop.status == PublicStatus::Open;
+    let waitlist = matches!(drop.status, PublicStatus::Open | PublicStatus::SoldOut)
+        && stock.iter().any(|a| a.remaining == Remaining::Pieces(0))
+        && sqlx::query_scalar!("SELECT waitlist_enabled FROM company WHERE id = 1")
+            .fetch_one(&mut *conn)
+            .await?;
     let mut tiles = Vec::new();
     for product in menu.iter().filter_map(|item| shelf.find(item.product_id)) {
         let remaining = stock
@@ -344,6 +383,14 @@ pub(crate) async fn menu_tiles(
             _ => None,
         };
         tiles.push(components::Product {
+            details: Some(components::ProductDetails {
+                style: photos.remove(&product.id).unwrap_or_default(),
+                weight: i64::from(product.unit_weight_g),
+                photos: format!("{path}/foto/{}", product.id.get()),
+                order_href: format!("{path}#product-{}", product.id.get()),
+                waitlist_href: (waitlist && remaining == Some(0) && allergens.is_some())
+                    .then(|| format!("{path}/wachtlijst/{}", product.id.get())),
+            }),
             id: product.id.get(),
             name: product.name_nl.clone(),
             description: product.description_nl.clone(),

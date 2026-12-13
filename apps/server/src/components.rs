@@ -8,6 +8,7 @@ pub struct SelectOption {
 }
 
 pub struct Product {
+    pub details: Option<ProductDetails>,
     /// The catalog id: the tile's anchor and the ids htmx swaps.
     pub id: i64,
     pub name: String,
@@ -24,6 +25,14 @@ pub struct Product {
     pub order: Option<ProductOrder>,
     /// What the last change to this product in the cart did, shown next to its button.
     pub feedback: Option<Message>,
+}
+
+pub struct ProductDetails {
+    pub style: catalog::showcase::Showcase,
+    pub weight: i64,
+    pub photos: String,
+    pub order_href: String,
+    pub waitlist_href: Option<String>,
 }
 
 /// Allergen data the baker approved (spec: allergen approval flow): the product's own
@@ -328,6 +337,11 @@ impl Cell {
 }
 
 impl Product {
+    #[must_use]
+    pub fn waitlist_href(&self) -> Option<&str> {
+        self.details.as_ref()?.waitlist_href.as_deref()
+    }
+
     /// The `max` of the amount field: the pieces left, up to the most one order can take.
     pub fn max_qty(&self) -> String {
         let most = i64::from(orders::limits::SHOP_MAX_QTY);

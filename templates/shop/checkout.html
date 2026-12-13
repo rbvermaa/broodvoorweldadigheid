@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% import "components/drop.html" as dr %}
 {% import "components/order.html" as o %}
 {% import "components/field.html" as f %}
 {% import "components/picker.html" as pick %}
@@ -31,13 +30,9 @@
 {%- if let Some(token) = layout.csrf_token() %}
 <input type="hidden" name="_csrf" value="{{ token }}">
 {%- endif %}
-{% call pick::pickup_picker("ophaalmoment", layout.t("checkout-pickup")?, windows, error = form.slot_error, focus = pickup_focus) %}{% endcall %}
 {% call f::field("text", "naam", layout.t("checkout-name")?, value = form.name, error = form.name_error, required = true, autofocus = focus == "naam", autocomplete = "name") %}{% endcall %}
 {% call f::field("email", "email", layout.t("checkout-email")?, value = form.email, hint = layout.t("checkout-email-hint")?, error = form.email_error, required = true, autofocus = focus == "email", autocomplete = "email") %}{% endcall %}
 {% call f::field("tel", "telefoon", layout.t("checkout-phone")?, value = form.phone, hint = layout.t("checkout-phone-hint")?, error = form.phone_error, autofocus = focus == "telefoon", autocomplete = "tel", optional = true) %}{% endcall %}
-{%- if let Some(donation) = donation %}
-{% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true, autofocus = focus == "donatie") %}{% endcall %}
-{%- endif %}
 {% call f::field("textarea", "opmerking", layout.t("checkout-note")?, value = form.note, hint = note_hint, error = form.note_error, autofocus = focus == "opmerking", optional = true, maxlength = note_max) %}{% endcall %}
 {%- if layout.drop_alerts() %}
 {% call f::checkbox("nieuwsbrief", layout.t("checkout-marketing")?, checked = form.marketing) %}{% endcall %}
@@ -47,24 +42,39 @@
 <section class="card order-summary" id="mandje" aria-labelledby="mandje-titel">
 <h2 id="mandje-titel">{{ layout.t("checkout-summary")? }}</h2>
 {% call o::lines(cart.summary) %}{% endcall %}
-{% call o::total(cart.total_cents) %}{% endcall %}
-<div class="cart-actions">
-{%- for remove in cart.removes %}
-<form method="post" action="{{ cart.action }}">
-{%- if let Some(token) = layout.csrf_token() %}
-<input type="hidden" name="_csrf" value="{{ token }}">
+{% call pick::pickup_picker("ophaalmoment", layout.t("checkout-pickup")?, windows, error = form.slot_error, focus = pickup_focus, owner_id = "afrekenen") %}{% endcall %}
+{%- if let Some(donation) = donation %}
+{%- if let Some(charity) = drop.charity %}
+<p class="field-hint">{% if charity.url.is_empty() %}{{ charity.name }}{% else %}<a href="{{ charity.url }}" rel="noopener">{{ charity.name }}</a>{% endif %} {{ charity.description }}</p>
 {%- endif %}
-<input type="hidden" name="product" value="{{ remove.product_id }}">
-<input type="hidden" name="aantal-{{ remove.product_id }}" value="0">
-{% call b::button(remove.label, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
-</form>
-{%- endfor %}
-</div>
-{% call dr::drop_facts(drop) %}{% endcall %}
+{% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true, autofocus = focus == "donatie", owner_id = "afrekenen") %}{% endcall %}
+{%- endif %}
+{% call o::total(cart.total_cents) %}{% endcall %}
+{%- if let Some(offer) = form.offer %}
+{% call o::edit_line(edit_action, offer.id, offer.qty, offer.label, "") %}{% endcall %}
+{%- endif %}
 <p>{{ layout.t("checkout-hold")? }}</p>
-{% call b::button(pay_label, kind = "submit", form = "afrekenen") %}{% endcall %}
+{%- let no_methods = form.no_methods %}
+{% call b::button(pay_label, kind = "submit", form = "afrekenen", disabled = no_methods) %}{% endcall %}
+{%- if !pay_note.is_empty() %}
 <p class="field-hint">{{ pay_note }}</p>
+{%- endif %}
 <p class="field-hint"><a href="/privacy">{{ layout.t("privacy-page-link")? }}</a></p>
+<details>
+<summary>{{ layout.t("checkout-edit")? }}</summary>
+{%- for line in edits %}
+<p>{{ line.qty }} × {{ line.name }}</p>
+<div class="cart-actions">
+{%- if let Some(n) = line.less %}
+{% call o::edit_line(edit_action, line.id, n, layout.t("checkout-less")?, line.name) %}{% endcall %}
+{%- endif %}
+{%- if let Some(n) = line.more %}
+{% call o::edit_line(edit_action, line.id, n, layout.t("checkout-more")?, line.name) %}{% endcall %}
+{%- endif %}
+{% call o::edit_line(edit_action, line.id, 0, layout.t("checkout-remove")?, line.name) %}{% endcall %}
+</div>
+{%- endfor %}
+</details>
 </section>
 </div>
 {% endcall %}

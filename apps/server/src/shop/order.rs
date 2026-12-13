@@ -286,7 +286,7 @@ pub async fn pay_again(
     }
     let started = match checked {
         Ok(()) => start_payment(&state, &order).await,
-        Err(err) => Err(err),
+        Err(err) => Err(err.into()),
     };
     match started {
         Ok(Started::Pay(checkout_url)) => Redirect::to(&checkout_url).into_response(),
@@ -301,10 +301,7 @@ pub async fn pay_again(
                 token: &token,
                 polled: false,
                 csrf,
-                notice: state
-                    .i18n
-                    .t("checkout-error-payment", None)
-                    .unwrap_or_default(),
+                notice: state.i18n.t(err.message(), None).unwrap_or_default(),
                 code: StatusCode::SERVICE_UNAVAILABLE,
             };
             render(&state, &mut conn, order.id, answer).await

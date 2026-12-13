@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use askama::Template;
 use axum::extract::{ConnectInfo, Form, Path, State};
@@ -8,8 +9,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use bakedays::calendar::PublicDrop;
 use bakedays::{BakeDayStatus, PublicStatus, days};
 use domain::{
-    BakeDayId, CharityId, CustomerId, IdempotencyKey, NewPayment, OrderId, OrderNote,
-    PaymentMethod, PaymentStatus, PickupSlotId,
+    BakeDayId, CharityId, CustomerId, IdempotencyKey, Money, NewPayment, OrderId, OrderNote,
+    PaymentError, PaymentMethod, PaymentStatus, PickupSlotId, ProductId,
 };
 use i18n::{Amsterdam, FluentArgs};
 use orders::donations::{self, DonationChoice};
@@ -36,6 +37,8 @@ struct CheckoutPage<'a> {
     drop: components::Drop,
     action: String,
     cart: components::Cart,
+    edits: Vec<EditLine>,
+    edit_action: String,
     form: Fields,
     windows: Vec<PickupWindow>,
     /// Where the donation goes, on a charity drop (F4d).
@@ -61,6 +64,20 @@ struct InvalidField {
     label: String,
 }
 
+struct EditLine {
+    id: i64,
+    name: String,
+    qty: u32,
+    less: Option<u32>,
+    more: Option<u32>,
+}
+
+struct Offer {
+    id: i64,
+    qty: u32,
+    label: String,
+}
+
 struct DonationField {
     options: Vec<SelectOption>,
     hint: String,
@@ -76,6 +93,8 @@ pub(crate) const LAST_ORDER_KEY: &str = "last_order";
 /// What the customer typed, and a Dutch message per field that is wrong.
 #[derive(Default)]
 struct Fields {
+    offer: Option<Offer>,
+    no_methods: bool,
     name: String,
     email: String,
     phone: String,
@@ -137,6 +156,7 @@ async fn windows(
     state: &AppState,
     drop: &PublicDrop,
     chosen: &str,
+    replaces: Option<OrderId>,
 ) -> Result<Vec<PickupWindow>, String> {
     let slots = days::list_slots(conn, drop.bake_day_id)
         .await
@@ -151,7 +171,7 @@ async fn windows(
             .and_then(|slot| slot.max_orders);
         let places_left = match max {
             Some(max) => {
-                let taken = orders::slot_orders(conn, pickup.slot_id, now)
+                let taken = orders::slot_orders_except(conn, pickup.slot_id, now, replaces)
                     .await
                     .map_err(|err| err.to_string())?;
                 Some(i64::from(max) - taken)
@@ -304,8 +324,8 @@ const fn method_text(method: PaymentMethod) -> &'static str {
 }
 
 /// The line under the pay button: Mollie, and the methods [`start_payment`] offers.
-fn pay_note(state: &AppState) -> String {
-    let names: Vec<String> = PaymentMethod::ALL
+fn pay_note(state: &AppState, methods: &[PaymentMethod]) -> String {
+    let names: Vec<String> = methods
         .iter()
         .map(|method| text(state, method_text(*method), None))
         .collect();
@@ -323,9 +343,19 @@ fn pay_note(state: &AppState) -> String {
     text(state, "checkout-pay-note", Some(&args))
 }
 
+async fn eligible_methods(state: &AppState, amount: Money) -> Result<Vec<PaymentMethod>, String> {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        state.payments.payment_methods(amount),
+    )
+    .await
+    .map_err(|_| "payment method lookup timed out".to_owned())?
+    .map_err(|err| err.to_string())
+}
+
 async fn render_page(
     state: &AppState,
-    conn: &mut PgConnection,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     session: &Session,
     (drop, cart): (&PublicDrop, &Cart),
     form: Fields,
@@ -336,20 +366,42 @@ async fn render_page(
         Ok(token) => token,
         Err(err) => return server_error(state, "cannot read the session", &err),
     };
-    let shelf = match cart::load_products(conn, cart.products()).await {
+    let shelf = match cart::load_products(&mut conn, cart.products()).await {
         Ok(shelf) => shelf,
         Err(err) => return server_error(state, "cannot load products", &err),
     };
-    let windows = match windows(conn, state, drop, &form.slot).await {
+    let windows = match windows(
+        &mut conn,
+        state,
+        drop,
+        &form.slot,
+        unpaid_reference(session).await,
+    )
+    .await
+    {
         Ok(windows) => windows,
         Err(err) => return server_error(state, "cannot list pickup slots", &err),
     };
-    let donation = match donation_field(conn, state, drop, &form.donation).await {
+    let donation = match donation_field(&mut conn, state, drop, &form.donation).await {
         Ok(donation) => donation,
         Err(err) => return server_error(state, "cannot list charities", &err),
     };
+    std::mem::drop(conn);
     let (invalid, focus, pickup_focus) = invalid_fields(state, &form, &windows);
     let pieces = super::pieces(cart);
+    let edits = cart
+        .lines()
+        .filter_map(|(id, line)| {
+            let product = shelf.find(id)?;
+            Some(EditLine {
+                id: id.get(),
+                name: product.name_nl.clone(),
+                qty: line.qty,
+                less: (line.qty > 1).then_some(line.qty.saturating_sub(1)),
+                more: (line.qty < SHOP_MAX_QTY).then_some(line.qty.saturating_add(1)),
+            })
+        })
+        .collect();
     let page = drop_view(state, drop, false).and_then(|view| {
         let cart = cart::view(
             state,
@@ -367,9 +419,15 @@ async fn render_page(
                 .with_csrf_token(token)
                 .with_basket(pieces),
             drop: view,
+            edits,
+            edit_action: format!("{}/afrekenen#mandje", drop_path(drop.bake_day_id)),
             action: format!("{}/bestellen", drop_path(drop.bake_day_id)),
             pay_label: text(state, "checkout-pay", Some(&args)),
-            pay_note: pay_note(state),
+            pay_note: if form.no_methods {
+                String::new()
+            } else {
+                text(state, "checkout-pay-unknown", None)
+            },
             note_hint: {
                 let mut args = FluentArgs::new();
                 args.set("max", OrderNote::MAX_CHARS);
@@ -390,7 +448,19 @@ async fn render_page(
         })
     });
     match page {
-        Ok(page) => crate::account::no_store(pages::render(state, status, &page)),
+        Ok(mut page) => {
+            if status == StatusCode::OK && page.cart.total_cents > 0 {
+                match eligible_methods(state, Money::from_cents(page.cart.total_cents)).await {
+                    Ok(methods) if methods.is_empty() => {
+                        page.form.no_methods = true;
+                        page.pay_note = text(state, "checkout-pay-none", None);
+                    }
+                    Ok(methods) => page.pay_note = pay_note(state, &methods),
+                    Err(err) => tracing::warn!(error = %err, "cannot list payment methods"),
+                }
+            }
+            crate::account::no_store(pages::render(state, status, &page))
+        }
         Err(err) => server_error(state, "cannot show the checkout", &err),
     }
 }
@@ -452,12 +522,91 @@ pub async fn form(
     let message = message_for_closed(&state, &drop);
     render_page(
         &state,
-        &mut conn,
+        conn,
         &session,
         (&drop, &cart),
         fields,
         message,
         StatusCode::OK,
+    )
+    .await
+}
+
+pub async fn edit(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    session: Session,
+    Form(raw): Form<HashMap<String, String>>,
+) -> Response {
+    let mut conn = match state.pool.acquire().await {
+        Ok(conn) => conn,
+        Err(err) => return server_error(&state, "no database connection", &err),
+    };
+    let (drop, mut cart) =
+        match drop_and_cart(&state, &mut conn, &session, BakeDayId::new(id)).await {
+            Ok(found) => found,
+            Err(response) => return *response,
+        };
+    let change = raw.get("wijzig").and_then(|value| {
+        let (product, qty) = value.split_once(':')?;
+        let id = ProductId::new(product.parse().ok()?);
+        let (_, line) = cart.lines().find(|(key, _)| *key == id)?;
+        Some((id, qty.parse::<u32>().ok()?, line))
+    });
+    let Some((id, qty, line)) = change else {
+        return pages::error(&state, StatusCode::BAD_REQUEST);
+    };
+    let (status, message) = match cart::check_change(
+        &mut conn,
+        &state,
+        &drop,
+        cart::Change {
+            product: id,
+            qty,
+            price: line.chosen_price,
+            sliced: line.sliced,
+        },
+        unpaid_reference(&session).await,
+    )
+    .await
+    {
+        Err(response) => return *response,
+        Ok(Err(text)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Message {
+                kind: "error",
+                text,
+            },
+        ),
+        Ok(Ok(change)) => {
+            if let Err(err) = cart.set(id, qty, change.price) {
+                return server_error(&state, "cannot change the basket", &err);
+            }
+            if let Err(err) = save_cart(&session, &cart).await {
+                return server_error(&state, "cannot save the basket", &err);
+            }
+            if cart.is_empty() {
+                return Redirect::to(&drop_path(drop.bake_day_id)).into_response();
+            }
+            (
+                StatusCode::OK,
+                Message {
+                    kind: "success",
+                    text: text(&state, "cart-updated", None),
+                },
+            )
+        }
+    };
+    let mut fields = Fields::from_form(&raw);
+    fields.remembered = matches!(session.get::<i64>(LAST_ORDER_KEY).await, Ok(Some(_)));
+    render_page(
+        &state,
+        conn,
+        &session,
+        (&drop, &cart),
+        fields,
+        Some(message),
+        status,
     )
     .await
 }
@@ -608,6 +757,19 @@ async fn refusal(
             let mut args = FluentArgs::new();
             args.set("product", name);
             args.set("n", *remaining);
+            form.offer = Some(Offer {
+                id: product_id.get(),
+                qty: *remaining,
+                label: text(
+                    state,
+                    if *remaining == 0 {
+                        "cart-remove"
+                    } else {
+                        "checkout-adjust"
+                    },
+                    Some(&args),
+                ),
+            });
             return Some(Message {
                 kind: "error",
                 text: text(state, "checkout-error-capacity", Some(&args)),
@@ -644,12 +806,38 @@ pub(super) enum Started {
     Unpayable,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PaymentFailure {
+    #[error("no supported payment method for this amount")]
+    NoMethods,
+    #[error("{0}")]
+    Unavailable(String),
+}
+
+impl From<String> for PaymentFailure {
+    fn from(message: String) -> Self {
+        Self::Unavailable(message)
+    }
+}
+
+impl PaymentFailure {
+    pub(super) const fn message(&self) -> &'static str {
+        match self {
+            Self::NoMethods => "checkout-pay-none",
+            Self::Unavailable(_) => "checkout-error-payment",
+        }
+    }
+}
+
 /// Creates the order's next Mollie payment and records it (F5, ADR 0074). The
 /// idempotency key comes from the order and the attempt, so a create retried after a lost
 /// answer, or sent twice at once, starts one payment, while "Betaal opnieuw" starts a new
 /// one. The caller holds no pool connection: the Mollie call can take seconds, so each
 /// database step takes a connection of its own and gives it back before the call.
-pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Started, String> {
+pub(super) async fn start_payment(
+    state: &AppState,
+    order: &Order,
+) -> Result<Started, PaymentFailure> {
     let (token, next) = {
         let mut conn = state.pool.acquire().await.map_err(|err| err.to_string())?;
         let token = orders::order::status_token(&mut conn, order.id)
@@ -661,12 +849,30 @@ pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Sta
                 tracing::info!(order = order.id.get(), ?reason, "no further payment");
                 return Ok(Started::Unpayable);
             }
-            Err(err) => return Err(err.to_string()),
+            Err(err) => return Err(err.to_string().into()),
         }
+    };
+    let available = match eligible_methods(state, order.total).await {
+        Ok(methods) if methods.is_empty() => return Err(PaymentFailure::NoMethods),
+        Ok(methods) => methods,
+        Err(error) => {
+            tracing::warn!(%error, "letting Mollie select payment methods");
+            Vec::new()
+        }
+    };
+    let (methods, revision) = {
+        let mut conn = state.pool.acquire().await.map_err(|err| err.to_string())?;
+        next.request_methods(&mut conn, order.id, &available)
+            .await
+            .map_err(|err| err.to_string())?
     };
     let mut args = FluentArgs::new();
     args.set("number", order.number.to_string());
     let base = &state.config.public_url;
+    let mut key = next.idempotency_key(order.id);
+    if revision > 0 {
+        key.push_str(&format!("-retry-{revision}"));
+    }
     let request = NewPayment {
         amount: order.total,
         description: state
@@ -676,16 +882,20 @@ pub(super) async fn start_payment(state: &AppState, order: &Order) -> Result<Sta
         redirect_url: format!("{base}/bestelling/{token}"),
         webhook_url: format!("{base}/webhooks/mollie"),
         order: order.id,
-        methods: PaymentMethod::ALL.to_vec(),
-        idempotency_key: Some(
-            IdempotencyKey::new(next.idempotency_key(order.id)).map_err(|err| err.to_string())?,
-        ),
+        methods,
+        idempotency_key: Some(IdempotencyKey::new(key).map_err(|err| err.to_string())?),
     };
-    let created = state
-        .payments
-        .create_payment(&request)
-        .await
-        .map_err(|err| err.to_string())?;
+    let created = match state.payments.create_payment(&request).await {
+        Ok(payment) => payment,
+        Err(error @ PaymentError::Rejected { .. }) => {
+            let mut conn = state.pool.acquire().await.map_err(|err| err.to_string())?;
+            next.reject_request(&mut conn, order.id, revision)
+                .await
+                .map_err(|err| err.to_string())?;
+            return Err(error.to_string().into());
+        }
+        Err(error) => return Err(error.to_string().into()),
+    };
     let mut conn = state.pool.acquire().await.map_err(|err| err.to_string())?;
     orders::payment_started(
         &mut conn,
@@ -721,19 +931,21 @@ async fn payment_unavailable(
     state: &AppState,
     session: &Session,
     (drop, cart): (&PublicDrop, &Cart),
-    form: Fields,
+    mut form: Fields,
+    failure: &PaymentFailure,
 ) -> Response {
-    let mut conn = match state.pool.acquire().await {
+    let conn = match state.pool.acquire().await {
         Ok(conn) => conn,
         Err(err) => return server_error(state, "no database connection", &err),
     };
+    form.no_methods = matches!(failure, PaymentFailure::NoMethods);
     let message = Some(Message {
         kind: "error",
-        text: text(state, "checkout-error-payment", None),
+        text: text(state, failure.message(), None),
     });
     render_page(
         state,
-        &mut conn,
+        conn,
         session,
         (drop, cart),
         form,
@@ -778,6 +990,9 @@ pub async fn submit(
         Ok(found) => found,
         Err(response) => return *response,
     };
+    if let Err(error) = orders::count_submission(&mut conn, day).await {
+        tracing::warn!(%error, "cannot count checkout submission");
+    }
     let unpaid = match remembered_order(&state, &mut conn, &session, &drop).await {
         Ok(Remembered::Nothing) => None,
         Ok(Remembered::Unpaid(order)) => Some(order),
@@ -812,7 +1027,7 @@ pub async fn submit(
         });
         return render_page(
             &state,
-            &mut conn,
+            conn,
             &session,
             (&drop, &cart),
             form,
@@ -844,7 +1059,7 @@ pub async fn submit(
                         });
                         return render_page(
                             &state,
-                            &mut conn,
+                            conn,
                             &session,
                             (&drop, &cart),
                             form,
@@ -902,6 +1117,11 @@ pub async fn submit(
         ) => return server_error(&state, "checkout failed", &err),
         Err(err) => {
             tracing::info!(error = %err, "checkout refused");
+            if matches!(err, OrderError::CapacityExceeded { .. })
+                && let Err(error) = orders::stock_conflict(&mut conn, day).await
+            {
+                tracing::warn!(%error, "cannot count stock conflict");
+            }
             let message = if unpaid.is_some() && matches!(err, OrderError::PastDeadline) {
                 Some(Message {
                     kind: "error",
@@ -916,7 +1136,7 @@ pub async fn submit(
             };
             return render_page(
                 &state,
-                &mut conn,
+                conn,
                 &session,
                 (&drop, &cart),
                 form,
@@ -926,6 +1146,9 @@ pub async fn submit(
             .await;
         }
     };
+    if let Err(error) = orders::observe_stock(&mut conn, clock, day).await {
+        tracing::warn!(%error, "cannot record reserved stock");
+    }
     if unpaid.is_some()
         && let Err(err) = session.remove::<i64>(UNPAID_KEY).await
     {
@@ -956,7 +1179,7 @@ pub async fn submit(
             if let Err(err) = session.save().await {
                 tracing::warn!(error = %err, "cannot save the session");
             }
-            payment_unavailable(&state, &session, (&drop, &cart), form).await
+            payment_unavailable(&state, &session, (&drop, &cart), form, &err).await
         }
     }
 }
@@ -964,6 +1187,16 @@ pub async fn submit(
 /// The order whose payment could not be started, so a second try pays that order instead
 /// of placing another one and holding the stock twice.
 const UNPAID_KEY: &str = "unpaid_order";
+
+async fn unpaid_reference(session: &Session) -> Option<OrderId> {
+    match session.get::<i64>(UNPAID_KEY).await {
+        Ok(id) => id.map(OrderId::new),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot read the unpaid order");
+            None
+        }
+    }
+}
 
 /// What became of the order the session remembers.
 enum Remembered {
@@ -985,13 +1218,8 @@ async fn remembered_order(
     session: &Session,
     drop: &PublicDrop,
 ) -> Result<Remembered, Box<Response>> {
-    let id = match session.get::<i64>(UNPAID_KEY).await {
-        Ok(Some(id)) => OrderId::new(id),
-        Ok(None) => return Ok(Remembered::Nothing),
-        Err(err) => {
-            tracing::warn!(error = %err, "cannot read the unpaid order");
-            return Ok(Remembered::Nothing);
-        }
+    let Some(id) = unpaid_reference(session).await else {
+        return Ok(Remembered::Nothing);
     };
     let order = match orders::order::get(conn, id).await {
         Ok(order) if order.bake_day_id == drop.bake_day_id => Some(order),
@@ -1087,7 +1315,7 @@ async fn retry_payment(
         }
         Err(err) => {
             tracing::error!(error = %err, order = order.id.get(), "cannot start the payment");
-            payment_unavailable(state, session, (drop, cart), form).await
+            payment_unavailable(state, session, (drop, cart), form, &err).await
         }
     }
 }

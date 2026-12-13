@@ -8,7 +8,7 @@ use bakedays::calendar::PublicDrop;
 use bakedays::capacity::Remaining;
 use bakedays::{PublicStatus, range};
 use catalog::{KitchenMayContain, Pricing};
-use domain::{BakeDayId, Money, PriceRefused, ProductId};
+use domain::{BakeDayId, Money, OrderId, PriceRefused, ProductId};
 use i18n::FluentArgs;
 use orders::limits::SHOP_MAX_QTY;
 use orders::{Cart, CartLine, Orders};
@@ -220,6 +220,34 @@ pub(crate) async fn check_line(
     chosen: Option<Money>,
     sliced: bool,
 ) -> Result<Result<Change, String>, Box<Response>> {
+    check_change(
+        conn,
+        state,
+        drop,
+        Change {
+            product,
+            qty,
+            price: chosen,
+            sliced,
+        },
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn check_change(
+    conn: &mut PgConnection,
+    state: &AppState,
+    drop: &PublicDrop,
+    change: Change,
+    replaces: Option<OrderId>,
+) -> Result<Result<Change, String>, Box<Response>> {
+    let Change {
+        product,
+        qty,
+        price: chosen,
+        sliced,
+    } = change;
     let t = &state.i18n;
     let msg = |id: &str, args: Option<&FluentArgs<'_>>| {
         t.t(id, args)
@@ -240,7 +268,8 @@ pub(crate) async fn check_line(
             sliced: false,
         }));
     }
-    if drop.status != PublicStatus::Open {
+    let replacing_last = replaces.is_some() && drop.status == PublicStatus::SoldOut;
+    if drop.status != PublicStatus::Open && !replacing_last {
         return Ok(Err(msg("cart-error-closed", None)?));
     }
     if !menu.contains(&product) {
@@ -277,7 +306,7 @@ pub(crate) async fn check_line(
         }
     };
     let clock = state.clock.as_ref();
-    let left = range::availability(conn, day, &Orders::new(clock))
+    let left = range::availability(conn, day, &Orders::new(clock).excluding_hold(replaces))
         .await
         .map_err(|err| Box::new(server_error(state, "cannot read the stock", &err)))?
         .into_iter()

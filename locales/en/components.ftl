@@ -1,4 +1,9 @@
 # Texts of the components in templates/components/.
+product-preview = View on the Bread Drop
+product-approx-weight = About { $n } g
+product-photo-loaf = View the whole loaf of
+product-photo-crumb = See inside
+waitlist-link = Let me know
 field-required = required
 field-optional = optional
 field-error-label = Error:

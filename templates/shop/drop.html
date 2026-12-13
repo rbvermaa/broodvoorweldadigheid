@@ -23,7 +23,7 @@
 {%- if let Some(again) = again %}
 {% call c::again_block(again) %}{% endcall %}
 {%- endif %}
-<h2>{{ layout.t("drop-menu")? }}</h2>
+<h2 id="menu">{{ layout.t("drop-menu")? }}</h2>
 <div{% if cart.is_some() %} class="split drop-split"{% endif %}>
 <div>
 {%- if let Some(products) = menu %}

@@ -85,6 +85,12 @@ pub fn router(state: AppState) -> Router {
     if state.config.gallery {
         routes = routes.route("/gallery", get(gallery::page).post(gallery::save));
     }
+    let previews = rate_limit::apply(
+        sessioned(shop::preview_routes(), &state),
+        &state,
+        shop::PREVIEW_PERIOD,
+        shop::PREVIEW_BURST,
+    );
     let checkout = rate_limit::apply(
         sessioned(shop::checkout_routes(), &state),
         &state,
@@ -133,6 +139,7 @@ pub fn router(state: AppState) -> Router {
         routes,
         Some(
             checkout
+                .merge(previews)
                 .merge(login)
                 .merge(staff_login)
                 .merge(passkey_options),
@@ -142,7 +149,8 @@ pub fn router(state: AppState) -> Router {
             &state,
             shop::WEBHOOK_PERIOD,
             shop::WEBHOOK_BURST,
-        ),
+        )
+        .merge(shop::photo_routes()),
         state.clone(),
     )
     .merge(
