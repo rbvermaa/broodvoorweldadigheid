@@ -88,6 +88,12 @@ async fn staff_order_on_account_is_confirmed_at_the_suggested_price(
     );
     assert_eq!(order.total, Money::from_cents(1950));
     assert!(allocations(&mut conn, order.id).await.unwrap().is_empty());
+    assert!(
+        orders::privacy::contributions(&mut conn, customer)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let history = audit::history(&mut conn, "order", order.id.get())
         .await
         .unwrap();

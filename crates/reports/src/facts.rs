@@ -214,13 +214,15 @@ pub(crate) async fn payments(
     ids: &[i64],
 ) -> Result<HashMap<i64, (Money, Money, bool)>, Error> {
     let rows = sqlx::query!(
-        r#"SELECT order_id,
-            COALESCE(SUM(payment_refunded_cents(id)) FILTER (WHERE NOT refund_due), 0)::bigint
-                AS "refunded!",
+        r#"SELECT order_id AS "order_id!", SUM(refunded)::bigint AS "refunded!",
             COALESCE(SUM(fee_cents), 0)::bigint AS "fees!",
             COUNT(*) FILTER (WHERE fee_cents IS NULL) AS "fees_missing!"
-        FROM payment
-        WHERE order_id = ANY($1) AND status = 'paid'
+        FROM (
+            SELECT order_id, CASE WHEN refund_due THEN 0 ELSE payment_refunded_cents(id) END AS refunded,
+                fee_cents FROM payment WHERE order_id = ANY($1) AND status = 'paid'
+            UNION ALL
+            SELECT order_id, amount_cents, 0 FROM charity_invoice_refund WHERE order_id = ANY($1)
+        ) amounts
         GROUP BY order_id"#,
         ids,
     )

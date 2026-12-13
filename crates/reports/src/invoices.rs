@@ -11,6 +11,9 @@ use sqlx::{Acquire, PgConnection};
 use crate::csv_out::{self, Csv};
 use crate::{Error, Period};
 
+mod receipts;
+pub use receipts::{CharityOrder, Receipt, charity_orders, receive, record_refund};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBusinessAccount {
     pub customer_id: CustomerId,
@@ -464,6 +467,7 @@ pub async fn list_accounts(conn: &mut PgConnection) -> Result<Vec<BusinessAccoun
 /// An invoice recorded for a customer, with the number of orders it covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedInvoice {
+    pub id: i64,
     pub invoice_number: String,
     pub invoice_date: Date,
     pub period: Period,
@@ -480,7 +484,7 @@ pub async fn invoices_of(
     customer: CustomerId,
 ) -> Result<Vec<RecordedInvoice>, Error> {
     sqlx::query!(
-        r#"SELECT i.invoice_number, (i.invoice_date - date 'epoch') AS "invoice_day!",
+        r#"SELECT i.id, i.invoice_number, (i.invoice_date - date 'epoch') AS "invoice_day!",
             (i.period_from - date 'epoch') AS "from_day!",
             (i.period_to - date 'epoch') AS "to_day!", i.total_cents,
             (SELECT count(*) FROM "order" o WHERE o.manual_invoice_id = i.id) AS "orders!"
@@ -493,6 +497,7 @@ pub async fn invoices_of(
     .into_iter()
     .map(|row| {
         Ok(RecordedInvoice {
+            id: row.id,
             invoice_number: row.invoice_number,
             invoice_date: from_epoch_days(row.invoice_day)?,
             period: Period::new(from_epoch_days(row.from_day)?, from_epoch_days(row.to_day)?)?,

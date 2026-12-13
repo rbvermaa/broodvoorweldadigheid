@@ -10,6 +10,99 @@ use crate::common::{BREAD, charity, date, drop_on, paid_order, product, refund, 
 
 const STAFF: Actor = Actor::Staff(StaffUserId::new(1));
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn prepared_transfers_keep_their_amount_and_recheck_changes(pool: sqlx::PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let food = charity(&mut conn, "Voedselbank").await;
+    let day = drop_on(&mut conn, &clock, "2026-10-31", Some(food)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    sell(&mut conn, &day, &[bread]).await;
+    let order = paid_order(&mut conn, &clock, &day, &[(bread, 2, None)]).await;
+    let gift = paid_order(&mut conn, &clock, &day, &[(bread, 1, None)]).await;
+    sqlx::query(
+        "UPDATE donation_allocation SET status='saved', charity_id=NULL,
+        choose_token_hash=sha256('token'), choose_by='2026-11-01T00:00:00Z' WHERE order_id=$1",
+    )
+    .bind(gift.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let now = ts("2026-11-10T10:00:00Z");
+    clock.set(now);
+    let tasks = payouts::attention(&mut conn, now).await.unwrap();
+    assert_eq!(
+        (tasks.transfers, tasks.overdue, tasks.total.cents()),
+        (1, 1, 1090)
+    );
+    let item = transfer(food, "2026-10-31", 1090, "Test");
+    let mut second = pool.acquire().await.unwrap();
+    let (a, b) = tokio::join!(
+        payouts::prepare(&mut conn, &clock, STAFF, food, item.up_to, item.amount),
+        payouts::prepare(&mut second, &clock, STAFF, food, item.up_to, item.amount)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    drop(second);
+    let id = a.or(b).unwrap();
+    let future = NewTransfer {
+        transferred_on: date("2026-11-11"),
+        ..item.clone()
+    };
+    assert!(matches!(
+        payouts::record_prepared(&mut conn, &clock, STAFF, &future, id, false).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(
+        !payouts::prepared(&mut conn, food)
+            .await
+            .unwrap()
+            .unwrap()
+            .changed
+    );
+    refund(&mut conn, order.id, 100).await;
+    sqlx::query(
+        "UPDATE donation_allocation SET status='earmarked', charity_id=$1,
+        choose_token_hash=NULL, choose_by=NULL WHERE order_id=$2",
+    )
+    .bind(food.get())
+    .bind(gift.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    assert!(
+        payouts::prepared(&mut conn, food)
+            .await
+            .unwrap()
+            .unwrap()
+            .changed
+    );
+    assert!(
+        payouts::record_prepared(&mut conn, &clock, STAFF, &item, id, false)
+            .await
+            .is_err()
+    );
+    payouts::record_prepared(&mut conn, &clock, STAFF, &item, id, true)
+        .await
+        .unwrap();
+    assert!(
+        payouts::record_prepared(&mut conn, &clock, STAFF, &item, id, true)
+            .await
+            .is_err()
+    );
+    let tasks = payouts::attention(&mut conn, now).await.unwrap();
+    assert_eq!(
+        (tasks.transfers, tasks.overdue, tasks.total.cents()),
+        (1, 0, 445)
+    );
+    let next = payouts::prepare(&mut conn, &clock, STAFF, food, item.up_to, tasks.total)
+        .await
+        .unwrap();
+    payouts::discard(&mut conn, &clock, STAFF, food, next)
+        .await
+        .unwrap();
+    assert!(payouts::prepared(&mut conn, food).await.unwrap().is_none());
+}
+
 fn transfer(charity: domain::CharityId, up_to: &str, cents: i64, reference: &str) -> NewTransfer {
     NewTransfer {
         charity,
@@ -47,6 +140,17 @@ async fn transfers_pay_paid_minus_refunds_and_correct_later_refunds(
     assert_eq!(payout.net().unwrap().cents(), 2725);
     assert_eq!(payout.to_transfer.cents(), 2725);
     assert_eq!(payout.transferred, Money::ZERO);
+    assert!(matches!(
+        payouts::record_transfer(
+            &mut conn,
+            &clock,
+            STAFF,
+            &transfer(food_bank, "2026-10-31", 2725, "NL-1")
+        )
+        .await,
+        Err(Error::Invalid(_))
+    ));
+    clock.set(ts("2026-11-10T10:00:00Z"));
 
     assert!(matches!(
         payouts::record_transfer(&mut conn, &clock, STAFF, &transfer(food_bank, "2026-10-31", 2700, "NL-1")).await,
@@ -122,6 +226,7 @@ async fn transfers_pay_paid_minus_refunds_and_correct_later_refunds(
     assert_eq!(next.saved.cents(), 545);
     assert_eq!(next.corrections.cents(), 200);
     assert_eq!(next.to_transfer.cents(), 890);
+    clock.set(ts("2026-11-10T11:00:00Z"));
     payouts::record_transfer(
         &mut conn,
         &clock,
