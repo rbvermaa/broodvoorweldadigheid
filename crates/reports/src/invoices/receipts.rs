@@ -64,7 +64,8 @@ pub struct Receipt {
     pub amount: Money,
 }
 
-/// Records full payment of an invoice containing charity orders (F11a, F11b).
+/// Records full payment and returns the charity orders whose confirmations need refreshing
+/// (F9, F11a, F11b).
 ///
 /// # Errors
 /// Rejects duplicate, partial, future or unrelated receipts.
@@ -73,12 +74,24 @@ pub async fn receive(
     clock: &dyn Clock,
     actor: Actor,
     receipt: &Receipt,
-) -> Result<(), Error> {
+) -> Result<Vec<OrderId>, Error> {
     let now = clock.now();
     if receipt.paid_on > crate::period::local_date(now) || receipt.amount <= Money::ZERO {
         return Err(Error::Invalid("receipt"));
     }
     let mut tx = conn.begin().await?;
+    let orders = sqlx::query_scalar!(
+        r#"SELECT o.id FROM "order" o JOIN bake_day d ON d.id = o.bake_day_id
+        WHERE o.manual_invoice_id = $1 AND o.customer_id = $2 AND d.charity_id IS NOT NULL
+        ORDER BY o.id FOR UPDATE OF o"#,
+        receipt.invoice,
+        receipt.customer.get()
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if orders.is_empty() {
+        return Err(Error::Invalid("receipt"));
+    }
     let inserted = sqlx::query!(
         "INSERT INTO charity_invoice_receipt (invoice_id, paid_on, amount_cents, recorded_at, recorded_by)
         SELECT id, date 'epoch' + $3::integer, total_cents,
@@ -97,17 +110,15 @@ pub async fn receive(
         SELECT o.id, d.charity_id, o.total_cents, 'earmarked',
             timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
         FROM "order" o JOIN bake_day d ON d.id = o.bake_day_id
-        WHERE o.manual_invoice_id = $1 AND d.charity_id IS NOT NULL
-        RETURNING order_id"#,
-        receipt.invoice,
+        WHERE o.id = ANY($1) AND d.charity_id IS NOT NULL"#,
+        &orders,
         to_micros(now)
     )
-    .fetch_all(&mut *tx)
+    .execute(&mut *tx)
     .await?;
-    if allocated.is_empty() {
+    if allocated.rows_affected() != orders.len() as u64 {
         return Err(Error::Invalid("receipt"));
     }
-    let orders: Vec<i64> = allocated.iter().map(|r| r.order_id).collect();
     audit::record(
         &mut tx,
         &Entry {
@@ -126,7 +137,7 @@ pub async fn receive(
     )
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(orders.into_iter().map(OrderId::new).collect())
 }
 
 /// Records the full refund of one invoiced charity order paid by bank transfer.
@@ -141,6 +152,13 @@ pub async fn record_refund(
     order: OrderId,
 ) -> Result<(), Error> {
     let mut tx = conn.begin().await?;
+    sqlx::query_scalar!(
+        r#"SELECT d.status FROM bake_day d JOIN "order" o ON o.bake_day_id = d.id
+        WHERE o.id = $1 FOR SHARE OF d"#,
+        order.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
     let now = clock.now();
     let refund = sqlx::query!(
         r#"INSERT INTO charity_invoice_refund (order_id, invoice_id, amount_cents, recorded_at, recorded_by)

@@ -616,14 +616,55 @@ async fn f11a_refunded_charity_orders_cannot_rebuild_a_donation_confirmation(poo
         .execute(&mut *conn)
         .await
         .unwrap();
+    assert_eq!(
+        orders::awaiting_pickup_in_slot(&mut conn, shop.slot)
+            .await
+            .unwrap(),
+        [order]
+    );
+    let mut refund = pool.begin().await.unwrap();
+    sqlx::query(r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE"#)
+        .bind(order.get())
+        .fetch_one(&mut *refund)
+        .await
+        .unwrap();
     sqlx::query(
         r#"INSERT INTO charity_invoice_refund (order_id, invoice_id, amount_cents, recorded_at, recorded_by)
         SELECT id, manual_invoice_id, total_cents, created_at, 'test' FROM "order" WHERE id=$1"#,
     )
     .bind(order.get())
-    .execute(&mut *conn)
+    .execute(&mut *refund)
     .await
     .unwrap();
+    let mut pickup = Box::pin(orders::lock_awaiting_pickup(&mut conn, order));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut pickup)
+            .await
+            .is_err()
+    );
+    refund.commit().await.unwrap();
+    assert_eq!(pickup.await.unwrap(), None);
+    assert!(
+        orders::awaiting_pickup_in_slot(&mut conn, shop.slot)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        orders::awaiting_pickup(
+            &mut conn,
+            ts("2026-10-30T17:00:00Z"),
+            ts("2026-11-01T00:00:00Z")
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        remind_at(&mut conn, &shop.clock, "2026-10-30T17:00:00Z")
+            .await
+            .is_empty()
+    );
     let overview = jobs::operations::overview(&mut conn, &shop.clock)
         .await
         .unwrap();

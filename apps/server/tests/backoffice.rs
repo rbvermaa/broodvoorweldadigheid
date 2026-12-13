@@ -3445,6 +3445,37 @@ async fn a_failed_refund_shows_and_is_retried_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_staff_can_move_pickup_when_a_stale_receipt_cannot_be_rebuilt(pool: PgPool) {
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    queue_confirmation(&app, paid.order.id).await;
+    sqlx::query("UPDATE company SET address = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/orders/{}", paid.order.id.get());
+    baker
+        .post(
+            &format!("{path}/pickup"),
+            &[("slot", &paid.markt_slot.get().to_string())],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let mut conn = pool.acquire().await.unwrap();
+    let moved = orders::order::get(&mut conn, paid.order.id).await.unwrap();
+    assert_eq!(moved.pickup_slot_id, paid.markt_slot);
+    let missing: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM outstanding_confirmation WHERE id=$1 AND mail_status IS NULL)",
+    )
+    .bind(moved.id.get())
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert!(missing);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn moving_an_order_withdraws_its_unsent_reminder(pool: PgPool) {
     let app = app(pool.clone());
     let paid = paid_order(&app).await;
@@ -5473,10 +5504,10 @@ async fn only_the_owner_records_a_charity_invoice_payment_or_refund(pool: PgPool
         .fetch_one(&pool)
         .await
         .unwrap();
-    let key = jobs::order_emails::confirmation_key(domain::OrderId::new(id));
+    let order = domain::OrderId::new(id);
+    let key = jobs::order_emails::confirmation_key(order);
     let pending: String = sqlx::query_scalar(
-        "UPDATE email_outbox SET status='failed', failed_at=created_at
-        WHERE dedupe_key=$1 RETURNING text_body",
+        "SELECT text_body FROM email_outbox WHERE dedupe_key=$1 AND status='pending'",
     )
     .bind(&key)
     .fetch_one(&pool)
@@ -5529,6 +5560,17 @@ async fn only_the_owner_records_a_charity_invoice_payment_or_refund(pool: PgPool
         .get(&invoice)
         .await
         .shows(&english("b2b-charity-received"));
+    let refreshed: String = sqlx::query_scalar(
+        "UPDATE email_outbox SET status='failed', failed_at=created_at
+        WHERE dedupe_key=$1 AND status='pending' RETURNING text_body",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(refreshed.contains("Je factuur is betaald."));
+    assert!(refreshed.contains("gereserveerd voor Voedselbank"));
+    assert!(!refreshed.contains("volgende factuur"));
     owner
         .post(&format!("/staff/operations/mail/{id}"), &[])
         .await
@@ -5540,12 +5582,28 @@ async fn only_the_owner_records_a_charity_invoice_payment_or_refund(pool: PgPool
     .fetch_one(&pool)
     .await
     .unwrap();
+    assert_eq!(text, refreshed);
     for body in [text, html] {
         assert!(body.contains("Je factuur is betaald."));
         assert!(body.contains("gereserveerd voor Voedselbank"));
         assert!(!body.contains("Zodra je factuur is betaald"));
         assert!(!body.contains("volgende factuur"));
     }
+    let mail = jobs::OrderEmails::new(
+        Arc::new(Translator::dutch().unwrap()),
+        "https://shop.example.org",
+    );
+    let clock = FakeClock::new(ts("2026-12-04T17:00:00Z"));
+    let mut conn = pool.acquire().await.unwrap();
+    jobs::order_emails::enqueue_pickup_moved(&mut conn, &clock, &mail, order)
+        .await
+        .unwrap()
+        .expect("queued pickup change");
+    let reminders = jobs::order_emails::enqueue_due_reminders(&mut conn, &clock, &mail)
+        .await
+        .unwrap();
+    assert!(reminders.contains(&order));
+    drop(conn);
     assert_eq!(
         baker
             .post(&action, &[("refund", &id.to_string())])
@@ -5572,6 +5630,13 @@ async fn only_the_owner_records_a_charity_invoice_payment_or_refund(pool: PgPool
     .await
     .unwrap();
     assert_eq!(remaining, 0);
+    assert!(emails_to(&pool, "inkoop@dehoek.example").await.is_empty());
+    assert!(
+        emails_to(&pool, "klant@example.org")
+            .await
+            .iter()
+            .any(|(kind, _)| kind == "pickup_reminder")
+    );
     owner
         .get(&format!("/staff/orders/{id}"))
         .await

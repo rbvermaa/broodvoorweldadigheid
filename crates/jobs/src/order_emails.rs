@@ -253,10 +253,10 @@ pub async fn enqueue_confirmation(
     })
 }
 
-/// Refresh the receipt in the same transaction as a pickup change.
+/// Withdraw a stale receipt and try to replace it. The owner can retry missing receipts.
 ///
 /// # Errors
-/// A database or email composition error.
+/// Failure to lock the order, withdraw stale mail or finish the savepoint.
 pub async fn refresh_confirmation(
     conn: &mut PgConnection,
     clock: &dyn Clock,
@@ -274,13 +274,25 @@ pub async fn refresh_confirmation(
     if !notify::withdraw_unsent(conn, &confirmation_key(order)).await? {
         return Ok(());
     }
-    match mode {
-        orders::PaymentMode::Online => {
-            let saved = orders::donations::renew_unsent_choice(conn, order, clock.now()).await?;
-            enqueue_confirmation(conn, clock, emails, order, saved.as_ref()).await?;
+    let mut tx = conn.begin().await.map_err(orders::Error::from)?;
+    let replacement = async {
+        match mode {
+            orders::PaymentMode::Online => {
+                let saved =
+                    orders::donations::renew_unsent_choice(&mut tx, order, clock.now()).await?;
+                enqueue_confirmation(&mut tx, clock, emails, order, saved.as_ref()).await
+            }
+            orders::PaymentMode::OnAccount => {
+                enqueue_on_account_confirmation(&mut tx, clock, emails, order).await
+            }
         }
-        orders::PaymentMode::OnAccount => {
-            enqueue_on_account_confirmation(conn, clock, emails, order).await?;
+    }
+    .await;
+    match replacement {
+        Ok(_) => tx.commit().await.map_err(orders::Error::from)?,
+        Err(_) => {
+            tx.rollback().await.map_err(orders::Error::from)?;
+            tracing::error!(order = order.get(), "order confirmation needs a retry");
         }
     }
     Ok(())

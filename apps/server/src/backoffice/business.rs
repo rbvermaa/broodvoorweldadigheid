@@ -1134,7 +1134,7 @@ pub async fn settle(
             let result =
                 invoices::record_refund(&mut tx, clock, actor, account.customer_id, order).await;
             if result.is_ok() {
-                notify::withdraw_unsent(&mut tx, &order_emails::confirmation_key(order))
+                order_emails::withdraw_on_cancel(&mut tx, order)
                     .await
                     .map_err(|e| fail(&state, &e))?;
                 tx.commit().await.map_err(|e| fail(&state, &e))?;
@@ -1145,9 +1145,9 @@ pub async fn settle(
             parse_money(fields.text("amount")),
             parse_date(fields.text("paid_on")),
         ) {
-            let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
-            invoices::receive(
-                &mut conn,
+            let mut tx = state.pool.begin().await.map_err(|e| fail(&state, &e))?;
+            let result = invoices::receive(
+                &mut tx,
                 clock,
                 actor,
                 &invoices::Receipt {
@@ -1157,7 +1157,22 @@ pub async fn settle(
                     amount: domain::Money::from_cents(amount),
                 },
             )
-            .await
+            .await;
+            if let Ok(orders) = &result {
+                for &order in orders {
+                    order_emails::refresh_confirmation(
+                        &mut tx,
+                        clock,
+                        &state.order_emails,
+                        order,
+                        orders::PaymentMode::OnAccount,
+                    )
+                    .await
+                    .map_err(|e| fail(&state, &e))?;
+                }
+                tx.commit().await.map_err(|e| fail(&state, &e))?;
+            }
+            result.map(drop)
         } else {
             Err(reports::Error::Invalid("receipt"))
         };

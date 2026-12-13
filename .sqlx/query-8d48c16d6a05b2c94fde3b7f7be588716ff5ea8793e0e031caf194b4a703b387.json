@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO donation_allocation (order_id, charity_id, amount_cents, status, created_at)\n        SELECT o.id, d.charity_id, o.total_cents, 'earmarked',\n            timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.id = ANY($1) AND d.charity_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d48c16d6a05b2c94fde3b7f7be588716ff5ea8793e0e031caf194b4a703b387"
+}
