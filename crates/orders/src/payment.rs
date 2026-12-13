@@ -571,9 +571,9 @@ pub async fn payment_started(
 
 /// Records a status the provider reported for a payment that is not paid (F5): open,
 /// pending, authorized, failed, canceled or expired. The order itself does not change: an
-/// unpaid order keeps its hold until it runs out. A payment in a final status (paid,
-/// failed, canceled, expired) never goes back to open, pending or authorized, so a stale
-/// report cannot reopen it; use [`mark_paid`] for paid.
+/// unpaid order keeps its hold until it runs out. Delayed reports cannot move a payment
+/// backwards from authorized to pending or from either to open. Final payments stay
+/// final. Use [`mark_paid`] for paid.
 ///
 /// Returns whether anything changed.
 ///
@@ -604,8 +604,9 @@ pub async fn record_payment_status(
         Some((owner, _)) if owner != order => return Err(Error::PaymentOfOtherOrder),
         Some((_, known))
             if known == status
-                || known == PaymentStatus::Paid
-                || (known.is_final() && !status.is_final()) =>
+                || known.is_final()
+                || status == PaymentStatus::Open
+                || (known == PaymentStatus::Authorized && status == PaymentStatus::Pending) =>
         {
             tx.commit().await?;
             return Ok(false);
