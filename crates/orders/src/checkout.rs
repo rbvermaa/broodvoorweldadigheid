@@ -506,8 +506,16 @@ async fn place(
         },
     )
     .await?;
-    if status == OrderStatus::Confirmed {
-        crate::observe_stock(&mut tx, clock, day).await?;
+    if status == OrderStatus::Confirmed
+        && facts.status == BakeDayStatus::Open
+        && facts.cutoff_at.is_some_and(|cutoff| now < cutoff)
+    {
+        let mut stats = tx.begin().await?;
+        if crate::observe_stock(&mut stats, clock, day).await.is_ok() {
+            stats.commit().await?;
+        } else {
+            stats.rollback().await?;
+        }
     }
     tx.commit().await?;
     Ok(order)
