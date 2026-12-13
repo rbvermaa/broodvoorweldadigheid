@@ -145,6 +145,8 @@ pub async fn confirm(
         "UPDATE waitlist SET confirm_hash = NULL,
             confirmed_at = timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
         WHERE confirm_hash = $1 AND created_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'
+            AND EXISTS (SELECT FROM email_outbox e WHERE e.id = waitlist.confirmation_id
+                AND e.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
             AND waitlist_stock(bake_day_id, product_id,
                 timestamptz 'epoch' + $2::bigint * interval '1 microsecond') IS NOT NULL",
         hash, to_micros(now), to_micros(now.checked_sub(CONFIRM_VALID).unwrap_or(now)),

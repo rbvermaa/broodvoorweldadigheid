@@ -3451,10 +3451,28 @@ async fn waitlist_retry_uses_the_extended_deadline_only_for_stock_notices(pool: 
     let company = notify::Company::load(&mut conn).await.unwrap();
     let composer = notify::Composer::new(&dutch, &company);
     let sender = testkit::FakeEmailSender::new();
-    for email in ["first@example.org", "pending@example.org"] {
+    let mut late_token = String::new();
+    for email in [
+        "first@example.org",
+        "late@example.org",
+        "pending@example.org",
+    ] {
         notify::waitlist::subscribe(&mut conn, clock, &composer, &links, drop.day, bread, email)
             .await
             .unwrap();
+        if email == "late@example.org" {
+            notify::send_pending(&mut conn, &sender, clock, 10)
+                .await
+                .unwrap();
+            let sent = sender.sent();
+            late_token = sent[1]
+                .email
+                .text
+                .split_once("/wachtlijst/bevestig/")
+                .unwrap()
+                .1[..43]
+                .to_owned();
+        }
         if email == "first@example.org" {
             notify::send_pending(&mut conn, &sender, clock, 10)
                 .await
@@ -3497,14 +3515,19 @@ async fn waitlist_retry_uses_the_extended_deadline_only_for_stock_notices(pool: 
     .await
     .unwrap();
     clock.set(ts("2026-10-29T19:00:30Z"));
+    assert!(
+        !notify::waitlist::confirm(&mut conn, clock, &late_token)
+            .await
+            .unwrap()
+    );
     let retry = notify::send_pending(&mut conn, &sender, clock, 10)
         .await
         .unwrap();
     assert_eq!((retry.sent, retry.failed), (1, 1));
     let sent = sender.sent();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1].email.kind, notify::EmailKind::WaitlistNotice);
-    assert_eq!(sent[1].email.to, "first@example.org");
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].email.kind, notify::EmailKind::WaitlistNotice);
+    assert_eq!(sent[2].email.to, "first@example.org");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
