@@ -12,11 +12,29 @@
 <h1>{{ layout.t("vandaag-title")? }}</h1>
 <p class="today-subtitle">{{ date }} · {{ attention }}</p>
 </header>
+{% if let Some((href, progress)) = pickups %}
+<p><a class="button" href="{{ href }}"><span class="button-label">{{ layout.t("vandaag-pickups")? }}</span></a> {{ progress }}</p>
+{% endif %}
 {% if kitchen_unapproved %}{% call fb::alert("warning", layout.t("kitchen-may-contain-unapproved")?) %}{% endcall %}
 {% if can_edit_allergens %}<p><a href="/staff/products/may-contain">{{ layout.t("kitchen-may-contain-link")? }}</a></p>{% endif %}{% endif %}
 {%- for (text, href) in not_ready %}
 {% call fb::alert("warning", text) %} <a class="button button-secondary button-small" href="{{ href }}"><span class="button-label">{{ layout.t("vandaag-not-ready-link")? }}</span></a>{% endcall %}
 {%- endfor %}
+{% if !stages.is_empty() %}
+<section class="card" aria-labelledby="today-stages">
+<h2 id="today-stages">{{ layout.t("vandaag-stages")? }}</h2>
+<ul class="today-notes">
+{% for stage in stages %}
+<li class="today-note-item" id="stage-{{ stage.id }}">
+<strong><a href="/staff/bake-days/{{ stage.id }}">{{ stage.date }}</a></strong> · {{ layout.t(stage.label)? }}
+{% call l::link_row(stage.date) %}
+{% for (label, href) in stage.links %}<a href="{{ href }}">{{ layout.t(label)? }}</a>{% endfor %}
+{% endcall %}
+</li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
 {% if !tiles.is_empty() %}
 <section class="today-tiles" aria-labelledby="today-tiles-title">
 <h2 class="visually-hidden" id="today-tiles-title">{{ layout.t("vandaag-tiles-label")? }}</h2>
@@ -58,6 +76,9 @@
 <rect class="progress-busy" x="{{ row.made_pct }}" y="0" width="{{ row.busy_pct }}" height="8"></rect>
 </svg>
 <p class="progress-detail">{{ row.detail }}</p>
+<p class="progress-detail">{{ row.yield_text }}</p>
+{% if let Some(message) = row.short_orders %}{% call fb::alert("warning", message, false) %}{% endcall %}{% endif %}
+{% if let Some(message) = row.short_extras %}<p class="progress-detail">{{ message }}</p>{% endif %}
 </li>
 {% endfor %}
 </ul>

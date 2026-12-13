@@ -2186,6 +2186,12 @@
   color: var(--color-staff-text-muted);
 }
 
+@media print {
+  .staff-shell #pickup-reference {
+    display: none;
+  }
+}
+
 /* On a touch screen every control is at least size.target high, as in the shop; with a
    mouse the denser sizes above stay. Kept last so it wins over them. */
 @media (pointer: coarse) {

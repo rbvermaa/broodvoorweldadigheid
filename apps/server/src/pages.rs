@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 
 use askama::Template;
 use auth::Role;
@@ -41,6 +41,7 @@ tokio::task_local! {
     static REQUEST_PATH: String;
     static STAFF_NAV_COMPACT: bool;
     static STAFF_ROLE: Cell<Option<Role>>;
+    static STAFF_CSRF: OnceCell<String>;
 }
 
 /// The cookie design/app.js sets when staff narrow the side rail to icons (ADR 0055).
@@ -59,12 +60,19 @@ pub async fn request_path(request: Request, next: Next) -> Response {
         .any(|(name, value)| name == STAFF_NAV_COOKIE && value == "compact");
     let run = REQUEST_PATH.scope(path, next.run(request));
     let run = STAFF_ROLE.scope(Cell::new(None), run);
+    let run = STAFF_CSRF.scope(OnceCell::new(), run);
     STAFF_NAV_COMPACT.scope(compact, run).await
 }
 
 /// Tells the pages of this request the role of the signed-in staff member, for the menu.
 pub fn note_staff_role(role: Role) {
     STAFF_ROLE.try_with(|cell| cell.set(Some(role))).ok();
+}
+
+pub fn staff_token(token: String) {
+    if !token.is_empty() {
+        let _ = STAFF_CSRF.try_with(|cell| cell.set(token));
+    }
 }
 
 /// Tells the pages of this request whether a customer is signed in and what the basket
@@ -159,7 +167,10 @@ impl<'a> Layout<'a> {
     pub fn new(state: &'a AppState) -> Self {
         Self {
             i18n: ui(state),
-            csrf_token: None,
+            csrf_token: STAFF_CSRF
+                .try_with(|token| token.get().cloned())
+                .ok()
+                .flatten(),
             signed_in: SIGNED_IN.try_with(|signed_in| *signed_in).unwrap_or(false),
             donations_link: DONATIONS_LINK.try_with(|on| *on).unwrap_or(false),
             drop_alerts: DROP_ALERTS.try_with(Clone::clone).unwrap_or_default(),
@@ -296,7 +307,7 @@ impl<'a> Layout<'a> {
 
     /// The staff menu entries this staff member may open, in menu order.
     pub fn staff_nav(&self) -> Vec<crate::backoffice::nav::Entry> {
-        crate::backoffice::nav::entries_for(self.staff_role)
+        crate::backoffice::nav::grouped(crate::backoffice::nav::entries_for(self.staff_role))
     }
 
     /// The bottom bar entries this staff member may open, for a phone.
@@ -306,7 +317,7 @@ impl<'a> Layout<'a> {
 
     /// The menu entries this staff member may open that the bottom bar leaves to "More".
     pub fn staff_more(&self) -> Vec<crate::backoffice::nav::Entry> {
-        crate::backoffice::nav::more_for(self.staff_role)
+        crate::backoffice::nav::grouped(crate::backoffice::nav::more_for(self.staff_role))
     }
 
     /// The `aria-current` value of the bottom bar's "More": `page` on the More page, `true`
@@ -314,7 +325,7 @@ impl<'a> Layout<'a> {
     pub fn more_current(&self) -> &'static str {
         if self.path == crate::backoffice::nav::MORE_PATH {
             "page"
-        } else if crate::backoffice::nav::under_more(&self.path) {
+        } else if crate::backoffice::nav::under_more_for(self.staff_role, &self.path) {
             "true"
         } else {
             ""

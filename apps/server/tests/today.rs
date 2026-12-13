@@ -434,6 +434,10 @@ const TILES: [&str; 6] = [
 async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
     let app = app(pool.clone());
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    let unknown = owner.get("/staff").await;
+    unknown.shows(&english_count("vandaag-attention", 2));
+    assert!(!unknown.tile("operations").contains("tile-empty"));
+    fresh_backup(&pool).await;
     let home = owner.get("/staff").await;
     assert_eq!(home.status, StatusCode::OK);
     home.shows(&format!(
@@ -450,6 +454,7 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
         ("costing", "/staff/costing"),
         ("deadline", "/staff/bake-days"),
         ("invoices", "/staff/business-accounts"),
+        ("operations", "/staff/operations"),
         ("margin", "/staff/costing?marge=dun#marges"),
     ] {
         let tile = home.tile(id);
@@ -460,8 +465,17 @@ async fn tiles_with_nothing_to_do_are_dimmed_but_still_link(pool: PgPool) {
     home.shows(&english("vandaag-drop-none"));
 }
 
+async fn fresh_backup(pool: &PgPool) {
+    sqlx::query("UPDATE company SET last_backup_at = $1::text::timestamptz")
+        .bind(NOW)
+        .execute(pool)
+        .await
+        .expect("backup");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
+    fresh_backup(&pool).await;
     let app = app(pool.clone());
     let b = bakery(&pool, &app.clock).await;
     product(&pool, "Koekjes").await;
@@ -509,7 +523,8 @@ async fn tiles_count_what_needs_attention_and_link_to_it(pool: PgPool) {
     // Kitchen list 1, products 2, costing 2, invoices 2, and the planned Bread Drop that
     // cannot open yet 1; the label is blocked by the kitchen list alone, so it is not
     // counted twice.
-    home.shows(&english_count("vandaag-attention", 8));
+    assert!(home.tile("operations").contains(">2<"));
+    home.shows(&english_count("vandaag-attention", 10));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -536,6 +551,73 @@ async fn the_deadline_counts_down_in_hours_and_minutes_on_the_last_day(pool: PgP
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn overlapping_drops_have_independent_actions_on_today_f25(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let mut conn = pool.acquire().await.expect("connection");
+    let other = days::create(
+        &mut conn,
+        &NewBakeDay {
+            date: date(2026, 12, 2),
+            location_id: PickupLocationId::new(1),
+            online_ordering: false,
+            charity_id: None,
+        },
+    )
+    .await
+    .expect("tomorrow's bake");
+    drop(conn);
+    let baker = client(&app, "Baker", Role::Baker).await;
+    let home = baker.get("/staff").await;
+    home.shows(&format!("/staff/bake-days/{}/ingredients", other.id.get()));
+    home.shows(&format!("/staff/bake-days/{}/batches", other.id.get()));
+    home.shows(&format!("id=\"stage-{}\"", b.day.get()));
+    let counter = client(&app, "Counter", Role::Counter).await;
+    counter.get("/staff").await.lacks("id=\"today-stages\"");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_shows_pickups_from_yesterdays_bake(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    order(&pool, &b, 10, "paid", false).await;
+    sqlx::query("UPDATE pickup_slot SET starts_at = starts_at + interval '1 day', ends_at = ends_at + interval '1 day'")
+        .execute(&pool).await.expect("move to Sunday");
+    app.clock.set("2026-12-06T09:00:00Z".parse().expect("now"));
+    let counter = client(&app, "Counter", Role::Counter).await;
+    let today = counter.get("/staff").await;
+    today.shows("href=\"/staff/pickups?date=2026-12-06\"");
+    today.shows("0 of 1 picked up");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rejected_loaves_use_up_extras_before_orders_are_short(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    order(&pool, &b, 10, "paid", false).await;
+    let first = batch(&pool, &b, 6, &app.clock).await;
+    let second = batch(&pool, &b, 4, &app.clock).await;
+    bake(&pool, &b, first, 6, 0, &app.clock).await;
+    let split = baker.get("/staff").await;
+    split.lacks("Short for orders");
+    split.shows("Short for extras by 25");
+    bake(&pool, &b, second, 4, 1, &app.clock).await;
+    let short = baker.get("/staff").await;
+    short.shows("10 baked · 1 rejected · 9 usable");
+    short.shows("Short for orders by 1");
+    short.shows("Short for extras by 25");
+    let replacement = batch(&pool, &b, 1, &app.clock).await;
+    let covered = baker.get("/staff").await;
+    covered.lacks("Short for orders");
+    bake(&pool, &b, replacement, 1, 0, &app.clock).await;
+    baker
+        .get("/staff")
+        .await
+        .shows("11 baked · 1 rejected · 10 usable");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_drop_shows_ordered_in_a_batch_and_baked_per_product(pool: PgPool) {
     let app = app(pool.clone());
     let b = bakery(&pool, &app.clock).await;
@@ -552,10 +634,11 @@ async fn the_drop_shows_ordered_in_a_batch_and_baked_per_product(pool: PgPool) {
         &[("date", "Sat 5 Dec")],
     ));
     home.shows("Desem wit");
-    // To bake: 5 ordered (paid, confirmed) + 25 extra; 9 baked, 12 still in a batch.
+    // To bake: 5 ordered (paid, confirmed) + 25 extra; 8 usable, 12 still in a batch.
+    home.shows("9 baked · 1 rejected · 8 usable");
     home.shows(&english_with(
         "vandaag-progress-summary",
-        &[("made", "9"), ("target", "30")],
+        &[("made", "8"), ("target", "30")],
     ));
     home.shows(&english_with(
         "vandaag-progress-detail",
@@ -563,10 +646,10 @@ async fn the_drop_shows_ordered_in_a_batch_and_baked_per_product(pool: PgPool) {
     ));
     home.shows(&english_with(
         "vandaag-progress-described",
-        &[("made", "9"), ("target", "30"), ("busy", "12")],
+        &[("made", "8"), ("target", "30"), ("busy", "12")],
     ));
-    home.shows(r#"class="progress-made" x="0" y="0" width="30""#);
-    home.shows(r#"class="progress-busy" x="30" y="0" width="40""#);
+    home.shows(r#"class="progress-made" x="0" y="0" width="27""#);
+    home.shows(r#"class="progress-busy" x="27" y="0" width="40""#);
     let day = b.day.get();
     for rest in ["production", "batches", "pickup-list"] {
         home.shows(&format!("href=\"/staff/bake-days/{day}/{rest}\""));
@@ -794,6 +877,7 @@ async fn price(pool: &PgPool, name: &str, cents: i64, from: jiff::civil::Date) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_margin_tile_counts_negative_and_thin_products(pool: PgPool) {
+    fresh_backup(&pool).await;
     let app = app(pool.clone());
     bakery(&pool, &app.clock).await;
     // 900 g of a 100/75/2 dough is 508 g flour: € 0,51 at € 1,00/kg against € 4,13

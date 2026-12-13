@@ -785,7 +785,11 @@ async fn more_lists_every_section_the_bar_leaves_out(pool: PgPool) {
             assert_eq!(opened.status, StatusCode::OK, "{role:?} {path}");
         }
         if role == Role::Counter {
-            assert_eq!(bar, ["/staff", "/staff/orders"]);
+            assert_eq!(bar, ["/staff", "/staff/orders", "/staff/pickups"]);
+            let pickups = get_with(&app, "/staff/pickups", Some(&cookie)).await;
+            let active = staff_bar(&pickups.body);
+            assert!(active.contains("href=\"/staff/pickups\" aria-current=\"page\""));
+            assert!(!active.contains("href=\"/staff/menu\" aria-current"));
         } else {
             assert_eq!(bar.len(), 4, "{role:?}");
         }

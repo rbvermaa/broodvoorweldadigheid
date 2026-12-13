@@ -18,6 +18,7 @@
 <h2 class="visually-hidden" id="staff-nav-title">{{ layout.t("staff-nav-label")? }}</h2>
 <ul class="staff-nav">
 {% for entry in layout.staff_nav() -%}
+{% if !entry.group.is_empty() %}<li class="staff-rail-label"><strong>{{ layout.t(entry.group)? }}</strong></li>{% endif %}
 {%- let label = layout.t(entry.label)? %}
 <li><a class="staff-nav-link" href="{{ entry.path }}" title="{{ label }}"{% let current = layout.nav_current(entry.path) %}{% if !current.is_empty() %} aria-current="{{ current }}"{% endif %}>{{ layout.icon(entry.icon)? }}<span class="staff-rail-label">{{ label }}</span></a></li>
 {% endfor -%}
@@ -37,6 +38,6 @@
 </ul>
 </nav>
 {% call st::toasts() %}{% endcall %}
-{% include "staff/quick_search_dialog.html" %}
+{% if layout.csrf_token().is_some() %}{% include "staff/quick_search_dialog.html" %}{% endif %}
 </div>
 {% endblock %}

@@ -27,7 +27,12 @@ labels-csv-business = Bedrijf
 labels-csv-copies = Aantal
 
 # Back office: the company address for labels
-settings-address-title = Adres op etiketten
+settings-address-title = Bedrijfsgegevens
+settings-customer-options = Opties voor klanten
+settings-pickup-changes = Laat ingelogde klanten hun ophaalmoment wijzigen tot de bestel-deadline
+settings-waitlist = Bied een eenmalige mail aan als uitverkocht brood weer beschikbaar is
+settings-kvk = KvK-nummer
+settings-kvk-invalid = Vul de acht cijfers van je KvK-nummer in.
 settings-address = Adres
 settings-address-hint = Straat, postcode en plaats op één regel. Zonder adres kun je geen etiketten maken.
 # $max: 200
