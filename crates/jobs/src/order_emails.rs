@@ -276,6 +276,19 @@ pub async fn refresh_confirmation(
     }
     let mut tx = conn.begin().await.map_err(orders::Error::from)?;
     let replacement = async {
+        let outstanding = sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT FROM outstanding_confirmation
+            WHERE id = $1 AND ends_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond')
+            AS "outstanding!""#,
+            order.get(),
+            db::time::to_micros(clock.now()),
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(orders::Error::from)?;
+        if !outstanding {
+            return Ok(None);
+        }
         match mode {
             orders::PaymentMode::Online => {
                 let saved =

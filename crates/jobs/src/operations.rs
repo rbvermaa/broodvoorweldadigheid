@@ -64,7 +64,7 @@ pub async fn overview(conn: &mut PgConnection, clock: &dyn Clock) -> Result<Over
     let rows = sqlx::query!(
         r#"WITH t AS (SELECT timestamptz 'epoch' + $1::bigint * interval '1 microsecond' AS at)
         SELECT id AS "id!", mail_status FROM outstanding_confirmation, t
-        WHERE ends_at > t.at AND created_at >= t.at - interval '30 days'
+        WHERE ends_at > t.at
         AND (mail_status IS DISTINCT FROM 'pending' OR queued_at <= t.at - interval '15 minutes')
         ORDER BY ends_at, id"#,
         now
@@ -114,7 +114,7 @@ pub async fn retry(
     let mode = sqlx::query_scalar!(
         r#"WITH t AS (SELECT timestamptz 'epoch' + $2::bigint * interval '1 microsecond' AS at)
         SELECT payment_mode AS "mode!" FROM outstanding_confirmation, t
-        WHERE id=$1 AND ends_at > t.at AND created_at >= t.at - interval '30 days'
+        WHERE id=$1 AND ends_at > t.at
         AND (mail_status IS NULL OR mail_status = 'failed')"#,
         order.get(),
         to_micros(now)

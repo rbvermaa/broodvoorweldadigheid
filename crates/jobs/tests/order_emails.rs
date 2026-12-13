@@ -687,6 +687,125 @@ async fn f11a_refunded_charity_orders_cannot_rebuild_a_donation_confirmation(poo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_failed_eligibility_check_keeps_the_order_change_and_allows_retry(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    enqueue_on_account_confirmation(&mut conn, &shop.clock, &mail, order)
+        .await
+        .unwrap();
+    let mut blocked = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE confirmation_delivery IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocked)
+        .await
+        .unwrap();
+    let mut change = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '100ms'")
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE "order" SET note = 'Ophalen' WHERE id = $1"#)
+        .bind(order.get())
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    jobs::order_emails::refresh_confirmation(
+        &mut change,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    change.commit().await.unwrap();
+    blocked.rollback().await.unwrap();
+    assert!(outbox(&pool).await.is_empty());
+    let note: String = sqlx::query_scalar(r#"SELECT note FROM "order" WHERE id = $1"#)
+        .bind(order.get())
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(note, "Ophalen");
+    assert!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_invoice_receipt_after_collection_does_not_restart_confirmation(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    enqueue_on_account_confirmation(&mut conn, &shop.clock, &mail, order)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    orders::mark_picked_up(&mut conn, &shop.clock, order, domain::StaffUserId::new(1))
+        .await
+        .unwrap();
+    jobs::order_emails::refresh_confirmation(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_recovery_follows_the_pickup_window_for_early_bookings(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    sqlx::query(r#"UPDATE "order" SET created_at=created_at - interval '45 days' WHERE id=$1"#)
+        .bind(order.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let report = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert_eq!(report.missing, [order]);
+    assert!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    shop.clock.set(ts("2026-10-31T11:00:00Z"));
+    jobs::order_emails::refresh_confirmation(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+    assert!(
+        !jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_order_on_account_is_confirmed_to_the_contact_with_a_copy_to_invoicing(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let shop = shop(&mut conn).await;
