@@ -303,6 +303,30 @@ async fn to_mollie(
     if let Some(value) = donation {
         choose(driver, "#donatie", value).await?;
     }
+    if audit {
+        for count in [1, 2] {
+            driver
+                .find(By::Css("#mandje summary"))
+                .await?
+                .send_keys(Key::Enter)
+                .await?;
+            let button = format!(
+                "#mandje button[name=wijzig][value=\"{}:{count}\"]",
+                drop.product
+            );
+            fits_a_phone(driver, "checkout edits").await?;
+            driver
+                .find(By::Css(&button))
+                .await?
+                .send_keys(Key::Enter)
+                .await?;
+            wait_for_text(driver, "#mandje-link .site-nav-count", &count.to_string()).await?;
+            let preserved = driver.find(By::Css("#email")).await?.prop("value").await?;
+            if preserved.as_deref() != Some(email) {
+                return Err("checkout edit lost the email address".into());
+            }
+        }
+    }
     // Firefox cannot load the checkout page, so the click reports an error page; the URL
     // check below decides whether the server sent the customer to Mollie.
     let submitted = driver
@@ -727,6 +751,16 @@ async fn pickup_list(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     let card = format!("article#bestelling-{order}");
     wait_for_text(driver, &card, CUSTOMER_NAME).await?;
     axe(ctx, driver, "pickup list").await?;
+    click(driver, "#remaining").await?;
+    wait_for("the pickup filter to apply", || async {
+        Ok(driver
+            .current_url()
+            .await?
+            .as_str()
+            .contains("remaining=ja")
+            .then_some(()))
+    })
+    .await?;
 
     let wait_status = |want: OrderStatus| async move {
         wait_for(&format!("the order to be {want:?}"), || async {

@@ -381,6 +381,7 @@ async fn saturday_for(pool: &PgPool, charity_id: Option<CharityId>) -> BakeDayId
 /// Puts a product with approved allergens on the day's range, with a maximum, and
 /// approves the kitchen-wide may-contain list, so the day can open.
 async fn sellable(pool: &PgPool, day: BakeDayId) -> ProductId {
+    company_details(pool).await;
     let id: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
             VALUES ('test-approver', 'Testbakker', 'baker')
@@ -412,6 +413,7 @@ async fn sellable(pool: &PgPool, day: BakeDayId) -> ProductId {
 
 /// Approves the product's allergens and the kitchen-wide may-contain list.
 async fn approve(pool: &PgPool, product: ProductId) {
+    company_details(pool).await;
     sqlx::query(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role)
             VALUES ('test-approver', 'Testbakker', 'baker')
@@ -2855,6 +2857,7 @@ async fn an_extra_of_another_day_is_not_found_and_a_refused_removal_shows_an_ale
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn orders_take_capacity_and_lock_the_charity(pool: PgPool) {
     let app = app(pool.clone());
+    company_details(&pool).await;
     let day = saturday(&pool).await;
     let bread = product(&pool).await;
     let approver = staff(&pool, "Keurder Karin", Role::Owner).await;
@@ -2979,6 +2982,7 @@ async fn paid_order(app: &App) -> PaidOrder {
 /// [`paid_order`] on a drop for `charity`.
 async fn paid_order_for(app: &App, charity: Option<CharityId>) -> PaidOrder {
     let pool = &app.pool;
+    company_details(pool).await;
     let day = saturday_for(pool, charity).await;
     let bread = product(pool).await;
     let approver = staff(pool, "Keurder Karin", Role::Owner).await;
@@ -3304,11 +3308,28 @@ async fn emails_to(pool: &PgPool, to: &str) -> Vec<(String, String)> {
         .expect("outbox")
 }
 
+async fn queue_confirmation(app: &App, order: domain::OrderId) {
+    let emails = jobs::OrderEmails::new(
+        Arc::new(Translator::dutch().unwrap()),
+        "https://shop.example.org",
+    );
+    jobs::order_emails::enqueue_confirmation(
+        &mut app.pool.acquire().await.unwrap(),
+        app.clock.as_ref(),
+        &emails,
+        order,
+        None,
+    )
+    .await
+    .unwrap()
+    .expect("queued confirmation");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_baker_cancels_a_paid_order_and_mollie_refunds_it_once(pool: PgPool) {
     let app = app(pool.clone());
-    company_details(&pool).await;
     let paid = paid_order(&app).await;
+    queue_confirmation(&app, paid.order.id).await;
     let path = format!("/staff/orders/{}", paid.order.id.get());
     let amount = english_money(paid.order.total.cents());
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
@@ -3330,6 +3351,7 @@ async fn a_baker_cancels_a_paid_order_and_mollie_refunds_it_once(pool: PgPool) {
     assert_eq!(cancelled.cancel_reason, Some(orders::CancelReason::Staff));
     assert_eq!(app.mollie.refunds(&paid.payment), [paid.order.total]);
     let emails = emails_to(&pool, "klant@example.org").await;
+    assert!(!emails.iter().any(|(kind, _)| kind == "order_confirmation"));
     let cancellation: Vec<_> = emails
         .iter()
         .filter(|(kind, _)| kind == "order_cancelled")
@@ -3427,6 +3449,12 @@ async fn moving_an_order_withdraws_its_unsent_reminder(pool: PgPool) {
     let app = app(pool.clone());
     let paid = paid_order(&app).await;
     let path = format!("/staff/orders/{}", paid.order.id.get());
+    queue_confirmation(&app, paid.order.id).await;
+    sqlx::query("UPDATE email_outbox SET status='sent', sent_at=created_at WHERE dedupe_key=$1")
+        .bind(jobs::order_emails::confirmation_key(paid.order.id))
+        .execute(&pool)
+        .await
+        .unwrap();
     let key = jobs::order_emails::reminder_key(paid.order.id);
     sqlx::query(
         "INSERT INTO email_outbox (dedupe_key, kind, to_address, subject, text_body, html_body,
@@ -3439,6 +3467,16 @@ async fn moving_an_order_withdraws_its_unsent_reminder(pool: PgPool) {
     .await
     .expect("reminder");
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let before = emails_to(&pool, "klant@example.org").await;
+    assert!(before.iter().any(|(kind, _)| kind == "pickup_reminder"));
+    baker
+        .post(
+            &format!("{path}/pickup"),
+            &[("slot", &paid.order.pickup_slot_id.get().to_string())],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    assert_eq!(emails_to(&pool, "klant@example.org").await, before);
     baker
         .post(
             &format!("{path}/pickup"),
@@ -3452,6 +3490,36 @@ async fn moving_an_order_withdraws_its_unsent_reminder(pool: PgPool) {
         .await
         .expect("count");
     assert_eq!(left, 0);
+    let moved = emails_to(&pool, "klant@example.org").await;
+    assert_eq!(moved.len(), 2);
+    assert_eq!(moved[0], before[0]);
+    assert_eq!(moved[1].0, "pickup_moved");
+    assert!(moved[1].1.contains("Markt Vledder"));
+    assert!(moved[1].1.contains("13:00–14:00"));
+    baker
+        .post(
+            &format!("{path}/pickup"),
+            &[("slot", &paid.markt_slot.get().to_string())],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    assert_eq!(emails_to(&pool, "klant@example.org").await, moved);
+    baker
+        .post(&format!("{path}/cancel"), &[])
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let cancelled = emails_to(&pool, "klant@example.org").await;
+    assert_eq!(cancelled.len(), 2);
+    assert_eq!(cancelled[0], before[0]);
+    assert_eq!(cancelled[1].0, "order_cancelled");
+    let refused = baker
+        .post(
+            &format!("{path}/pickup"),
+            &[("slot", &paid.order.pickup_slot_id.get().to_string())],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(emails_to(&pool, "klant@example.org").await, cancelled);
 }
 
 async fn slots_of(pool: &PgPool, day: BakeDayId) -> Vec<bakedays::PickupSlot> {
@@ -3664,11 +3732,21 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
     pool: PgPool,
 ) {
     let app = app(pool.clone());
-    company_details(&pool).await;
     let paid = paid_order(&app).await;
     let path = format!("/staff/bake-days/{}", paid.day.get());
     let slot = paid.order.pickup_slot_id;
     let id = slot.get();
+    queue_confirmation(&app, paid.order.id).await;
+    let confirmation = async || {
+        let texts: Vec<_> = emails_to(&pool, "klant@example.org")
+            .await
+            .into_iter()
+            .filter_map(|(kind, text)| (kind == "order_confirmation").then_some(text))
+            .collect();
+        assert_eq!(texts.len(), 1);
+        texts.into_iter().next().unwrap()
+    };
+    assert!(confirmation().await.contains("11:00"));
     let key = jobs::order_emails::reminder_key(paid.order.id);
     sqlx::query(
         "INSERT INTO email_outbox (dedupe_key, kind, to_address, subject, text_body, html_body,
@@ -3732,6 +3810,7 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
     let notices = pickup_moved().await;
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains("14:00"), "{}", notices[0]);
+    assert!(confirmation().await.contains("14:00"));
     assert!(notices[0].contains(&paid.order.number.to_string()));
     assert!(
         !emails_to(&pool, "klant@example.org")
@@ -3751,6 +3830,7 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
         "the unsent notice is replaced: {notices:?}"
     );
     assert!(notices[0].contains("15:00–15:30"), "{}", notices[0]);
+    assert!(confirmation().await.contains("15:00–15:30"));
 
     baker
         .htmx(&format!("{path}/slots/{id}"), &move_to("15:00"))
@@ -3795,10 +3875,12 @@ async fn moving_a_slot_with_orders_asks_first_emails_the_customers_and_withdraws
         )
         .await
         .redirects_to(&format!("{order_path}?opgeslagen=1"));
-    assert!(
-        pickup_moved().await.is_empty(),
-        "moving or cancelling the order withdraws the unsent notice"
-    );
+    let notices = pickup_moved().await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("Markt Vledder"));
+    assert!(notices[0].contains("13:00–14:00"));
+    assert!(!notices[0].contains("15:00–15:30"));
+    assert!(confirmation().await.contains("Markt Vledder"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3842,8 +3924,8 @@ async fn bake_day_page_links_the_sick_day_cancel_for_the_owner_only(pool: PgPool
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
     let app = app(pool.clone());
-    company_details(&pool).await;
     let paid = paid_order(&app).await;
+    queue_confirmation(&app, paid.order.id).await;
     let cancel = format!("/staff/bake-days/{}/cancel", paid.day.get());
     let list = format!("/staff/bake-days/{}/orders", paid.day.get());
 
@@ -3901,6 +3983,8 @@ async fn only_the_owner_cancels_a_bake_day_and_can_run_it_again(pool: PgPool) {
         order.cancel_reason,
         Some(orders::CancelReason::DayCancelled)
     );
+    let emails = emails_to(&pool, "klant@example.org").await;
+    assert!(!emails.iter().any(|(kind, _)| kind == "order_confirmation"));
     let after = owner.get(&cancel).await;
     after.shows(&english("staff-sick-day-cancelled"));
     after.shows("Ik ben ziek, sorry!");
@@ -4156,6 +4240,30 @@ async fn ingredient_needs_show_as_a_shopping_list_with_pdf_and_csv(pool: PgPool)
     ] {
         assert_eq!(baker.get(url).await.status, StatusCode::NOT_FOUND, "{url}");
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn summary_separates_pickup_counts_from_owner_metrics(pool: PgPool) {
+    let app = app(pool.clone());
+    let paid = paid_order(&app).await;
+    let path = format!("/staff/bake-days/{}/summary", paid.day.get());
+    let owner = client(&app, "Owner", Role::Owner).await;
+    let baker = client(&app, "Baker", Role::Baker).await;
+    let counter = client(&app, "Counter", Role::Counter).await;
+    let page = owner.get(&path).await;
+    page.shows(&english("summary-metrics"));
+    page.shows(&english("summary-untracked"));
+    page.shows(&english("summary-unlimited"));
+    page.lacks("Test Klant");
+    let view = baker.get(&path).await;
+    view.shows(&english("summary-uncollected"));
+    view.lacks(&english("summary-metrics"));
+    assert_eq!(counter.get(&path).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(counter.post(&path, &[]).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        counter.post(&format!("{path}/finish"), &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -4540,6 +4648,51 @@ async fn the_pickup_list_searches_this_drop_by_name_and_order_number(pool: PgPoo
     only_here.lacks("Anna Elders");
     only_here.lacks(&elsewhere.number.to_string());
 
+    sqlx::query("UPDATE pickup_slot SET starts_at = '2026-12-11 23:15:00+00', ends_at = '2026-12-11 23:45:00+00' WHERE id = $1")
+        .bind(c.slot.get())
+        .execute(&pool)
+        .await
+        .expect("move Saturday pickup to just after local midnight the following week");
+    let pickups = counter.get("/staff/pickups?date=2026-12-12&q=anna").await;
+    pickups.shows(&card_of(&c.anna));
+    pickups.shows(&card_of(&elsewhere));
+    pickups.lacks(&card_of(&c.zoe));
+    pickups.lacks(&card_of(&c.bram));
+    pickups.shows(&picked_up_of("1", "4"));
+    let left = counter
+        .get("/staff/pickups?date=2026-12-12&q=anna&remaining=ja")
+        .await;
+    left.lacks(&card_of(&c.anna));
+    left.shows(&card_of(&elsewhere));
+    let earlier = counter.get("/staff/pickups?date=2026-12-11").await;
+    earlier.lacks(&card_of(&c.anna));
+    earlier.lacks(&card_of(&elsewhere));
+    let old = counter.get("/staff/pickups?date=2026-12-05").await;
+    old.lacks(&card_of(&c.anna));
+    old.shows(&card_of(&c.bram));
+    old.shows("Markt Vledder");
+    let picked_up = format!(
+        "{}/{}/picked-up?date=2026-12-05&remaining=ja",
+        c.list,
+        c.bram.id.get()
+    );
+    let undo = format!(
+        "{}/{}/undo?date=2026-12-05&remaining=ja",
+        c.list,
+        c.bram.id.get()
+    );
+    let ticked = counter.htmx(&picked_up, &[]).await;
+    ticked.shows(&english("lists-undo"));
+    ticked.shows(&picked_up_of("1", "1"));
+    let remaining = counter
+        .get("/staff/pickups?date=2026-12-05&remaining=ja")
+        .await;
+    remaining.lacks(&card_of(&c.bram));
+    remaining.shows(&english("pickup-list-no-remaining"));
+    let undone = counter.htmx(&undo, &[]).await;
+    undone.shows(&card_of(&c.bram));
+    undone.shows(&picked_up_of("0", "1"));
+
     let none = counter.get(&format!("{}?q=nobody", c.list)).await;
     assert_eq!(none.status, StatusCode::OK);
     none.shows(&english_with("search-none", &[("q", "nobody")]));
@@ -4905,14 +5058,50 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         .await;
     assert_eq!(detail.status, StatusCode::OK);
     detail.shows("value=\"13.00\"");
+    detail.shows(&english("reports-prepare"));
+    detail.lacks("name=\"bank_reference\"");
     let transfers = format!("{detail_path}/transfers");
+    let prepare = |amount: &'static str| {
+        vec![
+            ("van", "2026-01-01"),
+            ("tot", "2026-12-31"),
+            ("step", "prepare"),
+            ("amount", amount),
+        ]
+    };
+    let wrong = owner.post(&transfers, &prepare("12.00")).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    wrong.shows(&english_with(
+        "reports-error-amount",
+        &[("due", &english_money(1300))],
+    ));
+    let mut early = prepare("13.00");
+    early[1] = ("tot", "2026-12-01");
+    let before_the_drop = owner.post(&transfers, &early).await;
+    assert_eq!(before_the_drop.status, StatusCode::UNPROCESSABLE_ENTITY);
+    before_the_drop.shows(&english("reports-nothing-due"));
+    assert_eq!(
+        owner.post(&transfers, &prepare("13.00")).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let prepared = owner
+        .get(&format!("{detail_path}?van=2026-01-01&tot=2026-12-31"))
+        .await;
+    prepared.shows(&english("reports-transfer-title"));
+    let draft: i64 = sqlx::query_scalar("SELECT id FROM prepared_transfer")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let draft = draft.to_string();
+    prepared.shows(&format!("name=\"prepared\" value=\"{draft}\""));
     let fields = |amount: &'static str, reference: &'static str| {
         vec![
             ("van", "2026-01-01"),
             ("tot", "2026-12-31"),
             ("amount", amount),
-            ("transferred_on", "2026-12-07"),
+            ("transferred_on", "2026-11-24"),
             ("bank_reference", reference),
+            ("prepared", draft.as_str()),
         ]
     };
 
@@ -4933,11 +5122,11 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         "reports-error-amount",
         &[("due", &english_money(1300))],
     ));
-    let mut early = fields("13,00", "BVW-1");
-    early[1] = ("tot", "2026-12-01");
-    let before_the_drop = owner.post(&transfers, &early).await;
-    assert_eq!(before_the_drop.status, StatusCode::UNPROCESSABLE_ENTITY);
-    before_the_drop.shows(&english("reports-nothing-due"));
+    let mut future = fields("13,00", "BVW-1");
+    future[3] = ("transferred_on", "2026-11-25");
+    let future = owner.post(&transfers, &future).await;
+    assert_eq!(future.status, StatusCode::UNPROCESSABLE_ENTITY);
+    future.shows(&english("reports-error-future"));
     let mut garbled = fields("13,00", "BVW-1");
     garbled[1] = ("tot", "kerst");
     let bad_period = owner.post(&transfers, &garbled).await;
@@ -4957,7 +5146,7 @@ async fn the_owner_records_a_transfer_of_the_amount_due(pool: PgPool) {
         .get(&format!("{detail_path}?van=2026-01-01&tot=2026-12-31"))
         .await;
     after.shows("BVW-1");
-    after.shows("7 Dec 2026");
+    after.shows("24 Nov 2026");
     after.shows(&english("reports-nothing-due"));
 
     let again = owner.post(&transfers, &fields("13,00", "BVW-2")).await;
@@ -5011,7 +5200,20 @@ async fn the_contribution_shows_what_the_bakery_covers(pool: PgPool) {
     let after = owner.get("/staff/reports/contribution").await;
     after.shows(&english_money(250));
     after.shows(&english_money(357));
-    after.shows(&english_with(
+    after.lacks(&english_with(
+        "reports-per-euro",
+        &[("amount", &english_money(27))],
+    ));
+    sqlx::query("UPDATE payment SET fee_cents = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE product SET estimated_cost_cents = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let complete = owner.get("/staff/reports/contribution").await;
+    complete.shows(&english_with(
         "reports-per-euro",
         &[("amount", &english_money(27))],
     ));
@@ -5020,6 +5222,7 @@ async fn the_contribution_shows_what_the_bakery_covers(pool: PgPool) {
 /// An open drop on Saturday 5 December with the approved sourdough (€ 6,50, 9%) on its range.
 async fn open_drop(app: &App) -> (BakeDayId, ProductId) {
     let pool = &app.pool;
+    company_details(pool).await;
     let day = saturday(pool).await;
     let bread = product(pool).await;
     let approver = staff(pool, "Keurder Karin", Role::Owner).await;
@@ -5247,9 +5450,137 @@ async fn an_order_on_account_says_when_the_kitchen_list_is_unapproved(pool: PgPo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_owner_records_a_charity_invoice_payment_or_refund(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let owner = client(&app, "Eva", Role::Owner).await;
+    let baker = client(&app, "Bas", Role::Baker).await;
+    let account = business_account(&owner).await;
+    let bread = paid.order.lines[0].product_id.get();
+    let order = owner
+        .post(
+            &format!("{account}/order"),
+            &[
+                ("dag", &paid.day.get().to_string()),
+                ("slot", &paid.order.pickup_slot_id.get().to_string()),
+                ("product", &bread.to_string()),
+                (&format!("qty_{bread}"), "3"),
+            ],
+        )
+        .await;
+    assert_eq!(order.status, StatusCode::SEE_OTHER, "{}", order.text);
+    let id: i64 = sqlx::query_scalar(r#"SELECT id FROM "order" WHERE payment_mode='on_account'"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let key = jobs::order_emails::confirmation_key(domain::OrderId::new(id));
+    let pending: String = sqlx::query_scalar(
+        "UPDATE email_outbox SET status='failed', failed_at=created_at
+        WHERE dedupe_key=$1 RETURNING text_body",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(pending.contains("Zodra je factuur is betaald"));
+    assert!(pending.contains("Voedselbank"));
+    let invoice = format!("{account}/invoice");
+    owner
+        .get(&invoice)
+        .await
+        .shows(&english("b2b-charity-pending"));
+    let result = owner
+        .post(
+            &format!("{account}/invoices"),
+            &[
+                ("van", "2026-01-01"),
+                ("tot", "2026-12-31"),
+                ("order", &id.to_string()),
+                ("invoice_date", "2026-11-23"),
+                ("invoice_number", "2026-19"),
+            ],
+        )
+        .await;
+    assert_eq!(result.status, StatusCode::SEE_OTHER, "{}", result.text);
+    let bill: i64 = sqlx::query_scalar("SELECT id FROM manual_invoice")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let action = format!("{account}/payments");
+    let fields = [
+        ("invoice", bill.to_string()),
+        ("amount", "19.50".into()),
+        ("paid_on", "2026-11-24".into()),
+    ];
+    let fields = fields.each_ref().map(|(k, v)| (*k, v.as_str()));
+    assert_eq!(
+        baker.post(&action, &fields).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        owner.post(&action, &fields).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        owner.post(&action, &fields).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    owner
+        .get(&invoice)
+        .await
+        .shows(&english("b2b-charity-received"));
+    owner
+        .post(&format!("/staff/operations/mail/{id}"), &[])
+        .await
+        .redirects_to("/staff/operations?opgeslagen=1");
+    let (text, html): (String, String) = sqlx::query_as(
+        "SELECT text_body, html_body FROM email_outbox WHERE dedupe_key=$1 AND status='pending'",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for body in [text, html] {
+        assert!(body.contains("Je factuur is betaald."));
+        assert!(body.contains("gereserveerd voor Voedselbank"));
+        assert!(!body.contains("Zodra je factuur is betaald"));
+        assert!(!body.contains("volgende factuur"));
+    }
+    assert_eq!(
+        baker
+            .post(&action, &[("refund", &id.to_string())])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        owner
+            .post(&action, &[("refund", &id.to_string())])
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    owner
+        .get(&invoice)
+        .await
+        .shows(&english("b2b-charity-refunded"));
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_outbox WHERE dedupe_key=$1 AND status='pending'",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0);
+    owner
+        .get(&format!("/staff/orders/{id}"))
+        .await
+        .shows(&english("staff-order-action-invoice_refund"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_baker_orders_on_account_and_the_owner_invoices_it(pool: PgPool) {
     let app = app(pool.clone());
-    company_details(&pool).await;
     let (day, bread) = open_drop(&app).await;
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
@@ -5562,6 +5893,10 @@ async fn an_order_on_account_is_placed_without_its_email_when_company_details_ar
 ) {
     let app = app(pool.clone());
     let (day, bread) = open_drop(&app).await;
+    sqlx::query("UPDATE company SET kvk = NULL")
+        .execute(&pool)
+        .await
+        .expect("clear KvK");
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let account = business_account(&owner).await;
     let mut conn = pool.acquire().await.expect("conn");
@@ -5761,6 +6096,28 @@ async fn drop_alerts(pool: &PgPool, on: bool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4a_self_service_switches_are_independent_and_owner_only(pool: PgPool) {
+    let app = app(pool);
+    let owner = client(&app, "Eva", Role::Owner).await;
+    let baker = client(&app, "Bas", Role::Baker).await;
+    let settings = owner.get("/staff/settings").await;
+    for field in ["pickup_changes", "waitlist_enabled"] {
+        let path = format!("/staff/settings/veld/{field}");
+        let checked = format!("name=\"{field}\" value=\"ja\" checked");
+        settings.lacks(&checked);
+        assert_eq!(
+            baker.post(&path, &[(field, "ja")]).await.status,
+            StatusCode::FORBIDDEN
+        );
+        owner.htmx(&path, &[(field, "ja")]).await.shows(&checked);
+    }
+    owner.htmx("/staff/settings/veld/pickup_changes", &[]).await;
+    let after = owner.get("/staff/settings").await;
+    after.shows("name=\"waitlist_enabled\" value=\"ja\" checked");
+    after.lacks("name=\"pickup_changes\" value=\"ja\" checked");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_owner_switches_drop_alerts_off_and_sets_the_newsletter_link(pool: PgPool) {
     drop_alerts(&pool, true).await;
     let app = app(pool.clone());
@@ -5875,6 +6232,125 @@ async fn the_owner_switches_drop_alerts_off_and_sets_the_newsletter_link(pool: P
         None
     );
     visitor.get("/faq").await.lacks(&dutch("footer-newsletter"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn public_results_and_share_text_follow_both_switches_and_refunds(pool: PgPool) {
+    let app = app(pool.clone());
+    let (_, paid) = charity_order(&app).await;
+    let more = more_orders_on(&app, &paid, 4).await;
+    let owner = client(&app, "Eva", Role::Owner).await;
+    let baker = client(&app, "Bert", Role::Baker).await;
+    let day = paid.day.get();
+    let action = format!("/staff/reports/donations/{day}/publish");
+    let path = format!("/giften/{day}");
+    let report = "/staff/reports/donations?van=2026-01-01&tot=2026-12-31";
+    let on = [("publish", "yes")];
+    let mut conn = pool.acquire().await.unwrap();
+    let bread = paid.order.lines[0].product_id;
+    catalog::showcase::save_photo(
+        &mut conn,
+        bread,
+        catalog::showcase::Kind::Loaf,
+        b"test",
+        b"small",
+    )
+    .await
+    .unwrap();
+    let next = days::create(
+        &mut conn,
+        &NewBakeDay {
+            date: date(2026, 12, 12),
+            location_id: DE_PROEF,
+            online_ordering: true,
+            charity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    catalog::company::set_public_donations(&mut conn, true)
+        .await
+        .unwrap();
+    assert_eq!(owner.post(&action, &on).await.status, StatusCode::NOT_FOUND);
+    close_day(&app, paid.day).await;
+    assert_eq!(visitor(&app).get(&path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(baker.post(&action, &on).await.status, StatusCode::FORBIDDEN);
+    let preview = owner.get(report).await;
+    let before_publish = preview.text.split_once(&action).unwrap().0;
+    let card = before_publish.rsplit_once("<section").unwrap().1;
+    assert!(card.contains(&format!("href=\"/staff/bake-days/{day}\"")));
+    assert_eq!(owner.post(&action, &on).await.status, StatusCode::SEE_OTHER);
+    visitor(&app)
+        .get("/giften")
+        .await
+        .shows(&format!("href=\"{path}\""));
+    let total = paid.order.total.cents() + 4 * more[0].total.cents();
+    let page = visitor(&app).get(&path).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    page.shows(&i18n::money(total));
+    page.shows(&dutch("giften-pending"));
+    page.shows("6 broden besteld");
+    page.shows(&format!(
+        "src=\"/drops/{day}/foto/{}/loaf/small\"",
+        bread.get()
+    ));
+    page.shows(&format!("href=\"/drops/{}\"", next.id.get()));
+    page.lacks("klant@example.org");
+    let share = owner.get(report).await;
+    share.shows(&format!("id=\"newsletter-{day}\""));
+    share.shows(&format!("id=\"instagram-{day}\""));
+    share.shows(&path);
+    share.lacks("klant@example.org");
+    for kind in ["newsletter", "instagram"] {
+        let id = format!("id=\"{kind}-{day}\"");
+        let text = share
+            .text
+            .split_once(&id)
+            .unwrap()
+            .1
+            .split_once("</textarea>")
+            .unwrap()
+            .0;
+        assert!(text.contains(&path));
+        assert!(text.contains(&i18n::money(total)));
+        assert!(!text.contains(&i18n::money(paid.order.total.cents())));
+        assert!(!text.contains("Gever"));
+    }
+    catalog::company::set_public_donations(&mut conn, false)
+        .await
+        .unwrap();
+    owner
+        .get(report)
+        .await
+        .lacks(&format!("id=\"instagram-{day}\""));
+    assert_eq!(visitor(&app).get(&path).await.status, StatusCode::NOT_FOUND);
+    catalog::company::set_public_donations(&mut conn, true)
+        .await
+        .unwrap();
+    let actor = staff(&pool, "Eigenaar", Role::Owner).await;
+    orders::cancel_paid(&mut conn, app.clock.as_ref(), more[0].id, actor.id)
+        .await
+        .unwrap();
+    let hidden = visitor(&app).get(&path).await;
+    hidden.lacks(&i18n::money(total - more[0].total.cents()));
+    hidden.shows(&dutch("giften-total-hidden"));
+    hidden.lacks("broden besteld");
+    owner
+        .get(report)
+        .await
+        .lacks(&format!("id=\"newsletter-{day}\""));
+    catalog::company::set_public_donations(&mut conn, false)
+        .await
+        .unwrap();
+    assert_eq!(visitor(&app).get(&path).await.status, StatusCode::NOT_FOUND);
+    catalog::company::set_public_donations(&mut conn, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        owner.post(&action, &[("publish", "no")]).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(visitor(&app).get(&path).await.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -6055,6 +6531,14 @@ async fn the_pickup_list_warns_about_a_batch_with_other_allergens(pool: PgPool) 
         "pickup-list-batch-differs",
         &[("code", &code)],
     ));
+    let warning = format!("Desembrood wit · {code}");
+    let button = english("staff-order-picked-up");
+    assert!(position(&page, &warning) < position(&page, &button));
+    let detail = counter
+        .get(&format!("/staff/orders/{}", paid.order.id.get()))
+        .await;
+    assert!(position(&detail, &warning) < position(&detail, &button));
+    detail.lacks("sesamzaad");
     page.shows(&english("allergen-sesame_seeds"));
     page.shows("<strong>sesamzaad</strong>");
 }
@@ -6281,7 +6765,7 @@ async fn the_bread_drop_page_keeps_every_form_and_link(pool: PgPool) {
     page.shows("href=\"/staff/reports/average-paid?van=2026-12-05&tot=2026-12-05\"");
     page.shows("href=\"/staff/reports/donations?van=2026-12-05&tot=2026-12-05\"");
     let mut expected: std::collections::BTreeSet<String> =
-        ["action=\"/staff/zoeken", "hx-get=\"/staff/zoeken"]
+        ["action=\"/staff/zoeken", "hx-post=\"/staff/zoeken"]
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -6715,7 +7199,6 @@ async fn invoicing_and_ordering_on_account_stay_explicit_buttons(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_unused_business_account_is_deleted_in_place(pool: PgPool) {
     let app = app(pool.clone());
-    company_details(&pool).await;
     let (day, bread) = open_drop(&app).await;
     let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
     let baker = client(&app, "Bakker Bas", Role::Baker).await;
@@ -7356,6 +7839,83 @@ async fn a_searched_email_address_never_reaches_the_logs(pool: PgPool) {
     let logs = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("utf-8");
     assert!(logs.contains("search log test starts"), "the capture works");
     assert!(!logs.contains("geheim"), "{logs}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn find_orders_without_the_drop_date(pool: PgPool) {
+    let app = app(pool);
+    let paid = paid_order(&app).await;
+    let owner = client(&app, "Owner", Role::Owner).await;
+    let counter = client(&app, "Counter", Role::Counter).await;
+    let href = format!("href=\"/staff/orders/{}\"", paid.order.id.get());
+    let route = "/staff/zoeken";
+    let number = paid.order.number.to_string();
+    for path in ["/staff/orders", "/staff", "/staff/zoeken"] {
+        let response = owner.get(path).await;
+        let dialog = response
+            .text
+            .split_once("id=\"zoek-overal\"")
+            .expect("search dialog")
+            .1;
+        let first = dialog.split_once("<input ").expect("input").1;
+        assert!(first.starts_with("class=\"field-input\" type=\"search\""));
+        assert!(first.contains("name=\"_csrf\" value=\""));
+    }
+    counter.post(route, &[("q", &number)]).await.shows(&href);
+    owner
+        .post(route, &[("q", "KLANT@EXAMPLE.ORG")])
+        .await
+        .shows(&href);
+    owner
+        .post(route, &[("q", "klant@example")])
+        .await
+        .lacks(&href);
+    counter
+        .post(route, &[("q", "klant@example.org")])
+        .await
+        .lacks(&href);
+    owner
+        .get("/staff/zoeken?q=klant%40example.org")
+        .await
+        .lacks(&href);
+    let page = owner.get("/staff").await;
+    page.shows(&english("staff-group-impact"));
+    page.shows(&english("staff-group-bakery"));
+    page.shows(&format!("/staff/bake-days/{}/orders", paid.day.get()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn find_orders_with_the_entire_checkout_address(pool: PgPool) {
+    let app = app(pool);
+    let paid = paid_order(&app).await;
+    let owner = client(&app, "Owner", Role::Owner).await;
+    let href = format!("href=\"/staff/orders/{}\"", paid.order.id.get());
+    let email = format!(
+        "{}@{}.{}.{}.example.org",
+        "a".repeat(62),
+        "b".repeat(60),
+        "c".repeat(60),
+        "d".repeat(57)
+    );
+    assert_eq!(email.len(), 254);
+    sqlx::query("UPDATE customer SET email = $1 WHERE email = 'klant@example.org'")
+        .bind(&email)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let route = "/staff/zoeken";
+    let page = owner.post(route, &[("q", &email)]).await;
+    page.shows(&href);
+    page.shows(&format!("value=\"{email}\" maxlength=\"254\""));
+    page.shows("id=\"zoek-overal-q\" name=\"q\" maxlength=\"254\"");
+    owner
+        .post(route, &[("q", &format!("{email}x"))])
+        .await
+        .lacks(&href);
+    owner
+        .post(route, &[("q", &email[..100])])
+        .await
+        .lacks(&href);
 }
 
 /// ⌘K (ADR 0056): one search over the lists you may open, grouped by type.
@@ -8446,7 +9006,6 @@ mod refund_due {
     #[sqlx::test(migrator = "db::MIGRATOR")]
     async fn a_double_payment_tells_the_bakery_once_and_is_refunded_once(pool: PgPool) {
         let app = app_with_contact(pool.clone(), Some(BAKERY));
-        company_details(&pool).await;
         let paid = paid_order(&app).await;
         let number = paid.order.number.to_string();
         let path = format!("/staff/orders/{}", paid.order.id.get());
@@ -8578,7 +9137,6 @@ mod refund_due {
     #[sqlx::test(migrator = "db::MIGRATOR")]
     async fn today_lists_a_double_and_a_late_payment_until_both_are_refunded(pool: PgPool) {
         let app = app_with_contact(pool.clone(), Some(BAKERY));
-        company_details(&pool).await;
         let paid = paid_order(&app).await;
         let twice = second_payment(&app, &paid.order).await;
         webhook(&app, &twice).await;
@@ -8742,4 +9300,59 @@ async fn staff_see_the_note_and_what_to_slice_escaped(pool: PgPool) {
         "production-sliced",
         &[("product", "Desembrood wit"), ("n", "2")],
     ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn product_photos_and_tasting_notes_need_a_baker(pool: PgPool) {
+    let app = app(pool.clone());
+    let bread = product(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank", Role::Counter).await;
+    let path = format!("/staff/products/{}", bread.get());
+    let notes = format!("{path}/notes");
+    let values = [("taste", "Zoet"), ("texture", "Luchtig")];
+    assert_eq!(
+        counter.post(&notes, &values).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        baker.post(&notes, &values).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let form = baker.get(&path).await;
+    form.shows("Zoet");
+    form.shows("Luchtig");
+    form.shows("image/jpeg,image/png,image/webp");
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(48, 24)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut body = b"--photo\r\nContent-Disposition: form-data; name=\"crumb\"; filename=\"photo.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+    body.extend_from_slice(png.get_ref());
+    body.extend_from_slice(b"\r\n--photo--\r\n");
+    for (editor, status) in [(&counter, StatusCode::FORBIDDEN), (&baker, StatusCode::OK)] {
+        let reply = editor
+            .send(
+                Request::post(format!("{path}/photos/crumb"))
+                    .header(COOKIE, &editor.cookie)
+                    .header("hx-request", "true")
+                    .header("x-csrf-token", &editor.token)
+                    .header(CONTENT_TYPE, "multipart/form-data; boundary=photo")
+                    .body(Body::from(body.clone()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(reply.status, status, "{}", reply.text);
+    }
+    let photo: Vec<u8> = sqlx::query_scalar(
+        "SELECT large FROM product_photo WHERE product_id = $1 AND kind = 'crumb'",
+    )
+    .bind(bread.get())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        image::guess_format(&photo).unwrap(),
+        image::ImageFormat::Jpeg
+    );
 }
