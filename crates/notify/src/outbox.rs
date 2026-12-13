@@ -50,7 +50,7 @@ pub struct SendReport {
 }
 
 /// How many confirmation emails the shop queues per [`CONFIRMATION_WINDOW`], drop-alert
-/// sign-ups and bread votes together. These go to whatever address a visitor types, so
+/// sign-ups, waitlists and bread votes together. These go to whatever address a visitor types, so
 /// the cap bounds what one visitor can make the shop send to strangers.
 pub const CONFIRMATIONS_PER_WINDOW: i64 = 100;
 pub const CONFIRMATION_WINDOW: SignedDuration = SignedDuration::from_hours(1);
@@ -75,11 +75,12 @@ pub(crate) async fn confirmation_fits(
     let since = now.checked_sub(CONFIRMATION_WINDOW).unwrap_or(now);
     let queued: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM email_outbox
-        WHERE kind IN ($1, $2)
-            AND created_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'",
+        WHERE kind IN ($1, $2, $3)
+            AND created_at > timestamptz 'epoch' + $4::bigint * interval '1 microsecond'",
     )
     .bind(EmailKind::SubscriptionConfirmation.as_str())
     .bind(EmailKind::VoteConfirmation.as_str())
+    .bind(EmailKind::WaitlistConfirmation.as_str())
     .bind(db::time::to_micros(since))
     .fetch_one(&mut *tx)
     .await?;
@@ -310,6 +311,13 @@ pub async fn send_pending(
             FROM email_outbox
             WHERE status = 'pending'
                 AND next_attempt_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
+                AND (kind <> 'order_confirmation' OR dedupe_key IS NULL
+                    OR dedupe_key !~ '^order-confirmation:[0-9]+$'
+                    OR EXISTS (
+                        SELECT 1 FROM "order" o
+                        WHERE o.id = substring(email_outbox.dedupe_key from '^order-confirmation:([0-9]+)$')::bigint
+                        FOR KEY SHARE OF o SKIP LOCKED
+                    ))
             ORDER BY next_attempt_at, id
             LIMIT 1
             FOR UPDATE SKIP LOCKED"#,
@@ -322,7 +330,9 @@ pub async fn send_pending(
         };
         let id = due.id;
         let attempts = due.attempts.saturating_add(1);
-        let expired = due.expired;
+        // A stock notice follows the drop's current deadline. Secret links keep their original expiry.
+        let expired = (due.expired && due.kind != EmailKind::WaitlistNotice.as_str())
+            || !crate::waitlist::still_due(&mut tx, id, &due.kind, now).await?;
         let outcome = match outgoing(due, now) {
             Ok(_) if expired => Outcome::Expired,
             Ok(email) => match sender.send(&email).await {

@@ -43,6 +43,8 @@ email-on-account-subject = Bestelling { $number } op rekening: ophalen { $day } 
 email-on-account-heading = Bedankt voor je bestelling!
 email-on-account-intro = We gaan voor je bakken. Hieronder zie je wat je op rekening hebt besteld en wanneer je het kunt ophalen.
 email-on-account-invoice = Je hoeft nu niets te betalen. Deze bestelling komt op je volgende factuur.
+email-on-account-charity = Zodra je factuur is betaald, reserveren we het hele bedrag van deze bestelling voor { $charity }.
+email-on-account-charity-paid = Je factuur is betaald. We hebben het hele bedrag van deze bestelling gereserveerd voor { $charity }.
 
 email-donation-moved-subject = Je bewaarde donatie gaat naar { $charity }
 email-donation-moved-heading = Je donatie heeft een bestemming
@@ -108,6 +110,15 @@ email-vote-heading = Bevestig je stem
 email-vote-intro = Bedankt voor je stem op { $choice }! Bevestig hem via de knop hieronder, dan telt hij mee. De link werkt 7 dagen, en niet meer als de stemming gesloten is.
 email-vote-confirm = Stem bevestigen
 email-vote-ignore = Heb je niet gestemd? Dan kun je deze mail negeren. Er telt dan geen stem en je krijgt geen mails van ons.
+
+email-waitlist-confirm = Bevestig je plek op de wachtlijst
+email-waitlist-intro = Wil je één mail krijgen als { $product } voor de Bread Drop van { $date } weer te bestellen is? Bevestig dan je aanmelding voor de bestel-deadline. We reserveren niets voor je.
+email-waitlist-join = Naar de bevestigingspagina
+email-waitlist-ignore = Heb je dit niet aangevraagd? Negeer deze mail dan. Heb je al bevestigd? Met de knop hieronder kun je je weer afmelden.
+email-waitlist-leave = Afmelden voor deze wachtlijst
+email-waitlist-available = { $product } is weer te bestellen
+email-waitlist-notice = Er is weer { $product } voor de Bread Drop van { $date }. We hebben niets voor je gereserveerd. De voorraad kan dus alweer op zijn. Dit is je enige melding voor deze wachtlijst.
+email-waitlist-order = Bekijk de Bread Drop
 
 email-contact-subject = Contactformulier: bericht van { $name }
 email-contact-heading = Nieuw bericht via de site

@@ -80,6 +80,16 @@ impl Links {
     }
 
     #[must_use]
+    pub fn waitlist_confirm(&self, token: &str) -> String {
+        format!("{}/wachtlijst/bevestig/{token}", self.origin)
+    }
+
+    #[must_use]
+    pub fn waitlist_leave(&self, token: &str) -> String {
+        format!("{}/wachtlijst/afmelden/{token}", self.origin)
+    }
+
+    #[must_use]
     pub fn drop_page(&self, bake_day: BakeDayId) -> String {
         format!("{}/drops/{}", self.origin, bake_day.get())
     }

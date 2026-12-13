@@ -9,6 +9,26 @@ use crate::content::{Block, Link};
 use crate::email::{Email, EmailKind};
 
 impl Composer<'_> {
+    /// # Errors
+    /// See [`Composer::staff_login_link`].
+    pub fn staff_daily(&self, to: &str, body: &str) -> Result<Email, ComposeError> {
+        let subject = self.t("ops-title", &[])?;
+        let parts = Parts {
+            heading: subject.clone(),
+            subject,
+            greeting: self.t("email-staff-login-greeting", &[])?,
+            blocks: vec![Block::Paragraph(body.to_owned())],
+            unsubscribe: None,
+        };
+        self.frame(
+            EmailKind::StaffDaily,
+            to,
+            parts,
+            self.company.name.clone(),
+            "email-staff-login-signoff",
+        )
+    }
+
     /// Only the company name in the footer: it goes to the bakery's own people.
     ///
     /// # Errors

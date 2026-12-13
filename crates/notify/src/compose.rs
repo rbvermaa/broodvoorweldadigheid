@@ -106,9 +106,17 @@ pub struct OrderConfirmation {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnAccountDonation {
+    NormalSale,
+    Pending(String),
+    Allocated(String),
+}
+
 /// F11a: an order staff placed on account for a business customer. It has no status page link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnAccountConfirmation {
+    pub donation: OnAccountDonation,
     pub to: Recipient,
     /// The invoice email, when it is not the contact's.
     pub cc: Option<String>,
@@ -416,13 +424,25 @@ impl<'a> Composer<'a> {
         }
         let cc = order.cc.as_deref().map(address).transpose()?;
         let number = order.order_number.as_str();
-        let blocks = vec![
+        let mut blocks = vec![
             Block::Paragraph(self.t("email-on-account-intro", &[])?),
             Block::Facts(self.order_facts(number, order.drop_date, &order.pickup)?),
             Block::Lines(self.lines(&order.lines)?),
-            Block::Paragraph(self.t("email-on-account-invoice", &[])?),
-            Block::Paragraph(self.t("email-questions", &[])?),
         ];
+        if let OnAccountDonation::Allocated(charity) = &order.donation {
+            blocks.push(Block::Paragraph(self.t(
+                "email-on-account-charity-paid",
+                &[("charity", charity.clone())],
+            )?));
+        } else {
+            blocks.push(Block::Paragraph(self.t("email-on-account-invoice", &[])?));
+            if let OnAccountDonation::Pending(charity) = &order.donation {
+                blocks.push(Block::Paragraph(
+                    self.t("email-on-account-charity", &[("charity", charity.clone())])?,
+                ));
+            }
+        }
+        blocks.push(Block::Paragraph(self.t("email-questions", &[])?));
         let parts = Parts {
             subject: self.order_subject("email-on-account-subject", number, &order.pickup)?,
             heading: self.t("email-on-account-heading", &[])?,
@@ -801,6 +821,80 @@ impl<'a> Composer<'a> {
             unsubscribe: None,
         };
         self.email(EmailKind::VoteConfirmation, &vote.to, parts)
+    }
+
+    /// # Errors
+    /// See [`Composer::order_confirmation`].
+    pub fn waitlist_confirmation(
+        &self,
+        to: &str,
+        product: &str,
+        date: Date,
+        confirm: &str,
+        leave: &str,
+    ) -> Result<Email, ComposeError> {
+        let parts = Parts {
+            subject: self.t("email-waitlist-confirm", &[])?,
+            heading: self.t("email-waitlist-confirm", &[])?,
+            greeting: self.greeting(None)?,
+            blocks: vec![
+                Block::Paragraph(self.t(
+                    "email-waitlist-intro",
+                    &[
+                        ("product", product.to_owned()),
+                        ("date", self.i18n.long_date(date)),
+                    ],
+                )?),
+                Block::Button(Link {
+                    label: self.t("email-waitlist-join", &[])?,
+                    url: https(confirm)?,
+                }),
+                Block::Paragraph(self.t("email-waitlist-ignore", &[])?),
+                Block::Button(Link {
+                    label: self.t("email-waitlist-leave", &[])?,
+                    url: https(leave)?,
+                }),
+            ],
+            unsubscribe: None,
+        };
+        self.email(EmailKind::WaitlistConfirmation, to, parts)
+    }
+
+    /// # Errors
+    /// See [`Composer::order_confirmation`].
+    pub fn waitlist_notice(
+        &self,
+        to: &str,
+        product: &str,
+        date: Date,
+        url: &str,
+    ) -> Result<Email, ComposeError> {
+        let parts = Parts {
+            subject: self.t(
+                "email-waitlist-available",
+                &[("product", product.to_owned())],
+            )?,
+            heading: self.t(
+                "email-waitlist-available",
+                &[("product", product.to_owned())],
+            )?,
+            greeting: self.greeting(None)?,
+            blocks: vec![
+                Block::Paragraph(self.t(
+                    "email-waitlist-notice",
+                    &[
+                        ("product", product.to_owned()),
+                        ("date", self.i18n.long_date(date)),
+                    ],
+                )?),
+                Block::Button(Link {
+                    label: self.t("email-waitlist-order", &[])?,
+                    url: https(url)?,
+                }),
+            ],
+            unsubscribe: None,
+        };
+        self.email(EmailKind::WaitlistNotice, to, parts)
     }
 
     /// The last email to a customer whose data was erased (F12). No name: it is gone.
