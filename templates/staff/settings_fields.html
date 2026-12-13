@@ -19,6 +19,12 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro kvk() %}
+{% call st::autosave("kvk", v.action("kvk"), layout.t("settings-kvk")?) %}
+{% call f::field("text", "kvk", layout.t("settings-kvk")?, value = v.kvk, error = v.errors.get("kvk"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
 {% macro margin_threshold() %}
 {% call st::autosave("margin_threshold", v.action("margin_threshold"), layout.t("settings-margin")?) %}
 {% call f::field("whole", "margin_threshold", layout.t("settings-margin")?, value = v.margin, hint = layout.t("settings-margin-hint")?, error = v.errors.get("margin_threshold")) %}{% endcall %}
@@ -46,6 +52,18 @@
 {% macro import_provider() %}
 {% call st::autosave("import_provider", v.action("import_provider"), layout.t("settings-import-provider")?) %}
 {% call f::select("import_provider", layout.t("settings-import-provider")?, v.import_providers(layout)?, hint = layout.t("settings-import-provider-hint")?, error = v.errors.get("import_provider"), required = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro pickup_changes() %}
+{% call st::autosave("pickup_changes", v.action("pickup_changes"), layout.t("settings-pickup-changes")?) %}
+{% call f::checkbox("pickup_changes", layout.t("settings-pickup-changes")?, checked = v.pickup_changes) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro waitlist_enabled() %}
+{% call st::autosave("waitlist_enabled", v.action("waitlist_enabled"), layout.t("settings-waitlist")?) %}
+{% call f::checkbox("waitlist_enabled", layout.t("settings-waitlist")?, checked = v.waitlist_enabled) %}{% endcall %}
 {% endcall %}
 {% endmacro %}
 
@@ -93,11 +111,14 @@
 {% macro field(which) %}
 {%- if which == "public_donations" %}{% call public_donations() %}{% endcall %}
 {%- else if which == "address" %}{% call address() %}{% endcall %}
+{%- else if which == "kvk" %}{% call kvk() %}{% endcall %}
 {%- else if which == "margin_threshold" %}{% call margin_threshold() %}{% endcall %}
 {%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
 {%- else if which == "dough_target" %}{% call dough_target() %}{% endcall %}
 {%- else if which == "mixing_friction" %}{% call mixing_friction() %}{% endcall %}
 {%- else if which == "import_provider" %}{% call import_provider() %}{% endcall %}
+{%- else if which == "pickup_changes" %}{% call pickup_changes() %}{% endcall %}
+{%- else if which == "waitlist_enabled" %}{% call waitlist_enabled() %}{% endcall %}
 {%- else if which == "drop_alerts" %}{% call drop_alerts() %}{% endcall %}
 {%- else if which == "newsletter_url" %}{% call newsletter_url() %}{% endcall %}
 {%- else if which == "instagram_instructions" %}{% call instagram_instructions() %}{% endcall %}

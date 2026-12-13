@@ -16,6 +16,10 @@ account-link-failed-text = De link is verlopen of al gebruikt. Vraag hieronder e
 account-link-again = Nieuwe inloglink aanvragen
 
 account-orders-title = Mijn bestellingen
+account-pickup = Kies een ander ophaalmoment voor bestelling { $number }
+account-pickup-save = Ophaalmoment wijzigen
+account-pickup-refused = Dit ophaalmoment is niet meer beschikbaar. Je bestelling is niet gewijzigd.
+account-pickup-label = { $day } · { $time } · { $place }
 account-orders-signed-in-as = Je bent ingelogd als { $email }.
 account-orders-caption = Je bestellingen, de nieuwste bovenaan
 account-orders-number = Bestelling
@@ -46,6 +50,11 @@ donation-chosen-text = Je keuze is opgeslagen. Je donatie gaat naar het goede do
 donation-link-failed-title = Deze link werkt niet meer
 donation-link-failed-text = Je hebt al een goed doel gekozen, of de termijn om te kiezen is voorbij. Dan ging je donatie naar het goede doel van de eerstvolgende Bread Drop.
 donation-saved-heading = Bewaarde donaties
+donation-history = Jouw giften
+donation-paid = Betaald
+donation-refund = Terugbetaling
+donation-after-refund = Gift na terugbetaling
+donation-correction = We verrekenen de terugbetaling bij de volgende overboeking.
 
 # Privacy tools on "Mijn bestellingen" (F12, ADR 0031).
 privacy-heading = Je gegevens

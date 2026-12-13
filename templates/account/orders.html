@@ -19,6 +19,13 @@
 {% call fb::empty_state(layout.t("account-orders-empty-title")?, layout.t("account-orders-empty-text")?) %}{% endcall %}
 {%- else %}
 {% call o::order_rows(orders, layout.t("account-orders-caption")?) %}{% endcall %}
+{% for pickup in pickup_forms %}
+<form class="card" method="post" action="{{ pickup.action }}">
+{% if let Some(token) = layout.csrf_token() %}<input type="hidden" name="_csrf" value="{{ token }}">{% endif %}
+{% call f::select(pickup.name, pickup.label, pickup.slots.as_slice(), required = true) %}{% endcall %}
+{% call b::button(layout.t("account-pickup-save")?, kind = "submit") %}{% endcall %}
+</form>
+{% endfor %}
 {%- endif %}
 {%- if !donations.is_empty() %}
 <h2>{{ layout.t("donation-saved-heading")? }}</h2>
@@ -26,6 +33,28 @@
 {% include "account/choose_form.html" %}
 {%- endfor %}
 {%- endif %}
+{% if !contributions.is_empty() %}
+<h2>{{ layout.t("donation-history")? }}</h2>
+{% for item in contributions %}
+{% let gift = item.donation %}
+<article class="card card-text">
+<h3>{{ item.number }} · {% if let Some(name) = gift.charity %}{{ name }}{% else %}{{ layout.t("giften-unassigned")? }}{% endif %}</h3>
+<p>{{ layout.t("donation-paid")? }} {{ layout.money(gift.amount_cents) }}</p>
+{% if gift.refunded_cents > 0 %}
+<p>{{ layout.t("donation-refund")? }} {{ layout.money(gift.refunded_cents) }}</p>
+<p>{{ layout.t("donation-after-refund")? }} {{ layout.money(gift.amount_cents - gift.refunded_cents) }}</p>
+{% endif %}
+{% if gift.transferred_cents > 0 %}
+<p>{{ layout.t("giften-transferred")? }} {{ layout.money(gift.transferred_cents) }}</p>
+{% if gift.transferred_cents > gift.amount_cents - gift.refunded_cents %}
+<p>{{ layout.t("donation-correction")? }}</p>
+{% endif %}
+{% else if gift.amount_cents > gift.refunded_cents %}
+<p>{{ layout.t("giften-pending")? }}</p>
+{% endif %}
+</article>
+{% endfor %}
+{% endif %}
 <section class="card card-text" aria-labelledby="gegevens-titel">
 <h2 id="gegevens-titel">{{ layout.t("privacy-heading")? }}</h2>
 <p>{{ layout.t("privacy-intro")? }}</p>

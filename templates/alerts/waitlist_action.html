@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as l %}
+{% import "components/button.html" as b %}
+{% block title %}{{ layout.t(title)? }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
+{% block content %}
+{% call l::page("sky", true) %}
+<h1>{{ layout.t(title)? }}</h1>
+<form class="card" method="post">
+{%- if let Some(token) = layout.csrf_token() %}
+<input type="hidden" name="_csrf" value="{{ token }}">
+{%- endif %}
+<p>{{ layout.t(text)? }}</p>
+{% call b::button(layout.t(submit)?, kind = "submit") %}{% endcall %}
+</form>
+{% endcall %}
+{% endblock %}

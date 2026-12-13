@@ -655,6 +655,30 @@ async fn voted(pool: &PgPool, email: &str) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_is_included_in_the_export_and_removed_on_erasure(pool: PgPool) {
+    let app = app(&pool).await;
+    customer(&pool, KNOWN).await;
+    order_for(&pool, &FakeClock::new(ts(NOW)), "other@example.org").await;
+    sqlx::query("INSERT INTO waitlist (bake_day_id, product_id, email, created_at, confirmed_at, leave_hash)
+        SELECT bake_day_id, product_id, 'Klant@Example.nl', $1::text::timestamptz, $1::text::timestamptz, 'private'
+        FROM bake_day_product")
+        .bind(NOW).execute(&pool).await.unwrap();
+    let (cookie, token) = customer_signed_in(&app, &pool, KNOWN).await;
+    let file = get(&app, "/mijn-bestellingen/gegevens", Some(&cookie)).await;
+    let json: serde_json::Value = serde_json::from_str(&file.body).unwrap();
+    assert_eq!(json["waitlist"][0]["product"], "Desem");
+    assert_eq!(json["waitlist"][0]["confirmed_at"], NOW);
+    assert!(!file.body.contains("leave_hash"));
+    let reply = htmx(&app, "/mijn-bestellingen/verwijderen", &cookie, &token).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM waitlist")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn votes_are_in_the_export_and_lose_address_and_wish_on_delete(pool: PgPool) {
     customer(&pool, KNOWN).await;
     voted(&pool, "Klant@Example.nl").await;
@@ -685,6 +709,7 @@ async fn votes_are_in_the_export_and_lose_address_and_wish_on_delete(pool: PgPoo
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn staff_see_an_erased_customer_as_deleted(pool: PgPool) {
+    let app = app(&pool).await;
     let clock = FakeClock::new(ts(NOW));
     let order = order_for(&pool, &clock, KNOWN).await;
     sqlx::query(
@@ -707,7 +732,6 @@ async fn staff_see_an_erased_customer_as_deleted(pool: PgPool) {
     assert!(matches!(erased, orders::privacy::Erase::Erased { .. }));
     drop(conn);
 
-    let app = app(&pool).await;
     let owner = staff_user(&pool, Role::Owner).await;
     let (cookie, _) = signed_in_at(&pool, &owner, ts(NOW)).await;
     let label = format!(

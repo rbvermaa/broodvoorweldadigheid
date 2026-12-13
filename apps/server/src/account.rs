@@ -42,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route(LOGIN_PATH, get(form))
         .route("/inloggen/{token}", get(link_page))
         .route(ORDERS_PATH, get(my_orders))
+        .route("/mijn-bestellingen/{order}/ophalen", post(change_pickup))
         .route("/uitloggen", post(logout))
 }
 
@@ -84,8 +85,10 @@ struct OrdersPage<'a> {
     layout: Layout<'a>,
     signed_in_as: String,
     orders: Vec<OrderRow>,
+    pickup_forms: Vec<PickupForm>,
     /// Saved donations the customer can still choose a charity for (F4d).
     donations: Vec<donation::ChooseForm>,
+    contributions: Vec<orders::privacy::Contribution>,
     /// Whether the address gets drop alerts (F12).
     drop_alerts: bool,
     saved: bool,
@@ -98,6 +101,7 @@ struct OrdersPage<'a> {
 #[derive(Debug, Default, Deserialize)]
 pub struct OrdersQuery {
     opgeslagen: Option<String>,
+    ophalen: Option<String>,
     verwijderen: Option<String>,
 }
 
@@ -332,6 +336,111 @@ async fn use_link(
     }
 }
 
+struct PickupForm {
+    action: String,
+    name: String,
+    label: String,
+    slots: Vec<crate::components::SelectOption>,
+}
+
+fn pickup_forms(
+    state: &AppState,
+    choices: &[orders::manage::PickupOption],
+) -> Result<Vec<PickupForm>, i18n::I18nError> {
+    let zone = i18n::Amsterdam::new();
+    let mut forms = Vec::new();
+    for group in choices
+        .chunk_by(|a, b| a.order == b.order)
+        .filter(|options| options.len() > 1)
+    {
+        let order = group[0].order.get();
+        let mut args = FluentArgs::new();
+        args.set("number", group[0].number.to_string());
+        let label = state.i18n.t("account-pickup", Some(&args))?;
+        let mut slots = Vec::new();
+        for choice in group {
+            let mut args = FluentArgs::new();
+            args.set("day", state.i18n.long_date(zone.date(choice.starts)));
+            args.set("time", zone.time_range(choice.starts, choice.ends)?);
+            args.set("place", choice.location.clone());
+            slots.push(crate::components::SelectOption {
+                value: choice.slot.get().to_string(),
+                label: state.i18n.t("account-pickup-label", Some(&args))?,
+                selected: choice.current,
+            });
+        }
+        forms.push(PickupForm {
+            action: format!("{ORDERS_PATH}/{order}/ophalen"),
+            name: format!("slot-{order}"),
+            label,
+            slots,
+        });
+    }
+    Ok(forms)
+}
+
+async fn change_pickup(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(fields): Form<HashMap<String, String>>,
+) -> Response {
+    let me = match customer_session::current(&state, &session).await {
+        Ok(Some(me)) => me,
+        Ok(None) => return Redirect::to(LOGIN_PATH).into_response(),
+        Err(error) => return server_error(&state, &error),
+    };
+    let refused = || Redirect::to("/mijn-bestellingen?ophalen=geweigerd").into_response();
+    let Some(slot) = fields
+        .get(&format!("slot-{id}"))
+        .and_then(|s| s.parse::<i64>().ok())
+    else {
+        return refused();
+    };
+    let order = OrderId::new(id);
+    let result: Result<(), jobs::order_emails::EmailError> = async {
+        let mut tx = state.pool.begin().await.map_err(orders::Error::from)?;
+        let clock = state.clock.as_ref();
+        if orders::manage::change_own_pickup(
+            &mut tx,
+            clock,
+            order,
+            domain::PickupSlotId::new(slot),
+            me.id,
+        )
+        .await?
+        {
+            jobs::order_emails::withdraw_reminder(&mut tx, order).await?;
+            jobs::order_emails::refresh_confirmation(
+                &mut tx,
+                clock,
+                &state.order_emails,
+                order,
+                orders::PaymentMode::Online,
+            )
+            .await?;
+            jobs::order_emails::enqueue_pickup_moved(&mut tx, clock, &state.order_emails, order)
+                .await?;
+        }
+        tx.commit().await.map_err(orders::Error::from)?;
+        Ok(())
+    }
+    .await;
+    match result {
+        Ok(()) => Redirect::to("/mijn-bestellingen?opgeslagen=1").into_response(),
+        Err(jobs::order_emails::EmailError::Orders(
+            orders::Error::NotFound
+            | orders::Error::SlotFull
+            | orders::Error::SlotNotOnDay
+            | orders::Error::DayFinal
+            | orders::Error::WrongStatus(_)
+            | orders::Error::PastDeadline
+            | orders::Error::Invoiced,
+        )) => refused(),
+        Err(error) => server_error(&state, &error),
+    }
+}
+
 async fn my_orders(
     State(state): State<AppState>,
     session: Session,
@@ -354,6 +463,14 @@ async fn my_orders(
         Ok(list) => list,
         Err(error) => return server_error(&state, &error),
     };
+    let choices = match orders::manage::pickup_options(&mut conn, me.id, state.clock.now()).await {
+        Ok(options) => options,
+        Err(error) => return server_error(&state, &error),
+    };
+    let pickup_forms = match pickup_forms(&state, &choices) {
+        Ok(forms) => forms,
+        Err(error) => return server_error(&state, &error),
+    };
     let again = match again_links(&state, &mut conn, me.id).await {
         Ok(again) => again,
         Err(error) => {
@@ -373,6 +490,10 @@ async fn my_orders(
             Err(error) => return server_error(&state, &error),
         }
     }
+    let contributions = match orders::privacy::contributions(&mut conn, me.id).await {
+        Ok(history) => history,
+        Err(error) => return server_error(&state, &error),
+    };
     let drop_alerts = match notify::subscribers::of_address(&mut conn, &me.email).await {
         Ok(subscription) => subscription.is_some_and(|s| s.is_active()),
         Err(error) => return server_error(&state, &error),
@@ -386,11 +507,17 @@ async fn my_orders(
             &OrdersPage {
                 layout: Layout::new(&state).with_csrf_token(csrf),
                 signed_in_as,
+                pickup_forms,
                 orders,
                 donations,
+                contributions,
                 drop_alerts,
                 saved: query.opgeslagen.is_some(),
-                refused: refusal(query.verwijderen.as_deref()),
+                refused: if query.ophalen.is_some() {
+                    Some("account-pickup-refused")
+                } else {
+                    refusal(query.verwijderen.as_deref())
+                },
             },
         )),
         Err(error) => server_error(&state, &error),
