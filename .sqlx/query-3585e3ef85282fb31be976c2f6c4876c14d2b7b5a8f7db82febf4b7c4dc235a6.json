@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT w.bake_day_id FROM waitlist w WHERE w.notice_id = $1\n            AND waitlist_stock(w.bake_day_id, w.product_id,\n                timestamptz 'epoch' + $2::bigint * interval '1 microsecond') > (\n                SELECT count(*) FROM waitlist_dispatch other JOIN email_outbox e ON e.id = other.notice_id\n                WHERE other.bake_day_id = w.bake_day_id AND other.product_id = w.product_id\n                AND ((e.status = 'pending' AND other.notice_id < w.notice_id)\n                    OR e.sent_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond')\n            )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "waitlist",
+            "name": "bake_day_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3585e3ef85282fb31be976c2f6c4876c14d2b7b5a8f7db82febf4b7c4dc235a6"
+}

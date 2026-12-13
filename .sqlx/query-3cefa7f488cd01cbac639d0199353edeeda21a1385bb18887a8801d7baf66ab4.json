@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO charity_invoice_receipt (invoice_id, paid_on, amount_cents, recorded_at, recorded_by)\n        SELECT id, date 'epoch' + $3::integer, total_cents,\n            timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5\n        FROM manual_invoice WHERE id = $1 AND customer_id = $2 AND total_cents = $6\n        ON CONFLICT (invoice_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int4",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3cefa7f488cd01cbac639d0199353edeeda21a1385bb18887a8801d7baf66ab4"
+}

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM donation_allocation WHERE id = $1 AND status = 'saved'\n            AND choose_by > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n            AND ($3::bytea IS NULL OR choose_token_hash = $3)\n        FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "donation_allocation",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "47db2f4bd9a58a68c83fefc48a9e32fb4dd0658f46749eb11efd1ec2a0d22fa0"
+}

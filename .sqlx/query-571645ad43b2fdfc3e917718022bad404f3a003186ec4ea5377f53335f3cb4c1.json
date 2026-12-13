@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE company SET waitlist_enabled = $1 RETURNING waitlist_enabled",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waitlist_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "waitlist_enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "571645ad43b2fdfc3e917718022bad404f3a003186ec4ea5377f53335f3cb4c1"
+}

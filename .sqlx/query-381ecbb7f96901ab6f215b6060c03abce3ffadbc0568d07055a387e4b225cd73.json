@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM drop_leftover WHERE bake_day_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "381ecbb7f96901ab6f215b6060c03abce3ffadbc0568d07055a387e4b225cd73"
+}

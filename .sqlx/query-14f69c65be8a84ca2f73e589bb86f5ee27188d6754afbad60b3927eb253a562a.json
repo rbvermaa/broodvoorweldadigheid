@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.taste_nl, p.texture_nl,\n            EXISTS (SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'loaf') AS \"loaf!\",\n            EXISTS (SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'crumb') AS \"crumb!\"\n        FROM product p WHERE p.id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "taste_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "taste_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "texture_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "texture_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "loaf!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "crumb!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "14f69c65be8a84ca2f73e589bb86f5ee27188d6754afbad60b3927eb253a562a"
+}

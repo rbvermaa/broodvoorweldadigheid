@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO prepared_transfer_allocation (prepared_id, allocation_id, paid_cents, refunded_cents)\n        SELECT $1, * FROM unnest($2::bigint[], $3::bigint[], $4::bigint[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d4a0f0f711251231e6811b5b52150cf6e39e92c44ff9282ab8b0406b012df24"
+}

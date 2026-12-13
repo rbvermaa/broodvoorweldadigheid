@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT order_id FROM payment\n         WHERE status IN ('open', 'pending', 'authorized')\n           AND received_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n         ORDER BY order_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "821e47b0ab8b8e18595328499ac568bdef662564506ea7e51a30954cd7d80ca1"
+}

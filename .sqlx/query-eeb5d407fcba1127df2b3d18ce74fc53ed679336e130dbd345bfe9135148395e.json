@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO payment_request (order_id, attempt, methods) VALUES ($1, $2, $3)\n             ON CONFLICT (order_id, attempt) DO UPDATE SET\n               methods = CASE WHEN payment_request.rejected THEN EXCLUDED.methods ELSE payment_request.methods END,\n               revision = payment_request.revision + payment_request.rejected::integer,\n               rejected = false\n             RETURNING methods, revision",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "methods",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "payment_request",
+            "name": "methods"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "revision",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "payment_request",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "eeb5d407fcba1127df2b3d18ce74fc53ed679336e130dbd345bfe9135148395e"
+}

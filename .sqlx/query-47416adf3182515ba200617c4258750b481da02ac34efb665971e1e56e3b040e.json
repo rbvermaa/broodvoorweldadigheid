@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH fifo AS (\n            SELECT w.*, row_number() OVER (PARTITION BY bake_day_id, product_id\n                ORDER BY confirmed_at, w.id) AS position\n            FROM waitlist w WHERE w.confirmed_at IS NOT NULL AND w.notice_id IS NULL\n        )\n        SELECT w.id AS \"id!\", w.email AS \"email!\", d.id AS day_id, p.id AS product_id,\n            p.name_nl, d.date - date 'epoch' AS \"date!\",\n            (extract(epoch FROM d.cutoff_at) * 1000000)::bigint AS \"cutoff!\"\n        FROM fifo w JOIN bake_day d ON d.id = w.bake_day_id JOIN product p ON p.id = w.product_id\n        WHERE w.position <= waitlist_stock(d.id, p.id,\n            timestamptz 'epoch' + $1::bigint * interval '1 microsecond') - (\n                SELECT count(*) FROM waitlist_dispatch sent JOIN email_outbox e ON sent.notice_id = e.id\n                WHERE sent.bake_day_id = d.id AND sent.product_id = p.id AND (e.status = 'pending'\n                    OR e.sent_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))\n        ORDER BY w.confirmed_at, w.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "waitlist",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "waitlist",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "bake_day",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "product_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "date!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "cutoff!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "47416adf3182515ba200617c4258750b481da02ac34efb665971e1e56e3b040e"
+}

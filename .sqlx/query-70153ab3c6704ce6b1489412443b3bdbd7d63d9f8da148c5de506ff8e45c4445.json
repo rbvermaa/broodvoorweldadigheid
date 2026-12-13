@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t AS (SELECT timestamptz 'epoch' + $1::bigint * interval '1 microsecond' AS at)\n        SELECT (SELECT count(*) FROM \"order\", t WHERE status='pending_payment' AND hold_expires_at>t.at) AS \"unpaid!\",\n               (SELECT count(*) FROM bake_day, t WHERE status='draft' AND online_ordering AND opens_at<=t.at AND cutoff_at>t.at) AS \"missed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unpaid!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "missed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "70153ab3c6704ce6b1489412443b3bdbd7d63d9f8da148c5de506ff8e45c4445"
+}

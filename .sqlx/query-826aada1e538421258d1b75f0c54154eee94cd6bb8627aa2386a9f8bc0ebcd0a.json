@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checkout_stats SET stock_conflicts = stock_conflicts + 1 WHERE bake_day_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "826aada1e538421258d1b75f0c54154eee94cd6bb8627aa2386a9f8bc0ebcd0a"
+}

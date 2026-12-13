@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.bake_day_id, SUM(l.qty)::bigint AS \"breads!\"\n            FROM \"order\" o JOIN order_line l ON l.order_id = o.id\n            JOIN product p ON p.id = l.product_id\n            WHERE o.id = ANY($1)\n            GROUP BY o.bake_day_id\n            HAVING COUNT(DISTINCT o.id) >= $2 AND bool_and(p.sliceable OR EXISTS (\n                SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'loaf'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "bake_day_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "breads!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "c75b51623efc6d0b981c269ccfffa77cbcf70326ac8c142d7344e8c286d8f076"
+}

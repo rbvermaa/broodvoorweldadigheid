@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE o.status IN ('paid', 'confirmed')) AS \"waiting!\",\n            count(*) FILTER (WHERE o.status = 'picked_up') AS \"collected!\",\n            count(*) FILTER (WHERE o.status = 'pending_payment') AS \"pending!\",\n            count(*) FILTER (WHERE EXISTS (\n                SELECT 1 FROM payment p WHERE p.order_id = o.id AND (\n                    p.status IN ('open', 'pending', 'authorized') OR\n                    (p.refund_due AND p.refunded_cents < p.amount_cents) OR\n                    EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = p.id AND r.status <> 'done')\n                )\n            )) AS \"unresolved!\"\n        FROM \"order\" o WHERE o.bake_day_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "collected!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "unresolved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4400670604840fbbb16bf269533bd2e8a8240918d6fc5a2ddb65f65d721f1301"
+}

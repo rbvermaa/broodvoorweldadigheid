@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('company')\n                   AND attname = 'last_backup_at' AND NOT attisdropped) AS \"available!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "available!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "eae6eacc8cd730b972a9d2ba5fa8f8a0bdc363b7d30ccd0eb778d8c7682bf771"
+}

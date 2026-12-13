@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH buyers AS (\n            SELECT DISTINCT c.id, d.date\n            FROM \"order\" o JOIN customer c ON c.id = o.customer_id\n            JOIN bake_day d ON d.id = o.bake_day_id\n            WHERE o.bake_day_id = $1 AND c.erased_at IS NULL\n              AND o.status IN ('paid', 'confirmed', 'picked_up')\n        )\n        SELECT count(*) AS \"identified!\",\n            count(*) FILTER (WHERE EXISTS (\n                SELECT 1 FROM \"order\" older JOIN bake_day d ON d.id = older.bake_day_id\n                WHERE older.customer_id = buyers.id AND d.date < buyers.date\n                    AND older.status IN ('paid', 'confirmed', 'picked_up')\n            )) AS \"returning_buyers!\",\n            (SELECT count(*) FROM \"order\" o WHERE o.bake_day_id = $1 AND o.donation_saved\n                AND o.paid_at IS NOT NULL) AS \"saved!\",\n            (SELECT count(*) FROM audit_log l JOIN \"order\" o ON o.id = l.entity_id\n                WHERE o.bake_day_id = $1 AND l.entity = 'order' AND l.actor LIKE 'staff:%'\n                    AND l.action IN ('created', 'pickup_moved', 'picked_up_undone', 'cancelled', 'refund_requested')\n            ) AS \"interventions!\"\n        FROM buyers",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "identified!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "returning_buyers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "saved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "interventions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4b1e690ed7e65cfc2befd99adf631e85c6176042047ce32be741a55b27a4dabe"
+}

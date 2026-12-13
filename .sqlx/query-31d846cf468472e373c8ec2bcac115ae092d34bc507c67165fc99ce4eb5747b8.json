@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t AS (SELECT timestamptz 'epoch' + $2::bigint * interval '1 microsecond' AS at)\n        SELECT o.id, o.number_year, o.number_seq, s.id AS slot, l.name,\n            (extract(epoch FROM s.starts_at) * 1000000)::bigint AS \"starts!\",\n            (extract(epoch FROM s.ends_at) * 1000000)::bigint AS \"ends!\",\n            o.pickup_slot_id=s.id AS \"selected!\"\n        FROM \"order\" o\n        JOIN bake_day d ON o.bake_day_id=d.id\n        JOIN pickup_slot booked ON booked.id=o.pickup_slot_id\n        JOIN pickup_slot s ON s.bake_day_id=d.id\n        JOIN pickup_location l ON l.id=s.location_id\n        CROSS JOIN t\n        WHERE (SELECT pickup_changes FROM company) AND o.customer_id=$1\n            AND d.status='open' AND d.online_ordering AND d.cutoff_at>t.at\n            AND o.status IN ('paid','confirmed') AND o.manual_invoice_id IS NULL\n            AND o.payment_mode='online' AND o.channel='web'\n            AND booked.starts_at>t.at AND s.starts_at>t.at\n            AND (o.pickup_slot_id=s.id OR s.max_orders IS NULL OR s.max_orders > (\n                SELECT count(*) FROM \"order\" occupied WHERE occupied.pickup_slot_id=s.id\n                AND (occupied.status IN ('paid','confirmed','picked_up')\n                  OR (occupied.status='pending_payment' AND occupied.hold_expires_at>t.at))))\n        ORDER BY o.id, s.starts_at, s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number_year",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_year"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "number_seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "slot",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pickup_slot",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pickup_location",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "starts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "ends!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "selected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "31d846cf468472e373c8ec2bcac115ae092d34bc507c67165fc99ce4eb5747b8"
+}

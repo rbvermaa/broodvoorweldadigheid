@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t AS (SELECT timestamptz 'epoch' + $2::bigint * interval '1 microsecond' AS at)\n        SELECT payment_mode AS \"mode!\" FROM outstanding_confirmation, t\n        WHERE id=$1 AND ends_at > t.at AND created_at >= t.at - interval '30 days'\n        AND (mail_status IS NULL OR mail_status = 'failed')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mode!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outstanding_confirmation",
+            "name": "payment_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8b61d3a9dcdd1a4b4b77a028387e400b25508ec334444005216a6512c7226c7f"
+}

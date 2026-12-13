@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(c.note, '') AS \"note!\" FROM bake_day d JOIN bake_day current_day\n            ON d.date < current_day.date AND d.online_ordering = current_day.online_ordering\n        LEFT JOIN drop_closing c ON c.bake_day_id = d.id\n        WHERE current_day.id = $1 AND d.status = 'done' ORDER BY d.date DESC, d.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "note!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "914235de0c3ad7a5ff0f853c27c483fa94cbabd9c136521119c4e7e645f29eda"
+}

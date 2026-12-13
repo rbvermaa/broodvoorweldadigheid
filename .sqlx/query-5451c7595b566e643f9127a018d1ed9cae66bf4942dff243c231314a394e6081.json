@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM email_outbox e WHERE e.status = 'pending' AND\n            ((e.kind = 'waitlist_confirmation' AND NOT EXISTS (\n                SELECT FROM waitlist WHERE confirmation_id = e.id))\n            OR (e.kind = 'waitlist_notice' AND NOT EXISTS (\n                SELECT FROM waitlist WHERE notice_id = e.id)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "5451c7595b566e643f9127a018d1ed9cae66bf4942dff243c231314a394e6081"
+}

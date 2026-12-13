@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE payment_request SET rejected = true\n             WHERE order_id = $1 AND attempt = $2 AND revision = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c435598b92a4ad0422ed634a0557144f429e6461c5cc9ccbdbf1d054580560fe"
+}

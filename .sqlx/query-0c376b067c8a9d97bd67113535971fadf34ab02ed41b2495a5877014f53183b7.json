@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE bake_day SET result_published = $2 WHERE id = $1 AND charity_id IS NOT NULL\n            AND status IN ('closed','done')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c376b067c8a9d97bd67113535971fadf34ab02ed41b2495a5877014f53183b7"
+}

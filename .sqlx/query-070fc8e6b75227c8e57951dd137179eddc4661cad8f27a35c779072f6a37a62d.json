@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT failures FROM webhook_failures WHERE bakery_date = date 'epoch' + $1::integer - 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "failures",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_failures",
+            "name": "failures"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "070fc8e6b75227c8e57951dd137179eddc4661cad8f27a35c779072f6a37a62d"
+}
