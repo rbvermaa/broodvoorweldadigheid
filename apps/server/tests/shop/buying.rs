@@ -154,6 +154,14 @@ async fn stock_conflict_offers_an_edit_without_charging_or_losing_choices(pool: 
     ];
     let limited = browser.post(&submit, &pairs, false, true).await;
     assert_eq!(limited.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let default_submit = limited
+        .body
+        .split("<button ")
+        .filter_map(|button| button.split_once('>'))
+        .map(|(attributes, _)| attributes)
+        .find(|attrs| attrs.contains("type=\"submit\"") && attrs.contains("form=\"afrekenen\""))
+        .unwrap();
+    assert!(!default_submit.contains("formaction="), "{default_submit}");
     let change = format!("{id}:1");
     assert!(
         limited

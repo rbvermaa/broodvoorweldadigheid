@@ -50,14 +50,14 @@
 {% call f::select("donatie", layout.t("checkout-donation")?, donation.options.as_slice(), hint = donation.hint, error = form.donation_error, required = true, autofocus = focus == "donatie", owner_id = "afrekenen") %}{% endcall %}
 {%- endif %}
 {% call o::total(cart.total_cents) %}{% endcall %}
-{%- if let Some(offer) = form.offer %}
-{% call o::edit_line(edit_action, offer.id, offer.qty, offer.label, "") %}{% endcall %}
-{%- endif %}
 <p>{{ layout.t("checkout-hold")? }}</p>
 {%- let no_methods = form.no_methods %}
 {% call b::button(pay_label, kind = "submit", form = "afrekenen", disabled = no_methods) %}{% endcall %}
 {%- if !pay_note.is_empty() %}
 <p class="field-hint">{{ pay_note }}</p>
+{%- endif %}
+{%- if let Some(offer) = form.offer %}
+{% call o::edit_line(edit_action, offer.id, offer.qty, offer.label, "") %}{% endcall %}
 {%- endif %}
 <p class="field-hint"><a href="/privacy">{{ layout.t("privacy-page-link")? }}</a></p>
 <details>
