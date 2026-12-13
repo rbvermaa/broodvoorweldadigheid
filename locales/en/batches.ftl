@@ -7,6 +7,7 @@ batches-caption = Batches for this Bread Drop
 batches-empty-title = No batches yet
 batches-empty-text = Start a batch by hand below.
 batches-manual-title = Start a batch by hand
+batches-prefill = Fill in batch
 batches-manual-product = Product
 batches-manual-pieces = Number of pieces
 batches-manual-start = Start batch

@@ -244,7 +244,7 @@ pub async fn cancel(
                 })
                 .await?;
             }
-            order_emails::withdraw_reminder(&mut tx, order)
+            order_emails::withdraw_on_cancel(&mut tx, order)
                 .await
                 .map_err(|e| fail(&state, &e))?;
         }

@@ -16,6 +16,9 @@
 <dt>{{ term }}</dt><dd>{% if value.muted %}<span class="field-hint">{{ value.text }}</span>{% else %}{{ value.text }}{% endif %}</dd>
 {%- endfor %}
 </dl>
+{%- for warning in pickup_warnings %}
+{% call fb::alert("warning", warning, false) %}{% endcall %}
+{%- endfor %}
 {%- for action in actions %}
 {% call b::button(action.label, opens = action.dialog) %}{% endcall %}
 {% call d::confirm_dialog(action.dialog, action.label, action.text, action.label, action.action) %}{% endcall %}

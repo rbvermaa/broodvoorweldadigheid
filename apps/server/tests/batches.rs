@@ -444,6 +444,12 @@ async fn the_batches_page_lists_pieces_still_in_no_batch(pool: PgPool) {
     let page = baker.get(&list).await;
     assert_eq!(page.status, StatusCode::OK);
     page.shows("25 pieces of Desem wit aren’t in a batch yet.");
+    let prefill = format!("{list}?product_id={}", b.bread.get());
+    page.shows(&format!("href=\"{prefill}#start-batch\""));
+    let edit = baker.get(&prefill).await;
+    edit.shows(&format!("value=\"{}\" selected", b.bread.get()));
+    edit.shows("value=\"25\"");
+    edit.lacks("261205-1");
     page.lacks("Maak batches");
 
     baker

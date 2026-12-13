@@ -24,7 +24,7 @@ use super::form::{
     Errors, Fields, line_kept_or_rounded, line_pct_value, parse_count, parse_pct, pct_text,
 };
 use super::recipes::method::{MethodView, Shown, load_view};
-use super::recipes::{Message, off_text, version_path, weight_text};
+use super::recipes::{Link, Message, off_text, version_path, weight_text};
 use super::{
     Flash, Outcome, Rejection, Step, fail, invalid_status, is_htmx, layout, not_found, path_id,
     require, saved, t, t_with,
@@ -137,8 +137,13 @@ struct ListPage<'a> {
     manual_action: String,
 }
 
+#[derive(serde::Deserialize)]
+pub struct Prefill {
+    product_id: Option<i64>,
+}
+
 enum ListAnswer {
-    Plain { saved: bool },
+    Plain { saved: bool, prefill: Prefill },
     Manual { form: ManualForm, errors: Errors },
 }
 
@@ -171,20 +176,31 @@ async fn render_list(
         false,
     );
     match answer {
-        ListAnswer::Plain { saved: s } => saved = s,
+        ListAnswer::Plain { saved: s, prefill } => {
+            saved = s;
+            if let Some((id, _, left)) = unbatched.iter().find(|(id, _, _)| {
+                Some(id.get()) == prefill.product_id && startable.iter().any(|(p, _)| p == id)
+            }) {
+                manual.product_id = id.get().to_string();
+                manual.pieces = left.to_string();
+            }
+        }
         ListAnswer::Manual { form, errors: e } => {
             manual = form;
             errors = e;
         }
     }
-    messages.extend(unbatched.into_iter().map(|(_, name, n)| Message {
+    messages.extend(unbatched.into_iter().map(|(id, name, n)| Message {
         kind: "warning",
         text: t_with(
             state,
             "batches-unbatched",
             &[("product", name), ("n", n.to_string())],
         ),
-        link: None,
+        link: (!day.status.is_final() && startable.iter().any(|(p, _)| *p == id)).then(|| Link {
+            href: format!("{path}?product_id={}#start-batch", id.get()),
+            label: t(state, "batches-prefill"),
+        }),
     }));
     let batches = (!list.is_empty()).then(|| Table {
         id: "batches".to_owned(),
@@ -258,12 +274,14 @@ pub async fn page(
     session: Session,
     Path(id): Path<String>,
     Query(flash): Query<Flash>,
+    Query(prefill): Query<Prefill>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let day = bake_days::load(&state, &id).await?;
         let answer = ListAnswer::Plain {
             saved: flash.saved(),
+            prefill,
         };
         render_list(&state, &session, StatusCode::OK, &day, answer).await
     };

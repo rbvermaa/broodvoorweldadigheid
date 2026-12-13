@@ -585,6 +585,7 @@ pub struct Action {
 #[derive(Template)]
 #[template(path = "staff/bake_day.html")]
 struct DayPage<'a> {
+    previous: Option<super::drop_summary::Comparison>,
     layout: Layout<'a>,
     heading: String,
     path: String,
@@ -918,6 +919,11 @@ async fn render_day(
         None
     };
     let paid = super::reports::paid_card(state, staff, &mut conn, day).await?;
+    let previous = if day.status.is_final() {
+        None
+    } else {
+        super::drop_summary::comparison(state, &mut conn, day.id).await?
+    };
     let newsletter = super::drop_mail::card(state, &mut conn, day).await?;
     let instagram = super::instagram::card(state, &mut conn, day).await?;
     let orders = if staff.0.role.can(Permission::ViewOrders) {
@@ -947,9 +953,15 @@ async fn render_day(
         &forms,
     );
     let new_slot = new_slot(day, &slots, &location_list, &forms);
-    let ready = readiness
-        .as_ref()
-        .map(|r| super::ready::card(state, day, &names, r));
+    let ready = readiness.as_ref().map(|r| {
+        super::ready::card(
+            state,
+            day,
+            &names,
+            r,
+            staff.0.role.can(Permission::Settings),
+        )
+    });
     let range_rows = items
         .iter()
         .map(|item| {
@@ -996,6 +1008,7 @@ async fn render_day(
         state,
         status,
         &DayPage {
+            previous,
             layout: layout(state, session).await?,
             heading: t_with(state, "day-heading", &[("date", date.clone())]),
             chips: vec![Pill {
@@ -1877,6 +1890,19 @@ pub async fn update_slot(
                 order_emails::withdraw_reminder(&mut tx, order)
                     .await
                     .map_err(|e| fail(&state, &e))?;
+                let mode = orders::order::get(&mut tx, order)
+                    .await
+                    .map_err(|e| fail(&state, &e))?
+                    .payment_mode;
+                order_emails::refresh_confirmation(
+                    &mut tx,
+                    clock,
+                    &state.order_emails,
+                    order,
+                    mode,
+                )
+                .await
+                .map_err(|e| fail(&state, &e))?;
                 queue_email(&state, &mut tx, order, async |conn| {
                     order_emails::enqueue_pickup_moved(conn, clock, &state.order_emails, order)
                         .await

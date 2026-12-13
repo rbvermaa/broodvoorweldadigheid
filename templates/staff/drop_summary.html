@@ -1,0 +1,56 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/dialog.html" as d %}
+{% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
+{% import "components/table.html" as tb %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ heading }}{% endblock %}
+{% block page %}
+<h1>{{ heading }}</h1>
+{% call l::link_row(layout.t("day-lists")?) %}
+<a href="{{ back }}">{{ layout.t("lists-back-day")? }}</a>
+<a href="{{ back }}/orders">{{ layout.t("staff-nav-orders")? }}</a>
+<a href="{{ back }}/pickup-list">{{ layout.t("pickup-list-title")? }}</a>
+<a href="{{ back }}/batches">{{ layout.t("batches-title")? }}</a>
+{% endcall %}
+{% call s::status(saved) %}{% endcall %}
+{% if !error.is_empty() %}{% call fb::alert("error", error) %}{% endcall %}{% endif %}
+<p>{{ counts }}</p>
+<p>{{ payments }}</p>
+{% if products.rows.is_empty() %}
+<p>{{ layout.t("production-empty")? }}</p>
+{% else %}
+{% call tb::table(products) %}{% endcall %}
+<p class="field-hint">{{ layout.t("summary-definition")? }}</p>
+{% endif %}
+{% if editable %}
+<h2>{{ layout.t("summary-leftovers")? }}</h2>
+<p class="field-hint">{{ layout.t("summary-leftovers-hint")? }}</p>
+<form method="post" action="{{ action }}">
+{% call s::csrf() %}{% endcall %}
+{% for row in rows %}
+<fieldset class="field-group">
+<legend class="field-label">{{ row.legend }}</legend>
+<input type="hidden" name="product" value="{{ row.id }}">
+{% call l::form_grid() %}
+{% for (key, label, value) in row.fields %}
+{% call f::field("number", key, label, value, required = true) %}{% endcall %}
+{% endfor %}
+{% endcall %}
+</fieldset>
+{% endfor %}
+{% call f::field("textarea", "note", layout.t("summary-note")?, note, hint = layout.t("summary-note-hint")?, maxlength = "500") %}{% endcall %}
+{% call b::button(layout.t("form-save")?, kind = "submit") %}{% endcall %}
+</form>
+{% endif %}
+{% if can_finish %}
+{% call b::button(layout.t("summary-finish")?, variant = "secondary", opens = "finish") %}{% endcall %}
+{% call d::confirm_dialog("finish", layout.t("summary-finish")?, layout.t("summary-finish-text")?, layout.t("summary-finish")?, finish) %}{% endcall %}
+{% endif %}
+{% if let Some(table) = metrics %}
+{% call tb::table(table) %}{% endcall %}
+<p class="field-hint">{{ layout.t("summary-metrics-hint")? }}</p>
+{% endif %}
+{% endblock %}

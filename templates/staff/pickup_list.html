@@ -1,6 +1,7 @@
 {% extends "staff/layout.html" %}
 {% import "components/button.html" as b %}
 {% import "components/feedback.html" as fb %}
+{% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
 {% import "components/product.html" as p %}
 {% import "components/search.html" as se %}
@@ -10,14 +11,22 @@
 {% block page %}
 <h1>{{ heading }}</h1>
 <p><a href="{{ back }}">{{ layout.t("lists-back-orders")? }}</a></p>
+{% if !pdf.is_empty() %}
 <p><a href="{{ pdf }}">{{ layout.t("lists-pdf")? }}</a></p>
+<p><a href="/staff/pickups">{{ layout.t("pickup-list-day-link")? }}</a></p>
+{% endif %}
 <div id="status" role="status">{% if saved %}{% call fb::saved() %}{% endcall %}{% endif %}{% if !problem.is_empty() %}{% call fb::alert("error", problem) %}{% endcall %}{% endif %}</div>
-{% call se::search(search) %}{% endcall %}
+{% call se::search(search) %}
+{% if let Some(value) = date %}{% call f::field("date", "date", layout.t("pickup-list-date")?, value, required = true) %}{% endcall %}{% endif %}
+{% call f::checkbox("remaining", layout.t("pickup-list-remaining")?, checked = remaining) %}{% endcall %}
+{% endcall %}
 <div id="resultaten">
 {% if !progress.is_empty() %}<p class="pickup-progress" id="voortgang">{{ progress }}</p>{% endif %}
 {% if slots.is_empty() && !search.q.is_empty() %}
 {% call se::none(search) %}{% endcall %}
-<p><a href="{{ search.action }}">{{ layout.t("pickup-list-search-clear")? }}</a></p>
+<p><a href="{{ clear }}">{{ layout.t("pickup-list-search-clear")? }}</a></p>
+{% else if slots.is_empty() %}
+<p>{{ layout.t("pickup-list-no-remaining")? }}</p>
 {% endif %}
 {%- for slot in slots %}
 <section>
@@ -37,6 +46,9 @@
 {%- if !order.note.is_empty() %}
 {% call fb::alert("info", order.note, false) %}{% endcall %}
 {%- endif %}
+{%- for warning in order.warnings %}
+{% call fb::alert("warning", warning, false) %}{% endcall %}
+{%- endfor %}
 <p>{{ layout.t("pickup-list-status")? }}: {% if order.picked_up %}{% call st::pill(order.status, "ok") %}{% endcall %}{% else %}{% call st::pill(order.status) %}{% endcall %}{% endif %}</p>
 <div role="status">{% if order.saved %}{% call fb::saved() %}{% endcall %}{% endif %}{% if !order.error.is_empty() %}{% call fb::alert("error", order.error) %}{% endcall %}{% endif %}</div>
 <form method="post" action="{{ order.action }}" hx-select-oob="{{ order.counts }}" hx-disabled-elt="find button[type=submit]" hx-post="{{ order.action }}" hx-target="#{{ order.anchor }}" hx-select="#{{ order.anchor }}" hx-swap="outerHTML">
@@ -52,9 +64,8 @@
 {% endcall %}
 </section>
 {%- endfor %}
-</div>
 {% if !allergens.is_empty() %}
-<section>
+<section id="pickup-reference">
 <h2>{{ layout.t("pickup-list-allergens")? }}</h2>
 {% call l::card_grid() %}
 {%- for product in allergens %}
@@ -81,4 +92,5 @@
 {% endcall %}
 </section>
 {% endif %}
+</div>
 {% endblock %}

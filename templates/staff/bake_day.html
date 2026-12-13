@@ -25,7 +25,7 @@
 {%- else %}
 <h3>{{ layout.t("ready-must-fix")? }}</h3>
 {%- for line in ready.must %}
-{% call fb::alert("error", line.text, false) %} <a class="button button-secondary button-small" href="{{ line.href }}"><span class="button-label">{{ line.link }}</span></a>{% endcall %}
+{% call fb::alert("error", line.text, false) %}{% if !line.href.is_empty() %} <a class="button button-secondary button-small" href="{{ line.href }}"><span class="button-label">{{ line.link }}</span></a>{% endif %}{% endcall %}
 {%- endfor %}
 {%- endif %}
 {%- if !ready.look.is_empty() %}
@@ -57,8 +57,15 @@
 <a href="{{ path }}/batches">{{ layout.t("batches-title")? }}</a>
 <a href="{{ path }}/extras">{{ layout.t("extras-title")? }}</a>
 <a href="{{ path }}/ingredients">{{ layout.t("needs-title")? }}</a>
+<a href="{{ path }}/summary">{{ layout.t("summary-title")? }}</a>
 {% endcall %}
 
+{% if let Some(last) = previous %}
+{% if !last.note.is_empty() %}{% call fb::alert("info", last.note, false) %}{% endcall %}{% endif %}
+{% if !last.table.rows.is_empty() %}{% call st::disclosure(layout.t("summary-previous")?, false) %}
+{% call tb::table(last.table) %}{% endcall %}
+{% endcall %}{% endif %}
+{% endif %}
 {% if editable %}
 <h2 id="aanbod-titel">{{ layout.t("range-title")? }}</h2>
 <p class="field-hint">{{ layout.t("range-table-hint")? }} {{ layout.t("range-max-qty-hint")? }} {{ layout.t("range-product-hint")? }}</p>

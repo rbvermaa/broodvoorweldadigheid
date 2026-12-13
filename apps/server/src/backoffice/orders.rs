@@ -76,6 +76,8 @@ fn action_text(state: &AppState, action: &str) -> String {
         "picked_up_undone" => "staff-order-action-picked_up_undone",
         "pickup_moved" => "staff-order-action-pickup_moved",
         "invoiced" => "staff-order-action-invoiced",
+        "invoice_refund" => "staff-order-action-invoice_refund",
+        "confirmation_requeued" => "staff-order-action-confirmation_requeued",
         "refund_requested" => "staff-order-action-refund_requested",
         "refund_done" => "staff-order-action-refund_done",
         "refund_failed" => "staff-order-action-refund_failed",
@@ -393,6 +395,7 @@ struct DetailPage<'a> {
     saved: bool,
     problem: String,
     facts: Vec<(String, Cell)>,
+    pickup_warnings: Vec<String>,
     lines: Table,
     payments: Table,
     refunds: Table,
@@ -500,6 +503,19 @@ async fn render(
 ) -> Outcome {
     let order = &details.order;
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let mut pickup_warnings = Vec::new();
+    if awaits_pickup(order.status) && staff.0.role.can(Permission::PickupList) {
+        let checks = production::pickup::PickupChecks::for_order(&mut conn, order)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        for (line, name) in order.lines.iter().zip(&details.products) {
+            pickup_warnings.extend(
+                checks
+                    .warnings(line.product_id, name, &state.staff_i18n)
+                    .map_err(|e| fail(state, &e))?,
+            );
+        }
+    }
     let day = days::get(&mut conn, order.bake_day_id)
         .await
         .map_err(|e| fail(state, &e))?;
@@ -784,6 +800,7 @@ async fn render(
             saved,
             problem,
             facts,
+            pickup_warnings,
             lines,
             payments: payments_table,
             refunds: refunds_table,
@@ -886,19 +903,41 @@ pub async fn move_pickup(
         let result = match fields.text("slot").parse::<i64>() {
             Ok(slot) => {
                 let mut tx = state.pool.begin().await.map_err(|e| fail(&state, &e))?;
-                let moved = manage::move_pickup(
+                let clock = state.clock.as_ref();
+                let moved = manage::move_pickup_if_changed(
                     &mut tx,
-                    state.clock.as_ref(),
+                    clock,
                     details.order.id,
                     PickupSlotId::new(slot),
                     staff.0.id,
                 )
                 .await;
                 match moved {
-                    Ok(order) => {
-                        order_emails::withdraw_reminder(&mut tx, order.id)
+                    Ok((order, changed)) => {
+                        if changed {
+                            order_emails::withdraw_reminder(&mut tx, order.id)
+                                .await
+                                .map_err(|e| fail(&state, &e))?;
+                            order_emails::refresh_confirmation(
+                                &mut tx,
+                                clock,
+                                &state.order_emails,
+                                order.id,
+                                order.payment_mode,
+                            )
                             .await
                             .map_err(|e| fail(&state, &e))?;
+                            queue_email(&state, &mut tx, order.id, async |conn| {
+                                order_emails::enqueue_pickup_moved(
+                                    conn,
+                                    clock,
+                                    &state.order_emails,
+                                    order.id,
+                                )
+                                .await
+                            })
+                            .await?;
+                        }
                         tx.commit().await.map_err(|e| fail(&state, &e))?;
                         Ok(())
                     }
@@ -1003,7 +1042,7 @@ pub async fn cancel(
                     .await
                 })
                 .await?;
-                order_emails::withdraw_reminder(&mut tx, order)
+                order_emails::withdraw_on_cancel(&mut tx, order)
                     .await
                     .map_err(|e| fail(&state, &e))?;
                 tx.commit().await.map_err(|e| fail(&state, &e))?;
