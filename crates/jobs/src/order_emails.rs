@@ -12,8 +12,8 @@ use jiff::civil::{Time, time};
 use jiff::{SignedDuration, Timestamp};
 use notify::{
     Company, ComposeError, Composer, Donation, DonationMoved, Email, Item, OnAccountConfirmation,
-    OrderCancelled, OrderConfirmation, OutboxError, OutboxId, Pickup, PickupMoved, PickupReminder,
-    Recipient, RefundDone, SickDayCancelled,
+    OnAccountDonation, OrderCancelled, OrderConfirmation, OutboxError, OutboxId, Pickup,
+    PickupMoved, PickupReminder, Recipient, RefundDone, SickDayCancelled,
 };
 use orders::donations::{Moved, SavedDonation};
 use orders::{AfterRefund, OrderDetails, OrderNumber, Payment, Refund, RefundReason};
@@ -253,6 +253,39 @@ pub async fn enqueue_confirmation(
     })
 }
 
+/// Refresh the receipt in the same transaction as a pickup change.
+///
+/// # Errors
+/// A database or email composition error.
+pub async fn refresh_confirmation(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    emails: &OrderEmails,
+    order: OrderId,
+    mode: orders::PaymentMode,
+) -> Result<(), EmailError> {
+    sqlx::query_scalar!(
+        r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE"#,
+        order.get()
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(orders::Error::from)?;
+    if !notify::withdraw_unsent(conn, &confirmation_key(order)).await? {
+        return Ok(());
+    }
+    match mode {
+        orders::PaymentMode::Online => {
+            let saved = orders::donations::renew_unsent_choice(conn, order, clock.now()).await?;
+            enqueue_confirmation(conn, clock, emails, order, saved.as_ref()).await?;
+        }
+        orders::PaymentMode::OnAccount => {
+            enqueue_on_account_confirmation(conn, clock, emails, order).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Queues the confirmation of an order staff placed on account (F11a): to the business
 /// account's contact email, with a copy to its invoice email when that differs. Call it in the
 /// transaction that places the order. Queued at most once per order.
@@ -265,8 +298,28 @@ pub async fn enqueue_on_account_confirmation(
     emails: &OrderEmails,
     order: OrderId,
 ) -> Result<Option<OutboxId>, EmailError> {
+    let invoice = sqlx::query!(
+        r#"SELECT c.name AS "charity?", f.order_id IS NOT NULL AS "refunded!"
+        FROM "order" o JOIN bake_day d ON d.id = o.bake_day_id
+        LEFT JOIN charity c ON c.id = d.charity_id
+        LEFT JOIN charity_invoice_refund f ON f.order_id = o.id
+        WHERE o.id = $1"#,
+        order.get()
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(orders::Error::Db)?
+    .ok_or(orders::Error::NotFound)?;
+    if invoice.refunded {
+        return Ok(None);
+    }
     let email = compose(conn, emails, order, |composer, details| {
         composer.order_on_account(&OnAccountConfirmation {
+            donation: match (&details.charity, invoice.charity) {
+                (Some(name), _) => OnAccountDonation::Allocated(name.clone()),
+                (None, Some(name)) => OnAccountDonation::Pending(name),
+                (None, None) => OnAccountDonation::NormalSale,
+            },
             to: recipient(details),
             cc: details
                 .invoice_email
@@ -451,6 +504,16 @@ pub async fn withdraw_reminder(
 ) -> Result<bool, EmailError> {
     notify::withdraw_unsent_prefixed(conn, &pickup_moved_prefix(order)).await?;
     Ok(notify::withdraw_unsent(conn, &reminder_key(order)).await?)
+}
+
+/// Withdraws the cancelled order's unsent confirmation and pickup messages.
+///
+/// # Errors
+/// [`EmailError::Outbox`].
+pub async fn withdraw_on_cancel(conn: &mut PgConnection, order: OrderId) -> Result<(), EmailError> {
+    withdraw_reminder(conn, order).await?;
+    notify::withdraw_unsent(conn, &confirmation_key(order)).await?;
+    Ok(())
 }
 
 /// Queues the cancellation email for a payment that came in for a cancelled order, such

@@ -116,6 +116,37 @@ fn token_hash(token: &str) -> Option<Vec<u8>> {
     .then(|| hash(token))
 }
 
+/// Rotate the choice link inside the transaction that replaces an unsent confirmation.
+///
+/// # Errors
+/// A database error or an invalid stored choice deadline.
+pub async fn renew_unsent_choice(
+    conn: &mut PgConnection,
+    order: OrderId,
+    now: Timestamp,
+) -> Result<Option<SavedDonation>, Error> {
+    let (token, digest) = new_token();
+    let row = sqlx::query!(
+        r#"UPDATE donation_allocation SET choose_token_hash = $2
+        WHERE order_id = $1 AND status = 'saved'
+        AND choose_by > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'
+        RETURNING id, (extract(epoch FROM choose_by) * 1000000)::bigint AS "deadline!""#,
+        order.get(),
+        digest,
+        to_micros(now)
+    )
+    .fetch_optional(conn)
+    .await?;
+    row.map(|r| {
+        Ok(SavedDonation {
+            allocation: DonationAllocationId::new(r.id),
+            token,
+            choose_by: from_micros(r.deadline)?,
+        })
+    })
+    .transpose()
+}
+
 fn new_token() -> (ChooseToken, Vec<u8>) {
     let mut bytes = [0_u8; TOKEN_BYTES];
     rand::rng().fill(&mut bytes);
@@ -378,15 +409,11 @@ pub async fn choose(
     };
     let mut tx = conn.begin().await?;
     let Some(row) = sqlx::query!(
-        r#"SELECT a.id, a.order_id, a.amount_cents, o.customer_id
+        r#"SELECT a.id, o.customer_id
         FROM donation_allocation a JOIN "order" o ON o.id = a.order_id
-        WHERE a.status = 'saved'
-            AND a.choose_by > timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
-            AND o.status IN ('paid', 'confirmed', 'picked_up')
-            AND ($2::bytea IS NULL OR a.choose_token_hash = $2)
-            AND ($3::bigint IS NULL OR (o.customer_id = $3 AND a.id = $4))
-        FOR UPDATE OF a FOR SHARE OF o"#,
-        to_micros(now),
+        WHERE o.status IN ('paid', 'confirmed', 'picked_up')
+            AND (a.choose_token_hash = $1 OR (o.customer_id = $2 AND a.id = $3))
+        FOR SHARE OF o"#,
         token_hash,
         customer,
         allocation,
@@ -396,6 +423,21 @@ pub async fn choose(
     else {
         return Ok(None);
     };
+    // A replacement confirmation may have rotated the link while we waited for the order.
+    let current = sqlx::query_scalar!(
+        r#"SELECT id FROM donation_allocation WHERE id = $1 AND status = 'saved'
+            AND choose_by > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
+            AND ($3::bytea IS NULL OR choose_token_hash = $3)
+        FOR UPDATE"#,
+        row.id,
+        to_micros(now),
+        token_hash,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current.is_none() {
+        return Ok(None);
+    }
     ensure_active(&mut tx, charity).await?;
     earmark(
         &mut tx,

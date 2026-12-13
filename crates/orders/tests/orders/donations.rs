@@ -7,13 +7,13 @@ use orders::donations::{
 };
 use orders::{Error, Order, OrderStatus, PaidOutcome, PaymentReceived, allocations, mark_paid};
 use sha2::{Digest, Sha256};
-use sqlx::PgConnection;
-use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
+use sqlx::{PgConnection, PgPool, Postgres};
 use testkit::FakeClock;
 
 use crate::common::{
-    BREAD, OpenDay, charity, on_range, open_day, order_as_guest, product, saturday, ts, wednesday,
+    BREAD, OpenDay, backend_pid, charity, on_range, open_day, order_as_guest, product, saturday,
+    ts, wait_until_blocked, wednesday,
 };
 
 struct Drop {
@@ -257,6 +257,52 @@ async fn a_saved_donation_stores_only_the_hash_of_its_link(mut conn: PoolConnect
             .await
             .unwrap(),
         None
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4d_choosing_waits_for_the_order_before_locking_a_renewed_link(pool: PgPool) {
+    let mut choosing = pool.acquire().await.unwrap();
+    let clock = wednesday();
+    let drop = charity_drop(&mut choosing, &clock).await;
+    let (order, saved) = saved(&mut choosing, &clock, &drop).await;
+    let mut renewing = pool.begin().await.unwrap();
+    sqlx::query(r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE"#)
+        .bind(order.id.get())
+        .fetch_one(&mut *renewing)
+        .await
+        .unwrap();
+    let pid = backend_pid(&mut choosing).await;
+    let now = clock.now();
+    let task = tokio::spawn(async move {
+        choose(
+            &mut choosing,
+            Chooser::Link(saved.token.as_str()),
+            drop.charity,
+            now,
+        )
+        .await
+    });
+    wait_until_blocked(&pool, pid).await;
+    sqlx::query("SELECT id FROM donation_allocation WHERE order_id=$1 FOR UPDATE NOWAIT")
+        .bind(order.id.get())
+        .fetch_one(&mut *renewing)
+        .await
+        .expect("the waiting chooser must not hold the allocation");
+    let replacement = orders::donations::renew_unsent_choice(&mut renewing, order.id, now)
+        .await
+        .unwrap()
+        .unwrap();
+    renewing.commit().await.unwrap();
+    assert_eq!(task.await.unwrap().unwrap(), None);
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(
+        saved_by_link(&mut conn, replacement.token.as_str(), now)
+            .await
+            .unwrap()
+            .unwrap()
+            .order,
+        order.id
     );
 }
 
