@@ -1,6 +1,8 @@
 //! Products and the allergen approval (F10, F4b). The detail page saves each field on its
 //! own (ADR 0056); the allergen approval stays an explicit button on its own page.
 
+mod photos;
+
 use std::collections::BTreeSet;
 
 use askama::Template;
@@ -37,6 +39,7 @@ pub const LIST: &str = "/staff/products";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(photos::routes())
         .route(LIST, get(list))
         .route("/staff/products/new", get(new_form).post(create))
         .route("/staff/products/{id}", get(detail))
@@ -604,9 +607,20 @@ struct NewPage<'a> {
     recipe: Option<(String, String)>,
 }
 
+struct PhotoSlot {
+    name: &'static str,
+    label: String,
+    present: bool,
+    dialog: String,
+    remove: String,
+}
+
 #[derive(Template)]
 #[template(path = "staff/product.html")]
 struct DetailPage<'a> {
+    showcase: catalog::showcase::Showcase,
+    photo_slots: [PhotoSlot; 2],
+    showcase_error: String,
     layout: Layout<'a>,
     head: Head,
     v: FieldsView,
@@ -1162,6 +1176,8 @@ const RECHECK_RECIPE: &str = "recept";
 /// approval away.
 #[derive(Debug, Default, Deserialize)]
 pub struct DetailQuery {
+    photo_error: Option<String>,
+    notes_error: Option<String>,
     nieuw: Option<String>,
     verwijderen: Option<String>,
     opgeslagen: Option<String>,
@@ -1184,10 +1200,42 @@ async fn render_detail(
     } else {
         Vec::new()
     };
+    let showcase = {
+        let mut conn = state
+            .pool
+            .acquire()
+            .await
+            .map_err(|err| fail(state, &err))?;
+        catalog::showcase::for_products(&mut conn, &[product.id])
+            .await
+            .map_err(|err| catalog_error(state, &err))?
+            .remove(&product.id)
+            .unwrap_or_default()
+    };
+    let photo_slots = [
+        ("loaf", "product-loaf", showcase.loaf),
+        ("crumb", "product-crumb", showcase.crumb),
+    ]
+    .map(|(name, label, present)| PhotoSlot {
+        name,
+        label: t(state, label),
+        present,
+        dialog: format!("remove-{name}"),
+        remove: format!("{path}/photos/{name}/remove"),
+    });
     Ok(pages::render(
         state,
         status,
         &DetailPage {
+            showcase,
+            photo_slots,
+            showcase_error: if query.photo_error.is_some() {
+                t(state, "product-upload-error")
+            } else if query.notes_error.is_some() {
+                t(state, "product-tasting-error")
+            } else {
+                String::new()
+            },
             layout: layout(state, session).await?,
             head: head(state, product),
             aside: aside(state, staff, product).await?,

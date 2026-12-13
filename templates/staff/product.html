@@ -3,6 +3,9 @@
 {% import "components/staff.html" as st %}
 {% import "staff/macros.html" as s %}
 {% import "staff/product_fields.html" as pf %}
+{% import "components/button.html" as b %}
+{% import "components/dialog.html" as d %}
+{% import "components/field.html" as f %}
 {% block title %}{{ head.title }}{% endblock %}
 {% block page %}
 {% call st::detail("/staff/products", layout.t("staff-nav-products")?, head.title, head.subtitle, head.chips) %}
@@ -12,6 +15,30 @@
 {% if !v.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 {% call pf::name() %}{% endcall %}
 {% call pf::description() %}{% endcall %}
+<section id="showcase" aria-labelledby="showcase-heading">
+<h2 id="showcase-heading">{{ layout.t("product-showcase")? }}</h2>
+{%- if !showcase_error.is_empty() %}
+{% call fb::alert("error", showcase_error) %}{% endcall %}
+{%- endif %}
+<form class="form-stack" method="post" action="{{ v.path }}/notes">
+{% call s::csrf() %}{% endcall %}
+{% call f::field("text", "taste", layout.t("product-taste")?, value = showcase.taste, maxlength = "120") %}{% endcall %}
+{% call f::field("text", "texture", layout.t("product-texture")?, value = showcase.texture, maxlength = "120") %}{% endcall %}
+{% call b::button(layout.t("form-save")?, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+</form>
+<p class="field-hint">{{ layout.t("product-upload-hint")? }}</p>
+{%- for photo in photo_slots %}
+<form class="form-stack" method="post" action="{{ v.path }}/photos/{{ photo.name }}" enctype="multipart/form-data" hx-post="{{ v.path }}/photos/{{ photo.name }}" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]">
+{% call f::file(photo.name, photo.label, "image/jpeg,image/png,image/webp", required = true, multiple = false) %}{% endcall %}
+{% call b::button(layout.t("product-upload")?, variant = "secondary", kind = "submit", small = true) %}{% endcall %}
+</form>
+{%- if photo.present %}
+<a href="{{ v.path }}/photos/{{ photo.name }}/large"><img class="photo-thumb" loading="lazy" src="{{ v.path }}/photos/{{ photo.name }}/small" alt="{{ photo.label }}"></a>
+{% call b::button(layout.t("product-photo-remove")?, variant = "danger", opens = photo.dialog, small = true) %}{% endcall %}
+{% call d::confirm_dialog(photo.dialog, photo.label, layout.t("product-photo-remove-confirm")?, layout.t("product-photo-remove")?, photo.remove) %}{% endcall %}
+{%- endif %}
+{%- endfor %}
+</section>
 {% call pf::price() %}{% endcall %}
 {% call pf::vat_rate() %}{% endcall %}
 <section aria-labelledby="recept-en-gewicht">
