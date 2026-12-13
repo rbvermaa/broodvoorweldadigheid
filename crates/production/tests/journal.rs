@@ -1457,6 +1457,7 @@ async fn sellable(conn: &mut PgConnection, day: BakeDayId, product: ProductId) {
             VALUES ('test-approver', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-11-01T10:00:00Z')
         UPDATE product SET allergens_approved_by = (SELECT id FROM baker),
             allergens_approved_at = '2026-11-01T10:00:00Z' WHERE id = $1",

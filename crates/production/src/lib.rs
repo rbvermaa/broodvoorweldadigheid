@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod batches;
+pub mod closing;
 pub mod costing;
 mod error;
 mod invoice;

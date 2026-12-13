@@ -264,19 +264,39 @@ pub async fn blocked_on_day(
     day: BakeDayId,
 ) -> Result<Vec<BlockedLabel>, Error> {
     let mut tx = crate::snapshot(conn).await?;
-    let day_batches = batches::list(&mut tx, day).await?;
+    let checks = checks_on_day(&mut tx, day).await?;
+    tx.commit().await?;
+    Ok(checks
+        .into_iter()
+        .filter_map(|(id, code, check)| {
+            let block = check.outcome().err()?;
+            Some(BlockedLabel {
+                batch_id: id,
+                code,
+                product_id: check.product.id,
+                product: check.product.name_nl,
+                block,
+            })
+        })
+        .collect())
+}
+
+pub(crate) async fn checks_on_day(
+    conn: &mut PgConnection,
+    day: BakeDayId,
+) -> Result<Vec<(BatchId, batches::BatchCode, LabelCheck)>, Error> {
+    let day_batches = batches::list(conn, day).await?;
     if day_batches.is_empty() {
-        tx.commit().await?;
         return Ok(Vec::new());
     }
-    let kitchen = company::kitchen_may_contain(&mut tx).await?;
-    let book: HashMap<_, _> = recipes::ingredients::list(&mut tx)
+    let kitchen = company::kitchen_may_contain(conn).await?;
+    let book: HashMap<_, _> = recipes::ingredients::list(conn)
         .await?
         .into_iter()
         .map(|i| (i.id, i))
         .collect();
-    let compounds = recipes::recipes::compound_names(&mut tx).await?;
-    let products: HashMap<ProductId, Product> = catalog::products::list_all(&mut tx)
+    let compounds = recipes::recipes::compound_names(conn).await?;
+    let products: HashMap<ProductId, Product> = catalog::products::list_all(conn)
         .await?
         .into_iter()
         .map(|p| (p.id, p))
@@ -289,14 +309,14 @@ pub async fn blocked_on_day(
         FROM batch WHERE bake_day_id = $1"#,
         day.get(),
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *conn)
     .await?
     .into_iter()
     .map(|row| (row.id, row))
     .collect();
-    let mut blocked = Vec::new();
+    let mut checks = Vec::new();
     for batch in &day_batches {
-        let formula = batches::formula(&mut tx, batch).await?;
+        let formula = batches::formula(conn, batch).await?;
         let computed = match recipes::rollup::compute(&formula, &book, &compounds) {
             Ok(computed) => Some(computed),
             Err(recipes::Error::Unweighable) => None,
@@ -312,19 +332,10 @@ pub async fn blocked_on_day(
                 .cloned()
                 .ok_or_else(|| Error::Corrupt(format!("product {}", output.product_id.get())))?;
             let check = assemble(product, computed.clone(), stored.clone(), &kitchen);
-            if let Err(block) = check.outcome() {
-                blocked.push(BlockedLabel {
-                    batch_id: batch.id,
-                    code: batch.code,
-                    product_id: output.product_id,
-                    product: output.name.clone(),
-                    block,
-                });
-            }
+            checks.push((batch.id, batch.code, check));
         }
     }
-    tx.commit().await?;
-    Ok(blocked)
+    Ok(checks)
 }
 
 /// What a label for `product` from `batch` carries, or why it may not be printed. The

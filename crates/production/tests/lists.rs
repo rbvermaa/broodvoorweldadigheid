@@ -125,6 +125,7 @@ async fn approve(conn: &mut PgConnection, id: ProductId) {
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-08-01T10:00:00Z')
          UPDATE product SET allergens_approved_by = (SELECT id FROM baker),
             allergens_approved_at = '2026-10-01T10:00:00Z'
@@ -355,6 +356,260 @@ async fn an_empty_day_has_an_empty_production_list(mut conn: PoolConnection<Post
         production_list(&mut conn, BakeDayId::new(999_999)).await,
         Err(production::Error::BakeDays(bakedays::Error::NotFound))
     ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn closing_waits_for_the_last_payment_hold(mut conn: PoolConnection<Postgres>) {
+    let first = shop(&mut conn, "2026-10-31").await;
+    let mut schedule = days::get(&mut conn, first.day).await.unwrap();
+    schedule.cutoff_at = Some(schedule.bake_starts_at);
+    days::update_schedule(
+        &mut conn,
+        first.day,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: None,
+            opens_at: schedule.opens_at,
+            cutoff_at: schedule.cutoff_at,
+        },
+    )
+    .await
+    .unwrap();
+    let bread = product(&mut conn, "Desem", true).await;
+    on_range(&mut conn, first.day, bread).await;
+    let clock = FakeClock::new(ts("2026-10-31T03:59:00Z"));
+    order(
+        &mut conn,
+        &clock,
+        &first,
+        first.first,
+        "Test One",
+        None,
+        &[(bread, 1)],
+    )
+    .await;
+    clock.set(schedule.bake_starts_at);
+    days::close(&mut conn, &clock, first.day, Actor::Staff(BAKER))
+        .await
+        .unwrap();
+    assert!(matches!(
+        production::closing::finish(&mut conn, &clock, first.day, BAKER).await,
+        Err(production::Error::Invalid("paying"))
+    ));
+    assert_eq!(
+        days::get(&mut conn, first.day).await.unwrap().status,
+        BakeDayStatus::Closed
+    );
+    clock.set(ts("2026-10-31T04:14:00Z"));
+    production::closing::finish(&mut conn, &clock, first.day, BAKER)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn closing_records_actual_leftovers_and_keeps_missed_pickups(
+    mut conn: PoolConnection<Postgres>,
+) {
+    use production::closing::{self, Leftovers};
+    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
+    let first = shop(&mut conn, "2026-10-31").await;
+    let flour = ingredient(&mut conn, "Tarwebloem", IngredientRole::Flour).await;
+    let (formula, _) = recipe(
+        &mut conn,
+        "Wit",
+        RecipeKind::Dough,
+        &[(LinePart::Ingredient(flour), 100)],
+    )
+    .await;
+    let bread = linked_product(&mut conn, "Desem", true, formula).await;
+    on_range(&mut conn, first.day, bread).await;
+    let collected = paid(
+        &mut conn,
+        &clock,
+        &first,
+        first.first,
+        "Test One",
+        None,
+        &[(bread, 2)],
+    )
+    .await;
+    let waiting = paid(
+        &mut conn,
+        &clock,
+        &first,
+        first.second,
+        "Test Two",
+        None,
+        &[(bread, 1)],
+    )
+    .await;
+    extra(&mut conn, &clock, &first, bread, 2, Purpose::Spare).await;
+    let by = Actor::Staff(BAKER);
+    days::close(&mut conn, &clock, first.day, by).await.unwrap();
+    let id = batches::start_manual(&mut conn, first.day, bread, 5, by, &clock)
+        .await
+        .unwrap();
+    clock.set(ts("2026-10-31T14:00:00Z"));
+    assert!(
+        closing::finish(&mut conn, &clock, first.day, BAKER)
+            .await
+            .is_err()
+    );
+    batches::mark_mixed(&mut conn, id, by, &clock)
+        .await
+        .unwrap();
+    batches::record_actuals(
+        &mut conn,
+        id,
+        &[batches::Actual {
+            product_id: bread,
+            pieces: 5,
+            waste: 1,
+        }],
+        by,
+        &clock,
+    )
+    .await
+    .unwrap();
+    orders::mark_picked_up(&mut conn, &clock, collected.id, BAKER)
+        .await
+        .unwrap();
+    let summary = closing::summary(&mut conn, first.day).await.unwrap();
+    let p = &summary.products[0];
+    assert_eq!(
+        (
+            p.counts.ordered,
+            p.collected,
+            p.uncollected(),
+            p.counts.extras
+        ),
+        (3, 2, 1, 2)
+    );
+    assert_eq!(
+        (p.counts.baked, p.counts.rejected, p.left()),
+        (5, 1, Some(2))
+    );
+    let mut record = summary.record;
+    record.note = "More water next time".into();
+    record.destinations.insert(
+        bread,
+        Leftovers {
+            freezer: 3,
+            ..Default::default()
+        },
+    );
+    assert!(
+        closing::save(&mut conn, &clock, first.day, BAKER, &record)
+            .await
+            .is_err()
+    );
+    record.destinations.get_mut(&bread).unwrap().freezer = 2;
+    closing::save(&mut conn, &clock, first.day, BAKER, &record)
+        .await
+        .unwrap();
+    closing::finish(&mut conn, &clock, first.day, BAKER)
+        .await
+        .unwrap();
+    closing::finish(&mut conn, &clock, first.day, BAKER)
+        .await
+        .unwrap();
+    assert_eq!(
+        days::get(&mut conn, first.day).await.unwrap().status,
+        BakeDayStatus::Done
+    );
+    assert_eq!(
+        orders::order::get(&mut conn, waiting.id)
+            .await
+            .unwrap()
+            .status,
+        orders::OrderStatus::Paid
+    );
+    record.note = "Less water next time".into();
+    closing::save(&mut conn, &clock, first.day, BAKER, &record)
+        .await
+        .unwrap();
+    closing::save(&mut conn, &clock, first.day, BAKER, &record)
+        .await
+        .unwrap();
+    let changes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE entity = 'drop_closing'")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(changes, 2);
+    let next = shop(&mut conn, "2026-11-07").await;
+    on_range(&mut conn, next.day, bread).await;
+    let previous = closing::previous(&mut conn, next.day).await.unwrap();
+    assert_eq!(previous.note, record.note);
+    assert_eq!(previous.products[0].ordered, 3);
+    assert_eq!(previous.products[0].usable(), Some(4));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn pickup_checks_keep_the_approved_product_and_kitchen_snapshot(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-28T12:00:00Z"));
+    let day = shop(&mut conn, "2026-10-31").await;
+    let bread = product(&mut conn, "Desem", true).await;
+    on_range(&mut conn, day.day, bread).await;
+    paid(
+        &mut conn,
+        &clock,
+        &day,
+        day.first,
+        "Test One",
+        None,
+        &[(bread, 1)],
+    )
+    .await;
+    let before = pickup_list(&mut conn, day.day).await.unwrap();
+    sqlx::query("UPDATE product SET allergens = ARRAY['milk'] WHERE id = $1")
+        .bind(bread.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE company SET may_contain = ARRAY['nuts']")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let pending = pickup_list(&mut conn, day.day).await.unwrap();
+    approve(&mut conn, bread).await;
+    let after = pickup_list(&mut conn, day.day).await.unwrap();
+
+    let (product, kitchen) = before.checks.approved(bread).unwrap();
+    let shown = product.published_allergens(kitchen).unwrap();
+    assert!(shown.contains.is_empty());
+    assert!(shown.may_contain.is_empty());
+    assert!(pending.checks.approved(bread).is_none());
+    assert!(pending.checks.pending.contains(&bread));
+    let (product, kitchen) = after.checks.approved(bread).unwrap();
+    let shown = product.published_allergens(kitchen).unwrap();
+    assert!(shown.contains.contains(&domain::Allergen::Milk));
+    assert!(shown.may_contain.contains(&domain::Allergen::Nuts));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn overnight_pickup_is_on_both_local_days(mut conn: PoolConnection<Postgres>) {
+    let shop = shop(&mut conn, "2026-10-31").await;
+    days::update_slot(
+        &mut conn,
+        shop.first,
+        &PickupSlotInput {
+            starts_at: ts("2026-10-31T22:30:00Z"),
+            ends_at: ts("2026-10-31T23:30:00Z"),
+            max_orders: None,
+        },
+    )
+    .await
+    .unwrap();
+    for (date, n) in [("2026-10-31", 2), ("2026-11-01", 1), ("2026-11-02", 0)] {
+        let windows = production::pickup::windows_on(&mut conn, date.parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(windows.len(), n);
+        assert_eq!(windows.iter().any(|w| w.slot == shop.first), n > 0);
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
