@@ -1,5 +1,6 @@
 {% extends "staff/layout.html" %}
 {% import "components/button.html" as b %}
+{% import "components/dialog.html" as d %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
@@ -14,19 +15,42 @@
 {% call tb::table(facts) %}{% endcall %}
 {% if !problem.is_empty() %}{% call fb::alert("info", problem) %}{% endcall %}{% endif %}
 {% if let Some(form) = form %}
+{% if let Some(prepared) = draft %}
 <h2>{{ layout.t("reports-transfer-title")? }}</h2>
+<p>{{ prepared_text }}</p>
+{% if prepared.changed %}{% call fb::alert("warning", layout.t("reports-prepared-changed")?) %}{% endcall %}{% endif %}
 {% if !form.errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 <form method="post" action="{{ form.action }}">
 {% call s::csrf() %}{% endcall %}
 <input type="hidden" name="van" value="{{ form.from }}">
 <input type="hidden" name="tot" value="{{ form.to }}">
+<input type="hidden" name="prepared" value="{{ prepared.id }}">
+<input type="hidden" name="up_to" value="{{ prepared.up_to }}">
 {% call l::form_grid() %}
 {% call f::field("money", "amount", layout.t("reports-amount")?, value = form.amount, hint = layout.t("reports-transfer-amount-hint")?, error = form.errors.get("amount"), required = true) %}{% endcall %}
 {% call f::field("date", "transferred_on", layout.t("reports-transfer-date")?, value = form.transferred_on, error = form.errors.get("transferred_on"), required = true) %}{% endcall %}
 {% call f::field("text", "bank_reference", layout.t("reports-transfer-reference")?, value = form.bank_reference, error = form.errors.get("bank_reference"), required = true) %}{% endcall %}
+{% if prepared.changed %}{% call f::checkbox("sent", layout.t("reports-already-sent")?, required = true) %}{% endcall %}{% endif %}
 {% call b::button(layout.t("reports-transfer-title")?, kind = "submit") %}{% endcall %}
 {% endcall %}
 </form>
+{% call b::button(layout.t("reports-discard")?, variant = "secondary", opens = "discard-transfer") %}{% endcall %}
+{% call d::confirm_dialog("discard-transfer", layout.t("reports-discard")?, layout.t("reports-discard-warning")?, layout.t("reports-discard")?, form.action) %}
+<input type="hidden" name="van" value="{{ form.from }}">
+<input type="hidden" name="tot" value="{{ form.to }}">
+<input type="hidden" name="prepared" value="{{ prepared.id }}">
+<input type="hidden" name="step" value="discard">
+{% endcall %}
+{% else %}
+<form method="post" action="{{ form.action }}">
+{% call s::csrf() %}{% endcall %}
+<input type="hidden" name="van" value="{{ form.from }}">
+<input type="hidden" name="tot" value="{{ form.to }}">
+<input type="hidden" name="step" value="prepare">
+<input type="hidden" name="amount" value="{{ form.amount }}">
+{% call b::button(layout.t("reports-prepare")?, kind = "submit") %}{% endcall %}
+</form>
+{% endif %}
 {% endif %}
 <h2>{{ layout.t("reports-transfers")? }}</h2>
 {% if transfers.rows.is_empty() %}<p>{{ layout.t("reports-no-transfers")? }}</p>{% else %}

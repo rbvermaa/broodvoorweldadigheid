@@ -3,11 +3,14 @@
 {% import "components/feedback.html" as fb %}
 {% import "components/table.html" as tb %}
 {% import "staff/macros.html" as s %}
+{% import "components/button.html" as b %}
+{% import "components/field.html" as f %}
 {% block title %}{{ layout.t("reports-donations-title")? }}{% endblock %}
 {% block page %}
 <h1>{{ layout.t("reports-donations-title")? }}</h1>
 <p><a href="/staff/reports">{{ layout.t("reports-back")? }}</a></p>
 {% call s::period(period) %}{% endcall %}
+{% call s::status(saved) %}{% endcall %}
 <h2>{{ layout.t("reports-donations-drops-title")? }}</h2>
 {% if drops.rows.is_empty() %}
 {% call fb::empty_state(layout.t("reports-donations-drops-title")?, layout.t("reports-empty")?) %}{% endcall %}
@@ -24,4 +27,39 @@
 {%- endfor %}
 {% endif %}
 <p><a href="{{ charities_csv }}">{{ layout.t("reports-csv")? }}</a></p>
+<h2>{{ layout.t("reports-results")? }}</h2>
+{% if !public %}
+<p><a href="/staff/settings">{{ layout.t("reports-results-enable")? }}</a></p>
+{% else if results.is_empty() %}
+<p>{{ layout.t("reports-empty")? }}</p>
+{% else %}
+{% for result in results %}
+<section class="card card-text">
+<h3><a href="{{ result.staff_path }}">{{ result.date }} · {{ result.charity }} (#{{ result.day }})</a></h3>
+{% if result.published %}<p><a href="{{ result.path }}">{{ layout.t("reports-results-view")? }}</a></p>{% endif %}
+<form method="post" action="/staff/reports/donations/{{ result.day }}/publish">
+{% call s::csrf() %}{% endcall %}
+<input type="hidden" name="van" value="{{ period.from }}">
+<input type="hidden" name="tot" value="{{ period.to }}">
+{% if result.published %}
+<input type="hidden" name="publish" value="no">
+{% call b::button(layout.t("reports-results-hide")?, kind = "submit", variant = "secondary") %}{% endcall %}
+{% else %}
+<input type="hidden" name="publish" value="yes">
+{% call b::button(layout.t("reports-results-publish")?, kind = "submit") %}{% endcall %}
+{% endif %}
+</form>
+{% if let Some((newsletter, instagram)) = result.share %}
+{% let mail_id = format!("newsletter-{}", result.day) %}
+{% let post_id = format!("instagram-{}", result.day) %}
+{% call f::field("textarea", mail_id, layout.t("reports-results-newsletter")?, value = newsletter, readonly = true) %}{% endcall %}
+{% call b::button(layout.t("reports-results-copy")?, copies = mail_id, variant = "secondary") %}{% endcall %}
+{% call f::field("textarea", post_id, layout.t("reports-results-instagram")?, value = instagram, readonly = true) %}{% endcall %}
+{% call b::button(layout.t("reports-results-copy")?, copies = post_id, variant = "secondary") %}{% endcall %}
+{% else if result.published %}
+<p>{{ layout.t("reports-results-private")? }}</p>
+{% endif %}
+</section>
+{% endfor %}
+{% endif %}
 {% endblock %}

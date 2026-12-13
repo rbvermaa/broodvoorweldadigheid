@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use askama::Template;
 use auth::Permission;
 use axum::Router;
-use axum::extract::{Form, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -47,6 +47,7 @@ pub fn routes() -> Router<AppState> {
             get(average_paid_drops_csv),
         )
         .route("/staff/reports/donations", get(donations_page))
+        .route("/staff/reports/donations/{id}/publish", post(publish))
         .route(
             "/staff/reports/donations/drops.csv",
             get(donation_drops_csv),
@@ -665,6 +666,61 @@ struct DonationsPage<'a> {
     drops_chart: Option<BarChart>,
     charities: Table,
     charts: Vec<BarChart>,
+    public: bool,
+    results: Vec<DropResult>,
+    saved: bool,
+}
+
+struct DropResult {
+    day: i64,
+    staff_path: String,
+    charity: String,
+    date: String,
+    published: bool,
+    path: String,
+    share: Option<(String, String)>,
+}
+
+pub async fn publish(
+    State(state): State<AppState>,
+    staff: Staff,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::ManageCharities)?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let on = catalog::company::public_donations(&mut conn)
+            .await
+            .map_err(|e| fail(&state, &e))?;
+        let published = match fields.text("publish") {
+            "yes" if on => true,
+            "no" => false,
+            _ => return Err(super::not_found(&state).into()),
+        };
+        reports::public::set_result(
+            &mut conn,
+            state.clock.as_ref(),
+            db::audit::Actor::Staff(staff.0.id),
+            BakeDayId::new(id),
+            published,
+        )
+        .await
+        .map_err(|e| match e {
+            reports::Error::NotFound => Rejection::from(super::not_found(&state)),
+            _ => report_error(&state, &e),
+        })?;
+        let path = "/staff/reports/donations";
+        let chosen = choose(
+            &state,
+            &PeriodQuery::between(fields.text("van"), fields.text("tot")),
+            path,
+            true,
+        )?;
+        Ok(saved(&headers, &format!("{path}?{}", chosen.query())))
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
 }
 
 fn name_of(names: &BTreeMap<CharityId, String>, id: CharityId) -> String {
@@ -674,6 +730,7 @@ fn name_of(names: &BTreeMap<CharityId, String>, id: CharityId) -> String {
 pub async fn donations_page(
     State(state): State<AppState>,
     staff: Staff,
+    session: Session,
     Query(query): Query<PeriodQuery>,
 ) -> Response {
     let run = async {
@@ -687,6 +744,31 @@ pub async fn donations_page(
         let per_charity = donations::charities(&mut conn, chosen.period, chosen.granularity)
             .await
             .map_err(|e| report_error(&state, &e))?;
+        let public = catalog::company::public_donations(&mut conn)
+            .await
+            .map_err(|e| fail(&state, &e))?;
+        let mut results = Vec::new();
+        if public {
+            let totals = reports::public::donations(&mut conn)
+                .await
+                .map_err(|e| report_error(&state, &e))?;
+            for d in totals
+                .drops
+                .iter()
+                .filter(|d| chosen.period.contains(d.date))
+            {
+                results.push(DropResult {
+                    day: d.bake_day_id.get(),
+                    staff_path: super::bake_days::day_path(d.bake_day_id),
+                    charity: name_of(&names, d.charity),
+                    date: state.staff_i18n.compact_date(d.date),
+                    published: d.published,
+                    path: crate::public_donations::path(d.bake_day_id),
+                    share: crate::public_donations::share(&state, d)
+                        .map_err(|e| fail(&state, &e))?,
+                });
+            }
+        }
         drop(conn);
         let net = |d: &donations::DropDonations| d.net().map_err(|e| report_error(&state, &e));
         let mut drop_rows = Vec::with_capacity(drops.len());
@@ -741,12 +823,16 @@ pub async fn donations_page(
                 )
             })
             .collect();
+        let was_saved = query.saved();
         let query = chosen.query();
         Ok(pages::render(
             &state,
             StatusCode::OK,
             &DonationsPage {
-                layout: Layout::new(&state),
+                layout: layout(&state, &session).await?,
+                saved: was_saved,
+                public,
+                results,
                 drops_csv: format!("/staff/reports/donations/drops.csv?{query}"),
                 charities_csv: format!("/staff/reports/donations/charities.csv?{query}"),
                 period: chosen.form,
@@ -890,6 +976,9 @@ fn covered(state: &AppState, c: &Contribution) -> Step<Money> {
 }
 
 fn per_euro(state: &AppState, c: &Contribution) -> Step<String> {
+    if !c.complete() {
+        return Ok(String::new());
+    }
     let cents = c.per_euro_cents().map_err(|e| report_error(state, &e))?;
     Ok(cents.map_or_else(String::new, |cents| {
         t_with(

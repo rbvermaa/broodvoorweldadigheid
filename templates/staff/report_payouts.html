@@ -7,5 +7,6 @@
 <p><a href="/staff/reports">{{ layout.t("reports-back")? }}</a></p>
 {% call s::period(period) %}{% endcall %}
 <p>{{ layout.t("reports-payouts-intro")? }}</p>
+{% if overdue > 0 %}<p>{{ layout.t_count("reports-overdue", overdue)? }}</p>{% endif %}
 {% call tb::table(table) %}{% endcall %}
 {% endblock %}

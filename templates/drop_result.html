@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as l %}
+{% import "components/feedback.html" as fb %}
+{% import "components/order.html" as o %}
+{% block title %}{{ layout.t("giften-result")? }} · {{ date }}{% endblock %}
+{% block main_class %} site-main-bands{% endblock %}
+{% block content %}
+{% call l::page("sage") %}
+<h1>{{ layout.t("giften-result")? }} · {{ date }}</h1>
+{% if let Some((url, name)) = photo %}
+<div class="product-photo"><a href="{{ url }}/large"><img src="{{ url }}/small" alt="{{ name }}"></a></div>
+{% endif %}
+{% if let Some(total) = raised %}
+{% call o::giving(layout.t("giften-total")?, total) %}{% endcall %}
+<p>{{ layout.t("giften-transferred")? }} · <strong>{{ sent }}</strong></p>
+{% if let Some(n) = breads %}<p>{{ layout.t_count("giften-breads", n)? }}</p>{% endif %}
+{% if !recipients.is_empty() %}
+<h2>{{ layout.t("giften-charities-title")? }}</h2>
+<div class="charities">
+{% for charity in recipients %}
+{% call o::charity_card(charity) %}{% endcall %}
+{% endfor %}
+</div>
+{% endif %}
+{% else %}
+{% call fb::alert("info", layout.t("giften-total-hidden")?) %}{% endcall %}
+{% endif %}
+<p>{{ layout.t_count("giften-privacy", min_orders)? }}</p>
+<p><a href="/giften">{{ layout.t("giften-title")? }}</a></p>
+{% if let Some((href, next_date)) = next %}
+<p><a href="{{ href }}">{{ layout.t("giften-next")? }} · {{ next_date }}</a></p>
+{% endif %}
+{% endcall %}
+{% endblock %}

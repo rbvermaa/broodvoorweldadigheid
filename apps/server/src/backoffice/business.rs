@@ -24,7 +24,7 @@ use reports::invoices::{
 use serde::Deserialize;
 use tower_sessions::Session;
 
-use super::form::{Errors, Fields, parse_count, parse_date};
+use super::form::{Errors, Fields, parse_count, parse_date, parse_money};
 use super::lists::pdf_response;
 use super::orders::{order_path, queue_email};
 use super::products::one_newline;
@@ -61,6 +61,7 @@ pub fn routes() -> Router<AppState> {
             "/staff/business-accounts/{id}/invoices",
             post(mark_invoiced),
         )
+        .route("/staff/business-accounts/{id}/payments", post(settle))
         .route(
             "/staff/business-accounts/{id}/order",
             get(order_form).post(place_order),
@@ -864,6 +865,46 @@ struct InvoicePage<'a> {
     totals: Table,
     form: Option<InvoiceForm>,
     invoices: Table,
+    payments: Vec<SelectOption>,
+    gifts: Vec<Gift>,
+    today: String,
+}
+
+struct Gift {
+    order: i64,
+    description: String,
+    status: String,
+    dialog: String,
+    refund: String,
+}
+
+fn gift(state: &AppState, row: &invoices::CharityOrder) -> Gift {
+    let order = row.number.to_string();
+    let amount = money(row.amount);
+    let status = match (row.paid_on, row.refunded) {
+        (_, true) => t(state, "b2b-charity-refunded"),
+        (Some(date), false) => format!(
+            "{} · {}",
+            t(state, "b2b-charity-received"),
+            state.staff_i18n.compact_date(date)
+        ),
+        (None, false) => t(state, "b2b-charity-pending"),
+    };
+    Gift {
+        order: row.id.get(),
+        description: format!("{order} · {} · {amount}", row.charity),
+        status,
+        dialog: format!("refund-invoice-{}", row.id.get()),
+        refund: if row.paid_on.is_some() && !row.refunded {
+            t_with(
+                state,
+                "b2b-charity-refund-explain",
+                &[("amount", amount), ("order", order)],
+            )
+        } else {
+            String::new()
+        },
+    }
 }
 
 fn rate_text(rate: VatRate) -> String {
@@ -957,6 +998,9 @@ async fn render_invoice(
     let made = invoices::invoices_of(&mut conn, account.customer_id)
         .await
         .map_err(|e| report_error(state, &e))?;
+    let charity_orders = invoices::charity_orders(&mut conn, account.customer_id)
+        .await
+        .map_err(|e| report_error(state, &e))?;
     drop(conn);
     let path = account_path(account.id);
     let form = if overview.orders.is_empty() {
@@ -1021,6 +1065,21 @@ async fn render_invoice(
                 rows: total_rows(state, &overview)?,
             },
             form,
+            gifts: charity_orders.iter().map(|c| gift(state, c)).collect(),
+            payments: made
+                .iter()
+                .filter(|invoice| {
+                    charity_orders
+                        .iter()
+                        .any(|o| o.invoice == Some(invoice.id) && o.paid_on.is_none())
+                })
+                .map(|invoice| SelectOption {
+                    value: invoice.id.to_string(),
+                    label: format!("{} · {}", invoice.invoice_number, money(invoice.total)),
+                    selected: false,
+                })
+                .collect(),
+            today: state.clock.now_in_bakery().date().to_string(),
             invoices: Table {
                 id: "facturen".to_owned(),
                 caption: caption("b2b-invoices"),
@@ -1053,6 +1112,79 @@ async fn render_invoice(
             },
         },
     ))
+}
+
+pub async fn settle(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Invoicing)?;
+        let account = load(&state, &id).await?;
+        let path = format!("{}/invoice", account_path(account.id));
+        let actor = Actor::Staff(staff.0.id);
+        let clock = state.clock.as_ref();
+        let result = if let Ok(id) = fields.text("refund").parse::<i64>() {
+            let order = OrderId::new(id);
+            let mut tx = state.pool.begin().await.map_err(|e| fail(&state, &e))?;
+            let result =
+                invoices::record_refund(&mut tx, clock, actor, account.customer_id, order).await;
+            if result.is_ok() {
+                notify::withdraw_unsent(&mut tx, &order_emails::confirmation_key(order))
+                    .await
+                    .map_err(|e| fail(&state, &e))?;
+                tx.commit().await.map_err(|e| fail(&state, &e))?;
+            }
+            result
+        } else if let (Ok(invoice), Some(amount), Some(paid_on)) = (
+            fields.text("invoice").parse::<i64>(),
+            parse_money(fields.text("amount")),
+            parse_date(fields.text("paid_on")),
+        ) {
+            let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+            invoices::receive(
+                &mut conn,
+                clock,
+                actor,
+                &invoices::Receipt {
+                    customer: account.customer_id,
+                    invoice,
+                    paid_on,
+                    amount: domain::Money::from_cents(amount),
+                },
+            )
+            .await
+        } else {
+            Err(reports::Error::Invalid("receipt"))
+        };
+        match result {
+            Ok(()) => Ok(saved(&headers, &path)),
+            Err(reports::Error::Invalid(_)) if is_htmx(&headers) => Ok(redirect(&headers, path)),
+            Err(reports::Error::Invalid(_)) => {
+                let chosen = choose(&state, &PeriodQuery::default(), &path, false)?;
+                let answer = Answer {
+                    saved: false,
+                    posted: None,
+                    problem: t(&state, "b2b-charity-error"),
+                };
+                render_invoice(
+                    &state,
+                    &session,
+                    invalid_status(&headers),
+                    &account,
+                    chosen,
+                    answer,
+                )
+                .await
+            }
+            Err(e) => Err(report_error(&state, &e)),
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
 }
 
 pub async fn invoice_page(
