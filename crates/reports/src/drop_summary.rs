@@ -30,18 +30,24 @@ pub async fn metrics(
     let orders = facts::orders(&mut tx, facts::Selection::Drop(id)).await?;
     let money = average_paid::drop_money(&orders, None)?;
     let row = sqlx::query!(
-        r#"WITH buyers AS (
+        r#"WITH purchases AS NOT MATERIALIZED (
+            SELECT o.customer_id, o.bake_day_id
+            FROM "order" o
+            WHERE o.status IN ('paid', 'confirmed', 'picked_up')
+              AND NOT EXISTS (
+                  SELECT FROM charity_invoice_refund r
+                  WHERE r.order_id = o.id AND r.amount_cents >= o.total_cents
+              )
+        ), buyers AS (
             SELECT DISTINCT c.id, d.date
-            FROM "order" o JOIN customer c ON c.id = o.customer_id
+            FROM purchases o JOIN customer c ON c.id = o.customer_id
             JOIN bake_day d ON d.id = o.bake_day_id
             WHERE o.bake_day_id = $1 AND c.erased_at IS NULL
-              AND o.status IN ('paid', 'confirmed', 'picked_up')
         )
         SELECT count(*) AS "identified!",
             count(*) FILTER (WHERE EXISTS (
-                SELECT 1 FROM "order" older JOIN bake_day d ON d.id = older.bake_day_id
+                SELECT 1 FROM purchases older JOIN bake_day d ON d.id = older.bake_day_id
                 WHERE older.customer_id = buyers.id AND d.date < buyers.date
-                    AND older.status IN ('paid', 'confirmed', 'picked_up')
             )) AS "returning_buyers!",
             (SELECT count(*) FROM "order" o WHERE o.bake_day_id = $1 AND o.donation_saved
                 AND o.paid_at IS NOT NULL) AS "saved!",

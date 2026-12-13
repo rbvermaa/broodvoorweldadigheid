@@ -42,6 +42,33 @@ async fn business(conn: &mut PgConnection, email: &str, on_account_allowed: bool
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn confirmed_on_account_order_records_sellout_without_a_web_checkout(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, Some(1)).await;
+    business(&mut conn, "inkoop@dehoek.example", true).await;
+    checkout_on_account(
+        &mut conn,
+        &clock,
+        &cart(&shop, &[(bread, 1, None)]),
+        &company(),
+        shop.slot,
+        BAKER,
+    )
+    .await
+    .unwrap();
+    let metrics = orders::checkout_metrics(&mut conn, &clock, shop.day.id)
+        .await
+        .unwrap();
+    assert_eq!(metrics.sold_out_at, Some(ts("2026-10-28T12:00:00Z")));
+    assert_eq!(metrics.held_out_at, None);
+    assert_eq!((metrics.orders, metrics.paid_orders), (0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn staff_order_on_account_is_confirmed_at_the_suggested_price(
     mut conn: PoolConnection<Postgres>,
 ) {

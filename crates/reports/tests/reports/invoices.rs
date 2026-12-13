@@ -183,9 +183,25 @@ async fn charity_invoice_earmarks_only_the_charity_orders_once_on_receipt(
             .sum::<i64>(),
         650
     );
+    let current = reports::drop_summary::metrics(&mut conn, &clock, day.day)
+        .await
+        .unwrap();
+    let later = reports::drop_summary::metrics(&mut conn, &clock, regular.day)
+        .await
+        .unwrap();
+    assert_eq!(current.identified, 1, "one charity order remains");
+    assert_eq!((later.identified, later.returning), (1, 1));
     invoices::record_refund(&mut conn, &clock, STAFF, customer_id, orders[1])
         .await
         .unwrap();
+    let current = reports::drop_summary::metrics(&mut conn, &clock, day.day)
+        .await
+        .unwrap();
+    let later = reports::drop_summary::metrics(&mut conn, &clock, regular.day)
+        .await
+        .unwrap();
+    assert_eq!(current.identified, 0, "both charity orders refunded");
+    assert_eq!((later.identified, later.returning), (1, 0));
     let payout = reports::payouts::payout(&mut conn, charity, period)
         .await
         .unwrap();

@@ -506,6 +506,9 @@ async fn place(
         },
     )
     .await?;
+    if status == OrderStatus::Confirmed {
+        crate::observe_stock(&mut tx, clock, day).await?;
+    }
     tx.commit().await?;
     Ok(order)
 }
