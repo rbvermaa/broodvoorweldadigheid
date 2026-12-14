@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use catalog::company::KitchenMayContain;
+use catalog::showcase::{self, Crop, Kind};
 use catalog::{
     AllergenInfo, Approval, ApprovalCleared, Error, Pricing, Product, ProductInput,
     PublishedAllergens, products,
@@ -57,6 +58,330 @@ fn sourdough() -> ProductInput {
         estimated_cost: Some(eur(140)),
         active: true,
         sliceable: false,
+    }
+}
+
+const DETAIL: Crop = Crop {
+    x: 2_500,
+    y: 1_000,
+    width: 7_500,
+    height: 8_000,
+};
+
+#[test]
+fn f4_crop_bounds_are_checked_without_overflow() {
+    let full = Crop::default();
+    assert_eq!(
+        (full.x, full.y, full.width, full.height),
+        (0, 0, 10_000, 10_000)
+    );
+    assert!(full.valid());
+    assert!(DETAIL.valid());
+    assert!(
+        Crop {
+            x: 9_999,
+            y: 9_999,
+            width: 1,
+            height: 1
+        }
+        .valid()
+    );
+    for bad in [
+        Crop { x: -1, ..DETAIL },
+        Crop { y: -1, ..DETAIL },
+        Crop { width: 0, ..DETAIL },
+        Crop {
+            height: 0,
+            ..DETAIL
+        },
+        Crop {
+            width: -1,
+            ..DETAIL
+        },
+        Crop {
+            height: -1,
+            ..DETAIL
+        },
+        Crop { x: 2_501, ..DETAIL },
+        Crop { y: 2_001, ..DETAIL },
+        Crop {
+            x: i32::MAX,
+            ..DETAIL
+        },
+        Crop {
+            y: i32::MIN,
+            ..DETAIL
+        },
+        Crop {
+            width: i32::MAX,
+            ..DETAIL
+        },
+        Crop {
+            height: i32::MAX,
+            ..DETAIL
+        },
+    ] {
+        assert!(!bad.valid(), "{bad:?}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4_photo_crops_preserve_the_private_source_and_reject_stale_revisions(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let id = products::create(&mut conn, &sourdough()).await.unwrap().id;
+    let kind = Kind::Loaf;
+    showcase::save_photo(&mut conn, id, kind, b"original", b"thumb")
+        .await
+        .unwrap();
+    let first = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert_eq!(first.crop, Crop::default());
+    let original = showcase::photo_source(&mut conn, id, kind, first.revision)
+        .await
+        .unwrap();
+    assert_eq!(original, b"original");
+    showcase::recrop(
+        &mut conn,
+        id,
+        kind,
+        first.revision,
+        b"detail",
+        b"small",
+        DETAIL,
+    )
+    .await
+    .unwrap();
+    let next = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert!(next.revision > first.revision);
+    assert_eq!(next.crop, DETAIL);
+    assert_eq!(
+        showcase::photo_source(&mut conn, id, kind, next.revision)
+            .await
+            .unwrap(),
+        original
+    );
+    assert!(matches!(
+        showcase::photo_source(&mut conn, id, kind, first.revision).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        showcase::recrop(
+            &mut conn,
+            id,
+            kind,
+            first.revision,
+            b"stale",
+            b"old",
+            DETAIL
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        showcase::photo(&mut conn, id, kind, "source").await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        showcase::photo(&mut conn, id, kind, "large").await.unwrap(),
+        b"detail"
+    );
+    assert_eq!(
+        showcase::photo(&mut conn, id, kind, "small").await.unwrap(),
+        b"small"
+    );
+    let tighter = Crop {
+        width: 5_000,
+        ..DETAIL
+    };
+    showcase::recrop(
+        &mut conn,
+        id,
+        kind,
+        next.revision,
+        b"again",
+        b"preview",
+        tighter,
+    )
+    .await
+    .unwrap();
+    let last = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert_eq!(last.crop, tighter);
+    assert_eq!(
+        showcase::photo_source(&mut conn, id, kind, last.revision)
+            .await
+            .unwrap(),
+        original
+    );
+    showcase::recrop(
+        &mut conn,
+        id,
+        kind,
+        last.revision,
+        &original,
+        b"thumb",
+        Crop::default(),
+    )
+    .await
+    .unwrap();
+    let reset = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert_eq!(reset.crop, Crop::default());
+    let stored_once: bool = sqlx::query_scalar("SELECT source IS NULL FROM product_photo")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(stored_once);
+    assert_eq!(
+        showcase::photo(&mut conn, id, kind, "large").await.unwrap(),
+        original
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f10_photo_upload_replacement_and_deletion_invalidate_old_edits(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let id = products::create(&mut conn, &sourdough()).await.unwrap().id;
+    let kind = Kind::Crumb;
+    assert!(matches!(
+        showcase::save_cropped_photo(&mut conn, id, kind, b"cropped", b"small", None, DETAIL).await,
+        Err(Error::Invalid("photo crop"))
+    ));
+    showcase::save_cropped_photo(
+        &mut conn,
+        id,
+        kind,
+        b"cropped",
+        b"small",
+        Some(b"source"),
+        DETAIL,
+    )
+    .await
+    .unwrap();
+    let first = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert_eq!(first.crop, DETAIL);
+    assert_eq!(
+        showcase::photo_source(&mut conn, id, kind, first.revision)
+            .await
+            .unwrap(),
+        b"source"
+    );
+    let invalid = Crop { width: 0, ..DETAIL };
+    assert!(matches!(
+        showcase::recrop(
+            &mut conn,
+            id,
+            kind,
+            first.revision,
+            b"bad",
+            b"small",
+            invalid
+        )
+        .await,
+        Err(Error::Invalid("photo crop"))
+    ));
+    assert_eq!(
+        showcase::photo_edits(&mut conn, id).await.unwrap()[&kind],
+        first
+    );
+    showcase::save_photo(&mut conn, id, kind, b"replacement", b"small")
+        .await
+        .unwrap();
+    let second = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert!(second.revision > first.revision);
+    assert_eq!(second.crop, Crop::default());
+    assert_eq!(
+        showcase::photo_source(&mut conn, id, kind, second.revision)
+            .await
+            .unwrap(),
+        b"replacement"
+    );
+    assert!(matches!(
+        showcase::photo_source(&mut conn, id, kind, first.revision).await,
+        Err(Error::NotFound)
+    ));
+    showcase::remove_photo(&mut conn, id, kind).await.unwrap();
+    assert!(
+        showcase::photo_edits(&mut conn, id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    showcase::save_photo(&mut conn, id, kind, b"new", b"small")
+        .await
+        .unwrap();
+    let third = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+    assert!(third.revision > second.revision);
+    assert!(matches!(
+        showcase::recrop(
+            &mut conn,
+            id,
+            kind,
+            second.revision,
+            b"bad",
+            b"small",
+            DETAIL
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        showcase::photo(&mut conn, id, kind, "large").await.unwrap(),
+        b"new"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f10_upload_after_rollback_discards_the_old_crop_and_invalidates_edits(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let id = products::create(&mut conn, &sourdough()).await.unwrap().id;
+    let kind = Kind::Loaf;
+    showcase::save_cropped_photo(
+        &mut conn,
+        id,
+        kind,
+        b"cropped",
+        b"small",
+        Some(b"source"),
+        DETAIL,
+    )
+    .await
+    .unwrap();
+    for replacement in [b"new loaf".as_slice(), b"another loaf".as_slice()] {
+        let before = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+        sqlx::query(
+            "INSERT INTO product_photo (product_id, kind, large, small) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (product_id, kind) DO UPDATE SET large = EXCLUDED.large, small = EXCLUDED.small",
+        )
+        .bind(id.get())
+        .bind(kind.slug())
+        .bind(replacement)
+        .bind(b"thumbnail".as_slice())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let after = showcase::photo_edits(&mut conn, id).await.unwrap()[&kind];
+        assert!(after.revision > before.revision);
+        assert_eq!(after.crop, Crop::default());
+        assert_eq!(
+            showcase::photo_source(&mut conn, id, kind, after.revision)
+                .await
+                .unwrap(),
+            replacement
+        );
+        assert!(matches!(
+            showcase::recrop(
+                &mut conn,
+                id,
+                kind,
+                before.revision,
+                b"stale",
+                b"small",
+                DETAIL
+            )
+            .await,
+            Err(Error::NotFound)
+        ));
     }
 }
 

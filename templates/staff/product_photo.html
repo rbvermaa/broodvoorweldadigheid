@@ -1,0 +1,52 @@
+<div class="photo-editor" data-photo-crop="{{ photo.name }}">
+<form class="form-stack" method="post" action="{{ v.path }}/photos/{{ photo.name }}" enctype="multipart/form-data" hx-post="{{ v.path }}/photos/{{ photo.name }}" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]">
+{% call f::file(photo.name, photo.label, "image/jpeg,image/png,image/webp", multiple = false, optional = true) %}{% endcall %}
+<input type="hidden" name="crop" value="0,0,10000,10000">
+<div data-crop-error hidden><p class="field-error" role="alert">{{ layout.t("product-preview-error")? }}</p></div>
+<div data-crop-panel hidden>
+<fieldset class="photo-controls">
+<legend class="field-label">{{ layout.t("product-crop")? }} · {{ photo.label }}</legend>
+<canvas data-crop-preview role="img" aria-label="{{ photo.label }}" aria-describedby="crop-info-{{ photo.name }}"></canvas>
+<p class="field-hint">{{ layout.t("product-crop-hint")? }}</p>
+<label class="field-label">{{ layout.t("product-crop-shape")? }}
+<select class="field-input" data-shape>
+<option value="0">{{ layout.t("product-crop-original")? }}</option>
+<option value="1">{{ layout.t("product-crop-square")? }}</option>
+<option value="1.5">{{ layout.t("product-crop-landscape")? }}</option>
+<option value="2">{{ layout.t("product-crop-wide")? }}</option>
+<option value="0.75">{{ layout.t("product-crop-portrait")? }}</option>
+</select></label>
+<label class="field-label" for="zoom-{{ photo.name }}">{{ layout.t("product-crop-zoom")? }}</label>
+<input type="range" id="zoom-{{ photo.name }}" data-zoom min="100" max="400" value="100">
+<label class="field-label">{{ layout.t("product-crop-horizontal")? }}
+<input type="range" data-pan-x min="0" max="100" value="50"></label>
+<label class="field-label">{{ layout.t("product-crop-vertical")? }}
+<input type="range" data-pan-y min="0" max="100" value="50"></label>
+<output id="crop-info-{{ photo.name }}" class="field-hint" aria-live="polite" data-x='{{ layout.t("product-crop-horizontal")? }}' data-y='{{ layout.t("product-crop-vertical")? }}' data-scale='{{ layout.t("product-crop-zoom")? }}'></output>
+<div class="photo-actions">
+<button type="button" class="button button-secondary button-small" data-crop-reset>{{ layout.t("product-crop-reset")? }}</button>
+<button type="button" class="button button-secondary button-small" data-crop-cancel>{{ layout.t("dialog-cancel")? }}</button>
+</div>
+</fieldset>
+</div>
+<div data-upload-save hidden>
+{% call b::button(layout.t("product-upload")?, variant = "primary", kind = "submit", small = true) %}{% endcall %}
+</div>
+</form>
+{%- if let Some(edit) = photo.edit %}
+<form method="post" action="{{ v.path }}/photos/{{ photo.name }}/crop" data-recrop hidden>
+{% call s::csrf() %}{% endcall %}
+<input type="hidden" name="revision" value="{{ edit.revision }}">
+<input type="hidden" name="crop" value="{{ edit.crop.x }},{{ edit.crop.y }},{{ edit.crop.width }},{{ edit.crop.height }}">
+<button type="submit" class="button button-primary button-small" data-crop-save>{{ layout.t("product-crop-save")? }}</button>
+</form>
+<div data-current-photo>
+<div class="photo-actions">
+<a href="{{ v.path }}/photos/{{ photo.name }}/large"><img class="photo-thumb" loading="lazy" src="{{ v.path }}/photos/{{ photo.name }}/small" alt="{{ photo.label }}"></a>
+<button type="button" class="button button-secondary button-small" data-crop-open data-source="{{ v.path }}/photos/{{ photo.name }}/source/{{ edit.revision }}">{{ layout.t("product-crop")? }}</button>
+{% call b::button(layout.t("product-photo-remove")?, variant = "danger", opens = photo.dialog, small = true) %}{% endcall %}
+</div>
+{% call d::confirm_dialog(photo.dialog, photo.label, layout.t("product-photo-remove-confirm")?, layout.t("product-photo-remove")?, photo.remove) %}{% endcall %}
+</div>
+{%- endif %}
+</div>

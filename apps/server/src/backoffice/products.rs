@@ -15,6 +15,7 @@ use axum::routing::{get, post};
 use catalog::{
     AllergenInfo, ComputedAllergens, FlatEntry, IngredientList, Pricing, Product, ProductInput,
     products,
+    showcase::{self, Kind, PhotoEdit},
 };
 use domain::{Allergen, Money, PayWhatYouWant, ProductId, RecipeId, VatRate};
 use recipes::recipes as recipe_store;
@@ -610,7 +611,7 @@ struct NewPage<'a> {
 struct PhotoSlot {
     name: &'static str,
     label: String,
-    present: bool,
+    edit: Option<PhotoEdit>,
     dialog: String,
     remove: String,
 }
@@ -1200,36 +1201,42 @@ async fn render_detail(
     } else {
         Vec::new()
     };
-    let showcase = {
+    let (showcase, edits) = {
         let mut conn = state
             .pool
             .acquire()
             .await
             .map_err(|err| fail(state, &err))?;
-        catalog::showcase::for_products(&mut conn, &[product.id])
+        let showcase = showcase::for_products(&mut conn, &[product.id])
             .await
             .map_err(|err| catalog_error(state, &err))?
             .remove(&product.id)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let edits = showcase::photo_edits(&mut conn, product.id)
+            .await
+            .map_err(|err| catalog_error(state, &err))?;
+        (showcase, edits)
     };
-    let photo_slots = [
-        ("loaf", "product-loaf", showcase.loaf),
-        ("crumb", "product-crumb", showcase.crumb),
-    ]
-    .map(|(name, label, present)| PhotoSlot {
-        name,
-        label: t(state, label),
-        present,
-        dialog: format!("remove-{name}"),
-        remove: format!("{path}/photos/{name}/remove"),
-    });
+    let photo_slots =
+        [(Kind::Loaf, "product-loaf"), (Kind::Crumb, "product-crumb")].map(|(kind, label)| {
+            let name = kind.slug();
+            PhotoSlot {
+                name,
+                label: t(state, label),
+                edit: edits.get(&kind).copied(),
+                dialog: format!("remove-{name}"),
+                remove: format!("{path}/photos/{name}/remove"),
+            }
+        });
     Ok(pages::render(
         state,
         status,
         &DetailPage {
             showcase,
             photo_slots,
-            showcase_error: if query.photo_error.is_some() {
+            showcase_error: if query.photo_error.as_deref() == Some("changed") {
+                t(state, "product-photo-changed")
+            } else if query.photo_error.is_some() {
                 t(state, "product-upload-error")
             } else if query.notes_error.is_some() {
                 t(state, "product-tasting-error")

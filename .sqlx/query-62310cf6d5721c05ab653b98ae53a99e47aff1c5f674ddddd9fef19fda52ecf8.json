@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.taste_nl, p.texture_nl,\n            EXISTS (SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'loaf') AS \"loaf!\",\n            EXISTS (SELECT FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'crumb') AS \"crumb!\"\n        FROM product p WHERE p.id = ANY($1)",
+  "query": "SELECT p.id, p.recipe_id, p.taste_nl, p.texture_nl,\n            (SELECT revision FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'loaf') AS \"loaf?\",\n            (SELECT revision FROM product_photo f WHERE f.product_id = p.id AND f.kind = 'crumb') AS \"crumb?\"\n        FROM product p WHERE p.id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "recipe_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "recipe_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "taste_nl",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "texture_nl",
         "type_info": "Text",
         "origin": {
@@ -37,15 +48,15 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "loaf!",
-        "type_info": "Bool",
+        "ordinal": 4,
+        "name": "loaf?",
+        "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
-        "name": "crumb!",
-        "type_info": "Bool",
+        "ordinal": 5,
+        "name": "crumb?",
+        "type_info": "Int8",
         "origin": "Expression"
       }
     ],
@@ -56,11 +67,12 @@
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       null,
       null
     ]
   },
-  "hash": "14f69c65be8a84ca2f73e589bb86f5ee27188d6754afbad60b3927eb253a562a"
+  "hash": "62310cf6d5721c05ab653b98ae53a99e47aff1c5f674ddddd9fef19fda52ecf8"
 }

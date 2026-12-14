@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(source, large) AS \"photo!\" FROM product_photo\n            WHERE product_id = $1 AND kind = $2 AND revision = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "photo!",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9bf653242b1438f1d300781bb569b73fe8719d1f4b5a4878b784f01303afb852"
+}

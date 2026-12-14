@@ -1798,6 +1798,57 @@
   border-radius: var(--radius-sm);
 }
 
+.staff-shell .photo-editor {
+  margin-block: var(--space-4);
+  padding-block: var(--space-3);
+  border-top: var(--border-thin) solid var(--color-staff-line);
+}
+
+.staff-shell .photo-controls {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--border-thin) solid var(--color-staff-line);
+  border-radius: var(--radius-sm);
+}
+
+.staff-shell .photo-controls canvas {
+  display: block;
+  max-width: 100%;
+  max-height: var(--size-tile-max);
+  width: auto;
+  height: auto;
+  justify-self: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.staff-shell .photo-controls canvas:active {
+  cursor: grabbing;
+}
+
+.staff-shell .photo-controls input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  min-height: var(--size-target);
+  accent-color: var(--color-staff-text);
+}
+
+.staff-shell .photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+.staff-shell .photo-editor .photo-thumb {
+  object-fit: contain;
+}
+
 .staff-shell .import-reading {
   display: flex;
   align-items: center;

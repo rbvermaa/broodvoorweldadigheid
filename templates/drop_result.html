@@ -7,8 +7,8 @@
 {% block content %}
 {% call l::page("sage") %}
 <h1>{{ layout.t("giften-result")? }} · {{ date }}</h1>
-{% if let Some((url, name)) = photo %}
-<div class="product-photo"><a href="{{ url }}/large"><img src="{{ url }}/small" alt="{{ name }}"></a></div>
+{% if let Some((url, name, revision)) = photo %}
+<div class="product-photo"><a href="{{ url }}/large?v={{ revision }}"><img src="{{ url }}/small?v={{ revision }}" alt="{{ name }}"></a></div>
 {% endif %}
 {% if let Some(total) = raised %}
 {% call o::giving(layout.t("giften-total")?, total) %}{% endcall %}

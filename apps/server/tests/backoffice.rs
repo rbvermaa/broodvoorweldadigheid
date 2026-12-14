@@ -210,17 +210,20 @@ struct Client<'a> {
 }
 
 impl Client<'_> {
-    async fn send(&self, mut request: Request<Body>) -> Reply {
+    async fn request(&self, mut request: Request<Body>) -> axum::response::Response {
         request.extensions_mut().insert(ConnectInfo(
             "192.0.2.10:5000".parse::<SocketAddr>().expect("addr"),
         ));
-        let response = self
-            .app
+        self.app
             .router
             .clone()
             .oneshot(request)
             .await
-            .expect("response");
+            .expect("response")
+    }
+
+    async fn send(&self, request: Request<Body>) -> Reply {
+        let response = self.request(request).await;
         let status = response.status();
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
@@ -6355,8 +6358,12 @@ async fn public_results_and_share_text_follow_both_switches_and_refunds(pool: Pg
     page.shows(&i18n::money(total));
     page.shows(&dutch("giften-pending"));
     page.shows("6 broden besteld");
+    let photos = catalog::showcase::photo_edits(&mut conn, bread)
+        .await
+        .unwrap();
+    let revision = photos[&catalog::showcase::Kind::Loaf].revision;
     page.shows(&format!(
-        "src=\"/drops/{day}/foto/{}/loaf/small\"",
+        "src=\"/drops/{day}/foto/{}/loaf/small?v={revision}\"",
         bread.get()
     ));
     page.shows(&format!("href=\"/drops/{}\"", next.id.get()));
@@ -9367,6 +9374,64 @@ async fn staff_see_the_note_and_what_to_slice_escaped(pool: PgPool) {
     ));
 }
 
+async fn upload_photo(
+    editor: &Client<'_>,
+    path: &str,
+    kind: &str,
+    crop: Option<&str>,
+    current: &str,
+) -> Reply {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(48, 24, |x, _| {
+        image::Rgb(if x < 24 { [255, 0, 0] } else { [0, 0, 255] })
+    })
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let mut body = format!(
+        "--photo\r\nContent-Disposition: form-data; name=\"{kind}\"; filename=\"photo.png\"\r\n\
+         Content-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(png.get_ref());
+    if let Some(crop) = crop {
+        let part =
+            format!("\r\n--photo\r\nContent-Disposition: form-data; name=\"crop\"\r\n\r\n{crop}");
+        body.extend_from_slice(part.as_bytes());
+    }
+    body.extend_from_slice(b"\r\n--photo--\r\n");
+    editor
+        .send(
+            Request::post(format!("{path}/photos/{kind}"))
+                .header(COOKIE, &editor.cookie)
+                .header("hx-request", "true")
+                .header("hx-current-url", format!("https://example.test{current}"))
+                .header("x-csrf-token", &editor.token)
+                .header(CONTENT_TYPE, "multipart/form-data; boundary=photo")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+}
+
+async fn staff_jpeg(editor: &Client<'_>, path: &str) -> image::RgbImage {
+    let response = editor
+        .request(
+            Request::get(path)
+                .header(COOKIE, &editor.cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
+    let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8()
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn product_photos_and_tasting_notes_need_a_baker(pool: PgPool) {
     let app = app(pool.clone());
@@ -9388,36 +9453,122 @@ async fn product_photos_and_tasting_notes_need_a_baker(pool: PgPool) {
     form.shows("Zoet");
     form.shows("Luchtig");
     form.shows("image/jpeg,image/png,image/webp");
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::new_rgb8(48, 24)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    let mut body = b"--photo\r\nContent-Disposition: form-data; name=\"crumb\"; filename=\"photo.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
-    body.extend_from_slice(png.get_ref());
-    body.extend_from_slice(b"\r\n--photo--\r\n");
+    form.shows("data-photo-crop=\"crumb\"");
+    let (_, label) = form.text.split_once("for=\"crumb\"").unwrap();
+    let (label, _) = label.split_once("</label>").unwrap();
+    assert!(label.contains(&english("field-optional")), "{label}");
+    let loaf = upload_photo(&baker, &path, "loaf", None, &path).await;
+    assert_eq!(loaf.status, StatusCode::OK);
+    let loaf_only = baker.get(&path).await;
+    loaf_only.shows(&format!("{path}/photos/loaf/small"));
+    loaf_only.lacks(&format!("{path}/photos/crumb/small"));
+    let whole = staff_jpeg(&baker, &format!("{path}/photos/loaf/large")).await;
+    assert_eq!(whole.dimensions(), (48, 24));
     for (editor, status) in [(&counter, StatusCode::FORBIDDEN), (&baker, StatusCode::OK)] {
-        let reply = editor
-            .send(
-                Request::post(format!("{path}/photos/crumb"))
-                    .header(COOKIE, &editor.cookie)
-                    .header("hx-request", "true")
-                    .header("x-csrf-token", &editor.token)
-                    .header(CONTENT_TYPE, "multipart/form-data; boundary=photo")
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
-            .await;
+        let reply = upload_photo(editor, &path, "crumb", Some("0,0,5000,10000"), &path).await;
         assert_eq!(reply.status, status, "{}", reply.text);
     }
-    let photo: Vec<u8> = sqlx::query_scalar(
-        "SELECT large FROM product_photo WHERE product_id = $1 AND kind = 'crumb'",
-    )
-    .bind(bread.get())
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let crumb = staff_jpeg(&baker, &format!("{path}/photos/crumb/large")).await;
+    assert_eq!(crumb.dimensions(), (24, 24));
+    assert!(crumb.get_pixel(12, 12)[0] > 200);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f10_repeated_photo_actions_refresh_the_editor_at_the_same_url(pool: PgPool) {
+    let app = app(pool.clone());
+    let bread = product(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let path = format!("/staff/products/{}", bread.get());
+    let saved = format!("{path}?opgeslagen=1#showcase");
+    let error = format!("{path}?photo_error=1#showcase");
+    let upload = upload_photo(&baker, &path, "loaf", None, &format!("/other{saved}")).await;
+    assert_eq!(upload.header("hx-redirect"), saved);
+    let replacement = upload_photo(&baker, &path, "loaf", Some("0,0,5000,10000"), &saved).await;
+    let rejected = upload_photo(&baker, &path, "loaf", Some("bad"), &saved).await;
+    assert_eq!(rejected.header("hx-redirect"), error);
+    let repeated = upload_photo(&baker, &path, "loaf", Some("bad"), &error).await;
+    let removed = baker
+        .send(
+            Request::post(format!("{path}/photos/loaf/remove"))
+                .header(COOKIE, &baker.cookie)
+                .header("hx-request", "true")
+                .header(
+                    "hx-current-url",
+                    format!("https://example.test{path}?opgeslagen=1"),
+                )
+                .header("x-csrf-token", &baker.token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    for reply in [replacement, repeated, removed] {
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.header("hx-refresh"), "true");
+        assert_eq!(reply.header("hx-redirect"), "");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4_f10_a_baker_can_recrop_and_reset_only_the_current_photo(pool: PgPool) {
+    use catalog::showcase::{Kind, photo_edits};
+
+    let app = app(pool.clone());
+    let bread = product(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank", Role::Counter).await;
+    let path = format!("/staff/products/{}", bread.get());
+    let photo = format!("{path}/photos/loaf");
+    let crop = format!("{photo}/crop");
+    let large = format!("{photo}/large");
+    let saved = format!("{path}?opgeslagen=1#showcase");
+    let error = format!("{path}?photo_error=1#showcase");
+    let upload = upload_photo(&baker, &path, "loaf", Some("0,0,5000,10000"), &path).await;
+    assert_eq!(upload.header("hx-redirect"), saved);
+    let left = staff_jpeg(&baker, &large).await;
+    assert_eq!(left.dimensions(), (24, 24));
+    assert!(left.get_pixel(12, 12)[0] > 200);
+
+    let mut conn = pool.acquire().await.unwrap();
+    let edits = photo_edits(&mut conn, bread).await.unwrap();
+    let revision = edits[&Kind::Loaf].revision.to_string();
+    let source = format!("{photo}/source/{revision}");
+    assert_eq!(counter.get(&source).await.status, StatusCode::FORBIDDEN);
+    let original = staff_jpeg(&baker, &source).await;
+    assert_eq!(original.dimensions(), (48, 24));
+    let fields = [
+        ("revision", revision.as_str()),
+        ("crop", "5000,0,5000,10000"),
+    ];
     assert_eq!(
-        image::guess_format(&photo).unwrap(),
-        image::ImageFormat::Jpeg
+        counter.post(&crop, &fields).await.status,
+        StatusCode::FORBIDDEN
     );
+    baker.post(&crop, &fields).await.redirects_to(&saved);
+    let right = staff_jpeg(&baker, &large).await;
+    assert_eq!(right.dimensions(), (24, 24));
+    assert!(right.get_pixel(12, 12)[2] > 200);
+
+    let edits = photo_edits(&mut conn, bread).await.unwrap();
+    let current = edits[&Kind::Loaf].revision.to_string();
+    let full = "0,0,10000,10000";
+    let changed = format!("{path}?photo_error=changed#showcase");
+    for (version, area, message) in [
+        (&revision, full, &changed),
+        (&current, "5000,0,6000,10000", &error),
+    ] {
+        baker
+            .post(&crop, &[("revision", version), ("crop", area)])
+            .await
+            .redirects_to(message);
+        assert_eq!(staff_jpeg(&baker, &large).await, right);
+    }
+    let reset = baker
+        .htmx(&crop, &[("revision", &current), ("crop", full)])
+        .await;
+    assert_eq!(reset.status, StatusCode::OK);
+    assert_eq!(reset.header("hx-redirect"), saved);
+    let restored = staff_jpeg(&baker, &large).await;
+    assert_eq!(restored.dimensions(), original.dimensions());
+    assert!(restored.get_pixel(12, 12)[0] > 200);
+    assert!(restored.get_pixel(36, 12)[2] > 200);
 }

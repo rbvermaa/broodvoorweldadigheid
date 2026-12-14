@@ -364,6 +364,121 @@ document.addEventListener("htmx:oobBeforeSwap", (event) => {
   }
 });
 
+for (const slot of document.querySelectorAll("[data-photo-crop]")) {
+  const find = (selector) => slot.querySelector(selector);
+  const file = find("input[type=file]");
+  const panel = find("[data-crop-panel]");
+  const canvas = find("[data-crop-preview]");
+  const shape = find("[data-shape]");
+  const zoom = find("[data-zoom]");
+  const x = find("[data-pan-x]");
+  const y = find("[data-pan-y]");
+  const edit = find("[data-recrop]");
+  const saved = edit?.elements.namedItem("crop").value;
+  const open = find("[data-crop-open]");
+  const current = find("[data-current-photo]");
+  const upload = find("[data-upload-save]");
+  const error = find("[data-crop-error]");
+  let image, field, drag;
+
+  const draw = ([left, top, width, height]) => {
+    field.value = [left, top, width, height].join(",");
+    x.disabled = width === 10000;
+    y.disabled = height === 10000;
+    const info = find("output");
+    const labels = info.dataset;
+    info.value = [shape.selectedOptions[0].text, labels.scale + " " + zoom.value + "%", labels.x + " " + x.value + "%", labels.y + " " + y.value + "%"].join(" · ");
+    const dx = image.naturalWidth / 10000, dy = image.naturalHeight / 10000;
+    const w = width * dx, h = height * dy;
+    const scale = Math.min(1, 960 / Math.max(w, h));
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    canvas.getContext("2d").drawImage(image, left * dx, top * dy, w, h, 0, 0, canvas.width, canvas.height);
+  };
+  const update = () => {
+    const aspect = image.naturalWidth / image.naturalHeight;
+    const ratio = Number(shape.value) || aspect;
+    const size = 1000000 / zoom.value;
+    const width = Math.max(1, Math.round(size * Math.min(1, ratio / aspect)));
+    const height = Math.max(1, Math.round(size * Math.min(1, aspect / ratio)));
+    draw([Math.round((10000 - width) * x.value / 100), Math.round((10000 - height) * y.value / 100), width, height]);
+  };
+  const show = ([left, top, width, height]) => {
+    const ratio = (width * image.naturalWidth) / (height * image.naturalHeight);
+    const closest = [...shape.options].reduce((a, b) => Math.abs(b.value - ratio) < Math.abs(a.value - ratio) ? b : a);
+    shape.value = width === height ? "0" : closest.value;
+    zoom.value = Math.round(1000000 / Math.max(width, height));
+    x.value = width === 10000 ? 50 : 100 * left / (10000 - width);
+    y.value = height === 10000 ? 50 : 100 * top / (10000 - height);
+    draw([left, top, width, height]);
+  };
+  const close = () => {
+    image = field = drag = null;
+    panel.hidden = upload.hidden = error.hidden = true;
+    if (edit) {
+      edit.hidden = true;
+      current.hidden = false;
+    }
+  };
+  const preview = async (replacement) => {
+    close();
+    if (replacement && !file.files.length) return;
+    const photo = new Image();
+    image = photo;
+    try {
+      if (replacement && file.files[0].size > 12 * 1024 * 1024) throw new RangeError();
+      photo.src = replacement ? URL.createObjectURL(file.files[0]) : open.dataset.source;
+      await photo.decode();
+      if (image !== photo) return;
+      if (Math.max(photo.naturalWidth, photo.naturalHeight) > 8192 || photo.naturalWidth * photo.naturalHeight > 25000000) throw new RangeError();
+      field = (replacement ? file.form : edit).elements.namedItem("crop");
+      show(replacement ? [0, 0, 10000, 10000] : saved.split(",").map(Number));
+      panel.hidden = false;
+      upload.hidden = !replacement;
+      if (edit) {
+        current.hidden = true;
+        edit.hidden = replacement;
+      }
+      if (!replacement) shape.focus();
+    } catch {
+      if (image === photo) {
+        close();
+        if (replacement) file.value = "";
+        error.hidden = false;
+      }
+    } finally {
+      if (replacement && photo.src) URL.revokeObjectURL(photo.src);
+    }
+  };
+  file.addEventListener("change", () => preview(true));
+  open?.addEventListener("click", () => {
+    file.value = "";
+    preview(false);
+  });
+  panel.addEventListener("input", update);
+  find("[data-crop-reset]").addEventListener("click", () => show([0, 0, 10000, 10000]));
+  find("[data-crop-cancel]").addEventListener("click", () => {
+    const focus = upload.hidden ? open : file;
+    file.value = "";
+    close();
+    focus.focus();
+  });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    drag = { x: event.clientX, y: event.clientY, left: +x.value, top: +y.value };
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!drag || !canvas.hasPointerCapture(event.pointerId)) return;
+    const [, , width, height] = field.value.split(",").map(Number);
+    const rect = canvas.getBoundingClientRect();
+    if (!x.disabled) x.value = drag.left - (event.clientX - drag.x) * 100 * width / (rect.width * (10000 - width));
+    if (!y.disabled) y.value = drag.top - (event.clientY - drag.y) * 100 * height / (rect.height * (10000 - height));
+    update();
+  });
+  canvas.addEventListener("lostpointercapture", () => { drag = null; });
+}
+
 // Screenshots pasted on the recipe import page (templates/staff/recipe_import.html) join
 // the photos in the file input, in the order they came, so the upload stays the same
 // multipart form. A pasted photo is sent byte for byte as the clipboard gave it (ADR 0061).

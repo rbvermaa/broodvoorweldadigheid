@@ -53,6 +53,8 @@ async fn editing_a_reserved_order_excludes_only_its_own_hold(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_preview_links_to_its_loaf_and_only_shows_public_photos(pool: PgPool) {
+    use catalog::showcase::{Crop, Kind, photo_edits, save_cropped_photo};
+
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
     let drop = open_drop(&mut conn, &saturday(None, true)).await;
@@ -69,24 +71,44 @@ async fn a_preview_links_to_its_loaf_and_only_shows_public_photos(pool: PgPool) 
     catalog::showcase::describe(&mut conn, bread, "Friszuur", "Knapperig")
         .await
         .unwrap();
-    catalog::showcase::save_photo(
+    save_cropped_photo(
         &mut conn,
         bread,
-        catalog::showcase::Kind::Loaf,
+        Kind::Loaf,
         b"large",
         b"small",
+        Some(b"private original"),
+        Crop {
+            width: 5000,
+            ..Crop::default()
+        },
     )
     .await
     .unwrap();
+    let revision = photo_edits(&mut conn, bread).await.unwrap()[&Kind::Loaf].revision;
+    let source = format!("/staff/products/{id}/photos/loaf/source/{revision}");
     let (browser, menu) = Browser::open(&shop, &path).await;
     for text in [
         "Friszuur",
         "Knapperig",
-        &format!("src=\"{photo}/small\""),
-        &format!("href=\"{photo}/large\""),
+        &format!("src=\"{photo}/small?v={revision}\""),
+        &format!("href=\"{photo}/large?v={revision}\""),
     ] {
         assert!(menu.body.contains(text), "{text}: {}", menu.body);
     }
+    assert!(!menu.body.contains(&format!("{path}/foto/{id}/crumb")));
+    assert!(!menu.body.contains(&format!("{photo}/source")));
+    assert!(!menu.body.contains(&source));
+    for url in [
+        format!("{photo}/source"),
+        format!("{photo}/source/{revision}"),
+    ] {
+        assert_eq!(browser.get(&url).await.status, StatusCode::NOT_FOUND);
+    }
+    let private = browser.get(&source).await;
+    assert_eq!(private.status, StatusCode::SEE_OTHER);
+    assert_ne!(private.header(CONTENT_TYPE), "image/jpeg");
+    assert!(!private.body.contains("private original"));
     browser.add(drop.day, bread, "1", None).await;
     assert!(!browser.cookie().is_empty());
     for size in ["small", "large"] {
@@ -96,6 +118,26 @@ async fn a_preview_links_to_its_loaf_and_only_shows_public_photos(pool: PgPool) 
         assert!(!reply.headers.contains_key(SET_COOKIE));
         assert_eq!(reply.body, size);
     }
+    catalog::showcase::recrop(
+        &mut conn,
+        bread,
+        Kind::Loaf,
+        revision,
+        b"right",
+        b"right thumbnail",
+        Crop {
+            x: 5000,
+            width: 5000,
+            ..Crop::default()
+        },
+    )
+    .await
+    .unwrap();
+    let updated = photo_edits(&mut conn, bread).await.unwrap()[&Kind::Loaf].revision;
+    assert_ne!(updated, revision);
+    let url = format!("{photo}/small?v={updated}");
+    assert!(browser.get(&path).await.body.contains(&url));
+    assert_eq!(browser.get(&url).await.body, "right thumbnail");
     sqlx::query("UPDATE product SET active = false WHERE id = $1")
         .bind(id)
         .execute(&mut *conn)

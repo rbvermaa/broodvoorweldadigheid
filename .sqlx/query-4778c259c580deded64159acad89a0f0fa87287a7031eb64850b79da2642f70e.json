@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kind, revision, crop_x, crop_y, crop_width, crop_height\n         FROM product_photo WHERE product_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "crop_x",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "crop_x"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "crop_y",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "crop_y"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "crop_width",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "crop_width"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "crop_height",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "product_photo",
+            "name": "crop_height"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4778c259c580deded64159acad89a0f0fa87287a7031eb64850b79da2642f70e"
+}

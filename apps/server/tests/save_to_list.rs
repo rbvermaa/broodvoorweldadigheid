@@ -392,6 +392,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     (
         "products/photos.rs",
+        "/staff/products/{id}/photos/{kind}/crop",
+        "recrop",
+        Hub,
+    ),
+    (
+        "products/photos.rs",
         "/staff/products/{id}/photos/{kind}/remove",
         "remove",
         Hub,

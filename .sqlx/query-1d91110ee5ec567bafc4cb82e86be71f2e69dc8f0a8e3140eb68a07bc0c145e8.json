@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE product_photo SET large = $4, small = $5,\n            source = CASE WHEN $10 THEN NULL ELSE coalesce(source, large) END,\n            crop_x = $6, crop_y = $7, crop_width = $8, crop_height = $9, revision = DEFAULT\n         WHERE product_id = $1 AND kind = $2 AND revision = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Bytea",
+        "Bytea",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d91110ee5ec567bafc4cb82e86be71f2e69dc8f0a8e3140eb68a07bc0c145e8"
+}

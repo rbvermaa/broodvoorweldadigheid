@@ -43,15 +43,15 @@
    `buy = false` leaves out the form and the button, for a menu that is only to look at. #}
 {% macro product_tile(product, buy = true) %}
 <article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}"{% if buy %} id="product-{{ product.id }}"{% endif %}>
-{%- if let Some(detail) = product.details && (detail.style.loaf || detail.style.crumb) %}
+{%- if let Some(detail) = product.details && (detail.style.loaf.is_some() || detail.style.crumb.is_some()) %}
 <div class="product-photo">
-{%- if detail.style.loaf %}
+{%- if let Some(revision) = detail.style.loaf %}
 {%- let loaf_alt = layout.t("product-photo-loaf")? %}
-<a href="{{ detail.photos }}/loaf/large"><img loading="lazy" src="{{ detail.photos }}/loaf/small" alt="{{ loaf_alt }} {{ product.name }}"></a>
+<a href="{{ detail.photos }}/loaf/large?v={{ revision }}"><img loading="lazy" src="{{ detail.photos }}/loaf/small?v={{ revision }}" alt="{{ loaf_alt }} {{ product.name }}"></a>
 {%- endif %}
-{%- if detail.style.crumb %}
+{%- if let Some(revision) = detail.style.crumb %}
 {%- let crumb_alt = layout.t("product-photo-crumb")? %}
-<a href="{{ detail.photos }}/crumb/large"><img loading="lazy" src="{{ detail.photos }}/crumb/small" alt="{{ crumb_alt }} {{ product.name }}"></a>
+<a href="{{ detail.photos }}/crumb/large?v={{ revision }}"><img loading="lazy" src="{{ detail.photos }}/crumb/small?v={{ revision }}" alt="{{ crumb_alt }} {{ product.name }}"></a>
 {%- endif %}
 </div>
 {%- else %}

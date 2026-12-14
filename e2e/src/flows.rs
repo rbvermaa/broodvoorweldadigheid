@@ -88,10 +88,11 @@ pub enum Flow {
     RecipeImportSections,
     RecipeImportPaste,
     RecipeLineSwap,
+    ProductPhoto,
 }
 
 impl Flow {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::BuyALoaf,
         Self::PayAgain,
         Self::StaffBakeDay,
@@ -109,6 +110,7 @@ impl Flow {
         Self::RecipeImportSections,
         Self::RecipeImportPaste,
         Self::RecipeLineSwap,
+        Self::ProductPhoto,
     ];
 
     #[must_use]
@@ -147,6 +149,7 @@ impl Flow {
             Self::RecipeLineSwap => {
                 "swap the ingredient of a draft line on a phone; the percentage stays (F14)"
             }
+            Self::ProductPhoto => "zoom, upload and reset a product photo (F4, F10)",
         }
     }
 
@@ -187,6 +190,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::RecipeImportSections => recipe_import_sections(ctx, &driver).await,
         Flow::RecipeImportPaste => recipe_import_paste(ctx, &driver).await,
         Flow::RecipeLineSwap => recipe_line_swap(ctx, &driver).await,
+        Flow::ProductPhoto => product_photo(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -1347,6 +1351,108 @@ async fn max_qty_is(ctx: &Ctx, day: i64, product: i64, max: i32) -> Result<(), E
         .flatten()
         .filter(|found| *found == max)
         .map(|_| ()))
+    })
+    .await
+}
+
+async fn choose_loaf_photo(driver: &WebDriver) -> Result<(), Error> {
+    driver
+        .execute(
+            "const files = new DataTransfer(), input = document.querySelector('#loaf');
+             files.items.add(new File([new Uint8Array(arguments[0])], 'loaf.png', {type: 'image/png'}));
+             input.files = files.files;
+             input.dispatchEvent(new Event('change', {bubbles: true}));",
+            vec![serde_json::json!(SECTIONS_PHOTO)],
+        )
+        .await?;
+    shown(
+        driver,
+        "[data-photo-crop=loaf] canvas[data-crop-preview]",
+        true,
+    )
+    .await
+}
+
+async fn product_photo(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    const FULL: &str = "0,0,10000,10000";
+    let basics = seed::basics(&ctx.pool).await?;
+    staff_sign_in(ctx, driver, basics.owner).await?;
+    driver
+        .goto(ctx.url(&format!("/staff/products/{}", basics.product)))
+        .await?;
+    let slot = "[data-photo-crop=loaf]";
+    let panel = format!("{slot} [data-crop-panel]");
+    let upload = format!("{slot} form[enctype='multipart/form-data']");
+    let field = format!("{upload} input[name=crop]");
+    let edited = format!("{slot} form[action$='/crop'] input[name=crop]");
+    let revision = format!("{slot} form[action$='/crop'] input[name=revision]");
+    let open = format!("{slot} button[data-crop-open]");
+    shown(driver, &panel, false).await?;
+    for photo in ["loaf", "crumb"] {
+        shown(
+            driver,
+            &format!("[data-photo-crop={photo}] [data-crop-error]"),
+            false,
+        )
+        .await?;
+    }
+    choose_loaf_photo(driver).await?;
+    shown(driver, &format!("{slot} [data-crop-error]"), false).await?;
+    if settled_value(driver, &field).await?.as_deref() != Some(FULL) {
+        return Err("a new photo did not start with the whole image selected".into());
+    }
+    click(driver, &format!("{upload} button[type=submit]")).await?;
+    wait_for_text(driver, &open, &ctx.staff_t("product-crop")?).await?;
+    let first = settled_value(driver, &revision)
+        .await?
+        .ok_or("missing photo revision")?;
+    choose_loaf_photo(driver).await?;
+    driver
+        .find(By::Css(format!("{slot} input[data-zoom]")))
+        .await?
+        .send_keys(Key::End)
+        .await?;
+    let zoomed = wait_for("the keyboard zoom to crop the upload", || async {
+        Ok(settled_value(driver, &field)
+            .await?
+            .filter(|value| !value.is_empty() && value != FULL))
+    })
+    .await?;
+    click(driver, &format!("{upload} button[type=submit]")).await?;
+    wait_for_text(driver, &open, &ctx.staff_t("product-crop")?).await?;
+    wait_for(
+        "the replacement photo revision to reach the editor",
+        || async {
+            Ok(settled_value(driver, &revision)
+                .await?
+                .filter(|value| value != &first))
+        },
+    )
+    .await?;
+    shown(driver, &panel, false).await?;
+    if settled_value(driver, &edited).await?.as_ref() != Some(&zoomed) {
+        return Err("the saved photo did not keep the uploaded crop".into());
+    }
+    click(driver, &open).await?;
+    shown(driver, &panel, true).await?;
+    if settled_value(driver, &edited).await?.as_ref() != Some(&zoomed) {
+        return Err("reopening the editor changed the saved crop".into());
+    }
+    click(driver, &format!("{slot} button[data-crop-reset]")).await?;
+    wait_for("reset to select the whole original photo", || async {
+        Ok((settled_value(driver, &edited).await?.as_deref() == Some(FULL)).then_some(()))
+    })
+    .await?;
+    click(driver, &format!("{slot} [data-crop-save]")).await?;
+    wait_for("the full photo to be saved", || async {
+        let full: bool = sqlx::query_scalar(
+            "SELECT crop_width = 10000 AND crop_height = 10000 FROM product_photo
+             WHERE product_id = $1 AND kind = 'loaf'",
+        )
+        .bind(basics.product)
+        .fetch_one(&ctx.pool)
+        .await?;
+        Ok(full.then_some(()))
     })
     .await
 }

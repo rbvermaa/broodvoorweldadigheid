@@ -284,7 +284,7 @@ struct ResultPage<'a> {
     sent: String,
     breads: Option<i64>,
     recipients: Vec<CharityCard>,
-    photo: Option<(String, String)>,
+    photo: Option<(String, String, i64)>,
     next: Option<(String, String)>,
     min_orders: i64,
 }
@@ -293,7 +293,7 @@ async fn photo(
     state: &AppState,
     conn: &mut sqlx::PgConnection,
     day: BakeDayId,
-) -> Result<Option<(String, String)>, bakedays::Error> {
+) -> Result<Option<(String, String, i64)>, bakedays::Error> {
     let Some(menu) = crate::shop::find_drop(conn, state, day)
         .await?
         .and_then(|d| d.menu)
@@ -304,16 +304,14 @@ async fn photo(
     let photos = catalog::showcase::for_products(conn, &products).await?;
     Ok(menu.into_iter().find_map(|p| {
         let available = photos.get(&p.product_id)?;
-        let kind = if available.loaf {
-            "loaf"
-        } else if available.crumb {
-            "crumb"
-        } else {
-            return None;
-        };
+        let (kind, revision) = available
+            .loaf
+            .map(|v| ("loaf", v))
+            .or_else(|| available.crumb.map(|v| ("crumb", v)))?;
         Some((
             format!("/drops/{}/foto/{}/{kind}", day.get(), p.product_id.get()),
             p.name,
+            revision,
         ))
     }))
 }
