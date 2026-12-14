@@ -229,6 +229,119 @@ async fn a_new_recipe_has_an_empty_current_draft(mut conn: PoolConnection<Postgr
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14_oven_temperatures_follow_the_other_field_until_explicitly_set(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let (id, v1) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    let empty = store::get(&mut conn, id).await.unwrap();
+    assert_eq!((empty.preheat_temp_c, empty.bake_temp_c), (None, None));
+    assert_eq!(empty.oven_temperatures(), None);
+
+    let bake = store::set_bake_temp(&mut conn, id, Some(230))
+        .await
+        .unwrap();
+    assert_eq!((bake.preheat_temp_c, bake.bake_temp_c), (None, Some(230)));
+    assert_eq!(bake.oven_temperatures(), Some((230, 230)));
+    store::set_bake_temp(&mut conn, id, Some(240))
+        .await
+        .unwrap();
+    let hotter = store::get(&mut conn, id).await.unwrap();
+    assert_eq!(hotter.preheat_temp_c, None);
+    assert_eq!(hotter.oven_temperatures(), Some((240, 240)));
+
+    store::set_preheat_temp(&mut conn, id, Some(240))
+        .await
+        .unwrap();
+    let both = store::set_bake_temp(&mut conn, id, Some(210))
+        .await
+        .unwrap();
+    assert_eq!(both.oven_temperatures(), Some((240, 210)));
+    let renamed = store::change(&mut conn, id, |stored| RecipeInput {
+        name: "Roggebrood".into(),
+        kind: stored.kind,
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.oven_temperatures(), Some((240, 210)));
+    assert_eq!(renamed.current_version_id, Some(v1.id));
+    let list = store::list(&mut conn).await.unwrap();
+    assert_eq!(list[0].recipe, renamed);
+
+    let preheat = store::set_bake_temp(&mut conn, id, None).await.unwrap();
+    assert_eq!(
+        (preheat.preheat_temp_c, preheat.bake_temp_c),
+        (Some(240), None)
+    );
+    assert_eq!(preheat.oven_temperatures(), Some((240, 240)));
+    let cooler = store::set_preheat_temp(&mut conn, id, Some(200))
+        .await
+        .unwrap();
+    assert_eq!(cooler.bake_temp_c, None);
+    assert_eq!(cooler.oven_temperatures(), Some((200, 200)));
+    let cleared = store::set_preheat_temp(&mut conn, id, None).await.unwrap();
+    assert_eq!(cleared.oven_temperatures(), None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14_oven_temperatures_accept_only_whole_degrees_from_one_to_five_hundred(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let (id, _) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::set_bake_temp(&mut conn, id, Some(1)).await.unwrap();
+    store::set_preheat_temp(&mut conn, id, Some(500))
+        .await
+        .unwrap();
+    for wrong in [i32::MIN, 0, 501, i32::MAX] {
+        assert!(matches!(
+            store::set_bake_temp(&mut conn, id, Some(wrong)).await,
+            Err(Error::Invalid("bake_temp_c"))
+        ));
+        assert!(matches!(
+            store::set_preheat_temp(&mut conn, id, Some(wrong)).await,
+            Err(Error::Invalid("preheat_temp_c"))
+        ));
+    }
+    let saved = store::get(&mut conn, id).await.unwrap();
+    assert_eq!(saved.oven_temperatures(), Some((500, 1)));
+    let missing = RecipeId::new(999_999);
+    assert!(matches!(
+        store::set_bake_temp(&mut conn, missing, Some(220)).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        store::set_preheat_temp(&mut conn, missing, None).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14_oven_settings_are_only_available_on_dough_recipes(mut conn: PoolConnection<Postgres>) {
+    let (id, _) = recipe(&mut conn, "Desembrood", RecipeKind::Dough).await;
+    store::set_bake_temp(&mut conn, id, Some(230))
+        .await
+        .unwrap();
+    store::set_preheat_temp(&mut conn, id, Some(240))
+        .await
+        .unwrap();
+    let changed = store::change(&mut conn, id, |stored| RecipeInput {
+        name: stored.name.clone(),
+        kind: RecipeKind::Preferment,
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.oven_temperatures(), None);
+    assert_eq!((changed.preheat_temp_c, changed.bake_temp_c), (None, None));
+    assert!(matches!(
+        store::set_bake_temp(&mut conn, id, Some(205)).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        store::set_preheat_temp(&mut conn, id, Some(235)).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_recipe_keeps_its_dough_weight_per_piece(mut conn: PoolConnection<Postgres>) {
     let (id, v1) = recipe(&mut conn, "Desembrood wit", RecipeKind::Dough).await;
     assert_eq!(

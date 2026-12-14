@@ -31,6 +31,7 @@ const STARTER_FLOUR: i64 = 20_261_224_007_300;
 /// The same for the dough temperature to aim for (ADR 0072): the recipe store reads its
 /// column, and it only adds columns with their checks.
 const DOUGH_TARGET: i64 = 20_261_226_007_200;
+const OVEN_TEMPERATURES: i64 = 20_270_113_000_000;
 const BAKER: Actor = Actor::Staff(StaffUserId::new(3));
 const WEIGHTS: [u64; 4] = [1, 777, 9_000, 123_457];
 
@@ -225,6 +226,7 @@ async fn old_way_versions_and_batches_keep_their_grams_and_new_way_drafts_their_
                             DOUGH_LOSS,
                             STARTER_FLOUR,
                             DOUGH_TARGET,
+                            OVEN_TEMPERATURES,
                         ]
                         .contains(&m.version)
                 })

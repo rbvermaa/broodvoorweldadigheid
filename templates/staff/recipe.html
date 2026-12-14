@@ -18,6 +18,7 @@
 {% call rf::dough_weight() %}{% endcall %}
 {% call rf::dough_loss() %}{% endcall %}
 {% if v.preferment %}{% call rf::build_extra() %}{% endcall %}{% else %}{% call rf::dough_target() %}{% endcall %}{% endif %}
+{% call rf::oven_temperatures(false) %}{% endcall %}
 {% call rf::label() %}{% endcall %}
 {%- if let Some(shown) = shown %}
 <section aria-labelledby="versie-in-gebruik">

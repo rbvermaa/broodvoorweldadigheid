@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.name, r.kind, r.current_version_id, r.label_compound, r.label_name,\n            r.dough_g_per_piece, r.dough_loss_pct_x1000, r.build_extra_g, r.build_extra_pct_x1000,\n            r.dough_target_tenths_c,\n            v.version AS \"current_version?\",\n            coalesce(array_agg(p.name_nl ORDER BY p.name_nl) FILTER (WHERE p.id IS NOT NULL),\n                '{}') AS \"products!\"\n        FROM recipe r\n        LEFT JOIN recipe_version v ON v.id = r.current_version_id\n        LEFT JOIN product p ON p.recipe_id = r.id\n        GROUP BY r.id, v.version\n        ORDER BY lower(r.name), r.id",
+  "query": "UPDATE recipe SET bake_temp_c = $2 WHERE id = $1 AND kind = 'dough'\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c,\n            bake_temp_c, preheat_temp_c",
   "describe": {
     "columns": [
       {
@@ -126,24 +126,32 @@
       },
       {
         "ordinal": 11,
-        "name": "current_version?",
+        "name": "bake_temp_c",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recipe_version",
-            "name": "version"
+            "table": "recipe",
+            "name": "bake_temp_c"
           }
         }
       },
       {
         "ordinal": 12,
-        "name": "products!",
-        "type_info": "TextArray",
-        "origin": "Expression"
+        "name": "preheat_temp_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "preheat_temp_c"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
     },
     "nullable": [
       false,
@@ -157,9 +165,9 @@
       true,
       true,
       true,
-      false,
-      null
+      true,
+      true
     ]
   },
-  "hash": "bb82f0369515628cf4d87adeb89614201ee027cd3d89f9c167ac276d527b8b3c"
+  "hash": "55c2272ef72949d65d1ae11c813630f07566044282a79f0f7c00582ed69ac3f3"
 }

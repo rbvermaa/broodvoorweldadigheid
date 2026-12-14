@@ -32,6 +32,8 @@ batch-kg = { $kg } kg
 batch-heading = Batch { $code }
 batch-back = All batches for this Bread Drop
 batch-facts = About this batch
+batch-recipe-oven = Recipe oven temperatures
+batch-recipe-oven-temperatures = Preheat to { $preheat } °C. Bake at { $bake } °C.
 # $grams is preformatted: 9,000
 batch-lines-caption = Lines for { $grams } g of dough
 batch-line = Ingredient
@@ -142,8 +144,8 @@ batch-promote-reasons = Reasons for the adjustment:
 
 # Batch page: the bake record (F14a, ADR 0072)
 batch-record-title = Bake record
-batch-record-hint = Fill in what you measure and see. Each field saves on its own, also after mixing.
-batch-record-dough-temp = Dough temperature after mixing (°C)
+batch-record-hint = Measure the dough temperature right after mixing. Each field saves separately, even after baking.
+batch-record-dough-temp = Final dough temperature (FDT, °C)
 batch-record-water-temp = Water temperature (°C)
 batch-record-room-temp = Room temperature (°C)
 # $temp: 21.5
@@ -171,7 +173,7 @@ batch-record-temp = { $temp } °C
 batch-record-bulk-time = { $h }:{ $m } h
 # "Last time" at the top of a batch page. $code: 261205-2, $date: Sat 5 Dec
 batch-last-title = Last time: batch { $code }, { $date }
-batch-last-dough-temp = Dough
+batch-last-dough-temp = Final dough temperature (FDT)
 batch-last-bulk = Bulk
 batch-last-result = Result
 batch-last-next-time = Next time
@@ -179,8 +181,8 @@ batch-last-link = Open that batch
 
 # Batch page: the water temperature helper (ADR 0072)
 batch-water-title = Water temperature
-batch-water-hint = What water to use so the dough comes out of the mixer at its target. Nothing here is saved.
-batch-water-target = Target dough temperature (°C)
+batch-water-hint = Work out how warm the water needs to be to reach your target after mixing. Nothing here is saved.
+batch-water-target = Desired dough temperature (DDT, °C)
 batch-water-target-hint = From the recipe, or else from Settings.
 batch-water-room = Room temperature (°C)
 batch-water-flour = Flour temperature (°C)

@@ -1613,6 +1613,11 @@ async fn every_bake_record_field_saves_on_its_own_after_baking(pool: PgPool) {
     let page = baker.get(&batch).await;
     assert_eq!(page.status, StatusCode::OK);
     page.shows(&english("batch-record-title"));
+    let (_, dough_label) = page.text.split_once(r#"for="dough_temp">"#).unwrap();
+    let (dough_label, _) = dough_label.split_once("</label>").unwrap();
+    assert!(dough_label.contains("Final dough temperature (FDT"));
+    assert!(dough_label.contains(&english("field-optional")));
+    page.shows("right after mixing");
     for field in [
         "dough_temp",
         "water_temp",
@@ -1871,6 +1876,7 @@ async fn last_time_shows_the_latest_earlier_record_of_the_recipe(pool: PgPool) {
     let top = page.text.find(r#"id="vorige-keer""#).expect("last time");
     let record = page.text.find(r#"id="bakverslag""#).expect("record");
     assert!(top < record, "last time is near the top");
+    assert!(page.text[top..record].contains("Final dough temperature (FDT)"));
 
     baker.get(&first_path).await.lacks(r#"id="vorige-keer""#);
 
@@ -2122,6 +2128,51 @@ async fn a_dough_with_a_starter_counts_it_three_times_the_target(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_batches_show_recipe_temperatures_separately_from_the_oven_note(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let id = manual_batch(&pool, &b, &app.clock).await;
+    let batch = batch_path(b.day, id);
+    let recipe = format!("/staff/recipes/{}", recipe_of(&pool, b.bread).await);
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let heading = english("batch-recipe-oven");
+    baker.get(&batch).await.lacks(&heading);
+    let saved = baker
+        .post_htmx(
+            &format!("{batch}/veld/oven"),
+            &[("oven", "Steam at 235 °C")],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+    for (field, value, preheat, bake) in [
+        ("bake_temp", "220", "220", "220"),
+        ("preheat_temp", "250", "250", "220"),
+        ("bake_temp", "", "250", "250"),
+    ] {
+        baker
+            .post(&format!("{recipe}/veld/{field}"), &[(field, value)])
+            .await
+            .redirects_to(&recipe);
+        let page = baker.get(&batch).await;
+        page.shows(&heading);
+        page.shows(&english_with(
+            "batch-recipe-oven-temperatures",
+            &[("preheat", preheat), ("bake", bake)],
+        ));
+        page.shows(r#"name="oven" value="Steam at 235 °C""#);
+    }
+    baker
+        .post(
+            &format!("{recipe}/veld/preheat_temp"),
+            &[("preheat_temp", "")],
+        )
+        .await
+        .redirects_to(&recipe);
+    baker.get(&batch).await.lacks(&heading);
+    assert_eq!(record_of(&pool, id).await.oven, "Steam at 235 °C");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_target_and_friction_come_from_settings_and_a_recipe_may_aim_elsewhere(pool: PgPool) {
     let app = app(pool.clone());
     let b = bakery(&pool, &app.clock).await;
@@ -2132,6 +2183,7 @@ async fn the_target_and_friction_come_from_settings_and_a_recipe_may_aim_elsewhe
 
     let settings = owner.get("/staff/settings").await;
     settings.shows(&english("settings-dough-temp-title"));
+    settings.shows("Desired dough temperature (DDT");
     settings.shows("<form class=\"autosave\" id=\"veld-dough_target\"");
     settings.shows("name=\"dough_target\" value=\"25\"");
     settings.shows("name=\"mixing_friction\" value=\"0\"");
@@ -2181,6 +2233,7 @@ async fn the_target_and_friction_come_from_settings_and_a_recipe_may_aim_elsewhe
     );
     drop(conn);
     let page = baker.get(&format!("{batch}?water_room=20")).await;
+    page.shows("Desired dough temperature (DDT");
     page.shows("name=\"water_target\" value=\"24\"");
     page.shows("name=\"water_friction\" value=\"3\"");
     // 3 × 24 − (20 + 20 + 3) = 29
@@ -2188,6 +2241,7 @@ async fn the_target_and_friction_come_from_settings_and_a_recipe_may_aim_elsewhe
 
     let recipe_path = format!("/staff/recipes/{}", recipe_of(&pool, b.bread).await);
     let recipe = baker.get(&recipe_path).await;
+    recipe.shows("Desired dough temperature (DDT");
     recipe.shows("name=\"dough_target\" value=\"\"");
     recipe.shows(&english("recipe-dough-target-hint"));
     let refused = baker

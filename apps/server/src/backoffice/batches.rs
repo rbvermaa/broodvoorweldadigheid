@@ -929,9 +929,9 @@ fn actual_fields(state: &AppState, batch: &Batch, raw: &[(String, String)]) -> V
         .collect()
 }
 
-fn facts(state: &AppState, batch: &Batch) -> Table {
+fn facts(state: &AppState, batch: &Batch, recipe: &recipes::Recipe) -> Table {
     let row = |label: &str, value: String| vec![Cell::text(t(state, label)), Cell::text(value)];
-    Table {
+    let mut facts = Table {
         id: "batch".to_owned(),
         caption: t(state, "batch-facts"),
         head: vec![
@@ -955,7 +955,11 @@ fn facts(state: &AppState, batch: &Batch) -> Table {
                 t_with(state, "batch-kg", &[("kg", kg_text(batch.dough_g()))]),
             ),
         ],
+    };
+    if let Some(temperatures) = super::recipes::oven_guidance(state, recipe) {
+        facts.rows.push(row("batch-recipe-oven", temperatures));
     }
+    facts
 }
 
 fn empty_add() -> AddForm {
@@ -998,6 +1002,9 @@ async fn render_batch(
 ) -> Outcome {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
     let all_ingredients = ingredients::list(&mut conn)
+        .await
+        .map_err(|e| fail(state, &e))?;
+    let recipe = recipes::recipes::get(&mut conn, stored.recipe_id)
         .await
         .map_err(|e| fail(state, &e))?;
     let promoted = batches::promoted_version(&mut conn, stored.id)
@@ -1105,7 +1112,7 @@ async fn render_batch(
     .await?;
     let v = record::view(state, day, stored.id, record_form).await?;
     let last = record::last_time(state, stored.id).await?;
-    let w = water::view(state, day, &stored, &query).await?;
+    let w = water::view(state, day, &stored, &query, recipe.dough_target).await?;
     let code = stored.code.to_string();
     Ok(pages::render(
         state,
@@ -1118,7 +1125,7 @@ async fn render_batch(
             saved,
             locked,
             editable,
-            facts: facts(state, &stored),
+            facts: facts(state, &stored, &recipe),
             health,
             flour_warning,
             flour_lines,

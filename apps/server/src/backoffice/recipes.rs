@@ -147,6 +147,16 @@ const fn kind_label(kind: RecipeKind) -> &'static str {
     }
 }
 
+pub(super) fn oven_guidance(state: &AppState, recipe: &Recipe) -> Option<String> {
+    recipe.oven_temperatures().map(|(preheat, bake)| {
+        t_with(
+            state,
+            "batch-recipe-oven-temperatures",
+            &[("preheat", preheat.to_string()), ("bake", bake.to_string())],
+        )
+    })
+}
+
 pub(super) fn recipe_path(id: RecipeId) -> String {
     format!("{LIST}/{}", id.get())
 }

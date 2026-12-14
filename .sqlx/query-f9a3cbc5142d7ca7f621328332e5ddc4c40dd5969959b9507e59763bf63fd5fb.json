@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c\n        FROM recipe",
+  "query": "UPDATE recipe SET current_version_id = $2 WHERE id = $1\n        RETURNING id, name, kind, current_version_id, label_compound, label_name, dough_g_per_piece,\n            dough_loss_pct_x1000, build_extra_g, build_extra_pct_x1000, dough_target_tenths_c,\n            bake_temp_c, preheat_temp_c",
   "describe": {
     "columns": [
       {
@@ -123,10 +123,35 @@
             "name": "dough_target_tenths_c"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "bake_temp_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "bake_temp_c"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "preheat_temp_c",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "preheat_temp_c"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -139,8 +164,10 @@
       true,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "1f4678aae00bbc21e0b6de632c276065ba2d4dedf48477cc167a6025293f3197"
+  "hash": "f9a3cbc5142d7ca7f621328332e5ddc4c40dd5969959b9507e59763bf63fd5fb"
 }

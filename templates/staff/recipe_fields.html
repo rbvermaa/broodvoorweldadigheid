@@ -1,6 +1,7 @@
 {#- The fields of a recipe's page, each saving on its own (ADR 0056). They read
    `v`: backoffice::recipes::fields::FieldsView. #}
 {% import "components/field.html" as f %}
+{% import "components/layout.html" as l %}
 {% import "components/staff.html" as st %}
 
 {% macro name() %}
@@ -33,6 +34,34 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro preheat_temp() %}
+{% call st::autosave("preheat_temp", v.action("preheat_temp"), layout.t("recipe-preheat-temp")?) %}
+{% call f::field("whole", "preheat_temp", layout.t("recipe-preheat-temp")?, value = v.preheat_temp, hint = layout.t("recipe-preheat-temp-hint")?, error = v.errors.get("preheat_temp"), optional = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro bake_temp() %}
+{% call st::autosave("bake_temp", v.action("bake_temp"), layout.t("recipe-bake-temp")?) %}
+{% call f::field("whole", "bake_temp", layout.t("recipe-bake-temp")?, value = v.bake_temp, hint = layout.t("recipe-bake-temp-hint")?, error = v.errors.get("bake_temp"), optional = true) %}{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% macro oven_guidance(oob) %}
+<p id="oven-guidance" role="status"{% if oob %} hx-swap-oob="true"{% endif %}{% if v.oven.is_none() %} hidden{% endif %}>{% if let Some(oven) = v.oven %}{{ oven }}{% endif %}</p>
+{% endmacro %}
+
+{% macro oven_temperatures(oob) %}
+<div id="recipe-oven"{% if oob %} hx-swap-oob="true"{% endif %}{% if !v.dough %} hidden{% endif %}>
+{%- if v.dough %}
+{% call l::form_grid() %}
+{% call preheat_temp() %}{% endcall %}
+{% call bake_temp() %}{% endcall %}
+{% endcall %}
+{% call oven_guidance(false) %}{% endcall %}
+{%- endif %}
+</div>
+{% endmacro %}
+
 {% macro build_extra() %}
 {% call st::autosave("build_extra", v.action("build_extra"), layout.t("recipe-build-extra")?) %}
 {% call f::field("text", "build_extra", layout.t("recipe-build-extra")?, value = v.build_extra, hint = layout.t("recipe-build-extra-hint")?, error = v.errors.get("build_extra")) %}{% endcall %}
@@ -62,6 +91,8 @@
 {%- else if which == "dough_weight" %}{% call dough_weight() %}{% endcall %}
 {%- else if which == "dough_loss" %}{% call dough_loss() %}{% endcall %}
 {%- else if which == "dough_target" %}{% call dough_target() %}{% endcall %}
+{%- else if which == "preheat_temp" %}{% call preheat_temp() %}{% endcall %}
+{%- else if which == "bake_temp" %}{% call bake_temp() %}{% endcall %}
 {%- else if which == "build_extra" %}{% call build_extra() %}{% endcall %}
 {%- else if which == "label" %}{% call label() %}{% endcall %}
 {%- endif %}

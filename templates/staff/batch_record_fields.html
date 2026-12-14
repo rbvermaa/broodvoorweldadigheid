@@ -6,7 +6,7 @@
 
 {% macro dough_temp() %}
 {% call st::autosave("dough_temp", v.action("dough_temp"), layout.t("batch-record-dough-temp")?) %}
-{% call f::field("decimal", "dough_temp", layout.t("batch-record-dough-temp")?, value = v.form.dough_temp, hint = v.dough_hint, error = v.errors.get("dough_temp")) %}{% endcall %}
+{% call f::field("decimal", "dough_temp", layout.t("batch-record-dough-temp")?, value = v.form.dough_temp, hint = v.dough_hint, error = v.errors.get("dough_temp"), optional = true) %}{% endcall %}
 {% endcall %}
 {% endmacro %}
 

@@ -6,6 +6,8 @@
 {%- if let Some((head, now)) = saved.as_ref() %}
 {% call st::detail_header("/staff/recipes", layout.t("staff-nav-recipes")?, head.title, head.subtitle, head.chips, true) %}{% endcall %}
 {% call rf::label_now(now, true) %}{% endcall %}
+{%- if field == "kind" %}{% call rf::oven_temperatures(true) %}{% endcall %}{% endif %}
+{%- if field == "preheat_temp" || field == "bake_temp" %}{% call rf::oven_guidance(true) %}{% endcall %}{% endif %}
 {%- endif %}
 {%- if !toast.is_empty() %}
 {% call st::toast(toast_id, toast, "error", toast_href, layout.t("toast-to-field")?) %}{% endcall %}

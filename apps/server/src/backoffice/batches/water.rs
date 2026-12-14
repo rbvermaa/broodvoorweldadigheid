@@ -74,12 +74,14 @@ struct Defaults {
     room: Option<i32>,
 }
 
-async fn defaults(state: &AppState, day: &BakeDay, batch: &Batch) -> Step<Defaults> {
+async fn defaults(
+    state: &AppState,
+    day: &BakeDay,
+    batch: &Batch,
+    recipe_target: Option<DoughTarget>,
+) -> Step<Defaults> {
     let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
-    let recipe = recipes::recipes::get(&mut conn, batch.recipe_id)
-        .await
-        .map_err(|e| fail(state, &e))?;
-    let target = match recipe.dough_target {
+    let target = match recipe_target {
         Some(own) => own,
         None => catalog::company::dough_target(&mut conn)
             .await
@@ -107,8 +109,9 @@ pub(super) async fn view(
     day: &BakeDay,
     batch: &Batch,
     query: &Fields,
+    recipe_target: Option<DoughTarget>,
 ) -> Step<WaterView> {
-    let defaults = defaults(state, day, batch).await?;
+    let defaults = defaults(state, day, batch, recipe_target).await?;
     Ok(shown(state, day, batch, query, &defaults))
 }
 

@@ -32,6 +32,8 @@ batch-kg = { $kg } kg
 batch-heading = Batch { $code }
 batch-back = Alle batches van deze Bread Drop
 batch-facts = Over deze batch
+batch-recipe-oven = Oventemperaturen volgens recept
+batch-recipe-oven-temperatures = Verwarm voor op { $preheat } °C. Bak op { $bake } °C.
 # $grams is preformatted: 9.000
 batch-lines-caption = Regels voor { $grams } g deeg
 batch-line = Ingrediënt
@@ -142,8 +144,8 @@ batch-promote-reasons = Redenen voor de aanpassing:
 
 # Batch page: the bake record (F14a, ADR 0072)
 batch-record-title = Bakverslag
-batch-record-hint = Vul in wat je meet en ziet. Elk veld slaat zichzelf op, ook na het mengen.
-batch-record-dough-temp = Deegtemperatuur na het mengen (°C)
+batch-record-hint = Meet de deegtemperatuur direct na het mengen. Elk veld wordt apart opgeslagen, ook na het bakken.
+batch-record-dough-temp = Eindtemperatuur van het deeg (FDT, °C)
 batch-record-water-temp = Watertemperatuur (°C)
 batch-record-room-temp = Ruimtetemperatuur (°C)
 # $temp: 21,5
@@ -171,7 +173,7 @@ batch-record-temp = { $temp } °C
 batch-record-bulk-time = { $h }:{ $m } u
 # "Last time" at the top of a batch page. $code: 261205-2, $date: za 5 dec
 batch-last-title = Vorige keer: batch { $code }, { $date }
-batch-last-dough-temp = Deeg
+batch-last-dough-temp = Eindtemperatuur van het deeg (FDT)
 batch-last-bulk = Bulkrijs
 batch-last-result = Resultaat
 batch-last-next-time = Volgende keer
@@ -179,8 +181,8 @@ batch-last-link = Open die batch
 
 # Batch page: the water temperature helper (ADR 0072)
 batch-water-title = Watertemperatuur
-batch-water-hint = Welk water je gebruikt zodat het deeg op temperatuur uit de menger komt. Hier wordt niets opgeslagen.
-batch-water-target = Gewenste deegtemperatuur (°C)
+batch-water-hint = Bereken hoe warm het water moet zijn om na het mengen de gewenste deegtemperatuur te bereiken. Hier wordt niets opgeslagen.
+batch-water-target = Gewenste deegtemperatuur (DDT, °C)
 batch-water-target-hint = Van het recept, of anders uit Instellingen.
 batch-water-room = Ruimtetemperatuur (°C)
 batch-water-flour = Meeltemperatuur (°C)

@@ -33,6 +33,8 @@ pub enum Field {
     DoughWeight,
     DoughLoss,
     DoughTarget,
+    PreheatTemp,
+    BakeTemp,
     BuildExtra,
     /// How the recipe shows on labels and its name there: one form, they go together.
     Label,
@@ -42,12 +44,14 @@ pub enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Name,
         Self::Kind,
         Self::DoughWeight,
         Self::DoughLoss,
         Self::DoughTarget,
+        Self::PreheatTemp,
+        Self::BakeTemp,
         Self::BuildExtra,
         Self::Label,
         Self::LeadTime,
@@ -62,6 +66,8 @@ impl Field {
             Self::DoughWeight => "dough_weight",
             Self::DoughLoss => "dough_loss",
             Self::DoughTarget => "dough_target",
+            Self::PreheatTemp => "preheat_temp",
+            Self::BakeTemp => "bake_temp",
             Self::BuildExtra => "build_extra",
             Self::Label => "label",
             Self::LeadTime => "lead_time",
@@ -82,6 +88,8 @@ impl Field {
             Self::DoughWeight => "recipe-dough-weight",
             Self::DoughLoss => "recipe-dough-loss",
             Self::DoughTarget => "recipe-dough-target",
+            Self::PreheatTemp => "recipe-preheat-temp",
+            Self::BakeTemp => "recipe-bake-temp",
             Self::BuildExtra => "recipe-build-extra",
             Self::Label => "recipe-label-heading",
             Self::LeadTime => "recipe-lead-time",
@@ -115,6 +123,10 @@ pub struct FieldsView {
     pub dough_weight: String,
     pub dough_loss: String,
     pub dough_target: String,
+    pub dough: bool,
+    pub preheat_temp: String,
+    pub bake_temp: String,
+    pub oven: Option<String>,
     pub build_extra: String,
     /// Only a preferment shows its build extra.
     pub preferment: bool,
@@ -140,6 +152,16 @@ impl FieldsView {
             dough_target: recipe
                 .dough_target
                 .map(|target| target.to_string())
+                .unwrap_or_default(),
+            dough: recipe.kind == RecipeKind::Dough,
+            oven: super::oven_guidance(state, recipe),
+            preheat_temp: recipe
+                .preheat_temp_c
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            bake_temp: recipe
+                .bake_temp_c
+                .map(|c| c.to_string())
                 .unwrap_or_default(),
             build_extra: recipe
                 .build_extra
@@ -251,6 +273,28 @@ async fn store_field(
             }
             store::set_dough_target(&mut conn, recipe.id, target).await
         }
+        Field::PreheatTemp | Field::BakeTemp => {
+            if !v.dough {
+                return Err(not_found(state).into());
+            }
+            let raw = fields.text(field.slug());
+            let entry = if field == Field::PreheatTemp {
+                &mut v.preheat_temp
+            } else {
+                &mut v.bake_temp
+            };
+            raw.clone_into(entry);
+            let temp = raw.parse::<i32>().ok();
+            if !fields.checked(field.slug()) || (!raw.is_empty() && temp.is_none()) {
+                errors.add(field.slug(), t(state, "recipe-oven-temp-error"));
+                return Ok(Err(errors));
+            }
+            if field == Field::PreheatTemp {
+                store::set_preheat_temp(&mut conn, recipe.id, temp).await
+            } else {
+                store::set_bake_temp(&mut conn, recipe.id, temp).await
+            }
+        }
         Field::BuildExtra => {
             let raw = fields.text("build_extra");
             raw.clone_into(&mut v.build_extra);
@@ -292,6 +336,10 @@ async fn store_field(
         }
         Err(recipes::Error::Invalid("label_name")) => {
             errors.add("etiketnaam", t(state, "recipe-error-label-name"));
+            Ok(Err(errors))
+        }
+        Err(recipes::Error::Invalid("preheat_temp_c" | "bake_temp_c")) => {
+            errors.add(field.slug(), t(state, "recipe-oven-temp-error"));
             Ok(Err(errors))
         }
         Err(recipes::Error::NotFound) => Err(not_found(state).into()),

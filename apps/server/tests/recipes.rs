@@ -2716,6 +2716,85 @@ fn form_tag<'a>(page: &'a Reply, action: &str) -> &'a str {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14_oven_temperatures_save_independently_for_dough(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let counter = client(&app, "Toonbank", Role::Counter).await;
+    let page = baker.get(&recipe_page(k.dough)).await;
+    let levain = baker.get(&recipe_page(k.levain)).await;
+    for (field, hint) in [
+        ("preheat_temp", "recipe-preheat-temp-hint"),
+        ("bake_temp", "recipe-bake-temp-hint"),
+    ] {
+        let path = recipe_field(k.dough, field);
+        page.shows(&format!(r#"name="{field}" value="""#));
+        page.shows(&english(hint));
+        levain.lacks(&format!(r#"name="{field}""#));
+        assert_eq!(
+            baker
+                .post(&recipe_field(k.levain, field), &[(field, "230")])
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            counter.post(&path, &[(field, "230")]).await.status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            baker.post_raw(&path, &[(field, "230")]).await.status,
+            StatusCode::FORBIDDEN
+        );
+        for invalid in ["0", "501", "230.5", "220,5", "hot"] {
+            let reply = baker.htmx_post(&path, &[(field, invalid)]).await;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+            reply.shows(&format!(r#"name="{field}" value="{invalid}""#));
+            reply.shows(&english("recipe-oven-temp-error"));
+        }
+    }
+
+    let bake = recipe_field(k.dough, "bake_temp");
+    let preheat = recipe_field(k.dough, "preheat_temp");
+    let saved = baker.htmx_post(&bake, &[("bake_temp", "220")]).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    saved.shows(r#"name="bake_temp" value="220""#);
+    saved.lacks(r#"name="preheat_temp""#);
+    let same = english_with(
+        "batch-recipe-oven-temperatures",
+        &[("preheat", "220"), ("bake", "220")],
+    );
+    saved.shows(&same);
+    let page = baker.get(&recipe_page(k.dough)).await;
+    page.shows(r#"name="preheat_temp" value="""#);
+    page.shows(&same);
+    let saved = baker
+        .htmx_post(&preheat, &[("preheat_temp", "250"), ("bake_temp", "")])
+        .await;
+    saved.shows(r#"name="preheat_temp" value="250""#);
+    saved.shows(&english_with(
+        "batch-recipe-oven-temperatures",
+        &[("preheat", "250"), ("bake", "220")],
+    ));
+    saved.lacks(r#"name="bake_temp""#);
+    let recipe = stored_recipe(&pool, k.dough).await;
+    assert_eq!(
+        (recipe.preheat_temp_c, recipe.bake_temp_c),
+        (Some(250), Some(220))
+    );
+
+    let kind = recipe_field(k.dough, "kind");
+    let filling = baker.htmx_post(&kind, &[("kind", "filling")]).await;
+    filling.shows(r#"id="recipe-oven" hx-swap-oob="true" hidden"#);
+    filling.lacks(r#"name="preheat_temp""#);
+    filling.lacks(r#"name="bake_temp""#);
+    let dough = baker.htmx_post(&kind, &[("kind", "dough")]).await;
+    dough.shows(r#"id="recipe-oven" hx-swap-oob="true""#);
+    dough.shows(r#"name="preheat_temp" value="250""#);
+    dough.shows(r#"name="bake_temp" value="220""#);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn each_recipe_field_saves_on_its_own(pool: PgPool) {
     let app = app(pool.clone());
     let k = kitchen(&pool).await;
