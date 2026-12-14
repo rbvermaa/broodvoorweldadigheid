@@ -9,7 +9,7 @@ use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
-use bakedays::BakeDay;
+use bakedays::{BakeDay, BakeDayStatus};
 use jiff::Timestamp;
 use orders::{RefundState, RefundToDo};
 use production::journal::{self, Entry, EntryInput};
@@ -56,6 +56,9 @@ pub struct ProgressRow {
     pub busy_pct: u64,
     pub summary: String,
     pub detail: String,
+    pub yield_text: String,
+    pub short_orders: Option<String>,
+    pub short_extras: Option<String>,
     pub described: String,
 }
 
@@ -64,6 +67,58 @@ pub struct DropCard {
     pub today: bool,
     pub rows: Vec<ProgressRow>,
     pub links: Vec<(String, String)>,
+}
+
+struct Stage {
+    id: i64,
+    date: String,
+    label: &'static str,
+    links: Vec<(&'static str, String)>,
+}
+
+fn stage(state: &AppState, day: &BakeDay, now: Timestamp) -> Option<Stage> {
+    let mut links = Vec::new();
+    let mut link = |text, path| links.push((text, day_path(day, path)));
+    let label = match day.status {
+        BakeDayStatus::Cancelled => return None,
+        BakeDayStatus::Done => {
+            link("vandaag-review", "/summary");
+            "vandaag-finished"
+        }
+        BakeDayStatus::Draft if day.online_ordering => {
+            link("vandaag-stage-details", "");
+            if day.opens_at.is_some_and(|at| at <= now) {
+                "vandaag-missed"
+            } else {
+                "vandaag-plan"
+            }
+        }
+        BakeDayStatus::Open if day.cutoff_at.is_some_and(|at| now < at) => {
+            link("staff-nav-orders", "/orders");
+            link("vandaag-needs", "/ingredients");
+            "vandaag-selling"
+        }
+        _ if day.bake_starts_at > now => {
+            link("vandaag-needs", "/ingredients");
+            link("vandaag-drop-production", "/production");
+            link("vandaag-drop-batches", "/batches");
+            "vandaag-prepare"
+        }
+        _ => {
+            link("vandaag-drop-batches", "/batches");
+            if day.online_ordering {
+                link("vandaag-drop-pickup", "/pickup-list");
+            }
+            link("vandaag-review", "/summary");
+            "vandaag-baking"
+        }
+    };
+    Some(Stage {
+        id: day.id.get(),
+        date: state.staff_i18n.short_date(day.date),
+        label,
+        links,
+    })
 }
 
 pub struct NoteView {
@@ -85,8 +140,10 @@ struct Page<'a> {
     can_edit_allergens: bool,
     /// Planned Bread Drops due within a week that are not ready to open, and their card.
     not_ready: Vec<(String, String)>,
+    stages: Vec<Stage>,
     tiles: Vec<Tile>,
     refunds: Option<Table>,
+    pickups: Option<(String, String)>,
     drop: Option<DropCard>,
     can_note: bool,
     note_action: &'static str,
@@ -108,8 +165,8 @@ const fn ratio(part: u64, whole: u64) -> u64 {
 fn progress_row(state: &AppState, product: &ProductProgress) -> ProgressRow {
     let c = product.counts;
     let target = c.to_bake();
-    let whole = target.max(c.baked + c.in_batches).max(1);
-    let made_pct = ratio(c.baked, whole).min(100);
+    let whole = target.max(c.usable() + c.in_batches).max(1);
+    let made_pct = ratio(c.usable(), whole).min(100);
     let busy_pct = ratio(c.in_batches, whole).min(100 - made_pct);
     let n = |v: u64| v.to_string();
     ProgressRow {
@@ -119,8 +176,31 @@ fn progress_row(state: &AppState, product: &ProductProgress) -> ProgressRow {
         summary: t_with(
             state,
             "vandaag-progress-summary",
-            &[("made", n(c.baked)), ("target", n(target))],
+            &[("made", n(c.usable())), ("target", n(target))],
         ),
+        yield_text: t_with(
+            state,
+            "vandaag-yield",
+            &[
+                ("baked", n(c.baked)),
+                ("rejected", n(c.rejected)),
+                ("usable", n(c.usable())),
+            ],
+        ),
+        short_orders: (c.short_for_orders() > 0).then(|| {
+            t_with(
+                state,
+                "vandaag-short-orders",
+                &[("pieces", n(c.short_for_orders()))],
+            )
+        }),
+        short_extras: (c.short_for_extras() > 0).then(|| {
+            t_with(
+                state,
+                "vandaag-short-extras",
+                &[("pieces", n(c.short_for_extras()))],
+            )
+        }),
         detail: t_with(
             state,
             "vandaag-progress-detail",
@@ -134,7 +214,7 @@ fn progress_row(state: &AppState, product: &ProductProgress) -> ProgressRow {
             state,
             "vandaag-progress-described",
             &[
-                ("made", n(c.baked)),
+                ("made", n(c.usable())),
                 ("target", n(target)),
                 ("busy", n(c.in_batches)),
             ],
@@ -324,6 +404,45 @@ async fn render(
         .map_err(|e| fail(state, &e))?;
     let mut attention = u32::from(kitchen.approval.is_none());
     let mut tiles = Vec::new();
+    if can(staff, Permission::ManageCharities) {
+        let tasks = reports::payouts::attention(&mut conn, now)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let count = tasks.transfers.saturating_add(tasks.overdue);
+        attention = attention.saturating_add(count);
+        tiles.push(tile(
+            "impact",
+            t(state, "staff-group-impact"),
+            count,
+            t_with(
+                state,
+                "staff-impact-due",
+                &[
+                    ("amount", super::money(tasks.total.cents())),
+                    ("count", tasks.overdue.to_string()),
+                ],
+            ),
+            t(state, "reports-payouts-title"),
+            "/staff/reports/payouts".to_owned(),
+        ));
+    }
+    if can(staff, Permission::Settings) {
+        let report = jobs::operations::overview(&mut conn, state.clock.as_ref())
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let count = u32::try_from(report.issues())
+            .unwrap_or(u32::MAX)
+            .saturating_add(u32::from(report.stale(now)));
+        attention = attention.saturating_add(count);
+        tiles.push(tile(
+            "operations",
+            t(state, "ops-title"),
+            count,
+            super::operations::backup(state, &report),
+            t(state, "ops-open"),
+            super::operations::PATH.to_owned(),
+        ));
+    }
 
     if can(staff, Permission::EditAllergens) {
         let open = catalog::products::unapproved_count(&mut conn)
@@ -428,12 +547,21 @@ async fn render(
         ));
     }
     let mut not_ready = Vec::new();
+    let mut stages = Vec::new();
     if can(staff, Permission::ManageBakeDays) {
         let week = state
             .clock
             .now_in_bakery()
             .checked_add(jiff::ToSpan::days(7))
             .map_or(Timestamp::MAX, |later| later.timestamp());
+        let upcoming = bakedays::days::list_between(
+            &mut conn,
+            today.yesterday().unwrap_or(today),
+            domain::in_bakery_time(week).date(),
+        )
+        .await
+        .map_err(|e| fail(state, &e))?;
+        stages.extend(upcoming.iter().filter_map(|day| stage(state, day, now)));
         let planned = bakedays::days::planned_by(&mut conn, now, week)
             .await
             .map_err(|e| fail(state, &e))?;
@@ -442,10 +570,20 @@ async fn render(
                 .await
                 .map_err(|e| fail(state, &e))?;
             let count = u32::try_from(readiness.must_fix.len()).unwrap_or(u32::MAX);
-            if count > 0 {
+            let missed = day.opens_at.is_some_and(|at| at <= now);
+            if count > 0 || missed {
                 attention = attention.saturating_add(1);
+                let message = if missed {
+                    format!(
+                        "{} · {}",
+                        t(state, "vandaag-missed"),
+                        state.staff_i18n.short_date(day.date)
+                    )
+                } else {
+                    not_ready_text(state, &day, count)
+                };
                 not_ready.push((
-                    not_ready_text(state, &day, count),
+                    message,
                     format!("{}#{}", day_path(&day, ""), super::ready::ANCHOR),
                 ));
             }
@@ -514,12 +652,33 @@ async fn render(
         None
     };
 
+    let pickups = if can(staff, Permission::PickupList) {
+        let windows = production::pickup::windows_on(&mut conn, today)
+            .await
+            .map_err(|e| fail(state, &e))?;
+        let total: u64 = windows.iter().map(|w| w.total).sum();
+        let done: u64 = windows.iter().map(|w| w.done).sum();
+        (total > 0).then(|| {
+            (
+                format!("/staff/pickups?date={today}"),
+                t_with(
+                    state,
+                    "pickup-list-progress",
+                    &[("done", done.to_string()), ("total", total.to_string())],
+                ),
+            )
+        })
+    } else {
+        None
+    };
+
     let drop_card = match &current {
         Some(day) if can(staff, Permission::ViewOrders) => {
             let products = progress::for_day(&mut conn, day.id)
                 .await
                 .map_err(|e| fail(state, &e))?;
             let mut links = Vec::new();
+            links.push((t(state, "staff-nav-orders"), day_path(day, "/orders")));
             if can(staff, Permission::Production) {
                 links.push((
                     t(state, "vandaag-drop-production"),
@@ -572,9 +731,11 @@ async fn render(
             kitchen_unapproved: kitchen.approval.is_none(),
             can_edit_allergens: can(staff, Permission::EditAllergens),
             not_ready,
+            stages,
             tiles,
             refunds,
             drop: drop_card,
+            pickups,
             can_note,
             note_action: NOTE_PATH,
             journal_href: logboek::day_path(today),

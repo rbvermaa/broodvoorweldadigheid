@@ -7,9 +7,9 @@ use jiff::civil::{Date, date};
 use notify::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, DropNews, Email, EmailKind, Item, LoginLink, MenuLine, OnAccountConfirmation,
-    OrderCancelled, OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange, PasskeyChanged,
-    Pickup, PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice, SendError,
-    SickDayCancelled, SubscriptionConfirmation, VoteConfirmation,
+    OnAccountDonation, OrderCancelled, OrderConfirmation, OrderLine, OutgoingEmail, PasskeyChange,
+    PasskeyChanged, Pickup, PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice,
+    SendError, SickDayCancelled, SubscriptionConfirmation, VoteConfirmation,
 };
 
 const NBSP: char = '\u{a0}';
@@ -209,6 +209,7 @@ fn order_confirmation_with_a_saved_donation_links_to_the_choice() {
 
 fn on_account() -> OnAccountConfirmation {
     OnAccountConfirmation {
+        donation: OnAccountDonation::NormalSale,
         to: Recipient {
             email: "inkoop@dehoek.example".to_owned(),
             name: Some("Café De Hoek".to_owned()),
@@ -224,6 +225,20 @@ fn on_account() -> OnAccountConfirmation {
                 ..line
             })
             .collect(),
+    }
+}
+
+#[test]
+fn charity_on_account_waits_for_invoice_payment() {
+    let mail = compose(|c| {
+        c.order_on_account(&OnAccountConfirmation {
+            donation: OnAccountDonation::Pending("Voedselbank".to_owned()),
+            ..on_account()
+        })
+    });
+    for part in [&mail.text, &mail.html] {
+        assert!(part.contains("Voedselbank"));
+        assert!(part.contains("factuur is betaald"));
     }
 }
 
@@ -1297,6 +1312,7 @@ fn one_of_every_kind() -> Vec<(Email, Vec<&'static str>)> {
             }),
             vec![],
         ),
+        (s.staff_daily("bas@example.org", "3 orders"), vec![]),
         (
             s.staff_login_link(&LoginLink {
                 to: "bas@example.org".to_owned(),
@@ -1342,6 +1358,28 @@ fn one_of_every_kind() -> Vec<(Email, Vec<&'static str>)> {
                 confirm_url: "https://broodvoorweldadigheid.nl/stemmen/bevestig/tok3n".to_owned(),
             }),
             vec!["https://broodvoorweldadigheid.nl/stemmen/bevestig/tok3n"],
+        ),
+        (
+            c.waitlist_confirmation(
+                "bakker@example.org",
+                "Desem",
+                date(2027, 3, 13),
+                "https://broodvoorweldadigheid.nl/wachtlijst/bevestig/tok3n",
+                "https://broodvoorweldadigheid.nl/wachtlijst/afmelden/tok4n",
+            ),
+            vec![
+                "https://broodvoorweldadigheid.nl/wachtlijst/bevestig/tok3n",
+                "https://broodvoorweldadigheid.nl/wachtlijst/afmelden/tok4n",
+            ],
+        ),
+        (
+            c.waitlist_notice(
+                "bakker@example.org",
+                "Desem",
+                date(2027, 3, 13),
+                "https://broodvoorweldadigheid.nl/drops/42#product-7",
+            ),
+            vec!["https://broodvoorweldadigheid.nl/drops/42#product-7"],
         ),
     ]
     .into_iter()

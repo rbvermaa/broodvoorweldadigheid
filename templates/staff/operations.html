@@ -1,0 +1,25 @@
+{% extends "staff/layout.html" %}
+{% import "components/button.html" as b %}
+{% import "components/feedback.html" as fb %}
+{% import "staff/macros.html" as s %}
+{% block title %}{{ layout.t("ops-title")? }}{% endblock %}
+{% block page %}
+<h1>{{ layout.t("ops-title")? }}</h1>
+{% call s::status(saved) %}{% endcall %}
+{% if refused %}{% call fb::alert("warning", layout.t("ops-refused")?) %}{% endcall %}{% endif %}
+{% if stale %}{% call fb::alert("warning", backup) %}{% endcall %}{% else %}<p>{{ backup }}</p>{% endif %}
+<p>{{ other }}</p>
+<p><a href="/staff/settings">{{ layout.t("ready-link-company")? }}</a></p>
+{% for row in rows %}
+<article class="card">
+<h2><a href="{{ row.href }}">{{ row.number }}</a></h2>
+<p>{{ row.description }}</p>
+{% if !row.label.is_empty() %}
+<form method="post" action="{{ row.action }}">
+{% call s::csrf() %}{% endcall %}
+{% call b::button(row.label, kind = "submit") %}{% endcall %}
+</form>
+{% endif %}
+</article>
+{% endfor %}
+{% endblock %}

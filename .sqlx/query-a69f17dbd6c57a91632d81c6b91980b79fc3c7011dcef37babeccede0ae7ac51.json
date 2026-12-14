@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN $3 THEN small ELSE large END AS \"photo!\"\n        FROM product_photo WHERE product_id = $1 AND kind = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "photo!",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a69f17dbd6c57a91632d81c6b91980b79fc3c7011dcef37babeccede0ae7ac51"
+}

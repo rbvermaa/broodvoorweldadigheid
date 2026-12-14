@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM last_backup_at) * 1000000)::bigint AS backup,\n           (SELECT count(*) FROM email_outbox\n            WHERE kind <> 'order_confirmation' AND\n              ((status='failed' AND last_error IS DISTINCT FROM 'expired before it was sent') OR (status='pending' AND created_at <=\n                timestamptz 'epoch' + $1::bigint * interval '1 microsecond' - interval '15 minutes'))) AS \"other!\"\n           FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "backup",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "other!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "3677ecbed5586e6b0408ee3ff19388c2c5fe50378436076a42fb12ed97cb8412"
+}

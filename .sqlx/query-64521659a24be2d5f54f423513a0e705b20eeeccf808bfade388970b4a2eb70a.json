@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM email_outbox WHERE status = 'pending'\n                AND kind IN ('waitlist_confirmation', 'waitlist_notice')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "64521659a24be2d5f54f423513a0e705b20eeeccf808bfade388970b4a2eb70a"
+}

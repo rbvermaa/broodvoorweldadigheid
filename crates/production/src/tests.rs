@@ -108,6 +108,7 @@ fn pickup_list() -> PickupList {
     on_account.payment_mode = PaymentMode::OnAccount;
     PickupList {
         day: day(),
+        checks: crate::pickup::PickupChecks::default(),
         slots: vec![
             SlotPickups {
                 slot: slot(1, "2026-10-31T10:00:00Z", "2026-10-31T11:00:00Z"),
@@ -181,6 +182,31 @@ fn pickup_list_input() {
     let mut data = paper::pickup(&pickup_list(), &english()).unwrap();
     data.sort_all_objects();
     insta::assert_snapshot!(serde_json::to_string_pretty(&data).unwrap());
+}
+
+#[test]
+fn pickup_paper_identifies_a_batch_to_check_without_ingredient_data() {
+    let mut list = pickup_list();
+    let id = list.slots[0].orders[0].lines[0].product_id;
+    list.checks.differences.insert(
+        id,
+        vec![crate::pickup::BatchDifference {
+            code: crate::batches::BatchCode {
+                date: list.day.date,
+                mix_no: 3,
+            },
+            computed: None,
+        }],
+    );
+    list.checks.pending.insert(ProductId::new(2));
+    let data = paper::pickup(&list, &english()).unwrap();
+    let warnings = &data["slots"][0]["orders"][0]["warnings"];
+    assert!(warnings[0].as_str().unwrap().contains("Desem · 261031-3"));
+    assert!(warnings[1].as_str().unwrap().contains("Koekjes"));
+    let (document, issues) = pdf::layout(&pdf::PICKUP, &data).unwrap();
+    assert!(issues.is_empty());
+    let text = pdf::text(&document);
+    assert!(text.contains("261031-3"), "{text}");
 }
 
 #[test]

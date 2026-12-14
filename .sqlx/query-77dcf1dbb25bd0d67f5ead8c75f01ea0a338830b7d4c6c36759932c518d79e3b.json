@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE product SET taste_nl = $2, texture_nl = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77dcf1dbb25bd0d67f5ead8c75f01ea0a338830b7d4c6c36759932c518d79e3b"
+}

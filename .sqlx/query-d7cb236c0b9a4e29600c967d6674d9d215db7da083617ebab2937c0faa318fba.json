@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.name_nl, d.date - date 'epoch' AS \"date!\",\n            (extract(epoch FROM d.cutoff_at) * 1000000)::bigint AS \"cutoff!\"\n        FROM bake_day d CROSS JOIN product p\n        WHERE d.id = $1 AND p.id = $2 AND waitlist_stock(d.id, p.id,\n            timestamptz 'epoch' + $3::bigint * interval '1 microsecond') = 0",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "date!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "cutoff!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "d7cb236c0b9a4e29600c967d6674d9d215db7da083617ebab2937c0faa318fba"
+}

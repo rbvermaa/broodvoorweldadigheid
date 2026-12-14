@@ -478,6 +478,82 @@ async fn order_for(pool: &PgPool, clock: &FakeClock, email: &str) -> orders::Ord
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4a_customer_move_sends_the_new_time_only_once(pool: PgPool) {
+    let app = app(&pool).await;
+    let order = order_for(&pool, &app.clock, KNOWN).await;
+    sqlx::query(r#"UPDATE "order" SET status='paid',paid_at='2026-10-28T12:00:00Z' WHERE id=$1"#)
+        .bind(order.id.get())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let late = days::add_slot(
+        &mut pool.acquire().await.unwrap(),
+        order.bake_day_id,
+        PickupLocationId::new(1),
+        &bakedays::PickupSlotInput {
+            starts_at: ts("2026-10-31T12:00:00Z"),
+            ends_at: ts("2026-10-31T13:00:00Z"),
+            max_orders: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    let cookie = signed_in(&app, &pool).await;
+    let path = format!("/mijn-bestellingen/{}/ophalen", order.id.get());
+    let emails = jobs::OrderEmails::new(Arc::new(Translator::dutch().unwrap()), ORIGIN);
+    jobs::order_emails::enqueue_confirmation(
+        &mut pool.acquire().await.unwrap(),
+        app.clock.as_ref(),
+        &emails,
+        order.id,
+        None,
+    )
+    .await
+    .unwrap();
+    let page = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
+    assert!(!page.body.contains(&path));
+    sqlx::query("UPDATE company SET pickup_changes=true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
+    assert!(page.body.contains(&path));
+    let body = format!(
+        "_csrf={}&slot-{}={}",
+        csrf_of(&page.body),
+        order.id.get(),
+        late.get()
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            post(&app, &path, Some(&cookie), &body).await.status,
+            StatusCode::SEE_OTHER
+        );
+    }
+    assert_eq!(
+        orders::order::get(&mut pool.acquire().await.unwrap(), order.id)
+            .await
+            .unwrap()
+            .pickup_slot_id,
+        late
+    );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_outbox WHERE dedupe_key LIKE 'pickup-moved:%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    let receipt: String =
+        sqlx::query_scalar("SELECT text_body FROM email_outbox WHERE kind='order_confirmation'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(receipt.contains("13:00"), "{receipt}");
+    assert!(!receipt.contains("11:00"), "{receipt}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn my_orders_lists_the_customers_orders_with_links(pool: PgPool) {
     let app = app(&pool).await;
     let order = order_for(&pool, &app.clock, KNOWN).await;
@@ -742,6 +818,41 @@ async fn a_signed_in_customer_chooses_for_a_saved_donation_on_my_orders(pool: Pg
     assert_eq!(donation_charity(&pool, mine).await, Some(charity));
     let after = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
     assert!(!after.body.contains(&dutch("donation-saved-heading")));
+    assert!(after.body.contains(&dutch("donation-history")));
+    assert!(after.body.contains("Voedselbank"));
+    customer(&pool, "andere-klant@example.org").await;
+    let other = domain::CustomerId::new(
+        sqlx::query_scalar("SELECT id FROM customer WHERE email = 'andere-klant@example.org'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        orders::privacy::contributions(&mut conn, other)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    ask(&app, "andere-klant@example.org").await;
+    let (signed, _) = follow(&app, &last_link(&pool).await).await;
+    let other_cookie = signed.cookie.unwrap();
+    let other_page = get(&app, "/mijn-bestellingen", Some(&other_cookie)).await;
+    assert_eq!(other_page.status, StatusCode::OK);
+    assert!(!other_page.body.contains(&dutch("donation-history")));
+    let other_export = get(&app, "/mijn-bestellingen/gegevens", Some(&other_cookie)).await;
+    assert_eq!(other_export.status, StatusCode::OK);
+    assert!(!other_export.body.contains("Voedselbank"));
+    sqlx::query("UPDATE payment SET refunded_cents = 100 WHERE order_id = (SELECT order_id FROM donation_allocation WHERE id = $1)")
+        .bind(mine).execute(&mut *conn).await.unwrap();
+    let page = get(&app, "/mijn-bestellingen", Some(&cookie)).await;
+    assert!(page.body.contains(&i18n::money(100)));
+    assert!(page.body.contains(&i18n::money(800)));
+    let export = get(&app, "/mijn-bestellingen/gegevens", Some(&cookie)).await;
+    let json: serde_json::Value = serde_json::from_str(&export.body).unwrap();
+    let gift = &json["orders"][0]["donations"][0];
+    assert_eq!(gift["refunded_cents"], 100);
+    assert_eq!(gift["transferred_cents"], 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

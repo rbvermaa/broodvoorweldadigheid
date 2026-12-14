@@ -25,6 +25,16 @@ contact-faq = Bekijk ook de veelgestelde vragen
 # Public donation page (F11d).
 
 giften-title = Giften
+giften-result = Resultaat van de Bread Drop
+giften-transferred = Al overgemaakt
+giften-pending = Nog niet overgemaakt
+giften-breads = { $n } broden besteld
+giften-next = Volgende Bread Drop
+giften-share-sent = We hebben al { $amount } overgemaakt.
+giften-newsletter = Met de Bread Drop van { $date } haalden we samen { $raised } op. { $sent }
+    Bekijk de resultaten en de volgende Bread Drop op { $url }
+giften-instagram = Samen { $raised } opgehaald met de Bread Drop van { $date }! { $sent }
+    Bedankt voor je bestelling! { $url }
 giften-intro = Op een Bread Drop met een goed doel gaat alles wat je voor je brood betaalt naar dat doel. De BTW, de kosten en de ingrediënten betalen wij zelf.
 giften-total = Samen opgehaald
 giften-total-drops = { $n ->
@@ -63,13 +73,14 @@ privacy-page-collect =
     - **Afrekenen:** het internetadres (IP-adres) van je verbinding, zolang je bestelling op betaling wacht. Zo kan niemand alle broden vasthouden zonder te betalen.
     - **Contactformulier:** je naam, e-mailadres en bericht, om je te antwoorden.
     - **Bread Drop-alerts:** je e-mailadres, om je te mailen over een nieuwe Bread Drop. Pas nadat je dat via een mail of in Mijn bestellingen hebt bevestigd.
+    - **Wachtlijst** – je e-mailadres, het product en de Bread Drop. Na je bevestiging mailen we je één keer als het product weer te bestellen is.
     - **Stemmen op een brood:** je e-mailadres, je keuze en je wens, zodat elk adres één keer stemt.
     - **Inloggen bij Mijn bestellingen:** je e-mailadres, om je een inloglink te sturen.
 privacy-page-basis-title = Waarom dat mag
 privacy-page-basis =
     - Je bestelling en de mails daarover horen bij de koop die je met ons sluit.
     - Betaalde bestellingen bewaren we omdat de wet dat vraagt.
-    - Bread Drop-alerts en stemmen doen we alleen met je toestemming. Die trek je in wanneer je wilt.
+    - Voor Bread Drop-alerts, de wachtlijst en stemmen vragen we je toestemming. Die trek je in wanneer je wilt.
     - Het IP-adres bij het afrekenen en je bericht via het contactformulier gebruiken we omdat dat nodig is om de webshop eerlijk te laten werken en je te antwoorden.
 privacy-page-share-title = Wie je gegevens te zien krijgt
 privacy-page-share =
@@ -91,11 +102,13 @@ privacy-page-keep =
     - **IP-adres bij het afrekenen:** alleen zolang je bestelling op betaling wacht, ongeveer { $hold_minutes } minuten.
     - **E-mails van de webshop en berichten via het contactformulier:** een kopie blijft { $email_days } dagen in de webshop. Je bericht zelf komt in onze mailbox.
     - **Bread Drop-alerts:** zolang je ze wilt. Bevestig je je aanmelding niet, dan wissen we je adres na { $unconfirmed_days } dagen. Meld je je af, dan blijft alleen je adres staan met de aantekening dat je bent afgemeld.
+    - **Wachtlijst** – we wissen je aanmelding bij de bestel-deadline of eerder als je je afmeldt of de Bread Drop sluit. Zonder bevestiging vervalt je aanmelding na maximaal { $unconfirmed_days } dagen.
     - **Stemmen:** een stem die je niet bevestigt, wissen we na { $unconfirmed_days } dagen. Bij een bevestigde stem wissen we je e-mailadres en wens { $vote_days } dagen nadat de stemming sloot. Je stem blijft meetellen.
     - **Back-ups:** die zijn versleuteld. Wat we in de webshop wissen, kan nog in een oudere back-up staan.
 privacy-page-rights-title = Wat je zelf kunt doen
 privacy-page-rights =
     - Besteld bij ons? Log in bij [Mijn bestellingen](/mijn-bestellingen). Daar download je je gegevens en verwijder je je account. Dat kan zodra geen bestelling meer op betaling of ophalen wacht. Betaalde bestellingen blijven dan voor de boekhouding bewaard, zonder je naam, e-mailadres, telefoonnummer en opmerking. Bestel je als bedrijf, vraag het ons dan.
     - Afmelden voor Bread Drop-alerts doe je met de link onder elke alert.
+    - Afmelden voor een wachtlijst doe je met de link in de bevestigingsmail.
     - Je mag je gegevens inzien, laten verbeteren of laten wissen, bezwaar maken, vragen of we ze even niet gebruiken, en ze meekrijgen. [Stuur ons een bericht](/contact).
     - Ben je het niet eens met hoe we met je gegevens omgaan? Dan kun je een klacht indienen bij de [Autoriteit Persoonsgegevens](https://autoriteitpersoonsgegevens.nl).

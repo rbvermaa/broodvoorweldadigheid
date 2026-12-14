@@ -234,7 +234,15 @@ pub fn work<'a>(
                 }
             }
         }
+        if let Err(error) =
+            notify::waitlist::tick(&mut conn, &frozen, &mail.i18n, &mail.links).await
+        {
+            first_error.get_or_insert(error.into());
+        }
         if let Some(sender) = &mail.sender {
+            if let Err(error) = crate::operations::morning(&mut conn, &frozen).await {
+                tracing::error!(%error, "cannot queue the daily summary");
+            }
             match drain(&mut conn, sender.as_ref(), clock).await {
                 Ok(report) => outcome.sent = report,
                 Err(err) => {

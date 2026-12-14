@@ -39,26 +39,32 @@ pub const PATH: &str = "/staff/settings";
 enum Field {
     PublicDonations,
     Address,
+    Kvk,
     Margin,
     DoughLoss,
     DoughTarget,
     Friction,
     ImportProvider,
     DropAlerts,
+    PickupChanges,
+    Waitlist,
     NewsletterUrl,
     Instagram(InstagramText),
 }
 
 impl Field {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 15] = [
         Self::PublicDonations,
         Self::Address,
+        Self::Kvk,
         Self::Margin,
         Self::DoughLoss,
         Self::DoughTarget,
         Self::Friction,
         Self::ImportProvider,
         Self::DropAlerts,
+        Self::PickupChanges,
+        Self::Waitlist,
         Self::NewsletterUrl,
         Self::Instagram(InstagramText::Instructions),
         Self::Instagram(InstagramText::Style),
@@ -69,12 +75,15 @@ impl Field {
         match self {
             Self::PublicDonations => "public_donations",
             Self::Address => "address",
+            Self::Kvk => "kvk",
             Self::Margin => "margin_threshold",
             Self::DoughLoss => "dough_loss",
             Self::DoughTarget => "dough_target",
             Self::Friction => "mixing_friction",
             Self::ImportProvider => "import_provider",
             Self::DropAlerts => "drop_alerts",
+            Self::PickupChanges => "pickup_changes",
+            Self::Waitlist => "waitlist_enabled",
             Self::NewsletterUrl => "newsletter_url",
             Self::Instagram(InstagramText::Instructions) => "instagram_instructions",
             Self::Instagram(InstagramText::Style) => "instagram_style",
@@ -90,12 +99,15 @@ impl Field {
         match self {
             Self::PublicDonations => "settings-public-donations",
             Self::Address => "settings-address",
+            Self::Kvk => "settings-kvk",
             Self::Margin => "settings-margin",
             Self::DoughLoss => "settings-dough-loss",
             Self::DoughTarget => "settings-dough-target",
             Self::Friction => "settings-friction",
             Self::ImportProvider => "settings-import-provider",
             Self::DropAlerts => "settings-drop-alerts",
+            Self::PickupChanges => "settings-pickup-changes",
+            Self::Waitlist => "settings-waitlist",
             Self::NewsletterUrl => "settings-newsletter-url",
             Self::Instagram(InstagramText::Instructions) => "settings-instagram-instructions",
             Self::Instagram(InstagramText::Style) => "settings-instagram-style",
@@ -110,12 +122,15 @@ pub struct FieldsView {
     path: &'static str,
     pub public_donations: bool,
     pub address: String,
+    pub kvk: String,
     pub margin: String,
     pub dough_loss: String,
     pub dough_target: String,
     pub mixing_friction: String,
     pub import_provider: AiProvider,
     pub drop_alerts: bool,
+    pub pickup_changes: bool,
+    pub waitlist_enabled: bool,
     pub newsletter_url: String,
     /// The built-in text where the owner wrote none.
     pub instagram_instructions: String,
@@ -128,6 +143,7 @@ pub struct FieldsView {
 
 impl FieldsView {
     async fn stored(state: &AppState, conn: &mut PgConnection) -> Step<Self> {
+        let contact = company::contact(conn).await.map_err(|e| fail(state, &e))?;
         let instagram = company::instagram_texts(conn)
             .await
             .map_err(|e| fail(state, &e))?;
@@ -139,11 +155,14 @@ impl FieldsView {
             public_donations: company::public_donations(conn)
                 .await
                 .map_err(|e| fail(state, &e))?,
-            address: company::contact(conn)
+            address: contact.address.unwrap_or_default(),
+            kvk: contact.kvk.unwrap_or_default(),
+            pickup_changes: company::pickup_changes(conn)
                 .await
-                .map_err(|e| fail(state, &e))?
-                .address
-                .unwrap_or_default(),
+                .map_err(|e| fail(state, &e))?,
+            waitlist_enabled: company::waitlist_enabled(conn)
+                .await
+                .map_err(|e| fail(state, &e))?,
             margin: company::margin_threshold(conn)
                 .await
                 .map_err(|e| fail(state, &e))?
@@ -326,6 +345,17 @@ async fn store(
             }
             typed.clone_into(&mut v.address);
         }
+        Field::Kvk => {
+            let value = fields.raw("kvk").trim();
+            match company::set_kvk(conn, value).await {
+                Ok(()) => tracing::info!(staff = staff.0.id.get(), "company KvK saved"),
+                Err(catalog::Error::Invalid(_)) => {
+                    v.errors.add("kvk", t(state, "settings-kvk-invalid"))
+                }
+                Err(e) => return Err(fail(state, &e).into()),
+            }
+            value.clone_into(&mut v.kvk);
+        }
         Field::Margin => {
             let typed = fields.raw("margin_threshold");
             match typed
@@ -433,6 +463,20 @@ async fn store(
                     t(state, "settings-import-provider-error"),
                 ),
             }
+        }
+        Field::PickupChanges => {
+            let on = fields.checked("pickup_changes");
+            company::set_pickup_changes(conn, on)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            v.pickup_changes = on;
+        }
+        Field::Waitlist => {
+            let on = fields.checked("waitlist_enabled");
+            company::set_waitlist_enabled(conn, on)
+                .await
+                .map_err(|e| fail(state, &e))?;
+            v.waitlist_enabled = on;
         }
         Field::DropAlerts => {
             let on = fields.checked("drop_alerts");

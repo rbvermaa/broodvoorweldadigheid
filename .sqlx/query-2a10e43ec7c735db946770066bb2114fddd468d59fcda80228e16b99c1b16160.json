@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.date - date 'epoch' AS \"date!\", p.name_nl,\n            (extract(epoch FROM w.created_at) * 1000000)::bigint AS \"created!\",\n            (extract(epoch FROM w.confirmed_at) * 1000000)::bigint AS confirmed,\n            (extract(epoch FROM e.sent_at) * 1000000)::bigint AS notified\n        FROM waitlist w JOIN bake_day d ON d.id = w.bake_day_id\n        JOIN product p ON p.id = w.product_id LEFT JOIN email_outbox e ON e.id = w.notice_id\n        WHERE lower(w.email) = lower($1) ORDER BY w.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "date!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "confirmed",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "notified",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2a10e43ec7c735db946770066bb2114fddd468d59fcda80228e16b99c1b16160"
+}

@@ -37,12 +37,15 @@ email_kinds! {
     PickupReminder => "pickup_reminder",
     RefundDone => "refund_done",
     SickDayCancelled => "sick_day_cancelled",
+    StaffDaily => "staff_daily",
     StaffLoginLink => "staff_login_link",
     StaffPasskeyChanged => "staff_passkey_changed",
     StaffRefundDue => "staff_refund_due",
     SubscriptionConfirmation => "subscription_confirmation",
     TestMessage => "test_message",
     VoteConfirmation => "vote_confirmation",
+    WaitlistConfirmation => "waitlist_confirmation",
+    WaitlistNotice => "waitlist_notice",
 }
 
 impl EmailKind {
@@ -53,6 +56,7 @@ impl EmailKind {
         !matches!(
             self,
             Self::ContactMessage
+                | Self::StaffDaily
                 | Self::StaffLoginLink
                 | Self::StaffPasskeyChanged
                 | Self::StaffRefundDue

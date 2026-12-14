@@ -175,6 +175,7 @@ async fn components_escape_user_text() {
         layout: Layout::new(&state),
         product: Product {
             id: 1,
+            details: None,
             name: "<script>alert(\"x\")</script>".to_string(),
             description: "Brood & \"boter\"".to_string(),
             price_cents: 450,

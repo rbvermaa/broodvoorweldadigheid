@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use domain::{
     CreatedPayment, CreatedRefund, FeeCursor, FeeKind, FeePage, IdempotencyKey, Money, NewPayment,
-    OrderId, PaymentError, PaymentFee, PaymentProvider, PaymentSnapshot, PaymentStatus,
-    ProviderFuture, ProviderPaymentId, ProviderRefundId, RefundRequest, RefundStatus,
+    OrderId, PaymentError, PaymentFee, PaymentMethod, PaymentProvider, PaymentSnapshot,
+    PaymentStatus, ProviderFuture, ProviderPaymentId, ProviderRefundId, RefundRequest,
+    RefundStatus,
 };
 use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
@@ -337,6 +338,28 @@ impl MollieClient {
 }
 
 impl PaymentProvider for MollieClient {
+    fn payment_methods(&self, amount: Money) -> ProviderFuture<'_, Vec<PaymentMethod>> {
+        Box::pin(async move {
+            check_amount(amount)?;
+            let mut url = self.url("methods");
+            url.query_pairs_mut()
+                .append_pair("amount[value]", &format_value(amount))
+                .append_pair("amount[currency]", "EUR");
+            let page: WireMethods = self
+                .call(Method::GET, url, self.api_key.expose(), None)
+                .await?;
+            Ok(PaymentMethod::ALL
+                .into_iter()
+                .filter(|method| {
+                    page.embedded
+                        .methods
+                        .iter()
+                        .any(|m| m.id == method.as_str())
+                })
+                .collect())
+        })
+    }
+
     fn create_payment<'a>(&'a self, request: &'a NewPayment) -> ProviderFuture<'a, CreatedPayment> {
         Box::pin(self.create(request))
     }
@@ -522,6 +545,22 @@ fn refund_status(raw: &str) -> Result<RefundStatus, PaymentError> {
         "canceled" => RefundStatus::Canceled,
         other => return Err(invalid(&format!("unknown refund status {other:?}"))),
     })
+}
+
+#[derive(Deserialize)]
+struct WireMethods {
+    #[serde(rename = "_embedded")]
+    embedded: WireMethodList,
+}
+
+#[derive(Deserialize)]
+struct WireMethodList {
+    methods: Vec<WireMethod>,
+}
+
+#[derive(Deserialize)]
+struct WireMethod {
+    id: String,
 }
 
 #[derive(Deserialize)]

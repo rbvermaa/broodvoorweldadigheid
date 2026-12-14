@@ -293,6 +293,196 @@ async fn a_staff_cancellation_is_queued_once_and_names_the_refund(pool: PgPool) 
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_a_locked_order_is_skipped_before_contacting_the_relay(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let paid = order(&mut conn, &shop, "held@example.org", true).await;
+    jobs::order_emails::enqueue_confirmation(&mut conn, &shop.clock, &emails(), paid, None)
+        .await
+        .unwrap();
+    let sender = testkit::FakeEmailSender::new();
+    let mut moving = pool.begin().await.unwrap();
+    sqlx::query(r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE"#)
+        .bind(paid.get())
+        .fetch_one(&mut *moving)
+        .await
+        .unwrap();
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        notify::send_pending(&mut conn, &sender, &shop.clock, 1),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(report.sent, 0);
+    assert!(sender.sent().is_empty());
+    moving.rollback().await.unwrap();
+    let sent = notify::send_pending(&mut conn, &sender, &shop.clock, 1)
+        .await
+        .unwrap();
+    assert_eq!(sent.sent, 1);
+    assert_eq!(sender.sent().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_retry_waits_for_the_drop_before_the_order_and_sees_cancellation(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let paid = order(&mut conn, &shop, "retry@example.org", true).await;
+    let mut cancelling = pool.begin().await.unwrap();
+    days::cancel(
+        &mut cancelling,
+        &shop.clock,
+        shop.day,
+        "De oven is stuk",
+        Actor::System("test"),
+    )
+    .await
+    .unwrap();
+    let mail = emails();
+    let mut retry = Box::pin(jobs::operations::retry(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        paid,
+        Actor::System("test"),
+    ));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut retry)
+            .await
+            .is_err()
+    );
+    sqlx::query(r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE NOWAIT"#)
+        .bind(paid.get())
+        .fetch_one(&mut *cancelling)
+        .await
+        .expect("retry must wait for the bake day before taking the order lock");
+    cancelling.commit().await.unwrap();
+    assert!(!retry.await.unwrap());
+    let overview = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert!(overview.missing.is_empty());
+    assert!(outbox(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn missing_or_failed_confirmations_are_recoverable_once(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let paid = order(&mut conn, &shop, "retry@example.org", true).await;
+    let staff = Actor::Staff(domain::StaffUserId::new(1));
+    let mail = emails();
+    let before = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert_eq!(before.missing, [paid]);
+    assert!(before.backup.is_none());
+    sqlx::query("INSERT INTO email_outbox (kind,to_address,subject,text_body,html_body,status,last_error,created_at,next_attempt_at)
+        VALUES ('staff_login_link','example@example.org','test','','','failed','expired before it was sent','2026-10-28','2026-10-28')")
+        .execute(&mut *conn).await.unwrap();
+    assert_eq!(
+        jobs::operations::overview(&mut conn, &shop.clock)
+            .await
+            .unwrap()
+            .other_failures,
+        0
+    );
+    sqlx::query("DELETE FROM email_outbox WHERE kind='staff_login_link'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let mut second = pool.acquire().await.unwrap();
+    let (a, b) = tokio::join!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, paid, staff),
+        jobs::operations::retry(&mut second, &shop.clock, &mail, paid, staff)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    drop(second);
+    assert!(
+        !jobs::operations::retry(&mut conn, &shop.clock, &mail, paid, staff)
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let failed = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert_eq!(failed.failed, [paid]);
+    assert!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, paid, staff)
+            .await
+            .unwrap()
+    );
+    assert_eq!(outbox(&pool).await.len(), 1);
+    sqlx::query("UPDATE email_outbox SET status='sent', sent_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM email_outbox")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        !jobs::operations::retry(&mut conn, &shop.clock, &mail, paid, staff)
+            .await
+            .unwrap()
+    );
+    assert!(
+        jobs::operations::overview(&mut conn, &shop.clock)
+            .await
+            .unwrap()
+            .missing
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_daily_summary_once_at_six_amsterdam_time_only_for_active_owners(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    sqlx::query(
+        "INSERT INTO staff_user (oidc_sub,name,email,role,active) VALUES
+        ('eva','Eva','eva@example.org','owner',true),
+        ('mo','Mo','mo@example.org','owner',false),
+        ('kim','Kim','kim@example.org','counter',true)",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    shop.clock.set(ts("2026-10-29T04:59:00Z"));
+    order(&mut conn, &shop, "unpaid@example.org", false).await;
+    jobs::operations::morning(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+    shop.clock.set(ts("2026-10-29T05:00:00Z"));
+    for _ in 0..2 {
+        jobs::operations::morning(&mut conn, &shop.clock)
+            .await
+            .unwrap();
+    }
+    let mail = outbox(&pool).await;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].to_address, "eva@example.org");
+    assert_eq!(mail[0].kind, "staff_daily");
+    assert!(mail[0].text_body.contains("Unpaid orders"));
+    assert!(!mail[0].text_body.contains("unpaid@example.org"));
+    sqlx::query("UPDATE company SET last_backup_at='2026-10-28T03:00:00Z'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let report = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert!(!report.stale(ts("2026-10-29T05:00:00Z")));
+    assert!(report.stale(ts("2026-10-29T05:00:01Z")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn without_kvk_details_nothing_is_queued(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let shop = shop(&mut conn).await;
@@ -376,6 +566,243 @@ async fn cc(pool: &PgPool) -> Vec<Option<String>> {
         .fetch_all(pool)
         .await
         .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f11a_refunded_charity_orders_cannot_rebuild_a_donation_confirmation(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    sqlx::query(
+        "WITH c AS (INSERT INTO charity (name, url)
+            VALUES ('Voedselbank', 'https://example.org') RETURNING id)
+        UPDATE bake_day SET charity_id = c.id FROM c WHERE bake_day.id = $1",
+    )
+    .bind(shop.day.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    sqlx::query(
+        r#"WITH invoice AS (
+            INSERT INTO manual_invoice (customer_id, invoice_number, invoice_date, period_from,
+                period_to, total_cents, recorded_at, recorded_by)
+            SELECT customer_id, '2026-01', '2026-10-28', '2026-10-01', '2026-10-31',
+                total_cents, created_at, 'test' FROM "order" WHERE id=$1 RETURNING id)
+        UPDATE "order" SET manual_invoice_id=invoice.id FROM invoice WHERE "order".id=$1"#,
+    )
+    .bind(order.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"WITH receipt AS (
+            INSERT INTO charity_invoice_receipt (invoice_id, paid_on, amount_cents, recorded_at, recorded_by)
+            SELECT manual_invoice_id, '2026-10-28', total_cents, created_at, 'test' FROM "order" WHERE id=$1)
+        INSERT INTO donation_allocation (order_id, charity_id, amount_cents, status, created_at)
+        SELECT o.id, d.charity_id, o.total_cents, 'earmarked', o.created_at
+        FROM "order" o JOIN bake_day d ON d.id=o.bake_day_id WHERE o.id=$1"#,
+    )
+    .bind(order.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let mail = emails();
+    enqueue_on_account_confirmation(&mut conn, &shop.clock, &mail, order)
+        .await
+        .unwrap()
+        .expect("paid charity order");
+    assert!(outbox(&pool).await[0].text_body.contains("Voedselbank"));
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        orders::awaiting_pickup_in_slot(&mut conn, shop.slot)
+            .await
+            .unwrap(),
+        [order]
+    );
+    let mut refund = pool.begin().await.unwrap();
+    sqlx::query(r#"SELECT id FROM "order" WHERE id=$1 FOR UPDATE"#)
+        .bind(order.get())
+        .fetch_one(&mut *refund)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO charity_invoice_refund (order_id, invoice_id, amount_cents, recorded_at, recorded_by)
+        SELECT id, manual_invoice_id, total_cents, created_at, 'test' FROM "order" WHERE id=$1"#,
+    )
+    .bind(order.get())
+    .execute(&mut *refund)
+    .await
+    .unwrap();
+    let mut pickup = Box::pin(orders::lock_awaiting_pickup(&mut conn, order));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut pickup)
+            .await
+            .is_err()
+    );
+    refund.commit().await.unwrap();
+    assert_eq!(pickup.await.unwrap(), None);
+    assert!(
+        orders::awaiting_pickup_in_slot(&mut conn, shop.slot)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        orders::awaiting_pickup(
+            &mut conn,
+            ts("2026-10-30T17:00:00Z"),
+            ts("2026-11-01T00:00:00Z")
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        remind_at(&mut conn, &shop.clock, "2026-10-30T17:00:00Z")
+            .await
+            .is_empty()
+    );
+    let overview = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert!(overview.failed.is_empty());
+    assert!(
+        !jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+    jobs::order_emails::refresh_confirmation(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_failed_eligibility_check_keeps_the_order_change_and_allows_retry(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    enqueue_on_account_confirmation(&mut conn, &shop.clock, &mail, order)
+        .await
+        .unwrap();
+    let mut blocked = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE confirmation_delivery IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocked)
+        .await
+        .unwrap();
+    let mut change = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '100ms'")
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE "order" SET note = 'Ophalen' WHERE id = $1"#)
+        .bind(order.get())
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    jobs::order_emails::refresh_confirmation(
+        &mut change,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    change.commit().await.unwrap();
+    blocked.rollback().await.unwrap();
+    assert!(outbox(&pool).await.is_empty());
+    let note: String = sqlx::query_scalar(r#"SELECT note FROM "order" WHERE id = $1"#)
+        .bind(order.get())
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(note, "Ophalen");
+    assert!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_invoice_receipt_after_collection_does_not_restart_confirmation(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    enqueue_on_account_confirmation(&mut conn, &shop.clock, &mail, order)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    orders::mark_picked_up(&mut conn, &shop.clock, order, domain::StaffUserId::new(1))
+        .await
+        .unwrap();
+    jobs::order_emails::refresh_confirmation(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_recovery_follows_the_pickup_window_for_early_bookings(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let shop = shop(&mut conn).await;
+    let order = on_account(&mut conn, &shop, "factuur@dehoek.example").await;
+    let mail = emails();
+    sqlx::query(r#"UPDATE "order" SET created_at=created_at - interval '45 days' WHERE id=$1"#)
+        .bind(order.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let report = jobs::operations::overview(&mut conn, &shop.clock)
+        .await
+        .unwrap();
+    assert_eq!(report.missing, [order]);
+    assert!(
+        jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE email_outbox SET status='failed', failed_at=created_at")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    shop.clock.set(ts("2026-10-31T11:00:00Z"));
+    jobs::order_emails::refresh_confirmation(
+        &mut conn,
+        &shop.clock,
+        &mail,
+        order,
+        orders::PaymentMode::OnAccount,
+    )
+    .await
+    .unwrap();
+    assert!(outbox(&pool).await.is_empty());
+    assert!(
+        !jobs::operations::retry(&mut conn, &shop.clock, &mail, order, Actor::System("test"))
+            .await
+            .unwrap()
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -792,3 +792,52 @@ async fn from_config_reads_secret_files() {
     };
     assert!(MollieClient::from_config(&config, bad_url).is_err());
 }
+
+#[tokio::test]
+async fn methods_are_for_the_order_amount_and_only_include_supported_methods() {
+    let server = MockServer::start(|_| {
+        Reply::json(
+            200,
+            json!({
+                "_embedded": { "methods": [
+                    {"id":"wero"}, {"id":"voucher"}, {"id":"creditcard"}, {"id":"wero"}
+                ]}
+            }),
+        )
+    })
+    .await;
+    let methods = client(&server)
+        .payment_methods(Money::from_cents(1234))
+        .await
+        .unwrap();
+    assert_eq!(methods, [PaymentMethod::Wero, PaymentMethod::CreditCard]);
+    let request = &server.requests()[0];
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.target,
+        "/v2/methods?amount%5Bvalue%5D=12.34&amount%5Bcurrency%5D=EUR"
+    );
+    assert_eq!(
+        request.header("authorization"),
+        Some(format!("Bearer {KEY}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn an_empty_method_list_differs_from_an_unknown_one() {
+    let server = MockServer::start(|_| Reply::json(200, json!({"_embedded":{"methods":[]}}))).await;
+    assert!(
+        client(&server)
+            .payment_methods(Money::from_cents(500))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let server = MockServer::start(|_| Reply::json(200, json!({}))).await;
+    assert!(matches!(
+        client(&server)
+            .payment_methods(Money::from_cents(500))
+            .await,
+        Err(PaymentError::InvalidResponse(_))
+    ));
+}

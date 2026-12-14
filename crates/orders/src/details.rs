@@ -100,8 +100,8 @@ pub async fn details(conn: &mut PgConnection, id: OrderId) -> Result<OrderDetail
     })
 }
 
-/// Paid or confirmed orders on a bake day that is not cancelled, whose pickup starts after
-/// `after` and no later than `until`, with that start, by pickup start.
+/// Paid or confirmed orders, excluding bank refunds and cancelled bake days, whose pickup
+/// starts after `after` and no later than `until`, with that start, by pickup start.
 ///
 /// # Errors
 /// [`Error::Db`].
@@ -116,6 +116,7 @@ pub async fn awaiting_pickup(
         JOIN pickup_slot s ON s.id = o.pickup_slot_id
         JOIN bake_day d ON d.id = o.bake_day_id
         WHERE o.status IN ('paid', 'confirmed') AND d.status <> 'cancelled'
+            AND NOT EXISTS (SELECT FROM charity_invoice_refund f WHERE f.order_id = o.id)
             AND s.starts_at > timestamptz 'epoch' + $1::bigint * interval '1 microsecond'
             AND s.starts_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond'
         ORDER BY s.starts_at, o.id"#,
@@ -129,7 +130,7 @@ pub async fn awaiting_pickup(
         .collect()
 }
 
-/// Paid or confirmed orders with this pickup slot, by id.
+/// Paid or confirmed orders with this pickup slot, excluding bank refunds, by id.
 ///
 /// # Errors
 /// [`Error::Db`].
@@ -138,9 +139,10 @@ pub async fn awaiting_pickup_in_slot(
     slot: PickupSlotId,
 ) -> Result<Vec<OrderId>, Error> {
     Ok(sqlx::query_scalar!(
-        r#"SELECT id FROM "order"
-        WHERE pickup_slot_id = $1 AND status IN ('paid', 'confirmed')
-        ORDER BY id"#,
+        r#"SELECT o.id FROM "order" o
+        WHERE o.pickup_slot_id = $1 AND o.status IN ('paid', 'confirmed')
+            AND NOT EXISTS (SELECT FROM charity_invoice_refund f WHERE f.order_id = o.id)
+        ORDER BY o.id"#,
         slot.get(),
     )
     .fetch_all(conn)
@@ -170,9 +172,8 @@ pub async fn slots_in_use(
 }
 
 /// Locks the order's bake day `FOR SHARE`, then the order row, as ADR 0012 orders them,
-/// and returns its pickup start if the order still awaits pickup: paid or confirmed, on a
-/// bake day that is not cancelled. Call it in the transaction that acts on the answer, so
-/// a cancel or a slot change cannot slip in between.
+/// and returns its pickup start if the order still awaits pickup. Call it in the transaction
+/// that acts on the answer, so a cancellation, bank refund or slot change cannot slip in.
 ///
 /// # Errors
 /// [`Error::Db`] or [`Error::Corrupt`].
@@ -196,12 +197,22 @@ pub async fn lock_awaiting_pickup(
         WHERE o.id = $1 FOR SHARE OF o"#,
         id.get(),
     )
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    match row {
-        Some(row) if row.status == "paid" || row.status == "confirmed" => {
-            Ok(Some(from_micros(row.starts_us)?))
-        }
-        _ => Ok(None),
+    let Some(row) = row.filter(|r| r.status == "paid" || r.status == "confirmed") else {
+        return Ok(None);
+    };
+    // A bank refund can commit while the order lock is waiting without changing the order row.
+    if row.status == "confirmed"
+        && sqlx::query_scalar!(
+            "SELECT order_id FROM charity_invoice_refund WHERE order_id = $1",
+            id.get()
+        )
+        .fetch_optional(conn)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
     }
+    Ok(Some(from_micros(row.starts_us)?))
 }

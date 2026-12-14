@@ -25,6 +25,7 @@ async fn bread(conn: &mut PgConnection) -> ProductId {
     let id: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker') RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-08-01T10:00:00Z')
          INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
             dough_g_per_piece, sold_online, allergens_approved_by, allergens_approved_at)
@@ -296,6 +297,7 @@ async fn a_signed_in_or_subscribed_customer_or_one_with_a_link_keeps_their_addre
     let shop = Shop::new(&mut conn).await;
     let signed_in = shop.order(&mut conn, "ingelogd@example.org").await;
     let subscribed = shop.order(&mut conn, "lezer@example.org").await;
+    let waitlisted = shop.order(&mut conn, "brood@example.org").await;
     let consenting = shop.order(&mut conn, "toestemming@example.org").await;
     let waiting = shop.order(&mut conn, "link@example.org").await;
     shop.clock.advance(orders::HOLD);
@@ -308,6 +310,16 @@ async fn a_signed_in_or_subscribed_customer_or_one_with_a_link_keeps_their_addre
         SELECT customer_id, $2::timestamptz, $2::timestamptz FROM "order" WHERE id = $1"#,
     )
     .bind(signed_in.get())
+    .bind(shop.clock.now().to_string())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO waitlist (bake_day_id, product_id, email, created_at, confirmed_at, leave_hash)
+        VALUES ($1, $2, 'Brood@example.org', $3::timestamptz, $3::timestamptz, sha256('leave'))",
+    )
+    .bind(shop.day.get())
+    .bind(shop.product.get())
     .bind(shop.clock.now().to_string())
     .execute(&mut *conn)
     .await
@@ -342,7 +354,7 @@ async fn a_signed_in_or_subscribed_customer_or_one_with_a_link_keeps_their_addre
         tick(&mut conn, &shop.clock).await.unwrap(),
         CleanupReport {
             unpaid_customers: 1,
-            unpaid_orders: 3,
+            unpaid_orders: 4,
             ..CleanupReport::default()
         }
     );
@@ -353,12 +365,17 @@ async fn a_signed_in_or_subscribed_customer_or_one_with_a_link_keeps_their_addre
             .customer_erased,
         "the consent flag alone keeps nothing: the subscription decides"
     );
-    for order in [signed_in, subscribed, waiting] {
+    for order in [signed_in, subscribed, waiting, waitlisted] {
         let order = orders::order::get(&mut conn, order).await.unwrap();
         assert!(!order.customer_erased);
         assert_eq!(order.customer_name, "-");
     }
     assert_eq!(email_of(&pool, subscribed).await, "lezer@example.org");
+    let email: String = sqlx::query_scalar("SELECT email FROM waitlist")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(email, "Brood@example.org");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

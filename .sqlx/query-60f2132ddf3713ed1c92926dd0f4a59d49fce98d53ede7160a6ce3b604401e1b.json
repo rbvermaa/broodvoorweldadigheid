@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH instant AS (\n            SELECT timestamptz 'epoch' + $2::bigint * interval '1 microsecond' AS at\n        ), quantities AS (\n            SELECT l.product_id,\n                sum(l.qty) FILTER (WHERE o.status IN ('paid', 'confirmed', 'picked_up')) AS sold,\n                sum(l.qty) FILTER (WHERE o.status = 'pending_payment' AND o.hold_expires_at > i.at) AS held\n            FROM order_line l JOIN \"order\" o ON o.id = l.order_id CROSS JOIN instant i\n            WHERE o.bake_day_id = $1 GROUP BY l.product_id\n        ), extras AS (\n            SELECT product_id, sum(qty) AS pieces FROM production_extra WHERE bake_day_id = $1 GROUP BY product_id\n        ), remaining AS (\n            SELECT r.max_qty - coalesce(e.pieces,0) - coalesce(q.sold,0) AS left_to_sell,\n                coalesce(q.held,0) AS held, coalesce(q.sold,0) AS sold\n            FROM bake_day_product r JOIN product p ON p.id = r.product_id\n            LEFT JOIN quantities q ON q.product_id = r.product_id\n            LEFT JOIN extras e ON e.product_id = r.product_id\n            WHERE r.bake_day_id = $1 AND p.active AND p.sold_online\n        ), full_range AS (\n            SELECT bool_and(left_to_sell <= 0) AND sum(sold) > 0 AS sold_out\n            FROM remaining HAVING bool_and(left_to_sell IS NOT NULL AND left_to_sell <= held)\n                AND sum(sold + held) > 0\n        )\n        INSERT INTO checkout_stats (bake_day_id, held_out_at, sold_out_at)\n        SELECT $1, CASE WHEN NOT sold_out THEN i.at END, CASE WHEN sold_out THEN i.at END\n        FROM full_range CROSS JOIN instant i\n        ON CONFLICT (bake_day_id) DO UPDATE SET\n            held_out_at = coalesce(checkout_stats.held_out_at, EXCLUDED.held_out_at),\n            sold_out_at = coalesce(checkout_stats.sold_out_at, EXCLUDED.sold_out_at)\n        WHERE checkout_stats.submissions IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "60f2132ddf3713ed1c92926dd0f4a59d49fce98d53ede7160a6ce3b604401e1b"
+}

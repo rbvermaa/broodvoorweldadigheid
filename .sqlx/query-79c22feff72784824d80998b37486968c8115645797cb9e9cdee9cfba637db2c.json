@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM waitlist w USING bake_day d, company c WHERE w.bake_day_id = d.id AND (\n            NOT c.waitlist_enabled OR d.status <> 'open' OR\n            d.cutoff_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond' OR\n            (w.confirmed_at IS NULL AND w.created_at <=\n                timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "79c22feff72784824d80998b37486968c8115645797cb9e9cdee9cfba637db2c"
+}

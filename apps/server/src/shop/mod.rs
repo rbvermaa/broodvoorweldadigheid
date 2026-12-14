@@ -8,6 +8,7 @@ mod drops;
 mod lookups;
 pub mod money;
 mod order;
+mod recovery;
 mod webhook;
 
 use std::time::Duration;
@@ -34,12 +35,16 @@ pub(crate) use again::{
 pub(crate) use checkout::LAST_ORDER_KEY;
 pub(crate) use drops::{Featured, coming, for_home};
 pub use lookups::PaymentLookups;
-pub use webhook::settle;
+pub use recovery::{recheck_order, recover_payments, run_recovery};
+pub use webhook::{TryAgain, settle};
 
 const CART_KEY: &str = "cart";
 /// Checkout: a burst of 5 tries, then one every 12 seconds per client (spec, Security).
 pub const CHECKOUT_PERIOD: Duration = Duration::from_secs(12);
 pub const CHECKOUT_BURST: u32 = 5;
+/// Checkout views and basket edits fetch payment methods without starting a payment.
+pub const PREVIEW_PERIOD: Duration = Duration::from_secs(3);
+pub const PREVIEW_BURST: u32 = 12;
 /// The webhook: 120 calls at once, then one every second per client. Mollie calls from a
 /// few addresses, once per status change of a payment, and tries again after a 429.
 pub const WEBHOOK_PERIOD: Duration = Duration::from_secs(1);
@@ -53,9 +58,22 @@ pub fn routes() -> Router<AppState> {
         .route("/drops/{id}", get(drops::menu))
         .route("/drops/{id}/mandje", post(cart::update))
         .route("/drops/{id}/opnieuw", post(again::fill))
-        .route("/drops/{id}/afrekenen", get(checkout::form))
         .route("/drops/{id}/afrekenen/wissen", post(checkout::forget))
         .route("/bestelling/{token}", get(order::page))
+}
+
+pub(crate) fn preview_routes() -> Router<AppState> {
+    Router::new().route(
+        "/drops/{id}/afrekenen",
+        get(checkout::form).post(checkout::edit),
+    )
+}
+
+pub(crate) fn photo_routes() -> Router<AppState> {
+    Router::new().route(
+        "/drops/{id}/foto/{product}/{kind}/{size}",
+        get(drops::photo),
+    )
 }
 
 /// The checkout POST and "Betaal opnieuw", which the server rate limits together (spec,

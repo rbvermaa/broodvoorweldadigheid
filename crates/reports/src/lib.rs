@@ -7,6 +7,7 @@ pub mod average_paid;
 pub mod contribution;
 mod csv_out;
 pub mod donations;
+pub mod drop_summary;
 mod error;
 mod facts;
 pub mod invoice_pdf;

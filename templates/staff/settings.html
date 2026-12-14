@@ -12,6 +12,7 @@
 {% call sf::public_donations() %}{% endcall %}
 <h2>{{ layout.t("settings-address-title")? }}</h2>
 {% call sf::address() %}{% endcall %}
+{% call sf::kvk() %}{% endcall %}
 <h2>{{ layout.t("settings-margin-title")? }}</h2>
 <p>{{ layout.t("settings-margin-intro")? }}</p>
 {% call sf::margin_threshold() %}{% endcall %}
@@ -25,6 +26,9 @@
 <h2>{{ layout.t("settings-import-provider-title")? }}</h2>
 <p>{{ layout.t("settings-import-provider-intro")? }}</p>
 {% call sf::import_provider() %}{% endcall %}
+<h2>{{ layout.t("settings-customer-options")? }}</h2>
+{% call sf::pickup_changes() %}{% endcall %}
+{% call sf::waitlist_enabled() %}{% endcall %}
 <h2>{{ layout.t("settings-drop-alerts-title")? }}</h2>
 <p>{{ layout.t("settings-drop-alerts-intro")? }}</p>
 {% call sf::drop_alerts() %}{% endcall %}

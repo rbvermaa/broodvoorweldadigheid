@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM \"order\" o\n        WHERE pickup_slot_id = $1\n            AND (status IN ('paid', 'confirmed', 'picked_up')\n                OR (status = 'pending_payment'\n                    AND (o.id IS DISTINCT FROM $3 OR EXISTS (\n                        SELECT 1 FROM payment p WHERE p.order_id = o.id AND p.status IN ('paid', 'authorized')))\n                    AND hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e5247a6e75b6d91625b3f553c6a79ae94761b2b44e8e7c360426abc05377b314"
+}

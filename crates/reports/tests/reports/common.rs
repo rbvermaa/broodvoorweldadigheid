@@ -104,6 +104,7 @@ pub async fn product(conn: &mut PgConnection, spec: &ProductSpec) -> ProductId {
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-08-01T10:00:00Z')
          INSERT INTO product (name_nl, price_incl_cents, vat_rate, pay_what_you_want,
             min_price_cents, max_price_cents, unit_weight_g, dough_g_per_piece,

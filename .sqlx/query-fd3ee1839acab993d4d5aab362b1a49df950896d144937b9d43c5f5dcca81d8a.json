@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT bool_and(starts_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond') AS \"future!\"\n                FROM pickup_slot WHERE id IN ($1, $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "future!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fd3ee1839acab993d4d5aab362b1a49df950896d144937b9d43c5f5dcca81d8a"
+}

@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.product_id, sum(l.qty)::bigint AS \"qty!\"\n            FROM order_line l JOIN \"order\" o ON o.id = l.order_id\n            WHERE o.bake_day_id = $1\n                AND (o.status IN ('paid', 'confirmed', 'picked_up')\n                    OR (o.status = 'pending_payment'\n                        AND (o.id IS DISTINCT FROM $3 OR EXISTS (\n                            SELECT 1 FROM payment p WHERE p.order_id = o.id AND p.status IN ('paid', 'authorized')))\n                        AND o.hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))\n            GROUP BY l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_line",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "qty!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "f75507375455dbd492cbe9a10718e023b985404d5d03658f051269fb8306db74"
+}

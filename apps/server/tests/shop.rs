@@ -305,7 +305,8 @@ async fn product(conn: &mut PgConnection, spec: &Spec<'_>) -> ProductId {
     let id: i64 = sqlx::query_scalar(
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
-         kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+         kitchen AS (UPDATE company SET address = 'Teststraat 1', kvk = '12345678',
+            may_contain_approved_by = (SELECT id FROM baker),
             may_contain_approved_at = '2026-10-01T10:00:00Z' WHERE may_contain_approved_by IS NULL)
          INSERT INTO product (name_nl, description_nl, price_incl_cents, vat_rate,
             pay_what_you_want, min_price_cents, max_price_cents, unit_weight_g,
@@ -1085,6 +1086,10 @@ async fn without_kvk_details_the_payment_counts_but_no_email_is_queued(pool: PgP
     let drop = open_drop(&mut conn, &saturday(None, true)).await;
     let bread = product(&mut conn, &BREAD).await;
     on_range(&mut conn, drop.day, bread, None).await;
+    sqlx::query("UPDATE company SET kvk = NULL")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
     browser.add(drop.day, bread, "1", None).await;
     browser.checkout(drop.day, &drop.slot).await;
@@ -1880,11 +1885,22 @@ async fn a_line_that_left_the_menu_stays_in_the_cart_as_unavailable(pool: PgPool
 /// Holds `create_payment` until the test lets it go, like a slow Mollie.
 struct SlowMollie {
     inner: FakePaymentProvider,
+    slow_methods: bool,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
 
 impl PaymentProvider for SlowMollie {
+    fn payment_methods(
+        &self,
+        amount: Money,
+    ) -> domain::ProviderFuture<'_, Vec<domain::PaymentMethod>> {
+        if self.slow_methods {
+            return Box::pin(std::future::pending());
+        }
+        self.inner.payment_methods(amount)
+    }
+
     fn create_payment<'a>(
         &'a self,
         request: &'a domain::NewPayment,
@@ -1932,6 +1948,7 @@ async fn a_slow_mollie_does_not_hold_a_database_connection(pool: PgPool) {
         .connect_lazy_with((*pool.connect_options()).clone());
     let mollie = Arc::new(SlowMollie {
         inner: FakePaymentProvider::new(),
+        slow_methods: false,
         entered: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
@@ -2470,6 +2487,53 @@ async fn allocation(pool: &PgPool, order: OrderId) -> (String, Option<i64>) {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f9_recovering_a_missing_confirmation_issues_a_working_choice_link(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    company_details(&mut conn).await;
+    let charity = charity(&mut conn, "Hospice").await;
+    let drop = open_drop(&mut conn, &saturday(Some(charity), true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, None).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    let reply = browser
+        .checkout_with_donation(drop.day, &drop.slot, "bewaren")
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    sqlx::query("UPDATE company SET kvk=NULL")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    shop.mollie
+        .pay(&ProviderPaymentId::new("tr_fake1").unwrap());
+    assert_eq!(webhook(&shop, "id=tr_fake1").await.status, StatusCode::OK);
+    assert!(outbox(&shop.pool).await.is_empty());
+    let order = only_order(&shop.pool).await;
+    company_details(&mut conn).await;
+    let mail = jobs::OrderEmails::new(Arc::new(Translator::dutch().unwrap()), PUBLIC_URL);
+    assert!(
+        jobs::operations::retry(
+            &mut conn,
+            shop.clock.as_ref(),
+            &mail,
+            order.id,
+            db::audit::Actor::Staff(domain::StaffUserId::new(1))
+        )
+        .await
+        .unwrap()
+    );
+    let queued = outbox(&shop.pool).await;
+    assert_eq!(queued.len(), 1);
+    let text = &queued[0].text_body;
+    let start = text.find(&format!("{PUBLIC_URL}/donatie/kies/")).unwrap() + PUBLIC_URL.len();
+    let link = &text[start..start + "/donatie/kies/".len() + 43];
+    let (_, page) = Browser::open(&shop, link).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(&dutch("donation-choose-title")));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -3133,6 +3197,523 @@ async fn a_card_says_when_its_price_is_a_suggestion(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_is_opt_in_for_one_sold_out_product_and_separate_from_drop_alerts(pool: PgPool) {
+    let shop = shop(pool);
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    let path = format!("/drops/{}", drop.day.get());
+    let signup = format!("{path}/wachtlijst/{}", bread.get());
+    let (browser, _) = Browser::open(&shop, &path).await;
+    browser.add(drop.day, bread, "1", None).await;
+    browser.checkout(drop.day, &drop.slot).await;
+    assert!(!browser.get(&path).await.body.contains(&signup));
+    sqlx::query("UPDATE company SET waitlist_enabled = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(browser.get(&path).await.body.contains(&signup));
+    let page = browser.get(&signup).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Desem"));
+    let token = csrf_of(&page.body);
+    let fields = [
+        ("_csrf", token.as_str()),
+        ("email", "bakker@example.org"),
+        ("shown", "1"),
+    ];
+    assert_eq!(
+        browser.post(&signup, &fields, false, true).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut consent = fields.to_vec();
+    consent.push(("consent", "ja"));
+    for _ in 0..2 {
+        assert_eq!(
+            browser.post(&signup, &consent, false, true).await.status,
+            StatusCode::OK
+        );
+    }
+    let confirmations = "SELECT text_body FROM email_outbox WHERE kind = 'waitlist_confirmation'";
+    let mails: Vec<String> = sqlx::query_scalar(confirmations)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(mails.len(), 1);
+    let link = |mail: &str, prefix: &str| {
+        let (_, tail) = mail.split_once(prefix).unwrap();
+        format!("{prefix}{}", &tail[..43])
+    };
+    let old_leave = link(&mails[0], "/wachtlijst/afmelden/");
+    shop.clock.advance(notify::subscribers::RESEND_AFTER);
+    assert_eq!(
+        browser.post(&signup, &consent, false, true).await.status,
+        StatusCode::OK
+    );
+    let mails: Vec<String> = sqlx::query_scalar(confirmations)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(mails.len(), 2);
+    let latest = mails
+        .iter()
+        .find(|mail| !mail.contains(&old_leave))
+        .unwrap();
+    let confirm = link(latest, "/wachtlijst/bevestig/");
+    let leave = link(latest, "/wachtlijst/afmelden/");
+    let page = browser.get(&confirm).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(&dutch("waitlist-confirm-submit")));
+    let confirmed = "SELECT confirmed_at IS NOT NULL FROM waitlist";
+    let active: bool = sqlx::query_scalar(confirmed)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(!active, "a mail scanner opening the link must not opt in");
+    let token = csrf_of(&page.body);
+    let reply = browser
+        .post(&confirm, &[("_csrf", &token)], false, true)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains(&dutch("waitlist-confirmed")));
+    let page = browser.get(&old_leave).await;
+    let token = csrf_of(&page.body);
+    let reply = browser
+        .post(&old_leave, &[("_csrf", &token)], false, true)
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert!(reply.body.contains(&dutch("waitlist-leave-expired")));
+    assert!(!reply.body.contains(&dutch("waitlist-left")));
+    let active: bool = sqlx::query_scalar(confirmed)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(active);
+    let page = browser.get(&leave).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let token = csrf_of(&page.body);
+    assert_eq!(
+        browser
+            .post(&leave, &[("_csrf", &token)], false, true)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let counts: (i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM waitlist), (SELECT count(*) FROM subscriber)")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(counts, (0, 0));
+    on_range(&mut conn, drop.day, bread, Some(2)).await;
+    assert!(!browser.get(&path).await.body.contains(&signup));
+    assert_eq!(browser.get(&signup).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_checks_stock_again_before_sending_and_stops_at_cutoff(pool: PgPool) {
+    let shop = shop(pool);
+    let clock = shop.clock.as_ref();
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    let (browser, _) = Browser::open(&shop, &format!("/drops/{}", drop.day.get())).await;
+    browser.add(drop.day, bread, "1", None).await;
+    browser.checkout(drop.day, &drop.slot).await;
+    sqlx::query("UPDATE company SET waitlist_enabled = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let links = notify::subscribers::Links::new(PUBLIC_URL);
+    let dutch = Translator::dutch().unwrap();
+    let composer = notify::Company::load(&mut conn).await.unwrap();
+    let composer = notify::Composer::new(&dutch, &composer);
+    let mut first_leave = String::new();
+    for email in ["skip@example.org", "first@example.org", "next@example.org"] {
+        notify::waitlist::subscribe(&mut conn, clock, &composer, &links, drop.day, bread, email)
+            .await
+            .unwrap();
+        if email.starts_with("skip") {
+            continue;
+        }
+        let body: String = sqlx::query_scalar(
+            "SELECT text_body FROM email_outbox WHERE kind = 'waitlist_confirmation' AND to_address = $1")
+            .bind(email).fetch_one(&mut *conn).await.unwrap();
+        let token = &body.split_once("/wachtlijst/bevestig/").unwrap().1[..43];
+        if email == "first@example.org" {
+            first_leave = body.split_once("/wachtlijst/afmelden/").unwrap().1[..43].to_owned();
+        }
+        assert!(
+            notify::waitlist::confirm(&mut conn, clock, token)
+                .await
+                .unwrap()
+        );
+    }
+    let sender = testkit::FakeEmailSender::new();
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    let notices = || {
+        sender
+            .sent()
+            .into_iter()
+            .filter(|m| m.email.kind == notify::EmailKind::WaitlistNotice)
+            .map(|m| m.email.to)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    clock.advance(orders::HOLD);
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    on_range(&mut conn, drop.day, bread, Some(0)).await;
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert!(notices().is_empty());
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        1
+    );
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert_eq!(notices(), ["first@example.org"]);
+    assert!(
+        notify::waitlist::unsubscribe(&mut conn, &first_leave)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    on_range(&mut conn, drop.day, bread, Some(2)).await;
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        1
+    );
+    clock.set(ts("2026-10-29T19:00:00Z"));
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert_eq!(notices(), ["first@example.org"]);
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM waitlist")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_retry_uses_the_extended_deadline_only_for_stock_notices(pool: PgPool) {
+    let shop = shop(pool);
+    let clock = shop.clock.as_ref();
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    on_range(&mut conn, drop.day, bread, Some(0)).await;
+    catalog::company::set_waitlist_enabled(&mut conn, true)
+        .await
+        .unwrap();
+    let links = notify::subscribers::Links::new(PUBLIC_URL);
+    let dutch = Translator::dutch().unwrap();
+    let company = notify::Company::load(&mut conn).await.unwrap();
+    let composer = notify::Composer::new(&dutch, &company);
+    let sender = testkit::FakeEmailSender::new();
+    let mut late_token = String::new();
+    for email in [
+        "first@example.org",
+        "late@example.org",
+        "pending@example.org",
+    ] {
+        notify::waitlist::subscribe(&mut conn, clock, &composer, &links, drop.day, bread, email)
+            .await
+            .unwrap();
+        if email == "late@example.org" {
+            notify::send_pending(&mut conn, &sender, clock, 10)
+                .await
+                .unwrap();
+            let sent = sender.sent();
+            late_token = sent[1]
+                .email
+                .text
+                .split_once("/wachtlijst/bevestig/")
+                .unwrap()
+                .1[..43]
+                .to_owned();
+        }
+        if email == "first@example.org" {
+            notify::send_pending(&mut conn, &sender, clock, 10)
+                .await
+                .unwrap();
+            let sent = sender.sent();
+            let body = &sent[0].email.text;
+            let token = &body.split_once("/wachtlijst/bevestig/").unwrap().1[..43];
+            assert!(
+                notify::waitlist::confirm(&mut conn, clock, token)
+                    .await
+                    .unwrap()
+            );
+            clock.set(ts("2026-10-29T18:59:30Z"));
+        }
+    }
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        1
+    );
+    for _ in 0..2 {
+        sender.fail_next(notify::SendError::Transient("timeout".to_owned()));
+    }
+    let first = notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert_eq!(first.retrying, 2);
+    days::update_schedule(
+        &mut conn,
+        drop.day,
+        &Schedule {
+            online_ordering: true,
+            menu_publish_at: None,
+            opens_at: Some(ts(OPEN_DROP_OPENS)),
+            cutoff_at: Some(ts("2026-10-29T20:00:00Z")),
+        },
+    )
+    .await
+    .unwrap();
+    clock.set(ts("2026-10-29T19:00:30Z"));
+    assert!(
+        !notify::waitlist::confirm(&mut conn, clock, &late_token)
+            .await
+            .unwrap()
+    );
+    let retry = notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert_eq!((retry.sent, retry.failed), (1, 1));
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].email.kind, notify::EmailKind::WaitlistNotice);
+    assert_eq!(sent[2].email.to, "first@example.org");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_released_order_opens_one_place_but_a_cancelled_drop_sends_nothing(pool: PgPool) {
+    let shop = shop(pool);
+    let clock = shop.clock.as_ref();
+    let (_, drop, order, _) = ordered_one(&shop).await;
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let bread = bakedays::range::list_products(&mut conn, drop.day)
+        .await
+        .unwrap()[0]
+        .product_id;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    sqlx::query("UPDATE company SET waitlist_enabled = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO waitlist (bake_day_id, product_id, email, created_at, confirmed_at, leave_hash)
+        SELECT bake_day_id, product_id, 'wait@example.org', '2026-10-28T11:00:00Z',
+            '2026-10-28T11:05:00Z', 'secret' FROM bake_day_product")
+        .execute(&mut *conn).await.unwrap();
+    let links = notify::subscribers::Links::new(PUBLIC_URL);
+    let dutch = Translator::dutch().unwrap();
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query(
+        r#"UPDATE "order" SET status = 'cancelled', cancel_reason = 'customer' WHERE id = $1"#,
+    )
+    .bind(order.id.get())
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let mut other = shop.pool.acquire().await.unwrap();
+    let (a, b) = tokio::join!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links),
+        notify::waitlist::tick(&mut other, clock, &dutch, &links)
+    );
+    assert_eq!(a.unwrap() + b.unwrap(), 1);
+    days::cancel(&mut conn, clock, drop.day, "Ziek", Actor::System("test"))
+        .await
+        .unwrap();
+    let sender = testkit::FakeEmailSender::new();
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert!(
+        !sender
+            .sent()
+            .iter()
+            .any(|m| m.email.kind == notify::EmailKind::WaitlistNotice)
+    );
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM waitlist")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_shares_pickup_capacity_across_products_at_queue_and_delivery(pool: PgPool) {
+    let shop = shop(pool);
+    let clock = shop.clock.as_ref();
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let links = notify::subscribers::Links::new(PUBLIC_URL);
+    let dutch = Translator::dutch().unwrap();
+    catalog::company::set_waitlist_enabled(&mut conn, true)
+        .await
+        .unwrap();
+    for (name, email) in [
+        ("Desem", "first@example.org"),
+        ("Rogge", "next@example.org"),
+    ] {
+        let bread = product(&mut conn, &Spec { name, ..BREAD }).await;
+        on_range(&mut conn, drop.day, bread, Some(1)).await;
+        sqlx::query(
+            "INSERT INTO waitlist (bake_day_id, product_id, email, created_at, confirmed_at, leave_hash)
+             VALUES ($1, $2, $3, '2026-10-28T11:00:00Z', '2026-10-28T11:05:00Z', convert_to($3, 'UTF8'))")
+            .bind(drop.day.get()).bind(bread.get()).bind(email)
+            .execute(&mut *conn).await.unwrap();
+    }
+    for (slots, expected) in [(1_i32, 1), (1, 0), (2, 1), (1, 0)] {
+        sqlx::query("UPDATE pickup_slot SET max_orders = $1")
+            .bind(slots)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let sender = testkit::FakeEmailSender::new();
+    notify::send_pending(&mut conn, &sender, clock, 10)
+        .await
+        .unwrap();
+    assert_eq!(sender.sent().len(), 1);
+    assert_eq!(sender.sent()[0].email.to, "first@example.org");
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waitlist_turning_off_removes_signups_and_pending_mail_before_switching_on_again(
+    pool: PgPool,
+) {
+    let shop = shop(pool);
+    let clock = shop.clock.as_ref();
+    let mut conn = shop.pool.acquire().await.unwrap();
+    let drop = open_drop(&mut conn, &saturday(None, true)).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    on_range(&mut conn, drop.day, bread, Some(0)).await;
+    let links = notify::subscribers::Links::new(PUBLIC_URL);
+    let dutch = Translator::dutch().unwrap();
+    let company = notify::Company::load(&mut conn).await.unwrap();
+    let composer = notify::Composer::new(&dutch, &company);
+    catalog::company::set_waitlist_enabled(&mut conn, true)
+        .await
+        .unwrap();
+    for email in ["first@example.org", "next@example.org"] {
+        notify::waitlist::subscribe(&mut conn, clock, &composer, &links, drop.day, bread, email)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "UPDATE waitlist SET confirmed_at = created_at, confirm_hash = NULL
+        WHERE email = 'first@example.org'",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    on_range(&mut conn, drop.day, bread, Some(1)).await;
+    assert_eq!(
+        notify::waitlist::tick(&mut conn, clock, &dutch, &links)
+            .await
+            .unwrap(),
+        1
+    );
+    on_range(&mut conn, drop.day, bread, Some(0)).await;
+    let mut other = shop.pool.acquire().await.unwrap();
+    let (a, b) = tokio::join!(
+        notify::waitlist::subscribe(
+            &mut other,
+            clock,
+            &composer,
+            &links,
+            drop.day,
+            bread,
+            "last@example.org"
+        ),
+        catalog::company::set_waitlist_enabled(&mut conn, false)
+    );
+    a.unwrap();
+    b.unwrap();
+    catalog::company::set_waitlist_enabled(&mut conn, true)
+        .await
+        .unwrap();
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM waitlist), (SELECT count(*) FROM email_outbox
+            WHERE kind LIKE 'waitlist_%' AND status = 'pending')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(counts, (0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_sold_out_drop_says_so_in_one_line_and_has_no_basket(pool: PgPool) {
     let shop = shop(pool);
     let mut conn = shop.pool.acquire().await.unwrap();
@@ -3681,6 +4262,22 @@ async fn a_returning_guest_finds_the_form_filled_in_and_can_clear_it(pool: PgPoo
         !String::from_utf8_lossy(&session).contains("Gast"),
         "the session keeps only the order id"
     );
+    let edited = browser
+        .post(
+            &checkout_path(&drop),
+            &[
+                ("naam", "Gast Klant"),
+                ("email", "gast@example.org"),
+                ("telefoon", "06 3333 4444"),
+                ("wijzig", &format!("{}:2", bread.get())),
+            ],
+            false,
+            true,
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK);
+    assert!(edited.body.contains(&dutch("checkout-forget")));
+    assert!(edited.body.contains("value=\"06 3333 4444\""));
 
     let reply = browser.post(&forget, &[], false, true).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
@@ -3911,6 +4508,7 @@ async fn a_payment_created_after_the_hold_ran_out_is_not_handed_out(pool: PgPool
     std::mem::drop(conn);
     let mollie = Arc::new(SlowMollie {
         inner: FakePaymentProvider::new(),
+        slow_methods: false,
         entered: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
@@ -4752,3 +5350,9 @@ async fn slicing_is_switched_in_the_basket_without_javascript(pool: PgPool) {
         checkout.body
     );
 }
+
+#[path = "shop/payment_recovery.rs"]
+mod payment_recovery;
+
+#[path = "shop/buying.rs"]
+mod buying;

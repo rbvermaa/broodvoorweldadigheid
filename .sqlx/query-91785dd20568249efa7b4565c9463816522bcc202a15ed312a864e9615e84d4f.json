@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH instant AS (\n            SELECT timestamptz 'epoch' + $1::bigint * interval '1 microsecond' AS at\n        ), due AS (\n            SELECT p.id, CASE\n                WHEN o.hold_expires_at > i.at AND o.hold_expires_at <= i.at + interval '2 minutes'\n                    THEN i.at + interval '15 seconds'\n                WHEN o.hold_expires_at > i.at THEN i.at + interval '1 minute'\n                WHEN p.received_at > i.at - interval '1 day' THEN i.at + interval '15 minutes'\n                ELSE i.at + interval '1 day'\n            END AS next_at\n            FROM payment p JOIN \"order\" o ON o.id = p.order_id CROSS JOIN instant i\n            WHERE p.status IN ('open', 'pending', 'authorized')\n              AND (p.recheck_at IS NULL OR p.recheck_at <= i.at)\n            ORDER BY (o.hold_expires_at > i.at) DESC, p.recheck_at NULLS FIRST, p.id\n            LIMIT 8 FOR UPDATE OF p SKIP LOCKED\n        )\n        UPDATE payment p SET recheck_at = due.next_at FROM due WHERE p.id = due.id\n        RETURNING p.provider_payment_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider_payment_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment",
+            "name": "provider_payment_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "91785dd20568249efa7b4565c9463816522bcc202a15ed312a864e9615e84d4f"
+}

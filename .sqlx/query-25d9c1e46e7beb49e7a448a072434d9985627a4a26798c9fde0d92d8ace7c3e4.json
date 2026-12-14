@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, (p.up_to - date 'epoch') AS \"day!\", p.amount_cents,\n            a.allocation_id, a.paid_cents, a.refunded_cents\n        FROM prepared_transfer p JOIN prepared_transfer_allocation a ON a.prepared_id = p.id\n        WHERE p.charity_id = $1 ORDER BY a.allocation_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "prepared_transfer",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "day!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "prepared_transfer",
+            "name": "amount_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "allocation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "prepared_transfer_allocation",
+            "name": "allocation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "paid_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "prepared_transfer_allocation",
+            "name": "paid_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "refunded_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "prepared_transfer_allocation",
+            "name": "refunded_cents"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "25d9c1e46e7beb49e7a448a072434d9985627a4a26798c9fde0d92d8ace7c3e4"
+}

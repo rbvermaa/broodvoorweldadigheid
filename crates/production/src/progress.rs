@@ -6,7 +6,7 @@ use sqlx::PgConnection;
 use crate::Error;
 
 /// One product of a bake day: what to bake, what is in a batch and what came out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
     /// Pieces in paid, confirmed and picked-up orders, as on the production list.
     pub ordered: u64,
@@ -16,6 +16,7 @@ pub struct Counts {
     pub in_batches: u64,
     /// Actual pieces of baked batches, wasted ones included.
     pub baked: u64,
+    pub rejected: u64,
 }
 
 impl Counts {
@@ -24,6 +25,22 @@ impl Counts {
     pub const fn to_bake(&self) -> u64 {
         self.ordered + self.extras
     }
+
+    #[must_use]
+    pub const fn usable(&self) -> u64 {
+        self.baked.saturating_sub(self.rejected)
+    }
+
+    #[must_use]
+    pub const fn short_for_orders(&self) -> u64 {
+        self.ordered.saturating_sub(self.usable() + self.in_batches)
+    }
+
+    #[must_use]
+    pub const fn short_for_extras(&self) -> u64 {
+        let spare = (self.usable() + self.in_batches).saturating_sub(self.ordered);
+        self.extras.saturating_sub(spare)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +48,8 @@ pub struct ProductProgress {
     pub product_id: ProductId,
     pub name: String,
     pub counts: Counts,
+    pub collected: u64,
+    pub has_actuals: bool,
 }
 
 fn count(value: i64) -> Result<u64, Error> {
@@ -47,7 +66,8 @@ pub async fn for_day(
 ) -> Result<Vec<ProductProgress>, Error> {
     sqlx::query!(
         r#"WITH ordered AS (
-            SELECT ol.product_id, sum(ol.qty)::bigint AS qty
+            SELECT ol.product_id, sum(ol.qty)::bigint AS qty,
+                sum(ol.qty) FILTER (WHERE o.status = 'picked_up')::bigint AS collected
             FROM "order" o JOIN order_line ol ON ol.order_id = o.id
             WHERE o.bake_day_id = $1 AND o.status IN ('paid', 'confirmed', 'picked_up')
             GROUP BY ol.product_id
@@ -58,14 +78,17 @@ pub async fn for_day(
         ), made AS (
             SELECT bo.product_id,
                 sum(bo.planned_pieces) FILTER (WHERE b.status <> 'baked')::bigint AS in_batches,
-                sum(bo.actual_pieces) FILTER (WHERE b.status = 'baked')::bigint AS baked
+                sum(bo.actual_pieces) FILTER (WHERE b.status = 'baked')::bigint AS baked,
+                sum(bo.waste_pieces) FILTER (WHERE b.status = 'baked')::bigint AS rejected
             FROM batch b JOIN batch_output bo ON bo.batch_id = b.id
             WHERE b.bake_day_id = $1
             GROUP BY bo.product_id
         )
         SELECT p.id, p.name_nl,
             coalesce(o.qty, 0) AS "ordered!", coalesce(e.qty, 0) AS "extras!",
-            coalesce(m.in_batches, 0) AS "in_batches!", coalesce(m.baked, 0) AS "baked!"
+            coalesce(m.in_batches, 0) AS "in_batches!", coalesce(m.baked, 0) AS "baked!",
+            coalesce(m.rejected, 0) AS "rejected!", coalesce(o.collected, 0) AS "collected!",
+            (m.baked IS NOT NULL) AS "has_actuals!"
         FROM product p
         LEFT JOIN ordered o ON o.product_id = p.id
         LEFT JOIN extra e ON e.product_id = p.id
@@ -81,11 +104,14 @@ pub async fn for_day(
         Ok(ProductProgress {
             product_id: ProductId::new(row.id),
             name: row.name_nl,
+            collected: count(row.collected)?,
+            has_actuals: row.has_actuals,
             counts: Counts {
                 ordered: count(row.ordered)?,
                 extras: count(row.extras)?,
                 in_batches: count(row.in_batches)?,
                 baked: count(row.baked)?,
+                rejected: count(row.rejected)?,
             },
         })
     })

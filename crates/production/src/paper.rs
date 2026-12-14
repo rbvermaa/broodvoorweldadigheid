@@ -90,8 +90,10 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
         let mut orders = Vec::with_capacity(slot.orders.len());
         for order in &slot.orders {
             let mut lines = Vec::with_capacity(order.lines.len());
+            let mut warnings = Vec::new();
             for line in &order.lines {
                 lines.push(crate::pickup::line_text(t, line)?);
+                warnings.extend(list.checks.warnings(line.product_id, &line.name, t)?);
             }
             let mut entry = json!({
                 "number": order.number.to_string(),
@@ -106,6 +108,9 @@ pub(crate) fn pickup(list: &PickupList, t: &Translator) -> Result<Value, Error> 
                 "picked_up": order.picked_up,
                 "lines": lines,
             });
+            if !warnings.is_empty() {
+                entry["warnings"] = json!(warnings);
+            }
             if let Some(note) = &order.note {
                 let mut args = FluentArgs::new();
                 args.set("note", note.clone());

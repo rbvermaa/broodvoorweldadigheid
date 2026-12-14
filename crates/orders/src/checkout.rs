@@ -506,6 +506,17 @@ async fn place(
         },
     )
     .await?;
+    if status == OrderStatus::Confirmed
+        && facts.status == BakeDayStatus::Open
+        && facts.cutoff_at.is_some_and(|cutoff| now < cutoff)
+    {
+        let mut stats = tx.begin().await?;
+        if crate::observe_stock(&mut stats, clock, day).await.is_ok() {
+            stats.commit().await?;
+        } else {
+            stats.rollback().await?;
+        }
+    }
     tx.commit().await?;
     Ok(order)
 }
@@ -581,14 +592,28 @@ pub async fn slot_orders(
     slot: PickupSlotId,
     now: Timestamp,
 ) -> Result<i64, Error> {
+    slot_orders_except(conn, slot, now, None).await
+}
+
+/// # Errors
+/// Returns a database error if the occupied pickup places cannot be counted.
+pub async fn slot_orders_except(
+    conn: &mut PgConnection,
+    slot: PickupSlotId,
+    now: Timestamp,
+    replaces: Option<OrderId>,
+) -> Result<i64, Error> {
     Ok(sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM "order"
+        r#"SELECT count(*) AS "count!" FROM "order" o
         WHERE pickup_slot_id = $1
             AND (status IN ('paid', 'confirmed', 'picked_up')
                 OR (status = 'pending_payment'
+                    AND (o.id IS DISTINCT FROM $3 OR EXISTS (
+                        SELECT 1 FROM payment p WHERE p.order_id = o.id AND p.status IN ('paid', 'authorized')))
                     AND hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))"#,
         slot.get(),
         to_micros(now),
+        replaces.map(OrderId::get),
     )
     .fetch_one(conn)
     .await?)

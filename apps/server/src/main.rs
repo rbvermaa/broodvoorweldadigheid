@@ -82,6 +82,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (shutdown, trigger) = Shutdown::on(server::shutdown_signal());
     tokio::spawn(trigger);
+    let recovery = tokio::spawn(server::shop::run_recovery(state.clone(), shutdown.clone()));
     let jobs = tokio::spawn(background::run_jobs(
         state.pool.clone(),
         Arc::clone(&state.clock),
@@ -91,6 +92,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ));
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let served = server::serve(listener, state, shutdown.wait()).await;
+    if let Err(error) = recovery.await {
+        tracing::error!(%error, "payment recovery panicked");
+    }
     if let Err(error) = jobs.await {
         tracing::error!(%error, "jobs runner panicked");
     }

@@ -100,8 +100,9 @@ Questions about the spec. The spec is only changed when the owner asks.
   database, so the sales report takes them off on the day of the sale; a late refund
   changes a period that may already be in a BTW return. Store Mollie's refund date and
   count refunds on that day instead?
-- [ ] **On-account orders on charity drops.** Do they create a donation allocation
-  (F4b says they pay the suggested price), and when: at confirmation or once invoiced?
+- [x] **On-account orders on charity drops.** Confirmation shows a pending contribution.
+  The owner records the full invoice payment and each charity order then creates its
+  allocation. The bakery records bank refunds separately (F4b, F11a–c, ADR 0079).
 - [x] **Confirmation email for orders on account.** F9 sends an order confirmation, but order
   emails go out on payment (ADR 0022) and orders on account have none (ADR 0032). Send one
   when staff place the order, to the contact email or the invoice email?

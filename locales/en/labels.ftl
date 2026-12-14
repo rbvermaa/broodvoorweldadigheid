@@ -1,5 +1,10 @@
 # Back office: the company address for labels
-settings-address-title = Address on labels
+settings-address-title = Bakery details
+settings-customer-options = Customer options
+settings-pickup-changes = Let signed-in customers change pickup slots before the order deadline
+settings-waitlist = Offer one-off email alerts for sold-out bread
+settings-kvk = KvK number
+settings-kvk-invalid = Enter the eight digits of your KvK number.
 settings-address = Address
 settings-address-hint = Street, postcode and town on one line. Without an address you can’t make labels.
 # $max: 200

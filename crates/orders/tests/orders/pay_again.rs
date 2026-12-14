@@ -212,6 +212,36 @@ async fn a_late_report_of_the_failed_first_payment_changes_nothing(
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_stale_lookup_cannot_reopen_a_settling_payment(mut conn: PoolConnection<Postgres>) {
+    use PaymentStatus::{Authorized, Open, Pending};
+
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let order = order_as_guest(&mut conn, &clock, &shop, &[(bread, 1, None)])
+        .await
+        .unwrap();
+    start(&mut conn, &clock, order.id, "tr_1").await;
+    clock.advance(OPEN_GRACE);
+
+    for current in [Pending, Authorized] {
+        assert!(report(&mut conn, &clock, order.id, "tr_1", current).await);
+        assert!(!report(&mut conn, &clock, order.id, "tr_1", Open).await);
+        assert!(!report(&mut conn, &clock, order.id, "tr_1", Pending).await);
+        let states = payments_of(&mut conn, order.id).await.unwrap();
+        assert_eq!(states[0].status, current);
+        assert_eq!(
+            refused(next_payment(&mut conn, &clock, order.id).await),
+            Unpayable::Settling
+        );
+    }
+    assert!(report(&mut conn, &clock, order.id, "tr_1", PaymentStatus::Failed).await);
+    let retry = next_payment(&mut conn, &clock, order.id).await.unwrap();
+    assert_eq!(retry.attempt, 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn no_retry_after_the_hold_nor_while_a_payment_is_in_progress_nor_past_the_limit(
     mut conn: PoolConnection<Postgres>,
 ) {

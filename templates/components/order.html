@@ -15,6 +15,10 @@
 <p class="cart-total"><span>{{ layout.t("order-total")? }}</span>{% call p::price(cents) %}{% endcall %}</p>
 {% endmacro %}
 
+{% macro edit_line(action, id, qty, label, product) %}
+<button type="submit" class="button button-secondary button-small" form="afrekenen" formaction="{{ action }}" name="wijzig" value="{{ id }}:{{ qty }}"><span class="button-label">{{ label }}{% if !product.is_empty() %}<span class="visually-hidden"> {{ product }}</span>{% endif %}</span></button>
+{% endmacro %}
+
 {# giving: the amount raised as one dark green block; `note` is the small line under it,
    empty for none. #}
 {% macro giving(label, amount, note = "") %}

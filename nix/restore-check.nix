@@ -22,6 +22,8 @@ pkgs.runCommand "restore-check"
     INSERT INTO loaves VALUES (1, 'sourdough'), (2, 'spelt'), (3, 'rye');
     CREATE TABLE backup_sentinel (value text NOT NULL);
     INSERT INTO backup_sentinel VALUES ('restore-check-sentinel');
+    CREATE TABLE photo_fixture (small bytea NOT NULL, large bytea NOT NULL);
+    INSERT INTO photo_fixture VALUES (decode('ffd800ffd9', 'hex'), decode('ffd80100ffd9', 'hex'));
     SQL
 
     work="$TMPDIR/work"

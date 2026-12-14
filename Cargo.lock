@@ -3967,6 +3967,7 @@ dependencies = [
  "db",
  "domain",
  "i18n",
+ "image",
  "insta",
  "jiff",
  "jobs",

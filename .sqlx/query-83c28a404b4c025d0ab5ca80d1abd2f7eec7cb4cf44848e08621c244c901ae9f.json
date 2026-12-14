@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM waitlist_dispatch d USING email_outbox e\n        WHERE e.id = d.notice_id AND (e.status = 'failed'\n            OR e.sent_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83c28a404b4c025d0ab5ca80d1abd2f7eec7cb4cf44848e08621c244c901ae9f"
+}

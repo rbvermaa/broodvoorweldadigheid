@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO charity_invoice_refund (order_id, invoice_id, amount_cents, recorded_at, recorded_by)\n        SELECT o.id, r.invoice_id, o.total_cents,\n            timestamptz 'epoch' + $3::bigint * interval '1 microsecond', $4\n        FROM \"order\" o JOIN charity_invoice_receipt r ON r.invoice_id = o.manual_invoice_id\n        JOIN donation_allocation a ON a.order_id = o.id\n        WHERE o.id = $1 AND o.customer_id = $2 AND o.total_cents > 0\n        FOR UPDATE OF o\n        ON CONFLICT (order_id) DO NOTHING RETURNING amount_cents, invoice_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amount_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "charity_invoice_refund",
+            "name": "amount_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "invoice_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "charity_invoice_refund",
+            "name": "invoice_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "417f04fb20cbd638a5522ac251646d000fefdf512686f686a37a7c384df1d359"
+}

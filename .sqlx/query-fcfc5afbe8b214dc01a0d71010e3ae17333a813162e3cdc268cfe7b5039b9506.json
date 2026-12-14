@@ -1,0 +1,63 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH items AS (\n            SELECT bake_day_id, product_id FROM bake_day_product\n            UNION SELECT bake_day_id, product_id FROM production_extra\n            UNION SELECT b.bake_day_id, o.product_id FROM batch b JOIN batch_output o ON o.batch_id = b.id\n        ), last_drop AS (\n            SELECT DISTINCT ON (i.product_id) i.product_id, d.id, d.date\n            FROM items i JOIN bake_day d ON d.id = i.bake_day_id\n            JOIN bake_day target ON target.id = $1 AND target.date > d.date\n                AND target.online_ordering = d.online_ordering\n            WHERE d.status = 'done' AND i.product_id IN (SELECT product_id FROM items WHERE bake_day_id = $1)\n            ORDER BY i.product_id, d.date DESC, d.id DESC\n        )\n        SELECT l.date - date 'epoch' AS \"date!\", p.name_nl,\n            coalesce((SELECT sum(ol.qty) FROM order_line ol JOIN \"order\" o ON o.id = ol.order_id\n                WHERE o.bake_day_id = l.id AND ol.product_id = l.product_id\n                  AND o.status IN ('paid', 'confirmed', 'picked_up')), 0)::bigint AS \"ordered!\",\n            coalesce((SELECT sum(e.qty) FROM production_extra e\n                WHERE e.bake_day_id = l.id AND e.product_id = l.product_id), 0)::bigint AS \"extras!\",\n            sum(bo.actual_pieces)::bigint AS \"baked?\", sum(bo.waste_pieces)::bigint AS \"waste?\"\n        FROM last_drop l JOIN product p ON p.id = l.product_id\n        LEFT JOIN batch b ON b.bake_day_id = l.id AND b.status = 'baked'\n        LEFT JOIN batch_output bo ON bo.batch_id = b.id AND bo.product_id = l.product_id\n        GROUP BY l.id, l.product_id, l.date, p.name_nl ORDER BY lower(p.name_nl), l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "date!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name_nl",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product",
+            "name": "name_nl"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ordered!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "extras!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "baked?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "waste?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fcfc5afbe8b214dc01a0d71010e3ae17333a813162e3cdc268cfe7b5039b9506"
+}

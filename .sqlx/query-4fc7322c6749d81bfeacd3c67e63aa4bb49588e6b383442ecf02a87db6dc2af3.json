@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id FROM \"order\" o\n        WHERE o.status = 'pending_payment' AND o.channel = 'web' AND o.payment_mode = 'online'\n          AND o.created_at <= timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n          AND o.hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n          AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = o.id)\n        ORDER BY o.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4fc7322c6749d81bfeacd3c67e63aa4bb49588e6b383442ecf02a87db6dc2af3"
+}

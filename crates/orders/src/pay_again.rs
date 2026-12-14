@@ -1,7 +1,7 @@
 //! Paying an unpaid order again from its status page (F5, ADR 0074).
 
 use bakedays::days;
-use domain::{Clock, OrderId, PaymentStatus};
+use domain::{Clock, OrderId, PaymentMethod, PaymentStatus};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{Acquire, PgConnection};
 
@@ -44,6 +44,68 @@ pub struct NextPayment {
 }
 
 impl NextPayment {
+    /// The provider must receive identical parameters when a create answer is lost.
+    ///
+    /// # Errors
+    /// A database error, invalid attempt or an unrecognised stored method.
+    pub async fn request_methods(
+        &self,
+        conn: &mut PgConnection,
+        order: OrderId,
+        methods: &[PaymentMethod],
+    ) -> Result<(Vec<PaymentMethod>, i32), Error> {
+        let names = methods
+            .iter()
+            .map(|m| m.as_str().to_owned())
+            .collect::<Vec<_>>();
+        let stored = sqlx::query!(
+            "INSERT INTO payment_request (order_id, attempt, methods) VALUES ($1, $2, $3)
+             ON CONFLICT (order_id, attempt) DO UPDATE SET
+               methods = CASE WHEN payment_request.rejected THEN EXCLUDED.methods ELSE payment_request.methods END,
+               revision = payment_request.revision + payment_request.rejected::integer,
+               rejected = false
+             RETURNING methods, revision",
+            order.get(),
+            i32::try_from(self.attempt).map_err(|_| Error::Invalid("attempt"))?,
+            &names
+        )
+        .fetch_one(conn)
+        .await?;
+        let methods = stored
+            .methods
+            .into_iter()
+            .map(|name| {
+                PaymentMethod::ALL
+                    .into_iter()
+                    .find(|method| method.as_str() == name)
+                    .ok_or_else(|| Error::Corrupt("payment method".to_owned()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((methods, stored.revision))
+    }
+
+    /// Marks only the rejected request so a delayed rejection cannot invalidate a retry.
+    ///
+    /// # Errors
+    /// A database error or invalid attempt.
+    pub async fn reject_request(
+        &self,
+        conn: &mut PgConnection,
+        order: OrderId,
+        revision: i32,
+    ) -> Result<(), Error> {
+        sqlx::query!(
+            "UPDATE payment_request SET rejected = true
+             WHERE order_id = $1 AND attempt = $2 AND revision = $3",
+            order.get(),
+            i32::try_from(self.attempt).map_err(|_| Error::Invalid("attempt"))?,
+            revision
+        )
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     /// The provider's idempotency key. The same attempt gets the same key, so a create
     /// retried after a lost answer, or two presses at once, start one payment.
     #[must_use]

@@ -182,6 +182,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     (
         "business.rs",
+        "/staff/business-accounts/{id}/payments",
+        "settle",
+        Action,
+    ),
+    (
+        "business.rs",
         "/staff/business-accounts/{id}/order",
         "place_order",
         Action,
@@ -254,6 +260,15 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "instagram.rs",
         "/staff/bake-days/{id}/instagram",
         "write",
+        Hub,
+    ),
+    ("drop_summary.rs", "PATH", "save", Hub),
+    ("drop_summary.rs", "FINISH", "finish", Hub),
+    ("operations.rs", "/staff/operations/mail/{id}", "retry", Hub),
+    (
+        "operations.rs",
+        "/staff/operations/payment/{id}",
+        "recheck",
         Hub,
     ),
     ("journal.rs", "DAY_ROUTE", "add_note", Hub),
@@ -336,6 +351,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         "record",
         Hub,
     ),
+    (
+        "reports.rs",
+        "/staff/reports/donations/{id}/publish",
+        "publish",
+        Hub,
+    ),
     ("polls.rs", "/staff/polls/new", "create", Detail),
     (
         "polls.rs",
@@ -357,6 +378,25 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
         Autosave,
     ),
     ("products.rs", "/staff/products/new", "create", Detail),
+    (
+        "products/photos.rs",
+        "/staff/products/{id}/notes",
+        "notes",
+        Hub,
+    ),
+    (
+        "products/photos.rs",
+        "/staff/products/{id}/photos/{kind}",
+        "upload",
+        Hub,
+    ),
+    (
+        "products/photos.rs",
+        "/staff/products/{id}/photos/{kind}/remove",
+        "remove",
+        Hub,
+    ),
+    ("quick_search.rs", "PATH", "private_search", Action),
     (
         "products.rs",
         "/staff/products/{id}/veld/{field}",

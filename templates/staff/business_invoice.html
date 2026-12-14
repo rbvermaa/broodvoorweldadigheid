@@ -1,5 +1,6 @@
 {% extends "staff/layout.html" %}
 {% import "components/button.html" as b %}
+{% import "components/dialog.html" as d %}
 {% import "components/feedback.html" as fb %}
 {% import "components/field.html" as f %}
 {% import "components/layout.html" as l %}
@@ -42,5 +43,30 @@
 <h2>{{ layout.t("b2b-invoices")? }}</h2>
 {% if invoices.rows.is_empty() %}<p>{{ layout.t("b2b-invoices-none")? }}</p>{% else %}
 {% call tb::table(invoices) %}{% endcall %}
+{% endif %}
+{% if !gifts.is_empty() %}
+<h2>{{ layout.t("b2b-charity")? }}</h2>
+{% for gift in gifts %}
+<p><a href="/staff/orders/{{ gift.order }}">{{ gift.description }}</a> · {{ gift.status }}</p>
+{% if !gift.refund.is_empty() %}
+{% call b::button(layout.t("b2b-charity-refund")?, variant = "secondary", opens = gift.dialog) %}{% endcall %}
+{% let action = format!("{}/payments", self.back) %}
+{% call d::confirm_dialog(gift.dialog, layout.t("b2b-charity-refund")?, gift.refund, layout.t("b2b-charity-refund")?, action) %}
+<input type="hidden" name="refund" value="{{ gift.order }}">
+{% endcall %}
+{% endif %}
+{% endfor %}
+{% if !payments.is_empty() %}
+<p>{{ layout.t("b2b-charity-details")? }}</p>
+<form method="post" action="{{ back }}/payments">
+{% call s::csrf() %}{% endcall %}
+{% call l::form_grid() %}
+{% call f::select("invoice", layout.t("b2b-invoice-number")?, payments, required = true) %}{% endcall %}
+{% call f::field("money", "amount", layout.t("reports-amount")?, required = true) %}{% endcall %}
+{% call f::field("date", "paid_on", layout.t("b2b-charity-received")?, value = today, required = true) %}{% endcall %}
+{% call b::button(layout.t("b2b-charity-record")?, kind = "submit") %}{% endcall %}
+{% endcall %}
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

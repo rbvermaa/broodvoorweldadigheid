@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name AS \"charity?\", f.order_id IS NOT NULL AS \"refunded!\"\n        FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        LEFT JOIN charity c ON c.id = d.charity_id\n        LEFT JOIN charity_invoice_refund f ON f.order_id = o.id\n        WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "charity?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "charity",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "refunded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "ce73e81a43eb7e2fccf0279f38c60d05361a8044bfbd5efbb95b18a44c9d8b81"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE waitlist SET confirm_hash = NULL,\n            confirmed_at = timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n        WHERE confirm_hash = $1 AND created_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'\n            AND EXISTS (SELECT FROM email_outbox e WHERE e.id = waitlist.confirmation_id\n                AND e.expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond')\n            AND waitlist_stock(bake_day_id, product_id,\n                timestamptz 'epoch' + $2::bigint * interval '1 microsecond') IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ce49fc976df612e67ffd6dba42e900bad000da5a95fce819a06875145eb2aee4"
+}

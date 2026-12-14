@@ -42,6 +42,98 @@ async fn business(conn: &mut PgConnection, email: &str, on_account_allowed: bool
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn draft_orders_do_not_start_the_public_sellout_clock(mut conn: PoolConnection<Postgres>) {
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    bakedays::range::set_product(
+        &mut conn,
+        shop.day.id,
+        &bakedays::BakeDayProduct {
+            product_id: bread,
+            max_qty: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    business(&mut conn, "inkoop@dehoek.example", true).await;
+    let basket = cart(&shop, &[(bread, 1, None)]);
+    checkout_on_account(&mut conn, &clock, &basket, &company(), shop.slot, BAKER)
+        .await
+        .unwrap();
+    let metrics = orders::checkout_metrics(&mut conn, &clock, shop.day.id)
+        .await
+        .unwrap();
+    assert_eq!(metrics.sold_out_at, None);
+    on_range(&mut conn, &shop, bread, Some(2)).await;
+    clock.set(ts("2026-10-28T13:00:00Z"));
+    checkout_on_account(&mut conn, &clock, &basket, &company(), shop.slot, BAKER)
+        .await
+        .unwrap();
+    let metrics = orders::checkout_metrics(&mut conn, &clock, shop.day.id)
+        .await
+        .unwrap();
+    assert_eq!(metrics.sold_out_at, Some(ts("2026-10-28T13:00:00Z")));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failed_stock_observation_keeps_the_business_order(mut conn: PoolConnection<Postgres>) {
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, Some(1)).await;
+    business(&mut conn, "inkoop@dehoek.example", true).await;
+    sqlx::query("ALTER TABLE checkout_stats ADD CHECK (sold_out_at IS NULL)")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let order = checkout_on_account(
+        &mut conn,
+        &clock,
+        &cart(&shop, &[(bread, 1, None)]),
+        &company(),
+        shop.slot,
+        BAKER,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        orders::order::get(&mut conn, order.id)
+            .await
+            .unwrap()
+            .status,
+        OrderStatus::Confirmed
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn confirmed_on_account_order_records_sellout_without_a_web_checkout(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, Some(1)).await;
+    business(&mut conn, "inkoop@dehoek.example", true).await;
+    checkout_on_account(
+        &mut conn,
+        &clock,
+        &cart(&shop, &[(bread, 1, None)]),
+        &company(),
+        shop.slot,
+        BAKER,
+    )
+    .await
+    .unwrap();
+    let metrics = orders::checkout_metrics(&mut conn, &clock, shop.day.id)
+        .await
+        .unwrap();
+    assert_eq!(metrics.sold_out_at, Some(ts("2026-10-28T12:00:00Z")));
+    assert_eq!(metrics.held_out_at, None);
+    assert_eq!((metrics.orders, metrics.paid_orders), (0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn staff_order_on_account_is_confirmed_at_the_suggested_price(
     mut conn: PoolConnection<Postgres>,
 ) {
@@ -88,6 +180,12 @@ async fn staff_order_on_account_is_confirmed_at_the_suggested_price(
     );
     assert_eq!(order.total, Money::from_cents(1950));
     assert!(allocations(&mut conn, order.id).await.unwrap().is_empty());
+    assert!(
+        orders::privacy::contributions(&mut conn, customer)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let history = audit::history(&mut conn, "order", order.id.get())
         .await
         .unwrap();

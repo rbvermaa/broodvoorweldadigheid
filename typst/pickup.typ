@@ -43,6 +43,9 @@
           },
           {
             let items = o.lines
+            if "warnings" in o {
+              for warning in o.warnings { items.push(strong(warning)) }
+            }
             if "note" in o { items.push(emph(o.note)) }
             stack(spacing: 4pt, ..items)
           },

@@ -13,6 +13,9 @@ use sqlx::{Acquire, PgConnection};
 use crate::facts::{self, AllocationStatus, DonationFact};
 use crate::{Error, Period};
 
+mod preparation;
+pub use preparation::{Attention, Prepared, attention, discard, prepare, prepared};
+
 /// One allocation's share of a transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Settlement {
@@ -164,8 +167,8 @@ pub struct CharityTransfer {
 /// transferred and never changes again.
 ///
 /// # Errors
-/// [`Error::NotFound`] for an unknown charity; [`Error::Invalid`] for an empty bank
-/// reference; [`Error::NothingToTransfer`] when nothing positive is due;
+/// [`Error::NotFound`] for an unknown charity. [`Error::Invalid`] for an empty bank
+/// reference or a future payment. [`Error::NothingToTransfer`] when nothing positive is due.
 /// [`Error::AmountMismatch`] with the amount due; [`Error::Db`].
 pub async fn record_transfer(
     conn: &mut PgConnection,
@@ -173,26 +176,51 @@ pub async fn record_transfer(
     actor: Actor,
     transfer: &NewTransfer,
 ) -> Result<CharityTransfer, Error> {
+    record(conn, clock, actor, transfer, None).await
+}
+
+/// Records a prepared amount already sent through the bank. Confirm any changes explicitly.
+///
+/// # Errors
+/// Rejects a missing, replaced or changed preparation and invalid transfer details.
+pub async fn record_prepared(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    actor: Actor,
+    transfer: &NewTransfer,
+    id: i64,
+    sent_before_change: bool,
+) -> Result<CharityTransfer, Error> {
+    record(conn, clock, actor, transfer, Some((id, sent_before_change))).await
+}
+
+async fn record(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    actor: Actor,
+    transfer: &NewTransfer,
+    draft: Option<(i64, bool)>,
+) -> Result<CharityTransfer, Error> {
+    if transfer.transferred_on > crate::period::local_date(clock.now()) {
+        return Err(Error::Invalid("transfer date"));
+    }
     let bank_reference = transfer.bank_reference.trim().to_owned();
     if bank_reference.is_empty() {
         return Err(Error::Invalid("bank reference"));
     }
     let mut tx = conn.begin().await?;
-    sqlx::query_scalar!(
-        "SELECT id FROM charity WHERE id = $1 FOR NO KEY UPDATE",
-        transfer.charity.get()
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(Error::NotFound)?;
-    sqlx::query_scalar!(
-        "SELECT id FROM donation_allocation WHERE charity_id = $1 ORDER BY id FOR UPDATE",
-        transfer.charity.get()
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let facts = facts::donations(&mut tx, None, Some(transfer.up_to)).await?;
-    let due_now = settlements(&facts, transfer.charity, transfer.up_to)?;
+    preparation::lock(&mut tx, transfer.charity).await?;
+    let active = prepared(&mut tx, transfer.charity).await?;
+    let due_now = match (active, draft) {
+        (None, None) => preparation::current(&mut tx, transfer.charity, transfer.up_to).await?,
+        (Some(p), Some((id, sent)))
+            if p.id == id && p.up_to == transfer.up_to && (!p.changed || sent) =>
+        {
+            preparation::remove(&mut tx, transfer.charity, id).await?;
+            p.items
+        }
+        _ => return Err(Error::InUse),
+    };
     let due = total(&due_now)?;
     if due <= Money::ZERO {
         return Err(Error::NothingToTransfer { due });
@@ -251,6 +279,8 @@ pub async fn record_transfer(
                 "transferred_on": transfer.transferred_on.to_string(),
                 "bank_reference": bank_reference,
                 "allocations": allocations,
+                "preparation": draft.map(|(id, _)| id),
+                "sent_before_change": draft.is_some_and(|(_, sent)| sent),
             })),
             actor,
             at: now,

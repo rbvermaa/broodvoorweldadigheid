@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(sum(greatest(0, coalesce(s.max_orders, 2147483647)\n            - (SELECT count(*) FROM \"order\" o WHERE o.pickup_slot_id = s.id\n                AND (o.status IN ('paid', 'confirmed', 'picked_up')\n                    OR (o.status = 'pending_payment' AND o.hold_expires_at >\n                        timestamptz 'epoch' + $2::bigint * interval '1 microsecond'))))), 0)::bigint\n            - (SELECT count(*) FROM waitlist_dispatch w JOIN email_outbox e ON w.notice_id = e.id\n                WHERE w.bake_day_id = $1 AND (\n                    (e.status = 'pending' AND ($3::bigint IS NULL OR w.notice_id < $3))\n                    OR e.sent_at > timestamptz 'epoch' + $4::bigint * interval '1 microsecond'))\n                AS \"free!\"\n        FROM pickup_slot s WHERE s.bake_day_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "free!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "684c0a2893ef612a8a820869290f24c5ec765d3a7c7faed4fbcba714f33f8d5e"
+}

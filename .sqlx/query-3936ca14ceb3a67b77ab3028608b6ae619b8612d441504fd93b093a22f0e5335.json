@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT order_id AS \"order_id!\", SUM(refunded)::bigint AS \"refunded!\",\n            COALESCE(SUM(fee_cents), 0)::bigint AS \"fees!\",\n            COUNT(*) FILTER (WHERE fee_cents IS NULL) AS \"fees_missing!\"\n        FROM (\n            SELECT order_id, CASE WHEN refund_due THEN 0 ELSE payment_refunded_cents(id) END AS refunded,\n                fee_cents FROM payment WHERE order_id = ANY($1) AND status = 'paid'\n            UNION ALL\n            SELECT order_id, amount_cents, 0 FROM charity_invoice_refund WHERE order_id = ANY($1)\n        ) amounts\n        GROUP BY order_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "refunded!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "fees!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "fees_missing!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3936ca14ceb3a67b77ab3028608b6ae619b8612d441504fd93b093a22f0e5335"
+}

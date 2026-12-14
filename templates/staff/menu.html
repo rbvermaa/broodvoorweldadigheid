@@ -9,6 +9,7 @@
 <nav aria-label="{{ more }}">
 <ul class="staff-more">
 {% for entry in layout.staff_more() -%}
+{% if !entry.group.is_empty() %}<li><strong>{{ layout.t(entry.group)? }}</strong></li>{% endif %}
 <li><a class="staff-more-link" href="{{ entry.path }}">{{ layout.icon(entry.icon)? }}<span>{{ layout.t(entry.label)? }}</span></a></li>
 {% endfor -%}
 <li><a class="staff-more-link" href="/staff/zoeken">{{ layout.icon("search")? }}<span>{{ layout.t("quick-search-open")? }}</span></a></li>

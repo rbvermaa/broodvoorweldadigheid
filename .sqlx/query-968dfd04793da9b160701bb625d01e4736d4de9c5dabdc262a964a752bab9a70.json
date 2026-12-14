@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT waitlist_enabled FROM company WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waitlist_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "waitlist_enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "968dfd04793da9b160701bb625d01e4736d4de9c5dabdc262a964a752bab9a70"
+}

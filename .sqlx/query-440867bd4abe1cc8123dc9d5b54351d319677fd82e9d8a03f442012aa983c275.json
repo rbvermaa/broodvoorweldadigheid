@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(SELECT FROM batch WHERE bake_day_id = $1 AND status <> 'baked') AS \"busy!\",\n                EXISTS(SELECT FROM \"order\" WHERE bake_day_id = $1 AND status = 'pending_payment'\n                    AND hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond') AS \"paying!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "busy!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "paying!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "440867bd4abe1cc8123dc9d5b54351d319677fd82e9d8a03f442012aa983c275"
+}

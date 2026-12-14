@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use sqlx::Connection;
 
 #[derive(Debug, Parser)]
 #[command(name = "cli", about = "Brood voor Weldadigheid maintenance tasks")]
@@ -527,6 +528,17 @@ async fn execute_backup(command: BackupCommand, now: jiff::Timestamp) -> Result<
                 run_id,
             })
             .await?;
+            let mut connection = sqlx::PgConnection::connect(&args.database_url).await?;
+            if sqlx::query_scalar!(
+                r#"SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('company')
+                   AND attname = 'last_backup_at' AND NOT attisdropped) AS "available!""#
+            )
+            .fetch_one(&mut connection)
+            .await?
+            {
+                sqlx::query!("UPDATE company SET last_backup_at = GREATEST(last_backup_at, timestamptz 'epoch' + $1::bigint * interval '1 microsecond')", db::time::to_micros(now))
+                    .execute(&mut connection).await?;
+            }
             println!(
                 "backup run-{run_id} stored in {} repositories",
                 args.repos.len()

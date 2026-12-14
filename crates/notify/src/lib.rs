@@ -11,12 +11,13 @@ pub mod staff;
 pub mod style;
 pub mod subscribers;
 mod token;
+pub mod waitlist;
 
 pub use compose::{
     Company, ComposeError, Composer, ContactMessage, Donation, DonationMoved, DropAlert,
     DropAlertKind, DropMail, DropNews, Item, LoginLink, MenuLine, OnAccountConfirmation,
-    OrderCancelled, OrderConfirmation, OrderLine, PasskeyChange, PasskeyChanged, Pickup,
-    PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice, SickDayCancelled,
+    OnAccountDonation, OrderCancelled, OrderConfirmation, OrderLine, PasskeyChange, PasskeyChanged,
+    Pickup, PickupMoved, PickupReminder, Recipient, RefundDone, RefundDueNotice, SickDayCancelled,
     SubscriptionConfirmation, VoteConfirmation, is_address, test_message,
 };
 pub use content::RenderError;

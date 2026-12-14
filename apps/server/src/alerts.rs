@@ -23,6 +23,8 @@ use crate::pages::{self, Layout};
 use crate::state::AppState;
 use crate::{csrf, rate_limit};
 
+mod waitlist;
+
 /// Sign-ups: a burst of 5, then one every 12 seconds per client (spec, Security).
 pub const SUBSCRIBE_PERIOD: Duration = Duration::from_secs(12);
 pub const SUBSCRIBE_BURST: u32 = 5;
@@ -108,6 +110,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .route("/meldingen", get(form))
         .route("/meldingen/bevestig/{token}", get(confirm))
         .route("/meldingen/afmelden/{token}", get(unsubscribe_page))
+        .merge(waitlist::routes(state))
         .merge(subscribe)
 }
 

@@ -82,6 +82,7 @@ impl FromRequestParts<AppState> for Staff {
         match staff_session::current(state, &session).await {
             Ok(Some(staff)) => {
                 pages::note_staff_role(staff.role);
+                pages::staff_token(csrf::token(&session).await.map_err(|_| server_error())?);
                 Ok(Self(staff))
             }
             Ok(None) => Err(to_login(&parts.headers)),

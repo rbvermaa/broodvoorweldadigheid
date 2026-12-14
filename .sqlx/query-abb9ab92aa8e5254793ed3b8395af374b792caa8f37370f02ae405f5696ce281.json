@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH assigned AS (\n                UPDATE waitlist SET notice_id = $2 WHERE id = $1\n                RETURNING notice_id, bake_day_id, product_id\n            )\n            INSERT INTO waitlist_dispatch (notice_id, bake_day_id, product_id)\n            SELECT notice_id, bake_day_id, product_id FROM assigned WHERE notice_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abb9ab92aa8e5254793ed3b8395af374b792caa8f37370f02ae405f5696ce281"
+}

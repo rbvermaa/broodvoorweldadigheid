@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO checkout_stats (bake_day_id, submissions) VALUES ($1, 1)\n         ON CONFLICT (bake_day_id) DO UPDATE SET submissions = checkout_stats.submissions + 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "922d8b88136f98e3cd4698e647a7ff2d5e1397b3cc9d74df06ea017734f56422"
+}

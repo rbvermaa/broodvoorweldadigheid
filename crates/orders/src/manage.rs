@@ -1,9 +1,11 @@
 //! Back-office order management (F6): the order list of a bake day, moving the
 //! ophaalmoment, marking picked up and cancelling. Every change writes an audit entry
-//! with the staff member as actor, in the same transaction.
+//! with the staff member or customer as actor, in the same transaction.
 
-use db::time::from_micros;
-use domain::{BakeDayId, Clock, Money, OrderId, PickupLocationId, PickupSlotId, StaffUserId};
+use db::time::{from_micros, to_micros};
+use domain::{
+    BakeDayId, Clock, CustomerId, Money, OrderId, PickupLocationId, PickupSlotId, StaffUserId,
+};
 use jiff::Timestamp;
 use sqlx::{Acquire, PgConnection};
 
@@ -13,6 +15,46 @@ use crate::checkout::{ensure_slot_room, lock_day, lock_slot};
 use crate::holds;
 use crate::order::{self, CancelReason, Order, OrderStatus};
 use crate::payment::{Payment, PaymentRow, payment_from_row};
+
+/// # Errors
+/// A database error while looking up an exact order number or permitted address.
+pub async fn lookup(
+    conn: &mut PgConnection,
+    query: &str,
+    allow_email: bool,
+) -> Result<Vec<(OrderId, order::OrderNumber)>, Error> {
+    let number = query
+        .split_once('-')
+        .and_then(|(y, s)| Some((y.parse::<i16>().ok()?, s.parse::<i32>().ok()?)));
+    let email = (allow_email && query.contains('@')).then(|| query.to_lowercase());
+    if number.is_none() && email.is_none() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query!(
+        r#"SELECT o.id, o.number_year, o.number_seq FROM "order" o
+        JOIN customer c ON o.customer_id=c.id
+        WHERE (o.number_year=$1 AND o.number_seq=$2)
+           OR (c.erased_at IS NULL AND c.email=$3)
+        ORDER BY o.number_year DESC, o.number_seq DESC LIMIT 8"#,
+        number.map(|n| n.0),
+        number.map(|n| n.1),
+        email
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                OrderId::new(r.id),
+                order::OrderNumber {
+                    year: r.number_year,
+                    seq: r.number_seq,
+                },
+            )
+        })
+        .collect())
+}
 
 /// Which orders of a bake day to list; `None` means any.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -176,59 +218,203 @@ pub async fn move_pickup(
     slot: PickupSlotId,
     staff: StaffUserId,
 ) -> Result<Order, Error> {
+    move_pickup_if_changed(conn, clock, id, slot, staff)
+        .await
+        .map(|(order, _)| order)
+}
+
+/// Returns the order and whether its slot changed while locked.
+///
+/// # Errors
+/// See [`move_pickup`].
+pub async fn move_pickup_if_changed(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: OrderId,
+    slot: PickupSlotId,
+    staff: StaffUserId,
+) -> Result<(Order, bool), Error> {
+    relocate(conn, clock, id, slot, Actor::Staff(staff)).await
+}
+
+/// Returns whether the slot changed. Queue the new pickup time in the same transaction.
+///
+/// # Errors
+/// An unavailable order, a closed deadline, a full or invalid slot, or a database error.
+pub async fn change_own_pickup(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: OrderId,
+    slot: PickupSlotId,
+    customer: CustomerId,
+) -> Result<bool, Error> {
+    relocate(conn, clock, id, slot, Actor::Customer(customer))
+        .await
+        .map(|(_, changed)| changed)
+}
+
+async fn relocate(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: OrderId,
+    slot: PickupSlotId,
+    actor: Actor,
+) -> Result<(Order, bool), Error> {
     let mut tx = conn.begin().await?;
-    let day = day_of(&mut tx, id).await?;
-    let facts = lock_day(&mut tx, day).await?;
-    let current = order::get(&mut tx, id).await?;
+    let result = relocate_locked(&mut tx, clock, id, slot, actor).await;
+    if result.is_ok() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    result
+}
+
+async fn relocate_locked(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    id: OrderId,
+    slot: PickupSlotId,
+    actor: Actor,
+) -> Result<(Order, bool), Error> {
+    let day = day_of(conn, id).await?;
+    let facts = lock_day(conn, day).await?;
+    let current = order::get(conn, id).await?;
+    if let Actor::Customer(customer) = actor
+        && (current.customer_id != customer
+            || current.customer_erased
+            || current.payment_mode != crate::PaymentMode::Online
+            || current.channel != crate::Channel::Web
+            || !sqlx::query_scalar!("SELECT pickup_changes FROM company FOR SHARE")
+                .fetch_one(&mut *conn)
+                .await?)
+    {
+        return Err(Error::NotFound);
+    }
     let mut slots = vec![current.pickup_slot_id, slot];
     slots.sort_unstable();
     slots.dedup();
     let mut max_orders = None;
     for s in slots {
-        let max = lock_slot(&mut tx, day, s).await?;
+        let max = lock_slot(conn, day, s).await?;
         if s == slot {
             max_orders = max;
         }
     }
-    let before = lock_order(&mut tx, id).await?;
+    let before = lock_order(conn, id).await?;
     if facts.status.is_final() {
         return Err(Error::DayFinal);
     }
     if !awaits_pickup(before.status) {
         return Err(Error::WrongStatus(before.status));
     }
-    if invoiced(&mut tx, id).await? {
+    if invoiced(conn, id).await? {
         return Err(Error::Invoiced);
     }
-    if before.pickup_slot_id == slot {
-        tx.commit().await?;
-        return Ok(before);
-    }
     let now = clock.now();
-    ensure_slot_room(&mut tx, slot, max_orders, now, Some(id)).await?;
+    if let Actor::Customer(customer) = actor {
+        if before.customer_id != customer
+            || before.customer_erased
+            || before.pickup_slot_id != current.pickup_slot_id
+        {
+            return Err(Error::NotFound);
+        }
+        if facts.status != bakedays::BakeDayStatus::Open || !facts.online_ordering
+            || facts.cutoff_at.is_none_or(|cutoff| now >= cutoff)
+            || !sqlx::query_scalar!(r#"SELECT bool_and(starts_at > timestamptz 'epoch' + $3::bigint * interval '1 microsecond') AS "future!"
+                FROM pickup_slot WHERE id IN ($1, $2)"#, slot.get(), before.pickup_slot_id.get(), to_micros(now)).fetch_one(&mut *conn).await? {
+            return Err(Error::PastDeadline);
+        }
+    }
+    if before.pickup_slot_id == slot {
+        return Ok((before, false));
+    }
+    ensure_slot_room(conn, slot, max_orders, now, Some(id)).await?;
     sqlx::query!(
         r#"UPDATE "order" SET pickup_slot_id = $2 WHERE id = $1"#,
         id.get(),
         slot.get(),
     )
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    let after = order::get(&mut tx, id).await?;
+    let after = order::get(conn, id).await?;
     audit::record(
-        &mut tx,
+        conn,
         &Entry {
             entity: "order",
             entity_id: id.get(),
             action: "pickup_moved",
             before: Some(serde_json::json!({ "pickup_slot_id": before.pickup_slot_id.get() })),
             after: Some(serde_json::json!({ "pickup_slot_id": after.pickup_slot_id.get() })),
-            actor: Actor::Staff(staff),
+            actor,
             at: now,
         },
     )
     .await?;
-    tx.commit().await?;
-    Ok(after)
+    Ok((after, true))
+}
+
+#[derive(Debug)]
+pub struct PickupOption {
+    pub order: OrderId,
+    pub number: order::OrderNumber,
+    pub slot: PickupSlotId,
+    pub starts: Timestamp,
+    pub ends: Timestamp,
+    pub location: String,
+    pub current: bool,
+}
+
+/// # Errors
+/// A database error or invalid time.
+pub async fn pickup_options(
+    conn: &mut PgConnection,
+    customer: CustomerId,
+    now: Timestamp,
+) -> Result<Vec<PickupOption>, Error> {
+    let rows = sqlx::query!(
+        r#"WITH t AS (SELECT timestamptz 'epoch' + $2::bigint * interval '1 microsecond' AS at)
+        SELECT o.id, o.number_year, o.number_seq, s.id AS slot, l.name,
+            (extract(epoch FROM s.starts_at) * 1000000)::bigint AS "starts!",
+            (extract(epoch FROM s.ends_at) * 1000000)::bigint AS "ends!",
+            o.pickup_slot_id=s.id AS "selected!"
+        FROM "order" o
+        JOIN bake_day d ON o.bake_day_id=d.id
+        JOIN pickup_slot booked ON booked.id=o.pickup_slot_id
+        JOIN pickup_slot s ON s.bake_day_id=d.id
+        JOIN pickup_location l ON l.id=s.location_id
+        CROSS JOIN t
+        WHERE (SELECT pickup_changes FROM company) AND o.customer_id=$1
+            AND d.status='open' AND d.online_ordering AND d.cutoff_at>t.at
+            AND o.status IN ('paid','confirmed') AND o.manual_invoice_id IS NULL
+            AND o.payment_mode='online' AND o.channel='web'
+            AND booked.starts_at>t.at AND s.starts_at>t.at
+            AND (o.pickup_slot_id=s.id OR s.max_orders IS NULL OR s.max_orders > (
+                SELECT count(*) FROM "order" occupied WHERE occupied.pickup_slot_id=s.id
+                AND (occupied.status IN ('paid','confirmed','picked_up')
+                  OR (occupied.status='pending_payment' AND occupied.hold_expires_at>t.at))))
+        ORDER BY o.id, s.starts_at, s.id"#,
+        customer.get(),
+        to_micros(now)
+    )
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(PickupOption {
+                order: OrderId::new(row.id),
+                number: order::OrderNumber {
+                    year: row.number_year,
+                    seq: row.number_seq,
+                },
+                slot: PickupSlotId::new(row.slot),
+                starts: from_micros(row.starts)?,
+                ends: from_micros(row.ends)?,
+                location: row.name,
+                current: row.selected,
+            })
+        })
+        .collect()
 }
 
 /// Marks a paid or confirmed order picked up (F6, F8). Not on a cancelled bake day.

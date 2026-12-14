@@ -13,6 +13,48 @@ fn year() -> Period {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn drop_summary_excludes_erased_buyers_and_keeps_partial_refunds(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let first = drop_on(&mut conn, &clock, "2026-10-24", None).await;
+    let second = drop_on(&mut conn, &clock, "2026-10-31", None).await;
+    let bread = product(&mut conn, &BREAD).await;
+    sell(&mut conn, &first, &[bread]).await;
+    sell(&mut conn, &second, &[bread]).await;
+    let empty = reports::drop_summary::metrics(&mut conn, &clock, second.day)
+        .await
+        .unwrap();
+    assert_eq!(empty.checkout.orders, 0);
+    assert_eq!(empty.returning, 0);
+    let earlier = paid_order(&mut conn, &clock, &first, &[(bread, 1, None)]).await;
+    let later = paid_order(&mut conn, &clock, &second, &[(bread, 2, None)]).await;
+    refund(&mut conn, later.id, 100).await;
+    sqlx::query(r#"UPDATE "order" SET customer_id = $1 WHERE id = $2"#)
+        .bind(earlier.customer_id.get())
+        .bind(later.id.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let report = reports::drop_summary::metrics(&mut conn, &clock, second.day)
+        .await
+        .unwrap();
+    assert_eq!((report.returning, report.identified), (1, 1));
+    assert_eq!(report.refunds.cents(), 100);
+    assert_eq!(report.net.cents(), 990);
+    sqlx::query("UPDATE customer SET erased_at = now() WHERE id = $1")
+        .bind(earlier.customer_id.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let erased = reports::drop_summary::metrics(&mut conn, &clock, second.day)
+        .await
+        .unwrap();
+    assert_eq!((erased.returning, erased.identified), (0, 0));
+    assert_eq!(erased.checkout.paid_orders, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_drop_shows_what_customers_paid_per_product(mut conn: PoolConnection<Postgres>) {
     let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
     let food_bank = charity(&mut conn, "Voedselbank").await;

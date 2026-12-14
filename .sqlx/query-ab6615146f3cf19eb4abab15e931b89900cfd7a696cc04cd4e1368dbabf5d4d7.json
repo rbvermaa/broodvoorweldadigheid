@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO waitlist (bake_day_id, product_id, email, created_at, confirm_hash, leave_hash)\n        VALUES ($1, $2, $3, timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5, $6)\n        ON CONFLICT (bake_day_id, product_id, lower(email)) DO UPDATE\n        SET created_at = excluded.created_at, confirm_hash = excluded.confirm_hash,\n            leave_hash = excluded.leave_hash\n        WHERE waitlist.confirmed_at IS NULL AND waitlist.created_at <=\n            timestamptz 'epoch' + $7::bigint * interval '1 microsecond'\n        RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "waitlist",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8",
+        "Bytea",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab6615146f3cf19eb4abab15e931b89900cfd7a696cc04cd4e1368dbabf5d4d7"
+}

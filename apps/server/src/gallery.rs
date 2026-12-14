@@ -103,6 +103,7 @@ impl<'a> Gallery<'a> {
             }],
             products: vec![
                 Product {
+                    details: None,
                     id: 1,
                     name: long.clone(),
                     description: t("gallery-product-desc")?,
@@ -133,6 +134,7 @@ impl<'a> Gallery<'a> {
                     }),
                 },
                 Product {
+                    details: None,
                     id: 3,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
@@ -149,6 +151,7 @@ impl<'a> Gallery<'a> {
                     feedback: None,
                 },
                 Product {
+                    details: None,
                     id: 2,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,
@@ -173,6 +176,7 @@ impl<'a> Gallery<'a> {
                     feedback: None,
                 },
                 Product {
+                    details: None,
                     id: 4,
                     name: t("gallery-product-short")?,
                     description: t("gallery-product-short-desc")?,

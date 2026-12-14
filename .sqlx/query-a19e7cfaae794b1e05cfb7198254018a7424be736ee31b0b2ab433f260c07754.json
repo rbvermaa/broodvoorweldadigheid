@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.bake_day_id, s.id,\n            count(o.id) FILTER (WHERE o.status = 'picked_up') AS \"done!\",\n            count(o.id) AS \"total!\"\n        FROM pickup_slot s\n        JOIN bake_day d ON d.id = s.bake_day_id\n        LEFT JOIN \"order\" o ON o.pickup_slot_id = s.id AND o.status IN ('paid', 'confirmed', 'picked_up')\n        WHERE d.status <> 'cancelled'\n          AND s.starts_at < timestamptz 'epoch' + $2::bigint * interval '1 microsecond'\n          AND s.ends_at > timestamptz 'epoch' + $1::bigint * interval '1 microsecond'\n        GROUP BY s.id\n        ORDER BY s.starts_at, s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bake_day_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pickup_slot",
+            "name": "bake_day_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pickup_slot",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "done!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "a19e7cfaae794b1e05cfb7198254018a7424be736ee31b0b2ab433f260c07754"
+}

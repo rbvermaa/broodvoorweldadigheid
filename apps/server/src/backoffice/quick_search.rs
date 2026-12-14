@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use askama::Template;
 use auth::Permission;
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
@@ -27,7 +27,7 @@ use crate::staff::Staff;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(PATH, get(search))
+    Router::new().route(PATH, get(search).post(private_search))
 }
 
 const PATH: &str = "/staff/zoeken";
@@ -76,11 +76,26 @@ fn group(state: &AppState, title: &str, hits: impl Iterator<Item = Hit>) -> Opti
     })
 }
 
-async fn find(state: &AppState, staff: &Staff, search: &Search) -> Step<Vec<Group>> {
+async fn find(state: &AppState, staff: &Staff, search: &Search, private: bool) -> Step<Vec<Group>> {
     let can = |permission| staff.0.role.can(permission);
     let err = |e: &dyn std::fmt::Display| Rejection::from(fail(state, &e));
     let mut conn = state.pool.acquire().await.map_err(|e| err(&e))?;
     let mut groups = Vec::new();
+    let term = search.q.trim();
+    if can(Permission::ViewOrders) && term.len() <= orders::MAX_EMAIL_LEN {
+        let hits = orders::manage::lookup(&mut conn, term, private && can(Permission::EditOrders))
+            .await
+            .map_err(|e| err(&e))?;
+        groups.extend(group(
+            state,
+            "staff-nav-orders",
+            hits.into_iter().map(|(id, number)| Hit {
+                href: super::orders::order_path(id),
+                title: number.to_string(),
+                detail: String::new(),
+            }),
+        ));
+    }
     if can(Permission::ManageBakeDays) {
         let from = state.clock.now_in_bakery().date();
         let to = from.saturating_add(jiff::Span::new().days(bake_days::DAYS_AHEAD));
@@ -206,12 +221,38 @@ pub async fn search(
     headers: HeaderMap,
     Query(search): Query<Search>,
 ) -> Response {
+    render(state, staff, session, headers, search, false).await
+}
+
+async fn private_search(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Form(search): Form<Search>,
+) -> Response {
+    render(state, staff, session, headers, search, true).await
+}
+
+async fn render(
+    state: AppState,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    search: Search,
+    private: bool,
+) -> Response {
     let run = async {
-        let q = search.text();
+        let q = search
+            .q
+            .trim()
+            .chars()
+            .take(orders::MAX_EMAIL_LEN)
+            .collect::<String>();
         let groups = if q.is_empty() {
             Vec::new()
         } else {
-            find(&state, &staff, &search).await?
+            find(&state, &staff, &search, private).await?
         };
         let hits: usize = groups.iter().map(|g| g.hits.len()).sum();
         let results = Results {

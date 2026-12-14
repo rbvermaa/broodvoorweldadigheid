@@ -1,0 +1,11 @@
+# 0077 Payment availability and recovery (F3, F4, F5, F11, F25)
+
+The shop requests [Mollie's enabled methods](https://docs.mollie.com/reference/list-methods) for the EUR amount when opening checkout and again before creating each payment. It offers the intersection with our supported methods. An empty list disables payment. A failed lookup leaves the method names out and lets Mollie's hosted checkout select the methods. The first request for an attempt fixes the method list in PostgreSQL so concurrent requests and retries after a lost reply reuse the same parameters for the same key. The hold and retry limits in ADR 0074 stay in force.
+
+If Mollie explicitly rejects creation, the next request gets a fresh key and the current methods. The rejection applies only to the request that Mollie refused. A timeout, conflict or unreadable response keeps the original key and methods because the payment may already exist.
+
+A server task starts at launch and checks for outstanding payments every five seconds. It claims up to eight at a time in PostgreSQL, releases the connection and uses the same settlement path as a webhook. Checks become more frequent during the last two minutes of the hold. After expiry they become less frequent, since a late payment still needs a refund. Staff can recheck an order directly. The time the server accepts the payment under the capacity locks decides whether the hold is still valid (ADR 0012).
+
+Checkout submissions with a basket and failed stock checks are counted per drop. Drops already opened before this change have unknown counts. Order totals count distinct online shop orders. Paid orders include subsequently refunded sales. Each recorded payment counts as one attempt, even after duplicate notifications. The first time the basket holds exhaust the online range and the first time confirmed orders exhaust it are recorded separately. These are observations at checkout and payment, including the space taken by extra production. No visitor identifier is stored.
+
+The morning summary counts webhook calls returning 503 for known payments on the previous Amsterdam calendar day. The counter stores only a date and a total. A database outage can prevent counting a failure. It never changes the response to Mollie.

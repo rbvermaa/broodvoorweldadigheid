@@ -157,6 +157,128 @@ async fn the_day_list_filters_by_status_and_location(mut conn: PoolConnection<Po
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f4a_self_service_requires_owner_and_room_before_cutoff(pool: sqlx::PgPool) {
+    use orders::manage::change_own_pickup;
+    let mut conn = pool.acquire().await.unwrap();
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let late = slot(
+        &mut conn,
+        &shop,
+        DE_PROEF,
+        "2026-10-31T12:00:00Z",
+        "2026-10-31T13:00:00Z",
+        Some(1),
+    )
+    .await;
+    let first = paid_order(&mut conn, &clock, &shop, bread, "tr_1").await;
+    let second = paid_order(&mut conn, &clock, &shop, bread, "tr_2").await;
+    assert!(
+        change_own_pickup(&mut conn, &clock, first.id, late, first.customer_id)
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE company SET pickup_changes = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        change_own_pickup(
+            &mut conn,
+            &clock,
+            first.id,
+            late,
+            domain::CustomerId::new(-1)
+        )
+        .await
+        .is_err()
+    );
+    let mut other = pool.acquire().await.unwrap();
+    for session in [&mut conn, &mut other] {
+        sqlx::query("SET lock_timeout = '5s'")
+            .execute(&mut **session)
+            .await
+            .unwrap();
+    }
+    let (a, b) = tokio::join!(
+        change_own_pickup(&mut conn, &clock, first.id, late, first.customer_id),
+        change_own_pickup(&mut other, &clock, second.id, late, second.customer_id)
+    );
+    let (winner, loser) = match (a, b) {
+        (Ok(true), Err(Error::SlotFull)) => (first, second),
+        (Err(Error::SlotFull), Ok(true)) => (second, first),
+        got => panic!("expected one winner, got {got:?}"),
+    };
+    assert_eq!(
+        orders::order::get(&mut conn, loser.id)
+            .await
+            .unwrap()
+            .pickup_slot_id,
+        shop.slot
+    );
+    assert!(
+        !change_own_pickup(&mut conn, &clock, winner.id, late, winner.customer_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        history(&mut conn, winner.id)
+            .await
+            .iter()
+            .any(|e| e.action == "pickup_moved"
+                && e.actor == format!("customer:{}", winner.customer_id.get()))
+    );
+    clock.set(shop.day.cutoff_at.unwrap());
+    assert!(
+        change_own_pickup(&mut conn, &clock, winner.id, shop.slot, winner.customer_id)
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_pickup_changes_compare_the_locked_slot_after_a_customer_move(
+    mut conn: PoolConnection<Postgres>,
+) {
+    use orders::manage::{change_own_pickup, move_pickup_if_changed};
+    let clock = wednesday();
+    let shop = open_day(&mut conn, &clock, &saturday()).await;
+    let bread = product(&mut conn, &BREAD).await;
+    on_range(&mut conn, &shop, bread, None).await;
+    let late = slot(
+        &mut conn,
+        &shop,
+        DE_PROEF,
+        "2026-10-31T12:00:00Z",
+        "2026-10-31T13:00:00Z",
+        Some(1),
+    )
+    .await;
+    let original = paid_order(&mut conn, &clock, &shop, bread, "tr_1").await;
+    sqlx::query("UPDATE company SET pickup_changes = true")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        change_own_pickup(&mut conn, &clock, original.id, late, original.customer_id)
+            .await
+            .unwrap()
+    );
+    let (_, changed) = move_pickup_if_changed(&mut conn, &clock, original.id, late, BAS)
+        .await
+        .unwrap();
+    assert!(!changed);
+    let (moved, changed) =
+        move_pickup_if_changed(&mut conn, &clock, original.id, original.pickup_slot_id, BAS)
+            .await
+            .unwrap();
+    assert!(changed);
+    assert_eq!(moved.pickup_slot_id, original.pickup_slot_id);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn staff_move_a_paid_order_to_another_slot_with_room(mut conn: PoolConnection<Postgres>) {
     let clock = wednesday();
     let shop = open_day(&mut conn, &clock, &saturday()).await;

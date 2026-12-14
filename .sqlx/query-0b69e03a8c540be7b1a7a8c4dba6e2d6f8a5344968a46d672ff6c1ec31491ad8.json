@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE donation_allocation SET choose_token_hash = $2\n        WHERE order_id = $1 AND status = 'saved'\n        AND choose_by > timestamptz 'epoch' + $3::bigint * interval '1 microsecond'\n        RETURNING id, (extract(epoch FROM choose_by) * 1000000)::bigint AS \"deadline!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "donation_allocation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "deadline!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "0b69e03a8c540be7b1a7a8c4dba6e2d6f8a5344968a46d672ff6c1ec31491ad8"
+}

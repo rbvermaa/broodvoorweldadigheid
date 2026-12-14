@@ -1,5 +1,15 @@
 # Vandaag, the back-office home (F25, ADR 0057).
 vandaag-title = Vandaag
+vandaag-stages = Bread Drops deze week
+vandaag-finished = Afgerond
+vandaag-review = Bekijk het resultaat
+vandaag-plan = Controleer of alles klaar is
+vandaag-missed = Geplande opening gemist
+vandaag-stage-details = Bekijk de Bread Drop
+vandaag-selling = Bestellen kan
+vandaag-needs = Controleer de ingrediënten
+vandaag-prepare = Deeg voorbereiden en mengen
+vandaag-baking = Bakken en afronden
 vandaag-attention = { $n ->
     [0] Niets dringends
     [one] 1 ding vraagt aandacht
@@ -59,11 +69,15 @@ vandaag-drop-links = Bij deze Bread Drop
 vandaag-drop-production = Productielijst
 vandaag-drop-batches = Batches
 vandaag-drop-pickup = Afhaallijst
-vandaag-drop-legend-made = Gebakken
+vandaag-pickups = Vandaag ophalen
+vandaag-drop-legend-made = Bruikbaar
 vandaag-drop-legend-busy = In een batch
 vandaag-progress-summary = { $made } / { $target }
 vandaag-progress-detail = besteld { $ordered } · extra { $extras } · in batch { $busy }
-vandaag-progress-described = { $made } van { $target } gebakken, { $busy } in een batch
+vandaag-progress-described = { $made } van { $target } bruikbaar, { $busy } in een batch
+vandaag-yield = { $baked } gebakken · { $rejected } afgekeurd · { $usable } bruikbaar
+vandaag-short-orders = { $pieces } tekort voor bestellingen
+vandaag-short-extras = { $pieces } tekort voor extra productie
 
 vandaag-note-title = Notitie voor het logboek
 vandaag-note-label = Notitie

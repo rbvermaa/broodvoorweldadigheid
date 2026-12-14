@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id, o.number_year, o.number_seq, c.name, o.total_cents,\n            o.manual_invoice_id, (r.paid_on - date 'epoch') AS \"paid_day?\",\n            (f.order_id IS NOT NULL) AS \"refunded!\"\n        FROM \"order\" o\n        JOIN bake_day d ON d.id = o.bake_day_id\n        JOIN charity c ON c.id = d.charity_id\n        LEFT JOIN charity_invoice_receipt r ON r.invoice_id = o.manual_invoice_id\n        LEFT JOIN charity_invoice_refund f ON f.order_id = o.id\n        WHERE o.customer_id = $1 AND o.payment_mode = 'on_account'\n            AND o.status IN ('confirmed', 'picked_up')\n        ORDER BY o.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number_year",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_year"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "number_seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "number_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "charity",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "total_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "total_cents"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "manual_invoice_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "manual_invoice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "paid_day?",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "refunded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "29d863e171511580ee1d09347ffdff1c42f0a1cea05330738e970c4cc9e203fc"
+}

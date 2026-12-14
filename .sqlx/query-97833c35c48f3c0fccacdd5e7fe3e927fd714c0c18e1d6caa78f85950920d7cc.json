@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH placed AS (\n            SELECT id, paid_at, status, cancel_reason, hold_expires_at\n            FROM \"order\" WHERE bake_day_id = $1 AND channel = 'web' AND payment_mode = 'online'\n        ), orders AS (\n            SELECT count(*) AS orders, count(paid_at) AS paid_orders,\n                count(*) FILTER (WHERE cancel_reason = 'hold_expired' OR (status = 'pending_payment'\n                    AND hold_expires_at <= timestamptz 'epoch' + $2::bigint * interval '1 microsecond')) AS expired_holds,\n                count(*) FILTER (WHERE status = 'pending_payment'\n                    AND hold_expires_at > timestamptz 'epoch' + $2::bigint * interval '1 microsecond') AS active_holds\n            FROM placed\n        ), attempts AS (\n            SELECT count(*) AS payments,\n                count(*) FILTER (WHERE p.status = 'failed') AS failed,\n                count(*) FILTER (WHERE p.status = 'canceled') AS cancelled,\n                count(*) FILTER (WHERE p.status = 'expired') AS expired\n            FROM payment p JOIN placed o ON o.id = p.order_id\n        )\n        SELECT CASE WHEN s.bake_day_id IS NULL THEN 0 ELSE s.submissions END AS \"submissions?\",\n            CASE WHEN s.bake_day_id IS NULL THEN 0 ELSE s.stock_conflicts END AS \"stock_conflicts?\",\n            (extract(epoch FROM s.held_out_at) * 1000000)::bigint AS \"held_out?\",\n            (extract(epoch FROM s.sold_out_at) * 1000000)::bigint AS \"sold_out?\",\n            o.orders AS \"orders!\", o.paid_orders AS \"paid_orders!\", o.expired_holds AS \"expired_holds!\",\n            o.active_holds AS \"active_holds!\", a.payments AS \"payments!\", a.failed AS \"failed!\",\n            a.cancelled AS \"cancelled!\", a.expired AS \"expired!\"\n        FROM orders o CROSS JOIN attempts a LEFT JOIN checkout_stats s ON s.bake_day_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "submissions?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "stock_conflicts?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "held_out?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "sold_out?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "orders!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "paid_orders!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "expired_holds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "active_holds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "payments!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "cancelled!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "expired!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "97833c35c48f3c0fccacdd5e7fe3e927fd714c0c18e1d6caa78f85950920d7cc"
+}

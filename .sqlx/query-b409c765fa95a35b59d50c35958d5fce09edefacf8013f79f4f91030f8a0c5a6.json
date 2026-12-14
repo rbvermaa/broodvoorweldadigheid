@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id FROM \"order\" o JOIN bake_day d ON d.id = o.bake_day_id\n        WHERE o.manual_invoice_id = $1 AND o.customer_id = $2 AND d.charity_id IS NOT NULL\n        ORDER BY o.id FOR UPDATE OF o",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "\"order\"",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b409c765fa95a35b59d50c35958d5fce09edefacf8013f79f4f91030f8a0c5a6"
+}

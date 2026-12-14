@@ -109,6 +109,7 @@ async fn open(conn: &mut PgConnection, clock: &FakeClock, day: BakeDayId) {
         "WITH baker AS (INSERT INTO staff_user (oidc_sub, name, role) VALUES ('test-baker', 'Testbakker', 'baker')
             ON CONFLICT (oidc_sub) DO UPDATE SET name = EXCLUDED.name RETURNING id),
          kitchen AS (UPDATE company SET may_contain_approved_by = (SELECT id FROM baker),
+            address = 'Teststraat 1, 1234 AB Testdorp', kvk = '12345678',
             may_contain_approved_at = '2026-10-01T10:00:00Z')
          INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g, dough_g_per_piece,
             allergens_approved_by, allergens_approved_at)
@@ -529,11 +530,16 @@ async fn the_home_page_has_the_menu_a_hero_and_a_panel_per_section(pool: PgPool)
     assert!(hero.contains(&dutch("home-intro")), "{hero}");
     assert!(
         hero.contains(&format!(
-            "<a class=\"button button-primary\" href=\"/drops\">{}</a>",
-            dutch("home-hero-cta")
+            "<a class=\"button button-primary\" href=\"/drops/{}#menu\">{}</a>",
+            open_day.get(),
+            dutch("drop-order-button")
         )),
         "{hero}"
     );
+    assert!(hero.contains(&format!(
+        "<a href=\"/drops\">{}</a>",
+        dutch("home-hero-cta")
+    )));
     assert!(
         hero.contains(&format!(
             "<a href=\"#zo-werkt-het\">{}</a>",

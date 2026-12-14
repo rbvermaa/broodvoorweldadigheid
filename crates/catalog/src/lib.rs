@@ -8,6 +8,7 @@ pub mod ingredient_list;
 pub mod label_settings;
 pub mod markdown;
 pub mod products;
+pub mod showcase;
 
 pub use charities::{Charity, CharityInput};
 pub use company::{KitchenMayContain, SourdoughDeadline};

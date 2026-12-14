@@ -11,6 +11,7 @@ pub mod charities;
 pub mod costing;
 pub mod customers;
 pub mod drop_mail;
+pub mod drop_summary;
 pub mod extras;
 pub mod form;
 pub mod ingredients;
@@ -22,6 +23,7 @@ pub mod lists;
 pub mod locations;
 pub mod menu;
 pub mod nav;
+pub mod operations;
 pub mod orders;
 pub mod own_name;
 pub mod payouts;
@@ -62,6 +64,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     charities::routes,
     costing::routes,
     customers::routes,
+    drop_summary::routes,
     extras::routes,
     ingredients::routes,
     instagram::routes,
@@ -71,6 +74,7 @@ const FEATURES: &[fn() -> Router<AppState>] = &[
     lists::routes,
     locations::routes,
     menu::routes,
+    operations::routes,
     orders::routes,
     own_name::routes,
     payouts::routes,

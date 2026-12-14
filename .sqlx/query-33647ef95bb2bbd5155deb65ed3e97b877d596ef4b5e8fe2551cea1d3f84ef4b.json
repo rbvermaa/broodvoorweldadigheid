@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(SELECT FROM waitlist w WHERE w.confirmation_id = $1\n                AND w.confirmed_at IS NULL AND waitlist_stock(w.bake_day_id, w.product_id,\n                    timestamptz 'epoch' + $2::bigint * interval '1 microsecond') IS NOT NULL) AS \"due!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "due!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "33647ef95bb2bbd5155deb65ed3e97b877d596ef4b5e8fe2551cea1d3f84ef4b"
+}

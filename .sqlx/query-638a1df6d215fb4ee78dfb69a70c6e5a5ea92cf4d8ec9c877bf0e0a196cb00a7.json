@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE company SET last_backup_at = GREATEST(last_backup_at, timestamptz 'epoch' + $1::bigint * interval '1 microsecond')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "638a1df6d215fb4ee78dfb69a70c6e5a5ea92cf4d8ec9c877bf0e0a196cb00a7"
+}

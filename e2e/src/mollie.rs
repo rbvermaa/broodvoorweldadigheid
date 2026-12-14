@@ -120,6 +120,14 @@ fn has_test_key(headers: &HeaderMap) -> bool {
         .is_some_and(|rest| !rest.is_empty())
 }
 
+async fn methods(headers: HeaderMap) -> Response {
+    if !has_test_key(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "Missing or invalid test API key");
+    }
+    let methods = domain::PaymentMethod::ALL.map(|method| json!({"id": method.as_str()}));
+    Json(json!({"_embedded": {"methods": methods}})).into_response()
+}
+
 async fn create(
     State(mock): State<MockMollie>,
     headers: HeaderMap,
@@ -247,6 +255,7 @@ impl MockMollie {
         let mock = Self::default();
         mock.lock().run = jiff::Timestamp::now().as_millisecond();
         let app = Router::new()
+            .route("/v2/methods", get(methods))
             .route("/v2/payments", post(create))
             .route("/v2/payments/{id}", get(read))
             .route("/v2/payments/{id}/refunds", post(refund))
@@ -366,6 +375,10 @@ mod tests {
         let (mock, addr) = started().await;
         let client = client(addr, KEY);
 
+        assert_eq!(
+            client.payment_methods(request().amount).await.unwrap(),
+            domain::PaymentMethod::ALL
+        );
         let created = client.create_payment(&request()).await.unwrap();
         let id = created.id.as_str();
         assert!(id.starts_with("tr_e2e"), "{id}");

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM prepared_transfer WHERE id = $1 AND charity_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f79c798ff2c198dff0fb476d0ff1027bbac85496fe914ab4a452e1acbebad296"
+}

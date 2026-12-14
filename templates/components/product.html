@@ -38,15 +38,31 @@
 {%- endif %}
 {% endmacro %}
 
-{# A product as a card: a photo slot (a quiet placeholder until products have photos), the
+{# A product as a card: the photos, the
    texts and approved allergens, and price and amount on one row above the button.
    `buy = false` leaves out the form and the button, for a menu that is only to look at. #}
 {% macro product_tile(product, buy = true) %}
 <article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}"{% if buy %} id="product-{{ product.id }}"{% endif %}>
+{%- if let Some(detail) = product.details && (detail.style.loaf || detail.style.crumb) %}
+<div class="product-photo">
+{%- if detail.style.loaf %}
+{%- let loaf_alt = layout.t("product-photo-loaf")? %}
+<a href="{{ detail.photos }}/loaf/large"><img loading="lazy" src="{{ detail.photos }}/loaf/small" alt="{{ loaf_alt }} {{ product.name }}"></a>
+{%- endif %}
+{%- if detail.style.crumb %}
+{%- let crumb_alt = layout.t("product-photo-crumb")? %}
+<a href="{{ detail.photos }}/crumb/large"><img loading="lazy" src="{{ detail.photos }}/crumb/small" alt="{{ crumb_alt }} {{ product.name }}"></a>
+{%- endif %}
+</div>
+{%- else %}
 <div class="product-photo" aria-hidden="true">{{ layout.icon("croissant")? }}</div>
+{%- endif %}
 <div class="product-body">
 <h3 class="product-name">{{ product.name }}</h3>
 <p class="product-description">{{ product.description }}</p>
+{%- if let Some(detail) = product.details %}
+<p class="field-hint">{{ layout.t_count("product-approx-weight", detail.weight)? }}{% if !detail.style.taste.is_empty() %} · {{ detail.style.taste }}{% endif %}{% if !detail.style.texture.is_empty() %} · {{ detail.style.texture }}{% endif %}</p>
+{%- endif %}
 {%- if let Some(allergens) = product.allergens %}
 {% call allergen_list(allergens.contains()) %}{% endcall %}
 {% call allergen_list(allergens.may_contain(), true) %}{% endcall %}
@@ -66,6 +82,9 @@
 {%- if !buy %}
 <div class="product-buy">
 {% call tile_price(product) %}{% endcall %}
+{%- if let Some(detail) = product.details %}
+<a href="{{ detail.order_href }}">{{ layout.t("product-preview")? }}<span class="visually-hidden"> {{ product.name }}</span></a>
+{%- endif %}
 </div>
 {%- else %}
 {% call product_buy(product) %}{% endcall %}
@@ -82,7 +101,11 @@
 {%- if product.sold_out %}
 <div class="product-buy" id="bestel-{{ product.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
 {% call tile_price(product, false) %}{% endcall %}
+{%- if let Some(href) = product.waitlist_href() %}
+{% call b::link_button(layout.t("waitlist-link")?, href) %}{% endcall %}
+{%- else %}
 {% call b::button(layout.t("product-add")?, disabled = true) %}{% endcall %}
+{%- endif %}
 </div>
 {%- else if let Some(order) = product.order %}
 <form class="product-order" id="bestel-{{ product.id }}" method="post" action="{{ order.action }}#product-{{ product.id }}" hx-post="{{ order.action }}" hx-target="#mandje" hx-swap="outerHTML" hx-sync="this:replace"{% if oob %} hx-swap-oob="true"{% endif %}>

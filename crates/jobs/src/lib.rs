@@ -6,6 +6,7 @@ pub mod bake_days;
 pub mod cleanup;
 pub mod drop_alerts;
 mod error;
+pub mod operations;
 pub mod order_emails;
 pub mod refunds;
 pub mod saved_donations;

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pickup_changes FROM company",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pickup_changes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "company",
+            "name": "pickup_changes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f8533d04db0a05ade6584d1632b337ff71c08e4ea88a36c3e7d74f7aca6248b6"
+}

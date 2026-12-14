@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE waitlist SET notice_id = NULL WHERE notice_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "962fb338f8773a4cacea14507c8b2780b251729a0efbd74ca26559322480d6f1"
+}

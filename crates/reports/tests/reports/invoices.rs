@@ -13,6 +13,223 @@ use crate::common::{BREAD, COOKIES, customer, date, drop_on, on_account_order, p
 
 const STAFF: Actor = Actor::Staff(StaffUserId::new(1));
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn charity_invoice_earmarks_only_the_charity_orders_once_on_receipt(
+    mut conn: PoolConnection<Postgres>,
+) {
+    let clock = FakeClock::new(ts("2026-10-20T10:00:00Z"));
+    let charity = crate::common::charity(&mut conn, "Voedselbank").await;
+    let day = drop_on(&mut conn, &clock, "2026-10-31", Some(charity)).await;
+    let regular = drop_on(&mut conn, &clock, "2026-11-07", None).await;
+    let bread = product(&mut conn, &BREAD).await;
+    let customer_id = customer(&mut conn, "cafe@example.org").await;
+    invoices::create_account(&mut conn, &account(customer_id))
+        .await
+        .unwrap();
+    let mut orders = Vec::new();
+    for (shop, pieces) in [(&day, 3), (&day, 1), (&regular, 2)] {
+        orders.push(
+            on_account_order(
+                &mut conn,
+                customer_id,
+                shop,
+                &[(bread, pieces, 650, 9)],
+                "2026-10-20T09:00:00Z",
+            )
+            .await,
+        );
+    }
+    let period = Period::new(date("2026-10-01"), date("2026-11-30")).unwrap();
+    let made = invoices::mark_invoiced(
+        &mut conn,
+        &clock,
+        STAFF,
+        &NewInvoice {
+            customer_id,
+            orders: orders.clone(),
+            invoice_number: "2026-042".into(),
+            invoice_date: date("2026-11-09"),
+            period,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.total.cents(), 3900);
+    let due = |p: reports::payouts::Payout| p.to_transfer.cents();
+    assert_eq!(
+        due(reports::payouts::payout(&mut conn, charity, period)
+            .await
+            .unwrap()),
+        0
+    );
+    let receipt = invoices::Receipt {
+        customer: customer_id,
+        invoice: made.id,
+        paid_on: date("2026-11-12"),
+        amount: made.total,
+    };
+    clock.set(ts("2026-11-13T10:00:00Z"));
+    let wrong = invoices::Receipt {
+        amount: domain::Money::from_cents(2600),
+        ..receipt
+    };
+    assert!(
+        invoices::receive(&mut conn, &clock, STAFF, &wrong)
+            .await
+            .is_err()
+    );
+    invoices::receive(&mut conn, &clock, STAFF, &receipt)
+        .await
+        .unwrap();
+    assert!(
+        invoices::receive(&mut conn, &clock, STAFF, &receipt)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        orders::allocations(&mut conn, orders[0]).await.unwrap()[0]
+            .amount
+            .cents(),
+        1950
+    );
+    assert!(
+        orders::allocations(&mut conn, orders[2])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        due(reports::payouts::payout(&mut conn, charity, period)
+            .await
+            .unwrap()),
+        2600
+    );
+    let lines = invoices::charity_orders(&mut conn, customer_id)
+        .await
+        .unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].paid_on, Some(receipt.paid_on));
+    let gifts = orders::privacy::contributions(&mut conn, customer_id)
+        .await
+        .unwrap();
+    assert_eq!(gifts.len(), 2);
+    assert_eq!(
+        gifts.iter().map(|g| g.donation.amount_cents).sum::<i64>(),
+        2600
+    );
+    assert_eq!(
+        reports::contribution::report(&mut conn, period)
+            .await
+            .unwrap()
+            .total
+            .received
+            .cents(),
+        2600
+    );
+    invoices::record_refund(&mut conn, &clock, STAFF, customer_id, orders[0])
+        .await
+        .unwrap();
+    assert!(
+        invoices::record_refund(&mut conn, &clock, STAFF, customer_id, orders[0])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        due(reports::payouts::payout(&mut conn, charity, period)
+            .await
+            .unwrap()),
+        650
+    );
+    assert_eq!(
+        reports::contribution::report(&mut conn, period)
+            .await
+            .unwrap()
+            .total
+            .received
+            .cents(),
+        650
+    );
+    let transfer = reports::payouts::NewTransfer {
+        charity,
+        up_to: period.to(),
+        amount: domain::Money::from_cents(650),
+        transferred_on: date("2026-11-13"),
+        bank_reference: "NL-1".into(),
+    };
+    let draft = reports::payouts::prepare(
+        &mut conn,
+        &clock,
+        STAFF,
+        charity,
+        period.to(),
+        transfer.amount,
+    )
+    .await
+    .unwrap();
+    reports::payouts::record_prepared(&mut conn, &clock, STAFF, &transfer, draft, false)
+        .await
+        .unwrap();
+    let gifts = orders::privacy::contributions(&mut conn, customer_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        gifts.iter().map(|g| g.donation.refunded_cents).sum::<i64>(),
+        1950
+    );
+    assert_eq!(
+        gifts
+            .iter()
+            .map(|g| g.donation.transferred_cents)
+            .sum::<i64>(),
+        650
+    );
+    let current = reports::drop_summary::metrics(&mut conn, &clock, day.day)
+        .await
+        .unwrap();
+    let later = reports::drop_summary::metrics(&mut conn, &clock, regular.day)
+        .await
+        .unwrap();
+    assert_eq!(current.identified, 1, "one charity order remains");
+    assert_eq!((later.identified, later.returning), (1, 1));
+    invoices::record_refund(&mut conn, &clock, STAFF, customer_id, orders[1])
+        .await
+        .unwrap();
+    let current = reports::drop_summary::metrics(&mut conn, &clock, day.day)
+        .await
+        .unwrap();
+    let later = reports::drop_summary::metrics(&mut conn, &clock, regular.day)
+        .await
+        .unwrap();
+    assert_eq!(current.identified, 0, "both charity orders refunded");
+    assert_eq!((later.identified, later.returning), (1, 0));
+    let payout = reports::payouts::payout(&mut conn, charity, period)
+        .await
+        .unwrap();
+    assert_eq!(payout.corrections.cents(), 650);
+    assert_eq!(payout.to_transfer.cents(), -650);
+    assert_eq!(
+        reports::contribution::report(&mut conn, period)
+            .await
+            .unwrap()
+            .total
+            .received
+            .cents(),
+        0
+    );
+    let exported = orders::privacy::export(&mut conn, customer_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        exported
+            .orders
+            .iter()
+            .flat_map(|o| &o.donations)
+            .map(|d| d.refunded_cents)
+            .sum::<i64>(),
+        2600
+    );
+}
+
 fn account(customer: domain::CustomerId) -> NewBusinessAccount {
     NewBusinessAccount {
         customer_id: customer,

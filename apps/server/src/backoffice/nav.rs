@@ -53,6 +53,7 @@ impl Accent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
+    pub group: &'static str,
     /// Where the entry shows; the lowest comes first.
     pub order: u16,
     pub path: &'static str,
@@ -73,6 +74,7 @@ const fn entry(
     accent: Accent,
 ) -> Entry {
     Entry {
+        group: "",
         order,
         path,
         label,
@@ -108,7 +110,9 @@ const ENTRIES: &[Entry] = &[
     only_for(EditAllergens, entry(50, "/staff/ingredients", "staff-nav-ingredients", "package", Sage)),
     only_for(ManageBakeDays, entry(70, "/staff/locations", "staff-nav-locations", "map-pin", Mint)),
     only_for(Production, entry(15, "/staff/logboek", "logboek-title", "notebook-text", Taupe)),
+    only_for(Settings, entry(115, "/staff/operations", "ops-title", "inbox", Accent::None)),
     only_for(ViewOrders, entry(20, "/staff/orders", "staff-nav-orders", "receipt", Blue)),
+    only_for(Permission::PickupList, entry(21, "/staff/pickups", "vandaag-pickups", "clipboard-list", Blue)),
     only_for(Polls, entry(90, "/staff/polls", "staff-nav-polls", "vote", Butter)),
     only_for(EditAllergens, entry(40, "/staff/products", "staff-nav-products", "croissant", Cocoa)),
     only_for(Production, entry(60, "/staff/recipes", "staff-nav-recipes", "book-open", Peach)),
@@ -117,6 +121,35 @@ const ENTRIES: &[Entry] = &[
 ];
 
 /// The entries in menu order.
+pub fn grouped(mut entries: Vec<Entry>) -> Vec<Entry> {
+    let group = |entry: &Entry| match entry.path {
+        "/staff" => 0,
+        "/staff/bake-days" | "/staff/orders" | "/staff/pickups" => 1,
+        "/staff/products" | "/staff/ingredients" | "/staff/recipes" | "/staff/logboek" => 2,
+        "/staff/customers" | "/staff/business-accounts" => 3,
+        "/staff/charities" | "/staff/reports" => 4,
+        _ => 5,
+    };
+    entries.sort_by_key(group);
+    let headings = [
+        "",
+        "staff-nav-bake-days",
+        "staff-group-bakery",
+        "staff-nav-customers",
+        "staff-group-impact",
+        "staff-more",
+    ];
+    let mut previous = None;
+    for entry in &mut entries {
+        let index = group(entry);
+        if previous != Some(index) {
+            entry.group = headings[index];
+            previous = Some(index);
+        }
+    }
+    entries
+}
+
 pub fn entries() -> Vec<Entry> {
     let mut entries = ENTRIES.to_vec();
     entries.sort_by_key(|entry| entry.order);
@@ -145,18 +178,20 @@ const BAR: [&str; 4] = [
     "/staff/recipes",
 ];
 
-/// The bottom bar entries `role` may open, in menu order. Without a section the bar is
-/// shorter; no other section takes its place.
+fn in_bar(role: Option<Role>, path: &str) -> bool {
+    BAR.contains(&path) || (role == Some(Role::Counter) && path == "/staff/pickups")
+}
+
 pub fn bar_for(role: Option<Role>) -> Vec<Entry> {
     let mut entries = entries_for(role);
-    entries.retain(|entry| BAR.contains(&entry.path));
+    entries.retain(|entry| in_bar(role, entry.path));
     entries
 }
 
 /// The entries `role` may open that are not in the bottom bar, in menu order.
 pub fn more_for(role: Option<Role>) -> Vec<Entry> {
     let mut entries = entries_for(role);
-    entries.retain(|entry| !BAR.contains(&entry.path));
+    entries.retain(|entry| !in_bar(role, entry.path));
     entries
 }
 
@@ -164,13 +199,18 @@ pub fn more_for(role: Option<Role>) -> Vec<Entry> {
 const MORE_PAGES: [&str; 3] = ["/staff/name", "/staff/passkeys", "/staff/zoeken"];
 
 /// Whether `path` is "More", a page it links to, or in a section the bottom bar leaves to it.
-pub fn under_more(path: &str) -> bool {
+#[cfg(test)]
+fn under_more(path: &str) -> bool {
+    under_more_for(None, path)
+}
+
+pub fn under_more_for(role: Option<Role>, path: &str) -> bool {
     path == MORE_PATH
         || MORE_PAGES.iter().any(|page| {
             path.strip_prefix(page)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
-        || current(path).is_some_and(|entry| !BAR.contains(&entry))
+        || current(path).is_some_and(|entry| !in_bar(role, entry))
 }
 
 /// The entry whose section holds `path`: the longest entry path that equals it or is a
@@ -312,7 +352,11 @@ mod tests {
         ] {
             let bar = paths(bar_for(role));
             let more = paths(more_for(role));
-            assert!(bar.iter().all(|path| BAR.contains(path)), "{role:?}");
+            assert!(
+                bar.iter().all(|path| BAR.contains(path)
+                    || (role == Some(Role::Counter) && *path == "/staff/pickups")),
+                "{role:?}"
+            );
             assert!(bar.iter().all(|path| !more.contains(path)), "{role:?}");
             let mut both = [bar, more].concat();
             both.sort_unstable();

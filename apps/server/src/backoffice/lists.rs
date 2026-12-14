@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use bakedays::{BakeDay, Purpose};
 use domain::OrderId;
+use jiff::civil::Date;
 use orders::manage;
 use orders::{OrderStatus, PaymentMode};
 use production::{IngredientNeeds, PickupList, PickupOrder, ProductionList};
@@ -32,6 +33,7 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/staff/pickups", get(pickups_by_date))
         .route("/staff/bake-days/{id}/production", get(production_page))
         .route("/staff/bake-days/{id}/production/pdf", get(production_pdf))
         .route("/staff/bake-days/{id}/ingredients", get(needs_page))
@@ -479,6 +481,7 @@ pub struct OrderCard {
     pub phone: String,
     pub phone_href: String,
     pub lines: Vec<String>,
+    pub warnings: Vec<String>,
     /// "Note: …", the customer's note to the baker; empty for none.
     pub note: String,
     pub status: String,
@@ -509,6 +512,9 @@ struct PickupPage<'a> {
     problem: String,
     progress: String,
     search: SearchBox,
+    date: Option<String>,
+    remaining: bool,
+    clear: String,
     slots: Vec<SlotSection>,
     allergens: Vec<ProductAllergens>,
 }
@@ -528,26 +534,15 @@ struct BatchNotice {
     ingredients: Vec<ListedIngredient>,
 }
 
-/// The day's batches of `product` that compute other values than its approved ones.
-async fn batch_notices(
+fn batch_notices(
     state: &AppState,
-    conn: &mut sqlx::PgConnection,
-    batches: &[production::batches::Batch],
+    list: &PickupList,
     product: domain::ProductId,
-) -> Step<Vec<BatchNotice>> {
+) -> Vec<BatchNotice> {
     let mut notices = Vec::new();
-    for batch in batches
-        .iter()
-        .filter(|b| b.outputs.iter().any(|o| o.product_id == product))
-    {
-        let check = production::label_check::check(conn, batch.id, product)
-            .await
-            .map_err(|e| fail(state, &e))?;
-        if check.computed.is_some() && check.computed == check.product_values {
-            continue;
-        }
+    for batch in list.checks.differences.get(&product).into_iter().flatten() {
         let code = batch.code.to_string();
-        notices.push(match check.computed {
+        notices.push(match &batch.computed {
             Some(computed) => BatchNotice {
                 text: t_with(state, "pickup-list-batch-differs", &[("code", code)]),
                 allergens: computed.allergens.iter().map(|a| a.code()).collect(),
@@ -560,40 +555,25 @@ async fn batch_notices(
             },
         });
     }
-    Ok(notices)
+    notices
 }
 
-async fn pickup_allergens(state: &AppState, list: &PickupList) -> Step<Vec<ProductAllergens>> {
-    let mut ids = Vec::new();
-    for line in list
-        .slots
+fn pickup_allergens(state: &AppState, list: &PickupList) -> Vec<ProductAllergens> {
+    let mut seen = std::collections::BTreeSet::new();
+    list.slots
         .iter()
         .flat_map(|s| &s.orders)
         .flat_map(|o| &o.lines)
-    {
-        if !ids.contains(&line.product_id) {
-            ids.push(line.product_id);
-        }
-    }
-    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
-    let kitchen = catalog::company::kitchen_may_contain(&mut conn)
-        .await
-        .map_err(|e| fail(state, &e))?;
-    let batches = production::batches::list(&mut conn, list.day.id)
-        .await
-        .map_err(|e| fail(state, &e))?;
-    let mut shown = Vec::with_capacity(ids.len());
-    for id in ids {
-        let product = catalog::products::get(&mut conn, id)
-            .await
-            .map_err(|e| fail(state, &e))?;
-        shown.push(ProductAllergens {
-            batches: batch_notices(state, &mut conn, &batches, id).await?,
-            allergens: ApprovedAllergens::from_catalog(&product, &kitchen),
-            name: product.name_nl,
-        });
-    }
-    Ok(shown)
+        .filter(|line| seen.insert(line.product_id))
+        .map(|line| ProductAllergens {
+            batches: batch_notices(state, list, line.product_id),
+            allergens: list
+                .checks
+                .approved(line.product_id)
+                .and_then(|(product, kitchen)| ApprovedAllergens::from_catalog(product, kitchen)),
+            name: line.name.clone(),
+        })
+        .collect()
 }
 
 /// The answer to a tick, shown on that order's card.
@@ -632,15 +612,24 @@ fn progress_id(slot: &production::SlotPickups) -> String {
 
 fn card(
     state: &AppState,
-    list: &str,
+    list: &PickupList,
+    suffix: &str,
     counts: &str,
     order: &PickupOrder,
     answer: Option<&Answer>,
-) -> OrderCard {
+) -> Step<OrderCard> {
     let n = order.order_id.get();
     let answer = answer.filter(|a| a.order == order.order_id);
     let phone = order.customer_phone.clone().unwrap_or_default();
-    OrderCard {
+    let mut warnings = Vec::new();
+    for line in &order.lines {
+        warnings.extend(
+            list.checks
+                .warnings(line.product_id, &line.name, &state.staff_i18n)
+                .map_err(|e| fail(state, &e))?,
+        );
+    }
+    Ok(OrderCard {
         anchor: format!("bestelling-{n}"),
         name: super::orders::customer_name(state, order.customer_erased, &order.customer_name),
         erased: order.customer_erased,
@@ -651,6 +640,7 @@ fn card(
             .filter(|c| c.is_ascii_digit() || *c == '+')
             .collect(),
         phone,
+        warnings,
         lines: order
             .lines
             .iter()
@@ -669,12 +659,49 @@ fn card(
         status: t(state, status_text(order)),
         picked_up: order.picked_up,
         action: format!(
-            "{list}/{n}/{}",
+            "{}/{n}/{}{suffix}",
+            pickup_path(&list.day),
             if order.picked_up { "undo" } else { "picked-up" }
         ),
         counts: counts.to_owned(),
         saved: answer.is_some_and(|a| a.saved),
         error: answer.map(|a| a.error.clone()).unwrap_or_default(),
+    })
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct PickupFilter {
+    date: Option<String>,
+    remaining: Option<String>,
+    last: Option<i64>,
+}
+
+impl PickupFilter {
+    fn date(&self, state: &AppState) -> Step<Option<Date>> {
+        self.date
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| super::form::parse_date(s).ok_or_else(|| not_found(state).into()))
+            .transpose()
+    }
+
+    fn remaining(&self) -> bool {
+        self.remaining.as_deref() == Some("ja")
+    }
+
+    fn suffix(&self, date: Option<Date>) -> String {
+        let mut query = Vec::new();
+        if let Some(date) = date {
+            query.push(format!("date={date}"));
+        }
+        if self.remaining() {
+            query.push("remaining=ja".to_owned());
+        }
+        if query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", query.join("&"))
+        }
     }
 }
 
@@ -687,7 +714,8 @@ async fn render_pickups(
     state: &AppState,
     session: &Session,
     status: StatusCode,
-    day: &BakeDay,
+    day: Option<&BakeDay>,
+    filter: &PickupFilter,
     shown: Shown<'_>,
 ) -> Outcome {
     let unfiltered = Search::default();
@@ -695,62 +723,103 @@ async fn render_pickups(
         Shown::Page { saved, search } => (saved, search, None, false),
         Shown::Tick { answer, htmx } => (false, &unfiltered, Some(answer), htmx),
     };
-    let list = load_pickups(state, day).await?;
-    let path = pickup_path(day);
+    let date = filter.date(state)?;
+    let (lists, path, heading, back, pdf) = if let Some(day) = day {
+        let path = pickup_path(day);
+        let heading = t_with(
+            state,
+            "lists-pickup-heading",
+            &[("date", state.staff_i18n.long_date(day.date))],
+        );
+        let pdf = format!("{path}/pdf");
+        (
+            vec![load_pickups(state, day).await?],
+            path,
+            heading,
+            orders_path(day),
+            pdf,
+        )
+    } else {
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+        let date = date.unwrap_or_else(|| state.clock.now_in_bakery().date());
+        let lists = production::pickup::pickups_on(&mut conn, date)
+            .await
+            .map_err(|e| production_error(state, &e))?;
+        (
+            lists,
+            "/staff/pickups".to_owned(),
+            t(state, "pickup-list-title"),
+            "/staff/orders".to_owned(),
+            String::new(),
+        )
+    };
+    let suffix = filter.suffix(date);
+    let remaining = filter.remaining();
+    let mut all_slots = lists
+        .iter()
+        .flat_map(|list| list.slots.iter().map(move |slot| (list, slot)))
+        .collect::<Vec<_>>();
+    all_slots.sort_by_key(|(_, slot)| (slot.slot.starts_at, slot.slot.id));
     let zone = i18n::Amsterdam::new();
     let searching = !search.text().is_empty();
     let mut found = 0;
-    let slots: Vec<SlotSection> = list
-        .slots
-        .iter()
-        .map(|slot| {
-            let id = progress_id(slot);
-            let counts = format!("#voortgang, #{id}");
-            let mut orders: Vec<&PickupOrder> = slot
-                .orders
-                .iter()
-                .filter(|o| {
-                    let number = o.number.to_string();
-                    if o.customer_erased {
-                        search.matches(&[&number])
-                    } else {
-                        search.matches(&[&number, &o.customer_name])
-                    }
-                })
-                .collect();
-            orders.sort_by_key(|o| o.picked_up);
-            found += orders.len();
-            SlotSection {
-                heading: t_with(
-                    state,
-                    "pickup-list-slot",
-                    &[
-                        (
-                            "day",
-                            state.staff_i18n.short_date(zone.date(slot.slot.starts_at)),
-                        ),
-                        (
-                            "range",
-                            zone.time_range(slot.slot.starts_at, slot.slot.ends_at)
-                                .unwrap_or_default(),
-                        ),
-                        ("location", slot.location.clone()),
-                    ],
-                ),
-                progress: progress(state, &slot.orders),
-                progress_id: id,
-                orders: orders
-                    .into_iter()
-                    .map(|order| card(state, &path, &counts, order, answer.as_ref()))
-                    .collect(),
-            }
-        })
-        .filter(|slot| !searching || !slot.orders.is_empty())
-        .collect();
-    let shown = |id: OrderId| {
-        list.slots
+    let mut slots = Vec::new();
+    for (list, slot) in &all_slots {
+        let id = progress_id(slot);
+        let counts = format!("#voortgang, #{id}");
+        let mut orders: Vec<&PickupOrder> = slot
+            .orders
             .iter()
-            .flat_map(|s| &s.orders)
+            .filter(|o| {
+                if remaining
+                    && o.picked_up
+                    && !answer.as_ref().is_some_and(|a| a.order == o.order_id)
+                    && filter.last != Some(o.order_id.get())
+                {
+                    return false;
+                }
+                let number = o.number.to_string();
+                if o.customer_erased {
+                    search.matches(&[&number])
+                } else {
+                    search.matches(&[&number, &o.customer_name])
+                }
+            })
+            .collect();
+        orders.sort_by_key(|o| o.picked_up);
+        found += orders.len();
+        if (searching || remaining) && orders.is_empty() {
+            continue;
+        }
+        slots.push(SlotSection {
+            heading: t_with(
+                state,
+                "pickup-list-slot",
+                &[
+                    (
+                        "day",
+                        state.staff_i18n.short_date(zone.date(slot.slot.starts_at)),
+                    ),
+                    (
+                        "range",
+                        zone.time_range(slot.slot.starts_at, slot.slot.ends_at)
+                            .unwrap_or_default(),
+                    ),
+                    ("location", slot.location.clone()),
+                ],
+            ),
+            progress: progress(state, &slot.orders),
+            progress_id: id,
+            orders: orders
+                .into_iter()
+                .map(|order| card(state, list, &suffix, &counts, order, answer.as_ref()))
+                .collect::<Step<Vec<_>>>()?,
+        });
+    }
+    let shown = |id: OrderId| {
+        all_slots
+            .iter()
+            .flat_map(|(_, s)| &s.orders)
             .any(|o| o.order_id == id)
     };
     let problem = answer
@@ -758,24 +827,27 @@ async fn render_pickups(
         .map(|a| a.error)
         .unwrap_or_default();
     let retarget = htmx && !problem.is_empty();
+    let mut allergens = Vec::new();
+    for list in &lists {
+        allergens.extend(pickup_allergens(state, list));
+    }
     let mut response = pages::render(
         state,
         status,
         &PickupPage {
             layout: layout(state, session).await?,
-            heading: t_with(
-                state,
-                "lists-pickup-heading",
-                &[("date", state.staff_i18n.long_date(day.date))],
-            ),
-            back: orders_path(day),
-            pdf: format!("{path}/pdf"),
+            heading,
+            back,
+            pdf,
             saved,
             problem,
-            progress: progress(state, list.slots.iter().flat_map(|s| &s.orders)),
+            progress: progress(state, all_slots.iter().flat_map(|(_, s)| &s.orders)),
             search: search.view(state, &path, found),
+            date: date.map(|d| d.to_string()),
+            remaining,
+            clear: format!("{path}{suffix}"),
             slots,
-            allergens: pickup_allergens(state, &list).await?,
+            allergens,
         },
     );
     if retarget {
@@ -795,6 +867,35 @@ async fn render_pickups(
     Ok(response)
 }
 
+async fn pickups_by_date(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    Query(flash): Query<Flash>,
+    Query(search): Query<Search>,
+    Query(mut filter): Query<PickupFilter>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::PickupList)?;
+        if filter.date.as_deref().is_none_or(str::is_empty) {
+            filter.date = Some(state.clock.now_in_bakery().date().to_string());
+        }
+        render_pickups(
+            &state,
+            &session,
+            StatusCode::OK,
+            None,
+            &filter,
+            Shown::Page {
+                saved: flash.saved(),
+                search: &search,
+            },
+        )
+        .await
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
 pub async fn pickup_page(
     State(state): State<AppState>,
     staff: Staff,
@@ -802,15 +903,18 @@ pub async fn pickup_page(
     Path(id): Path<String>,
     Query(flash): Query<Flash>,
     Query(search): Query<Search>,
+    Query(mut filter): Query<PickupFilter>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::PickupList)?;
         let day = bake_days::load(&state, &id).await?;
+        filter.date = None;
         render_pickups(
             &state,
             &session,
             StatusCode::OK,
-            &day,
+            Some(&day),
+            &filter,
             Shown::Page {
                 saved: flash.saved(),
                 search: &search,
@@ -867,11 +971,14 @@ async fn tick(
     headers: HeaderMap,
     (id, order): (String, String),
     what: Tick,
+    filter: PickupFilter,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::PickupList)?;
         let day = bake_days::load(&state, &id).await?;
         let order = day_order(&state, &day, &order).await?;
+        let date = filter.date(&state)?;
+        let scope = date.is_none().then_some(&day);
         let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let clock = state.clock.as_ref();
         let result = match what {
@@ -893,12 +1000,21 @@ async fn tick(
             Err(error) => return Err(fail(&state, &error).into()),
         };
         match error {
-            None if !is_htmx(&headers) => Ok(Redirect::to(&format!(
-                "{}?opgeslagen=1#bestelling-{}",
-                pickup_path(&day),
-                order.get()
-            ))
-            .into_response()),
+            None if !is_htmx(&headers) => {
+                let path = scope.map_or_else(|| "/staff/pickups".to_owned(), pickup_path);
+                let suffix = filter.suffix(date);
+                let sep = if suffix.is_empty() { '?' } else { '&' };
+                let last = if filter.remaining() {
+                    format!("&last={}", order.get())
+                } else {
+                    String::new()
+                };
+                Ok(Redirect::to(&format!(
+                    "{path}{suffix}{sep}opgeslagen=1{last}#bestelling-{}",
+                    order.get()
+                ))
+                .into_response())
+            }
             None => {
                 let answer = Answer {
                     order,
@@ -909,7 +1025,8 @@ async fn tick(
                     &state,
                     &session,
                     StatusCode::OK,
-                    &day,
+                    scope,
+                    &filter,
                     Shown::Tick { answer, htmx: true },
                 )
                 .await
@@ -925,7 +1042,8 @@ async fn tick(
                     &state,
                     &session,
                     status,
-                    &day,
+                    scope,
+                    &filter,
                     Shown::Tick {
                         answer,
                         htmx: is_htmx(&headers),
@@ -944,8 +1062,9 @@ pub async fn picked_up(
     session: Session,
     headers: HeaderMap,
     Path(ids): Path<(String, String)>,
+    Query(filter): Query<PickupFilter>,
 ) -> Response {
-    tick(state, staff, session, headers, ids, Tick::PickedUp).await
+    tick(state, staff, session, headers, ids, Tick::PickedUp, filter).await
 }
 
 pub async fn undo(
@@ -954,6 +1073,7 @@ pub async fn undo(
     session: Session,
     headers: HeaderMap,
     Path(ids): Path<(String, String)>,
+    Query(filter): Query<PickupFilter>,
 ) -> Response {
-    tick(state, staff, session, headers, ids, Tick::Undo).await
+    tick(state, staff, session, headers, ids, Tick::Undo, filter).await
 }

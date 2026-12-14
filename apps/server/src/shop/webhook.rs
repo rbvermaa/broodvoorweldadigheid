@@ -27,7 +27,7 @@ pub enum Settled {
 /// Mollie should try again later.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct TryAgain(String);
+pub struct TryAgain(pub(super) String);
 
 /// Fetches a payment we started from the provider and records what it says (F5). A payment
 /// id that is not in our records is ignored without asking the provider: checkout records
@@ -129,6 +129,10 @@ async fn paid(
         Ok(outcome) => outcome,
         Err(err) => return order_failure(err, id, order),
     };
+    let paid_day = match &outcome {
+        PaidOutcome::Paid { order, .. } => Some(order.bake_day_id),
+        _ => None,
+    };
     let mut email_tx = tx.begin().await.map_err(|err| TryAgain(err.to_string()))?;
     let mut notice = None;
     let (settled, email) = match outcome {
@@ -198,6 +202,11 @@ async fn paid(
         tell_the_bakery(state, &mut tx, notice, id).await?;
     }
     tx.commit().await.map_err(|err| TryAgain(err.to_string()))?;
+    if let Some(day) = paid_day
+        && let Err(error) = orders::observe_stock(conn, clock, day).await
+    {
+        tracing::warn!(%error, "cannot record sold-out time");
+    }
     Ok(settled)
 }
 
@@ -252,6 +261,16 @@ pub async fn mollie(State(state): State<AppState>, body: Bytes) -> Response {
         }
         Err(err) => {
             tracing::warn!(payment = %id, error = %err, "Mollie webhook, try again later");
+            let count = async {
+                let mut conn = state.pool.acquire().await?;
+                orders::count_failed_webhook(&mut conn, state.clock.as_ref(), &id).await
+            };
+            if !matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), count).await,
+                Ok(Ok(()))
+            ) {
+                tracing::warn!("could not count failed webhook");
+            }
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     }
