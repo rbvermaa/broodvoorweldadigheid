@@ -842,38 +842,49 @@ async fn run_list(
             .iter()
             .flatten()
             .find(|m| m.standard.product.product_id == id)
-            .map(|m| &m.margin)
     };
     let yes_no = |b: bool| t(state, if b { "form-yes" } else { "form-no" });
+    let mut head = vec![Cell::text(t(state, "product-name"))];
+    if margins.is_some() {
+        head.push(Cell::number(t(state, "costing-col-per-piece")));
+    }
+    head.extend(costing::sale_price_heads(state));
+    head.extend([
+        Cell::number(t(state, "product-vat")),
+        Cell::text(t(state, "product-sold-online")),
+        Cell::text(t(state, "product-active")),
+        Cell::text(t(state, "product-allergen-status")),
+        Cell::text(t(state, "product-recipe")).secondary(),
+    ]);
+    if margins.is_some() {
+        head.extend(costing::margin_heads(state));
+    }
     let table = Table {
         id: "producten".to_owned(),
         caption: t(state, "products-caption"),
-        head: [
-            Cell::text(t(state, "product-name")),
-            Cell::number(t(state, "product-price")),
-            Cell::number(t(state, "product-vat")),
-            Cell::text(t(state, "product-sold-online")),
-            Cell::text(t(state, "product-active")),
-            Cell::text(t(state, "product-allergen-status")),
-            Cell::text(t(state, "product-recipe")).secondary(),
-        ]
-        .into_iter()
-        .chain(
-            margins
-                .as_ref()
-                .map(|_| costing::margin_heads(state))
-                .into_iter()
-                .flatten(),
-        )
-        .collect(),
+        head,
         rows: all
             .iter()
             .filter(|p| search.matches(&[&p.name_nl]))
             .map(|p| {
-                let margin = margin_of(p.id);
-                let mut row = vec![
-                    costing::name_cell(p.name_nl.clone(), product_path(p.id), margin),
-                    Cell::number(crate::backoffice::money(p.pricing.price_incl().cents())),
+                let costs = margin_of(p.id);
+                let margin = costs.map(|m| &m.margin);
+                let mut row = vec![costing::name_cell(
+                    p.name_nl.clone(),
+                    product_path(p.id),
+                    margin,
+                )];
+                if margins.is_some() {
+                    row.push(costs.map_or_else(
+                        || Cell {
+                            numeric: true,
+                            ..Cell::muted(t(state, "margin-unknown"))
+                        },
+                        |m| costing::per_piece_cell(state, &m.standard),
+                    ));
+                }
+                row.extend(costing::sale_price_cells(p));
+                row.extend([
                     Cell::number(format!("{}%", p.vat_rate.percent())),
                     Cell::text(yes_no(p.sold_online)),
                     Cell::text(yes_no(p.active)),
@@ -891,7 +902,7 @@ async fn run_list(
                             Cell::link(name.clone(), format!("/staff/recipes/{}", id.get()))
                         },
                     ),
-                ];
+                ]);
                 if margins.is_some() {
                     match margin {
                         Some(m) => row.extend(costing::margin_cells(state, m)),

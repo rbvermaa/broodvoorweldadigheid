@@ -1,4 +1,4 @@
-//! The costing screens (F16): ingredient prices, product cost and batch cost.
+//! Product prices and costing (F10, F16, F16a): ingredient prices, product cost and batch cost.
 #![forbid(unsafe_code)]
 
 mod support;
@@ -911,6 +911,63 @@ async fn four_margins(pool: &PgPool, k: &Kitchen) {
     priced(pool, k, "Dun brood", 70, true).await;
     priced(pool, k, "Goedkoop", 50, true).await;
     priced(pool, k, "Koekjes", 300, false).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn product_tables_show_unit_cost_and_both_sale_prices(pool: PgPool) {
+    let app = app(pool.clone());
+    let k = kitchen(&pool).await;
+    let small = priced(&pool, &k, "Klein", 350, true).await;
+    sqlx::query(
+        "UPDATE product SET dough_g_per_piece = 450, unit_weight_g = 400,
+         pay_what_you_want = true, min_price_cents = 100, max_price_cents = 800 WHERE id = $1",
+    )
+    .bind(small.get())
+    .execute(&pool)
+    .await
+    .expect("small loaf with suggested price");
+    let bag = priced(&pool, &k, "Broodzak", 400, false).await;
+    sqlx::query("UPDATE product SET vat_rate = 21 WHERE id = $1")
+        .bind(bag.get())
+        .execute(&pool)
+        .await
+        .expect("bag");
+
+    let owner = client(&app, "Eigenaar Eva", Role::Owner).await;
+    for path in ["/staff/products", "/staff/costing"] {
+        let page = owner.get(path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        let headings = page.row(&english("costing-col-per-piece"));
+        let missing = english("costing-why-no-recipe");
+        for (name, cost, net, gross) in [
+            ("Desem wit", "€0.50", "€5.96", "€6.50"),
+            ("Klein", "€0.25", "€3.21", "€3.50"),
+            ("Broodzak", missing.as_str(), "€3.31", "€4.00"),
+        ] {
+            let row = page.row(&format!(">{name}</a>"));
+            for (heading, value) in [
+                ("costing-col-per-piece", cost),
+                ("margin-price-excl", net),
+                ("costing-col-sale-price", gross),
+            ] {
+                let column = headings
+                    .split("</th>")
+                    .position(|cell| cell.contains(&english(heading)))
+                    .expect(heading);
+                let cell = row.split("</td>").nth(column).expect("price cell");
+                assert!(cell.contains(value), "{path} {name} {heading}: {cell}");
+            }
+        }
+    }
+
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let list = baker.get("/staff/products").await;
+    list.shows(&english("margin-price-excl"));
+    list.shows(&english("costing-col-sale-price"));
+    list.lacks(&english("costing-col-per-piece"));
+    let loaf = list.row(">Desem wit</a>");
+    assert!(loaf.contains("€5.96") && loaf.contains("€6.50") && loaf.contains("9%"));
+    assert!(!loaf.contains("€0.50"));
 }
 
 const HEALTHS: [(&str, &str, &str, &str); 4] = [

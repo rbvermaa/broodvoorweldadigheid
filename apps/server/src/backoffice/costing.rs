@@ -8,7 +8,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use catalog::products;
+use catalog::{Product, products};
 use domain::{BatchId, IngredientId, Money, ProductId};
 use jiff::ToSpan;
 use production::costing::{self, BatchCost};
@@ -183,7 +183,7 @@ fn recipe_text(state: &AppState, cost: &StandardCost) -> String {
         })
 }
 
-fn per_piece_cell(state: &AppState, cost: &StandardCost) -> Cell {
+pub(super) fn per_piece_cell(state: &AppState, cost: &StandardCost) -> Cell {
     match (&cost.cost, cost.per_piece()) {
         (_, Some(amount)) => Cell::number(money(amount)),
         (Err(why), None) => Cell {
@@ -253,6 +253,21 @@ fn health_pill(state: &AppState, health: Health) -> Pill {
         text: t(state, health_message(health)),
         tone: health_tone(health).map_or("", Tone::name),
     }
+}
+
+pub(super) fn sale_price_heads(state: &AppState) -> [Cell; 2] {
+    [
+        Cell::number(t(state, "margin-price-excl")),
+        Cell::number(t(state, "costing-col-sale-price")),
+    ]
+}
+
+pub(super) fn sale_price_cells(product: &Product) -> [Cell; 2] {
+    let gross = product.pricing.price_incl();
+    [
+        Cell::number(money(product.vat_rate.net_part(gross))),
+        Cell::number(money(gross)),
+    ]
 }
 
 pub(super) fn margin_heads(state: &AppState) -> [Cell; 2] {
@@ -407,9 +422,9 @@ async fn overview(
                 Cell::text(t(&state, "costing-col-recipe")).secondary(),
                 Cell::number(t(&state, "costing-col-dough")).secondary(),
                 Cell::number(t(&state, "costing-col-per-piece")),
-                Cell::number(t(&state, "costing-col-sale-price")).secondary(),
             ]
             .into_iter()
+            .chain(sale_price_heads(&state))
             .chain(margin_heads(&state))
             .collect(),
             rows: products
@@ -428,9 +443,9 @@ async fn overview(
                             Cell::text(recipe_text(&state, cost)),
                             Cell::number(grams(u64::from(cost.product.dough_g_per_piece))),
                             per_piece_cell(&state, cost),
-                            Cell::number(money(p.pricing.price_incl())),
                         ]
                         .into_iter()
+                        .chain(sale_price_cells(p))
                         .chain(margin_cells(&state, &m.margin))
                         .collect(),
                     )
