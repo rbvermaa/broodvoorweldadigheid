@@ -1212,6 +1212,283 @@ fn similar(name: &str) -> LineWarning {
     }
 }
 
+fn imported_ingredient(read: &str, pantry: &[Ingredient]) -> recipes::import::ProposedLine {
+    propose(&extract(vec![line("100", Unit::G, read, Other)]), pantry)
+        .lines
+        .remove(0)
+}
+
+#[test]
+fn f20_search_finds_partial_words_in_the_name_label_and_translations() {
+    let mut paste = ingredient(7, "Crème Pâtissière 50/50", Other, None);
+    paste.label_name = "Amandelspijs".to_owned();
+    let terms = recipes::import::ingredient_search_terms(&paste);
+    for query in ["creme patiss", "50/50", "amandelsp", "almond past"] {
+        assert!(
+            query.split_whitespace().all(|word| terms.contains(word)),
+            "{terms}"
+        );
+    }
+    assert!(!terms.contains("flour"));
+    assert!(!terms.contains("marzipan"));
+    for (stored, query) in [
+        ("Organic raisins", "rozijn"),
+        ("Almond paste", "amandelspijs"),
+        ("Almond paste 50/50", "amandelspijs"),
+        ("Brand instant dry yeast 5g", "instantgist"),
+        ("Rice flour", "rijstmeel"),
+        ("Maize flour", "maismeel"),
+        ("Rice milk", "rijstmelk"),
+        ("Tarwemeel", "wholewheat"),
+        ("Whole rye flour", "roggevolkorenmeel"),
+        ("Instantgist", "instant yeast"),
+        ("Volkoren roggemeel", "whole rye flour"),
+        ("Wheat flour", "tarwebloem"),
+        ("Roggedesem", "rye starter"),
+    ] {
+        let terms = recipes::import::ingredient_search_terms(&ingredient(1, stored, Other, None));
+        assert!(
+            query.split_whitespace().all(|word| terms.contains(word)),
+            "{stored} → {query}: {terms}"
+        );
+    }
+}
+
+#[test]
+fn f20_rice_milk_does_not_match_plain_rice() {
+    let rice = ingredient(1, "Rice", Other, None);
+    let milk = ingredient(2, "Rice milk", Other, None);
+    let proposed = imported_ingredient("rijstmelk", &[rice, milk]);
+    assert_eq!(proposed.matched, Match::Existing(IngredientId::new(2)));
+    assert_eq!(proposed.warnings, [similar("Rice milk")]);
+    let mut second = ingredient(3, "Rice milk 2%", Other, None);
+    second.label_name = "Rijstmelk".to_owned();
+    let proposed = imported_ingredient(
+        "Rijstmelk",
+        &[ingredient(2, "Rice milk", Other, None), second],
+    );
+    assert_eq!(proposed.warnings, [LineWarning::AmbiguousMatch]);
+}
+
+#[test]
+fn f20_qualified_phrases_keep_their_ingredient_identity() {
+    let mut sugar = ingredient(1, "Van Gilse", Other, None);
+    sugar.label_name = "witte kristalsuiker".to_owned();
+    let proposed = imported_ingredient("witte fijne kristalsuiker", &[sugar]);
+    assert_eq!(proposed.warnings, [LineWarning::NoMatch]);
+
+    let mut milk = ingredient(2, "Full fat milk 3.5%", Other, None);
+    milk.label_name = "Volle melk".to_owned();
+    let proposed = imported_ingredient("Volle melk", &[milk]);
+    assert_eq!(proposed.matched, Match::Existing(IngredientId::new(2)));
+    assert_eq!(proposed.warnings, [similar("Full fat milk 3.5%")]);
+}
+
+#[test]
+fn f20_inverted_names_with_a_comma_get_a_suggestion() {
+    for (read, stored) in [("Olive oil", "Oil, olive"), ("Rye flour", "Flour, rye")] {
+        let proposed = imported_ingredient(read, &[ingredient(7, stored, Other, None)]);
+        assert_eq!(
+            proposed.matched,
+            Match::Existing(IngredientId::new(7)),
+            "{stored}"
+        );
+        assert_eq!(proposed.warnings, [similar(stored)]);
+    }
+}
+
+#[test]
+fn f20_a_typo_in_a_recognized_name_still_gets_a_suggestion() {
+    for (read, stored) in [
+        ("Cinamon", "Cinnamon"),
+        ("Cinnamon", "Cinamon"),
+        ("Almond paset", "Almond paste"),
+    ] {
+        let proposed = imported_ingredient(read, &[ingredient(7, stored, Other, None)]);
+        assert_eq!(
+            proposed.matched,
+            Match::Existing(IngredientId::new(7)),
+            "{read}"
+        );
+        assert_eq!(proposed.warnings, [similar(stored)]);
+    }
+}
+
+#[test]
+fn f20_a_qualified_ingredient_with_the_same_label_is_also_a_candidate() {
+    let mut paste = ingredient(1, "Banket 60/40", Other, None);
+    paste.label_name = "Amandelspijs".to_owned();
+    for name in ["Amandelspijs 50/50", "Almond paste 50/50"] {
+        let mut other = ingredient(2, name, Other, None);
+        other.label_name = paste.label_name.clone();
+        let proposed = imported_ingredient("Almond paste", &[paste.clone(), other]);
+        assert_eq!(proposed.warnings, [LineWarning::AmbiguousMatch], "{name}");
+    }
+}
+
+#[test]
+fn f20_bakery_ingredients_match_in_both_languages_with_a_warning() {
+    for (english, dutch) in [
+        ("Raisins", "Rozijnen"),
+        ("Currants", "Krenten"),
+        ("Almond paste", "Amandelspijs"),
+        ("Marzipan", "Marsepein"),
+        ("Almond flour", "Amandelmeel"),
+        ("Almonds", "Amandelen"),
+        ("Hazelnuts", "Hazelnoten"),
+        ("Walnuts", "Walnoten"),
+        ("Pecans", "Pecannoten"),
+        ("Sesame seeds", "Sesamzaad"),
+        ("Sunflower seeds", "Zonnebloempitten"),
+        ("Pumpkin seeds", "Pompoenpitten"),
+        ("Flaxseed", "Lijnzaad"),
+        ("Poppy seeds", "Maanzaad"),
+        ("Candied peel", "Gekonfijte schil"),
+        ("Candied orange peel", "Gekonfijte sinaasappelschil"),
+        ("Candied citron peel", "Sukade"),
+        ("Cinnamon", "Kaneel"),
+        ("Cardamom", "Kardemom"),
+        ("Nutmeg", "Nootmuskaat"),
+        ("Eggs", "Eieren"),
+        ("Egg yolk", "Eidooier"),
+        ("Butter", "Roomboter"),
+        ("Unsalted butter", "Ongezouten roomboter"),
+        ("Milk", "Melk"),
+        ("Whole milk", "Volle melk"),
+        ("Full-fat milk", "Volle melk"),
+        ("Milk chocolate", "Melkchocolade"),
+        ("Chocolate milk", "Chocolademelk"),
+        ("Buttermilk", "Karnemelk"),
+        ("Oat milk", "Havermelk"),
+        ("Sugar", "Suiker"),
+        ("Icing sugar", "Poedersuiker"),
+        ("Caster sugar", "Fijne kristalsuiker"),
+        ("Organic caster sugar", "Biologische fijne kristalsuiker"),
+        ("Organic raisins", "Biologische rozíjnen"),
+        ("ALMOND PASTE", "Àmandelspijs"),
+        ("Fresh yeast", "Verse gist"),
+        ("Instant dry yeast", "Instantgist"),
+        ("Active dry yeast", "Actieve droge gist"),
+    ] {
+        for (read, stored) in [(english, dutch), (dutch, english)] {
+            let pantry = [ingredient(7, stored, Other, None)];
+            let proposed = imported_ingredient(read, &pantry);
+            assert_eq!(
+                proposed.matched,
+                Match::Existing(pantry[0].id),
+                "{read} → {stored}"
+            );
+            assert_eq!(proposed.warnings, [similar(stored)], "{read} → {stored}");
+        }
+    }
+}
+
+#[test]
+fn f20_ingredient_variants_do_not_match_by_a_shared_word() {
+    for (left, right) in [
+        ("Almond", "Almond paste"),
+        ("Amandelen", "Almond flour"),
+        ("Almond paste", "Marsepein"),
+        ("Amandelspijs", "Almond flour"),
+        ("Nuts", "Hazelnuts"),
+        ("Walnuts", "Hazelnoten"),
+        ("Seeds", "Sesame seeds"),
+        ("Egg", "Egg yolk"),
+        ("Egg white", "White egg"),
+        ("Egg white", "Organic white egg"),
+        ("Egg whites", "White eggs"),
+        ("Whole milk", "Magere melk"),
+        ("Milk", "Milk powder"),
+        ("Melk 2%", "Almond milk 2%"),
+        ("Milk 2%", "Almond milk 2%"),
+        ("Butter 82%", "Peanut butter 82%"),
+        ("Oil", "Virgin olive oil"),
+        ("Milk chocolate", "Chocolate milk"),
+        ("Milk chocolate 70%", "Chocolate milk 70%"),
+        ("Dutch milk chocolate", "Dutch chocolate milk"),
+        ("Melk chocolade", "Chocolade melk"),
+        ("Melk", "Almond milk"),
+        ("Milk", "Havermelk"),
+        ("Oat milk", "Amandelmelk"),
+        ("Caster sugar", "Kristalsuiker"),
+        ("Biologische fijne kristalsuiker", "Granulated sugar"),
+        ("Yeast", "Fresh yeast"),
+        ("Instant dry yeast", "Dry yeast"),
+        ("Active dry yeast", "Instantgist"),
+        ("Salted butter", "Ongezouten boter"),
+        ("Candied lemon peel", "Gekonfijte sinaasappelschil"),
+    ] {
+        for (read, stored) in [(left, right), (right, left)] {
+            let proposed = imported_ingredient(read, &[ingredient(7, stored, Other, None)]);
+            assert!(
+                matches!(proposed.matched, Match::New { .. }),
+                "{read} → {stored}"
+            );
+            assert_eq!(
+                proposed.warnings,
+                [LineWarning::NoMatch],
+                "{read} → {stored}"
+            );
+        }
+    }
+}
+
+#[test]
+fn f20_label_names_are_reviewed_and_never_outrank_the_stored_name() {
+    let mut paste = ingredient(1, "Banket 50/50", Other, None);
+    paste.label_name = "Amandelspijs".to_owned();
+    for read in ["Amandelspijs", "almond paste"] {
+        let proposed = imported_ingredient(read, std::slice::from_ref(&paste));
+        assert_eq!(proposed.matched, Match::Existing(paste.id));
+        assert_eq!(proposed.warnings, [similar("Banket 50/50")]);
+    }
+    let mut other = ingredient(2, "Banket speciaal", Other, None);
+    other.label_name = "Amandelspijs".to_owned();
+    let mut pantry = vec![paste, other];
+    let ambiguous = imported_ingredient("almond paste", &pantry);
+    assert!(matches!(ambiguous.matched, Match::New { .. }));
+    assert_eq!(ambiguous.warnings, [LineWarning::AmbiguousMatch]);
+    pantry.push(ingredient(3, "Almond paste", Other, None));
+    let translated = imported_ingredient("Amandelspijs", &pantry[1..]);
+    assert!(matches!(translated.matched, Match::New { .. }));
+    assert_eq!(translated.warnings, [LineWarning::AmbiguousMatch]);
+    for read in ["almond paste", "paste almond"] {
+        let proposed = imported_ingredient(read, &pantry);
+        assert_eq!(proposed.matched, Match::Existing(pantry[2].id));
+        assert!(proposed.warnings.is_empty());
+    }
+    let mut same = ingredient(4, "Rozijnen", Other, None);
+    same.label_name = "Raisins".to_owned();
+    let proposed = imported_ingredient("raisins", &[same]);
+    assert_eq!(proposed.matched, Match::Existing(IngredientId::new(4)));
+    assert_eq!(proposed.warnings, [similar("Rozijnen")]);
+}
+
+#[test]
+fn f20_label_names_cannot_override_the_grain_wholegrain_or_starter() {
+    for (stored, label, role) in [
+        ("Roggebloem", "Tarwebloem", Flour),
+        ("Volkoren tarwemeel", "Tarwebloem", Flour),
+        ("Tarwe volkoren", "Tarwe", Flour),
+        ("Wheat T65", "Volkoren tarwemeel", Flour),
+        ("Whole wheat", "Wheat", Flour),
+        ("Almond milk 2%", "Milk", Other),
+        ("Almond flour 50/50", "Almond paste", Other),
+        ("Chocolate milk 2%", "Milk chocolate", Other),
+        ("Amandelmelk", "Melk", Other),
+        ("Olive oil 80%", "Sunflower oil", Other),
+        ("Roggedesem", "Roggebloem", Starter),
+    ] {
+        let mut item = ingredient(7, stored, role, None);
+        item.label_name = label.to_owned();
+        let proposed = imported_ingredient(label, &[item]);
+        assert!(
+            matches!(proposed.matched, Match::New { .. }),
+            "{stored} → {label}"
+        );
+    }
+}
+
 #[test]
 fn similar_names_match_and_say_so() {
     for (read, id, name, role) in [

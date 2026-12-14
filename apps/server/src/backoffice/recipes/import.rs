@@ -2,6 +2,7 @@
 //! review of the draft proposal, and creating the draft recipe from it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ai::AiProvider;
 use ai::recipe::{PasteError, PastedSource};
@@ -1132,7 +1133,7 @@ impl Review {
 struct ChoiceOption {
     value: String,
     label: String,
-    selected: bool,
+    terms: String,
     role: String,
 }
 
@@ -1152,7 +1153,8 @@ struct LineView {
     sub_starter: String,
     sub_starter_on: bool,
     choice: String,
-    options: Vec<ChoiceOption>,
+    chosen: String,
+    options: Arc<[ChoiceOption]>,
     /// A new ingredient is chosen: its name, role and hydration fields show.
     new: bool,
     name: String,
@@ -1335,7 +1337,7 @@ fn line_view(
     i: usize,
     line: &ProposedLine,
     proposal: &Proposal,
-    ingredients: &[Ingredient],
+    options: &Arc<[ChoiceOption]>,
     review: &Review,
 ) -> LineView {
     let starter_of = match line.matched {
@@ -1358,27 +1360,9 @@ fn line_view(
         ),
         _ => String::new(),
     };
-    let mut options = Vec::new();
-    if sub.is_empty() {
-        options.push(ChoiceOption {
-            value: NEW.to_owned(),
-            label: t(state, "import-line-new"),
-            selected: chosen == NEW,
-            role: String::new(),
-        });
-        options.extend(ingredients.iter().map(|ingredient| {
-            let value = ingredient.id.get().to_string();
-            ChoiceOption {
-                selected: chosen == value,
-                value,
-                label: ingredient.name.clone(),
-                role: t(state, role_label(ingredient.role)),
-            }
-        }));
-    }
     let role_text = options
         .iter()
-        .find(|option| option.selected)
+        .find(|option| option.value == chosen)
         .map(|option| option.role.clone())
         .unwrap_or_default();
     let role = review.roles.get(i).map_or("", String::as_str);
@@ -1420,7 +1404,8 @@ fn line_view(
         }),
         sub_starter_on: starter_of.is_some_and(|to| as_starter(proposal, review, to)),
         choice: format!("line-{i}"),
-        options,
+        chosen: chosen.to_owned(),
+        options: Arc::clone(options),
         new,
         name: format!("new-name-{i}"),
         name_value: review.names.get(i).cloned().unwrap_or_default(),
@@ -1452,6 +1437,19 @@ fn section_views(
     review: &Review,
 ) -> Vec<SectionView> {
     let levels = levels(proposal, review);
+    let options = std::iter::once(ChoiceOption {
+        value: NEW.to_owned(),
+        label: t(state, "import-line-new"),
+        terms: String::new(),
+        role: String::new(),
+    })
+    .chain(ingredients.iter().map(|ingredient| ChoiceOption {
+        value: ingredient.id.get().to_string(),
+        label: ingredient.name.clone(),
+        terms: proposal::ingredient_search_terms(ingredient),
+        role: t(state, role_label(ingredient.role)),
+    }))
+    .collect();
     let mut first = 0;
     proposal
         .sections
@@ -1465,7 +1463,7 @@ fn section_views(
                 .lines
                 .iter()
                 .enumerate()
-                .map(|(n, line)| line_view(state, first + n, line, proposal, ingredients, review))
+                .map(|(n, line)| line_view(state, first + n, line, proposal, &options, review))
                 .collect();
             first += section.draft.lines.len();
             let users: Vec<String> = section

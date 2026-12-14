@@ -308,6 +308,42 @@ document.addEventListener("click", (event) => {
   });
 });
 
+const importOptions = new WeakMap();
+const importLetters = { æ: "ae", đ: "d", ħ: "h", ı: "i", ł: "l", ø: "o", œ: "oe", ß: "ss", ŧ: "t" };
+function filterImportChoices(input) {
+  const choice = document.getElementById(input.getAttribute("aria-controls"));
+  const status = input.parentElement.querySelector("output");
+  const words = input.value.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "")
+    .replace(/[æđħıłøœßŧ]/gu, (letter) => importLetters[letter]).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const selected = choice.value;
+  if (!importOptions.has(choice)) importOptions.set(choice, [...choice.options]);
+  let matches = 0;
+  const visible = importOptions.get(choice).filter((option) => {
+    const terms = option.dataset.importTerms;
+    if (terms === undefined) return true;
+    const match = words.every((word) => terms.includes(word));
+    if (match) matches++;
+    return match || option.value === selected;
+  });
+  choice.replaceChildren(...visible);
+  choice.value = selected;
+  status.textContent = !words.length ? "" : matches ? `${status.dataset.matches} (${matches})` : status.dataset.none;
+}
+function enableImportSearch() {
+  for (const box of document.querySelectorAll("[data-import-filter][hidden]")) box.hidden = false;
+}
+window.addEventListener("pageshow", enableImportSearch);
+document.addEventListener("htmx:load", enableImportSearch);
+document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-import-search]")) filterImportChoices(event.target);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing && event.target.matches("[data-import-search]")) {
+    event.preventDefault();
+    document.getElementById(event.target.getAttribute("aria-controls")).focus();
+  }
+});
+
 // The recipe import review (templates/staff/recipe_import_task.html): name, role and
 // hydration count only for a new ingredient; a chosen ingredient shows its own role.
 const importLine = (line) => {
@@ -325,6 +361,10 @@ const importLine = (line) => {
 document.addEventListener("change", (event) => {
   const line = event.target.closest?.("[data-import-line]");
   if (line) {
+    if (event.target.matches("[data-import-choice]")) {
+      const search = line.querySelector("[data-import-search]");
+      if (search?.value) filterImportChoices(search);
+    }
     importLine(line);
   }
 });

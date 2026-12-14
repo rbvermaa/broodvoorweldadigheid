@@ -695,10 +695,7 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
     review.shows_text(&english("import-review"));
     review.shows("value=\"Fotobrood\"");
     review.shows_text("400 g tarwebloem");
-    review.shows(&format!(
-        "<option value=\"{}\" data-role=\"Flour\" selected>Tarwebloem</option>",
-        tarwe.id.get()
-    ));
+    assert!(selected_ingredient(&review.text(), 0, &tarwe).contains("data-role=\"Flour\""));
     review.shows_text(&english("import-line-new"));
     review.shows_text(&english("import-warn-no-match"));
     review.shows_text(&english_with("import-warn-not-a-weight", &[("unit", "el")]));
@@ -826,6 +823,116 @@ async fn photos_are_read_reviewed_and_made_into_one_draft(pool: PgPool) {
         .shows_text(&english_with("import-made", &[("recipe", "Fotobrood")]));
 }
 
+fn selected_ingredient<'a>(
+    page: &'a str,
+    line: usize,
+    ingredient: &recipes::Ingredient,
+) -> &'a str {
+    let (_, select) = page
+        .split_once(&format!("id=\"line-{line}\""))
+        .expect("ingredient field");
+    let (select, _) = select.split_once("</select>").expect("end of choices");
+    let mut selected = select.split("<option ").skip(1).filter_map(|option| {
+        let (attrs, text) = option.split_once('>')?;
+        attrs
+            .split_ascii_whitespace()
+            .any(|attr| attr == "selected")
+            .then_some((attrs, text))
+    });
+    let (attrs, text) = selected.next().expect("selected ingredient");
+    assert!(selected.next().is_none(), "multiple choices on line {line}");
+    assert!(
+        attrs.contains(&format!("value=\"{}\"", ingredient.id.get())),
+        "{attrs}"
+    );
+    assert!(
+        text.starts_with(&format!("{}</option>", escaped(&ingredient.name))),
+        "{text}"
+    );
+    attrs
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f20_english_photo_lines_reuse_the_reviewed_dutch_ingredients(pool: PgPool) {
+    let read = r#"{
+        "name": "Feestbrood", "kind": "brood", "dough_weight_g": null,
+        "lines": [
+            {"text":"500 g wheat flour","name":"wheat flour","amount":"500","unit":"g","role_hint":"flour","section":null},
+            {"text":"300 g water","name":"water","amount":"300","unit":"g","role_hint":"water","section":null},
+            {"text":"80 g raisins","name":"raisins","amount":"80","unit":"g","role_hint":"other","section":null},
+            {"text":"120 g almond paste","name":"almond paste","amount":"120","unit":"g","role_hint":"other","section":null}
+        ],
+        "steps": [], "notes": null
+    }"#;
+    let model = fake_model(vec![(200, completion(read))]).await;
+    let app = app(pool.clone(), Some(&model));
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let mut pantry = vec![flour(&pool, "Tarwebloem").await];
+    let mut conn = pool.acquire().await.expect("conn");
+    for (name, role) in [
+        ("Water", IngredientRole::Water),
+        ("Rozijnen", IngredientRole::Other),
+        ("Amandelspijs", IngredientRole::Other),
+    ] {
+        let ingredient = ingredients::create(
+            &mut conn,
+            &IngredientInput {
+                name: name.to_owned(),
+                label_name: String::new(),
+                role,
+                hydration: None,
+                supplier_name: String::new(),
+                allergens: (name == "Amandelspijs")
+                    .then_some(domain::Allergen::Nuts)
+                    .into_iter()
+                    .collect(),
+            },
+        )
+        .await
+        .expect("ingredient");
+        pantry.push(ingredient);
+    }
+    drop(conn);
+    let path = sections_review(&baker, &pool).await;
+    let review = baker.get(&path).await;
+    review.shows_text("80 g raisins");
+    review.shows_text("120 g almond paste");
+    let html = review.text();
+    let mut fields = vec![
+        ("name".to_owned(), "Feestbrood".to_owned()),
+        ("kind".to_owned(), "dough".to_owned()),
+    ];
+    for (i, ingredient) in pantry.iter().enumerate() {
+        let attrs = selected_ingredient(&html, i, ingredient);
+        if ingredient.name == "Rozijnen" {
+            let (_, terms) = attrs
+                .split_once("data-import-terms=\"")
+                .expect("search terms");
+            let (terms, _) = terms.split_once('"').expect("end of terms");
+            assert!(terms.contains("raisins"), "{terms}");
+        }
+        fields.push((format!("line-{i}"), ingredient.id.get().to_string()));
+    }
+    let made = baker
+        .post(&format!("{path}/create"), &as_pairs(&fields))
+        .await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let draft = store::versions(&mut conn, made_recipe(&made))
+        .await
+        .expect("draft");
+    let lines = store::lines(&mut conn, draft[0].id).await.expect("lines");
+    let stored: Vec<_> = lines.iter().map(|line| line.part).collect();
+    let expected: Vec<_> = pantry
+        .iter()
+        .map(|item| LinePart::Ingredient(item.id))
+        .collect();
+    assert_eq!(stored, expected);
+    assert_eq!(
+        ingredients::list(&mut conn).await.unwrap().len(),
+        pantry.len()
+    );
+}
+
 /// The opening tag of the element with this id.
 fn tag_of<'a>(html: &'a str, id: &str) -> &'a str {
     let at = html
@@ -853,6 +960,19 @@ async fn the_review_is_a_table_with_a_row_group_per_line(pool: PgPool) {
     let table = &table[..table.find("</table>").expect("its end")];
     let lines: Vec<&str> = table.split("<tbody").skip(1).collect();
     assert_eq!(lines.len(), 4, "one row group per line read");
+    for line in &lines[..3] {
+        assert!(
+            line.split("<input ").skip(1).any(|input| {
+                input
+                    .split('>')
+                    .next()
+                    .unwrap()
+                    .contains("data-import-search")
+            }),
+            "{line}"
+        );
+    }
+    assert!(!lines[3].contains("data-import-search"));
     for (i, read) in [
         "400 g tarwebloem",
         "100 g roggebloem",

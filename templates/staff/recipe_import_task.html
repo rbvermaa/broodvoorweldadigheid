@@ -137,10 +137,16 @@
 {%- endif -%}
 </td><td class="import-role"></td><td class="import-hydration"></td>
 {%- else if line.left_out.is_empty() %}
-<td class="import-choice"><div{% if !choice_error.is_empty() %} class="field-invalid"{% endif %}><select class="field-input" id="{{ line.choice }}" name="{{ line.choice }}" aria-labelledby="import-col-ingredient{{ section.suffix }} import-read-{{ line.index }}" data-import-choice required{% if !line.warnings.is_empty() || !choice_error.is_empty() %} aria-describedby="{% if !choice_error.is_empty() %}{{ line.choice }}-error{% endif %}{% if !line.warnings.is_empty() && !choice_error.is_empty() %} {% endif %}{% if !line.warnings.is_empty() %}import-warnings-{{ line.index }}{% endif %}"{% endif %}{% if !choice_error.is_empty() %} aria-invalid="true"{% endif %}>
+<td class="import-choice">
+<div data-import-filter hidden>
+<label class="visually-hidden" id="search-label-{{ line.choice }}" for="search-{{ line.choice }}">{{ layout.t("import-line-search")? }}</label>
+<input type="search" class="field-input" id="search-{{ line.choice }}" placeholder="{{ layout.t("import-line-search")? }}" autocomplete="off" aria-controls="{{ line.choice }}" aria-labelledby="search-label-{{ line.choice }} import-read-{{ line.index }}" data-import-search>
+<output class="field-hint" id="matches-{{ line.choice }}" for="search-{{ line.choice }}" data-none='{{ layout.t("import-search-none")? }}' data-matches='{{ layout.t("import-search-matches")? }}'></output>
+</div>
+<div{% if !choice_error.is_empty() %} class="field-invalid"{% endif %}><select class="field-input" id="{{ line.choice }}" name="{{ line.choice }}" aria-labelledby="import-col-ingredient{{ section.suffix }} import-read-{{ line.index }}" data-import-choice required{% if !line.warnings.is_empty() || !choice_error.is_empty() %} aria-describedby="{% if !choice_error.is_empty() %}{{ line.choice }}-error{% endif %}{% if !line.warnings.is_empty() && !choice_error.is_empty() %} {% endif %}{% if !line.warnings.is_empty() %}import-warnings-{{ line.index }}{% endif %}"{% endif %}{% if !choice_error.is_empty() %} aria-invalid="true"{% endif %}>
 <option value="">{{ layout.t("select-placeholder")? }}</option>
-{%- for option in line.options %}
-<option value="{{ option.value }}"{% if !option.role.is_empty() %} data-role="{{ option.role }}"{% endif %}{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+{%- for option in line.options.iter() %}
+<option value="{{ option.value }}"{% if !option.role.is_empty() %} data-role="{{ option.role }}" data-import-terms="{{ option.terms }}"{% endif %}{% if option.value == line.chosen %} selected{% endif %}>{{ option.label }}</option>
 {%- endfor %}
 </select></div><div{% if !name_error.is_empty() %} class="field-invalid"{% endif %}><label class="visually-hidden" id="{{ line.name }}-label" for="{{ line.name }}"{% if !line.new %} hidden{% endif %}>{{ layout.t("import-line-name")? }}</label><input class="field-input import-name-input" type="text" autocomplete="off" id="{{ line.name }}" name="{{ line.name }}" value="{{ line.name_value }}" aria-labelledby="{{ line.name }}-label import-read-{{ line.index }}" data-import-name{% if !line.new %} hidden{% endif %}{% call f::described(line.name, "", name_error, false, false) %}{% endcall %}></div></td>
 <td class="import-role{% if !role_error.is_empty() %} field-invalid{% endif %}"><span data-import-role-text>{{ line.role_text }}</span><label class="import-cell-label" for="{{ line.role }}"{% if !line.new %} hidden{% endif %}>{{ layout.t("import-line-role")? }}</label><select class="field-input" id="{{ line.role }}" name="{{ line.role }}" aria-labelledby="import-col-role{{ section.suffix }} import-read-{{ line.index }}" data-import-role{% if !line.new %} hidden{% endif %}{% call f::described(line.role, "", role_error, false, false) %}{% endcall %}>

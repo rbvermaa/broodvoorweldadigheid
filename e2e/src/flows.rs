@@ -1627,14 +1627,74 @@ async fn recipe_import(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
     shown(driver, "#role-1", true).await?;
     shown(driver, "#new-name-0", false).await?;
     shown(driver, "#new-name-1", true).await?;
+    let search = "#search-line-0";
+    shown(driver, search, true).await?;
+    fill(driver, search, "missing-ingredient").await?;
+    wait_for_text(
+        driver,
+        "#matches-line-0",
+        &ctx.staff_t("import-search-none")?,
+    )
+    .await?;
+    let spelt_option = |line| By::Css(format!("#line-{line} option[value='{}']", kitchen.spelt));
+    if !driver.find_all(spelt_option(0)).await?.is_empty()
+        || driver.find_all(spelt_option(1)).await?.is_empty()
+    {
+        return Err("ingredient search must filter only the chosen row".into());
+    }
+    fill(driver, search, &format!("WHEAT fløu {tag}")).await?;
+    wait_for_text(
+        driver,
+        "#matches-line-0",
+        &format!("{} (1)", ctx.staff_t("import-search-matches")?),
+    )
+    .await?;
+    driver
+        .find(By::Css(search))
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
+    if driver.find(By::Css("#line-0")).await?.prop("value").await?
+        != Some(kitchen.wheat.to_string())
+    {
+        return Err("search changed the chosen ingredient".into());
+    }
+    click(driver, search).await?;
+    driver
+        .action_chain()
+        .key_down(Key::Control)
+        .send_keys("a")
+        .key_up(Key::Control)
+        .send_keys(Key::Backspace)
+        .perform()
+        .await?;
+    driver.find(spelt_option(0)).await?;
     fill(driver, "#new-name-1", &format!("Roggemeel {tag}")).await?;
+    fill(driver, search, "Spélt flour").await?;
+    let wheat = By::Css(format!("#line-0 option[value='{}']", kitchen.wheat));
+    driver.find(wheat.clone()).await?;
     choose(driver, "#line-0", "new").await?;
+    if !driver.find_all(wheat).await?.is_empty() {
+        return Err("a previous selection remained in the filtered choices".into());
+    }
     shown(driver, "#role-0", true).await?;
     shown(driver, "#new-name-0", true).await?;
     shown(driver, "#hydration-0", false).await?;
     choose(driver, "#role-0", "starter").await?;
     shown(driver, "#hydration-0", true).await?;
+    fill(driver, search, "Spélt flour").await?;
+    shown(driver, "#new-name-0", true).await?;
     choose(driver, "#line-0", &kitchen.spelt.to_string()).await?;
+    if driver
+        .find(By::Css(search))
+        .await?
+        .prop("value")
+        .await?
+        .as_deref()
+        != Some("Spélt flour")
+    {
+        return Err("selecting a match cleared the filter".into());
+    }
     shown(driver, "#role-0", false).await?;
     shown(driver, "#new-name-0", false).await?;
     wait_for_text(

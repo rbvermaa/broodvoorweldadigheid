@@ -19,6 +19,7 @@ mod starter;
 mod totals;
 
 use matching::Found;
+pub use matching::ingredient_search_terms;
 pub use sections::{Proposal, SectionProposal, propose_recipes, section_kind};
 pub use starter::{HYDRATION_TOLERANCE, StarterProposal, starter_name};
 pub use totals::{Total, weight_as_read, weight_differs};
