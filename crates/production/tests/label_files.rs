@@ -8,7 +8,7 @@ use bakedays::{NewBakeDay, days};
 use catalog::label_settings::{self, LabelSettings};
 use catalog::{ComputedAllergens, IngredientList, ListedIngredient, company, products};
 use domain::{
-    Allergen, BakeDayId, BatchId, IngredientId, PickupLocationId, ProductId, StaffUserId,
+    Allergen, BakeDayId, BatchId, IngredientId, PickupLocationId, ProductId, RecipeId, StaffUserId,
 };
 use i18n::Translator;
 use jiff::civil::date;
@@ -137,16 +137,31 @@ async fn kitchen(conn: &mut PgConnection) -> Kitchen {
     )
     .await
     .unwrap();
+    let bread = loaf(conn, recipe.id, "Desem wit", 800, 900).await;
+    Kitchen { day, bread, spelt }
+}
+
+async fn loaf(
+    conn: &mut PgConnection,
+    recipe: RecipeId,
+    name: &str,
+    weight: i32,
+    dough: i32,
+) -> ProductId {
+    let clock = late_on_bake_day();
     let bread: i64 = sqlx::query_scalar(
         "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
             dough_g_per_piece, sold_online)
-         VALUES ('Desem wit', 450, 9, 800, 900, false) RETURNING id",
+         VALUES ($1, 450, 9, $2, $3, false) RETURNING id",
     )
+    .bind(name)
+    .bind(weight)
+    .bind(dough)
     .fetch_one(&mut *conn)
     .await
     .unwrap();
     let bread = ProductId::new(bread);
-    store::link_product(conn, recipe.id, bread).await.unwrap();
+    store::link_product(conn, recipe, bread).await.unwrap();
     let revision = products::get(conn, bread).await.unwrap().allergen_revision;
     rollup::approve_product(
         conn,
@@ -162,7 +177,7 @@ async fn kitchen(conn: &mut PgConnection) -> Kitchen {
     .await
     .unwrap();
     label_settings::set(conn, bread, &settings()).await.unwrap();
-    Kitchen { day, bread, spelt }
+    bread
 }
 
 fn settings() -> LabelSettings {
@@ -200,6 +215,55 @@ async fn gap(conn: &mut PgConnection, id: BatchId, k: &Kitchen, kind: LabelKind)
     match label_files::label(conn, id, k.bread, kind).await {
         Err(Error::LabelGap(gap)) => gap,
         other => panic!("expected a gap, got {other:?}"),
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f18_a_shared_batch_has_distinct_downloads_per_product(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let clock = late_on_bake_day();
+    let id = batches::start_manual(&mut conn, k.day, k.bread, 10, BAKER, &clock)
+        .await
+        .unwrap();
+    let recipe = batches::get(&mut conn, id).await.unwrap().recipe_id;
+    let small = loaf(&mut conn, recipe, "Desem klein", 600, 700).await;
+    sqlx::query("INSERT INTO batch_output (batch_id, product_id, dough_g_per_piece, planned_pieces) VALUES ($1, $2, 700, 4)")
+        .bind(id.get()).bind(small.get()).execute(&mut *conn).await.unwrap();
+    batches::mark_mixed(&mut conn, id, BAKER, &clock)
+        .await
+        .unwrap();
+    let counts = [
+        Actual {
+            product_id: k.bread,
+            pieces: 10,
+            waste: 1,
+        },
+        Actual {
+            product_id: small,
+            pieces: 4,
+            waste: 0,
+        },
+    ];
+    batches::record_actuals(&mut conn, id, &counts, BAKER, &clock)
+        .await
+        .unwrap();
+    let t = Translator::dutch().unwrap();
+    for (product, grams, copies) in [(k.bread, 800, 9), (small, 600, 4)] {
+        let label = label_files::label(&mut conn, id, product, LabelKind::Product)
+            .await
+            .unwrap();
+        assert_eq!(label.label().batch_code, "261205-1");
+        assert_eq!(label.copies(), copies);
+        let stem = format!("261205-1-product-{grams}g-{}", product.get());
+        assert_eq!(label.file_stem(), stem);
+        let files = label_files::files(&label, &t).unwrap();
+        assert_eq!(files[0].name, format!("{stem}-1.png"));
+        assert!(
+            label_files::csv(&label, &files, &t)
+                .unwrap()
+                .contains(&files[0].name)
+        );
     }
 }
 

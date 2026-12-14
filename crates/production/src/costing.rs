@@ -29,8 +29,8 @@ pub struct BatchCost {
     pub dough: Result<DoughCost, ScaleError>,
     /// Good pieces (baked minus waste) × dough per piece; `None` before the actuals.
     pub good_g: Option<u64>,
-    /// Per product, by name: one good piece; `None` before the actuals, without good
-    /// pieces or while an ingredient has no price.
+    /// Cost per good piece by product name. `None` before the actuals, when this
+    /// product has no good pieces or while an ingredient has no price.
     pub per_piece: Vec<(ProductId, Option<Money>)>,
     /// Once the actuals are in.
     pub variance: Option<Result<Variance, CostError>>,
@@ -81,6 +81,7 @@ pub async fn batch_cost(
         .map(|o| {
             let cost = total
                 .zip(good_g)
+                .filter(|_| good_pieces(o) > 0)
                 .and_then(|(total, good)| per_good_piece(total, good, o.dough_g_per_piece));
             (o.product_id, cost)
         })

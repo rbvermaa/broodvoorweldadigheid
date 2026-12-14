@@ -5,6 +5,8 @@ Status: proposed, 2026-11-25
 Amended 2026-12-09: the dough weight also holds the dough loss the batch was made with; see
 ADR 0071. A batch also has a bake record that stays editable after mixing; see ADR 0072.
 
+ADR 0087 extends batch creation to several products using the same recipe version.
+
 F14a: batches per bake day in `production::batches` and back-office pages under
 `/staff/bake-days/{id}/batches`.
 

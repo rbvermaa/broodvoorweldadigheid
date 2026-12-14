@@ -64,6 +64,7 @@ struct Checked;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchLabel {
     kind: LabelKind,
+    variant: Option<ProductId>,
     label: labels::Label,
     copies: u32,
     order_changed: bool,
@@ -71,6 +72,15 @@ pub struct BatchLabel {
 }
 
 impl BatchLabel {
+    #[must_use]
+    pub fn file_stem(&self) -> String {
+        let base = format!("{}-{}", self.label.batch_code, self.kind.slug());
+        match self.variant {
+            Some(id) => format!("{base}-{}g-{}", self.label.net_weight_g, id.get()),
+            None => base,
+        }
+    }
+
     #[must_use]
     pub const fn kind(&self) -> LabelKind {
         self.kind
@@ -313,6 +323,7 @@ pub async fn label(
     };
     Ok(BatchLabel {
         kind,
+        variant: (loaded.outputs.len() > 1).then_some(product),
         label: labels::Label {
             kind: kind_data,
             product: stored.name_nl,
@@ -345,17 +356,13 @@ pub struct LabelFile {
     pub png: labels::Png,
 }
 
-fn base_name(label: &BatchLabel) -> String {
-    format!("{}-{}", label.label.batch_code, label.kind.slug())
-}
-
 /// The PNGs: one, or a front and a back.
 ///
 /// # Errors
 /// [`Error::Label`] when the label cannot be drawn or does not fit.
 pub fn files(label: &BatchLabel, t: &Translator) -> Result<Vec<LabelFile>, Error> {
     let pngs = labels::render(&label.label, t)?;
-    let base = base_name(label);
+    let base = label.file_stem();
     Ok(pngs
         .into_iter()
         .enumerate()

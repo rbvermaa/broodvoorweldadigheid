@@ -12,7 +12,7 @@ use bakedays::BakeDay;
 use domain::{BatchId, BatchLineId, IngredientId, ProductId, in_bakery_time};
 use i18n::FluentArgs;
 use orders::audit::Actor;
-use production::batches::{self, Actual, Adjustment, Batch, FlourFrom, LineRef, Status};
+use production::batches::{self, Actual, Adjustment, Batch, FlourFrom, LineRef, MixGroup, Status};
 use recipes::fine::{self, Exact, Weight};
 use recipes::health::{self, Health};
 use recipes::schedule::default_start;
@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/staff/bake-days/{id}/batches", get(page))
         .route("/staff/bake-days/{id}/batches/new", post(start))
+        .route("/staff/bake-days/{id}/batches/mix", post(start_mix))
         .route(
             "/staff/bake-days/{id}/batches/{batch}",
             get(batch_page).post(save),
@@ -121,6 +122,81 @@ pub struct ManualForm {
     pub pieces: String,
 }
 
+struct MixForm {
+    version_id: i64,
+    seen: String,
+    heading: String,
+    total: String,
+    fields: Vec<LineField>,
+}
+
+fn mix_stamp(group: &MixGroup) -> String {
+    group
+        .products
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}:{}",
+                p.product_id.get(),
+                p.pieces,
+                p.dough_g_per_piece
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn mix_quantities(stamp: &str) -> impl Iterator<Item = &str> {
+    stamp
+        .split(',')
+        .filter_map(|line| line.rsplit_once(':').map(|(id_and_count, _)| id_and_count))
+}
+
+fn mix_form(state: &AppState, group: &MixGroup, posted: &Fields, errors: &Errors) -> MixForm {
+    let seen = mix_stamp(group);
+    let submitted = posted.text("version_id") == group.version_id.get().to_string()
+        && mix_quantities(posted.text("seen")).eq(mix_quantities(&seen));
+    let mut grams = 0;
+    let fields = group
+        .products
+        .iter()
+        .map(|product| {
+            grams += u64::from(product.pieces) * u64::from(product.dough_g_per_piece);
+            let name = pieces_field(product.product_id);
+            let label = t_with(
+                state,
+                "batches-mix-size",
+                &[
+                    ("product", product.name.clone()),
+                    ("grams", grams_text(u64::from(product.dough_g_per_piece))),
+                    ("n", product.pieces.to_string()),
+                ],
+            );
+            LineField {
+                label,
+                value: if submitted && posted.checked(&name) {
+                    posted.text(&name).to_owned()
+                } else {
+                    product.pieces.to_string()
+                },
+                error: errors.get(&name).to_owned(),
+                name,
+            }
+        })
+        .collect();
+    MixForm {
+        version_id: group.version_id.get(),
+        seen,
+        heading: t_with(
+            state,
+            "batches-mix-heading",
+            &[("recipe", group.recipe.clone())],
+        ),
+        total: t_with(state, "batches-mix-total", &[("kg", kg_text(grams))]),
+        fields,
+    }
+}
+
 #[derive(Template)]
 #[template(path = "staff/batches.html")]
 struct ListPage<'a> {
@@ -131,6 +207,9 @@ struct ListPage<'a> {
     editable: bool,
     messages: Vec<Message>,
     batches: Option<Table>,
+    mixes: Vec<MixForm>,
+    mix_action: String,
+    mix_error: String,
     products: Vec<SelectOption>,
     manual: ManualForm,
     errors: Errors,
@@ -145,6 +224,7 @@ pub struct Prefill {
 enum ListAnswer {
     Plain { saved: bool, prefill: Prefill },
     Manual { form: ManualForm, errors: Errors },
+    Mix { fields: Fields, errors: Errors },
 }
 
 async fn render_list(
@@ -161,12 +241,16 @@ async fn render_list(
     let startable = batches::startable_products(&mut conn, day.id)
         .await
         .map_err(|e| fail(state, &e))?;
-    let unbatched = batches::unbatched(&mut conn, day.id)
+    let mut unbatched = batches::unbatched(&mut conn, day.id)
         .await
         .map_err(|e| fail(state, &e))?;
+    let groups = batches::mix_groups(&mut conn, day.id)
+        .await
+        .map_err(|e| production_error(state, &e))?;
     drop(conn);
     let path = list_path(day);
     let mut messages = Vec::new();
+    let (mut posted, mut mix_errors) = (Fields::default(), Errors::default());
     let (mut manual, mut errors, mut saved) = (
         ManualForm {
             product_id: String::new(),
@@ -189,7 +273,20 @@ async fn render_list(
             manual = form;
             errors = e;
         }
+        ListAnswer::Mix { fields, errors: e } => {
+            posted = fields;
+            mix_errors = e;
+        }
     }
+    let mixes = groups
+        .iter()
+        .map(|group| mix_form(state, group, &posted, &mix_errors))
+        .collect();
+    unbatched.retain(|(id, _, _)| {
+        !groups
+            .iter()
+            .any(|g| g.products.iter().any(|p| p.product_id == *id))
+    });
     messages.extend(unbatched.into_iter().map(|(id, name, n)| Message {
         kind: "warning",
         text: t_with(
@@ -215,7 +312,11 @@ async fn render_list(
         rows: list
             .iter()
             .map(|batch| {
-                let pieces: u32 = batch.outputs.iter().map(|o| o.planned_pieces).sum();
+                let pieces: u64 = batch
+                    .outputs
+                    .iter()
+                    .map(|o| u64::from(o.planned_pieces))
+                    .sum();
                 vec![
                     Cell::link(batch.code.to_string(), batch_path(day, batch.id)),
                     Cell::text(t_with(
@@ -260,6 +361,9 @@ async fn render_list(
             editable: !day.status.is_final(),
             messages,
             batches,
+            mixes,
+            mix_action: format!("{path}/mix"),
+            mix_error: mix_errors.get("mix").to_owned(),
             products,
             manual,
             errors,
@@ -352,6 +456,104 @@ pub async fn start(
     run.await.unwrap_or_else(Rejection::into_response)
 }
 
+fn mix_counts(
+    state: &AppState,
+    group: &MixGroup,
+    fields: &Fields,
+) -> Result<Vec<(ProductId, u32)>, Errors> {
+    let mut errors = Errors::default();
+    let mut counts = Vec::new();
+    for product in &group.products {
+        let name = pieces_field(product.product_id);
+        let max = product.pieces.min(batches::MAX_PIECES);
+        match parse_count(fields.text(&name)) {
+            Some(n) if n <= max && fields.all(&name).count() == 1 => {
+                counts.push((product.product_id, n));
+            }
+            _ => errors.add(
+                &name,
+                t_with(state, "batches-mix-count", &[("max", max.to_string())]),
+            ),
+        }
+    }
+    if !errors.is_empty() {
+        errors.add("mix", t(state, "form-has-errors"));
+    } else if counts.iter().all(|(_, n)| *n == 0) {
+        errors.add("mix", t(state, "batches-mix-empty"));
+    } else {
+        return Ok(counts);
+    }
+    Err(errors)
+}
+
+pub async fn start_mix(
+    State(state): State<AppState>,
+    staff: Staff,
+    session: Session,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let run = async {
+        require(&state, &staff, Permission::Production)?;
+        let day = bake_days::load(&state, &id).await?;
+        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
+        let groups = batches::mix_groups(&mut conn, day.id)
+            .await
+            .map_err(|e| production_error(&state, &e))?;
+        let status = invalid_status(&headers);
+        let group = groups.iter().find(|group| {
+            fields.all("version_id").count() == 1
+                && fields.all("seen").count() == 1
+                && fields.text("version_id") == group.version_id.get().to_string()
+                && fields.text("seen") == mix_stamp(group)
+        });
+        let result = if let Some(group) = group {
+            let counts = match mix_counts(&state, group, &fields) {
+                Ok(counts) => counts,
+                Err(errors) => {
+                    drop(conn);
+                    let answer = ListAnswer::Mix { fields, errors };
+                    return render_list(&state, &session, status, &day, answer).await;
+                }
+            };
+            batches::start_mix(
+                &mut conn,
+                day.id,
+                group,
+                &counts,
+                actor(&staff),
+                state.clock.as_ref(),
+            )
+            .await
+        } else {
+            Err(production::Error::Invalid("stale"))
+        };
+        drop(conn);
+        match result {
+            Ok(batch) => Ok(saved(&headers, &batch_path(&day, batch))),
+            Err(
+                error @ (production::Error::DayFinal
+                | production::Error::NotFound
+                | production::Error::Invalid(_)),
+            ) => {
+                let day = bake_days::load(&state, &id).await?;
+                let mut errors = Errors::default();
+                let message = match error {
+                    production::Error::DayFinal => "day-final",
+                    production::Error::Invalid("pieces") => "form-has-errors",
+                    _ => "batches-mix-stale",
+                };
+                errors.add("mix", t(&state, message));
+                let answer = ListAnswer::Mix { fields, errors };
+                render_list(&state, &session, status, &day, answer).await
+            }
+            Err(error) => Err(production_error(&state, &error)),
+        }
+    };
+    run.await.unwrap_or_else(Rejection::into_response)
+}
+
 pub struct LineField {
     pub name: String,
     pub label: String,
@@ -379,6 +581,7 @@ pub struct AddForm {
 #[derive(Template)]
 #[template(path = "staff/batch.html")]
 struct BatchPage<'a> {
+    outputs_stamp: Option<String>,
     layout: Layout<'a>,
     heading: String,
     back: String,
@@ -387,6 +590,7 @@ struct BatchPage<'a> {
     locked: bool,
     editable: bool,
     facts: Table,
+    shaping: Table,
     health: Option<Table>,
     flour_warning: String,
     /// The flour lines "Bring flour to 100%" can change; empty when it is not offered.
@@ -887,7 +1091,7 @@ fn adjust_fields(
                 label: t_with(
                     state,
                     "batch-output-pieces",
-                    &[("product", output.name.clone())],
+                    &[("product", size_name(state, output))],
                 ),
                 value: posted_or(raw, &name, output.planned_pieces.to_string()),
                 error: error(&name),
@@ -913,13 +1117,13 @@ fn actual_fields(state: &AppState, batch: &Batch, raw: &[(String, String)]) -> V
                 pieces_label: t_with(
                     state,
                     "batch-actual-pieces",
-                    &[("product", output.name.clone())],
+                    &[("product", size_name(state, output))],
                 ),
                 pieces: posted_or(raw, &pieces_name, pieces.to_string()),
                 waste_label: t_with(
                     state,
                     "batch-actual-waste",
-                    &[("product", output.name.clone())],
+                    &[("product", size_name(state, output))],
                 ),
                 waste: posted_or(raw, &waste_name, waste.to_string()),
                 pieces_name,
@@ -927,6 +1131,41 @@ fn actual_fields(state: &AppState, batch: &Batch, raw: &[(String, String)]) -> V
             }
         })
         .collect()
+}
+
+fn size_name(state: &AppState, output: &batches::Output) -> String {
+    t_with(
+        state,
+        "batch-output-size",
+        &[
+            ("product", output.name.clone()),
+            ("grams", grams_text(u64::from(output.dough_g_per_piece))),
+        ],
+    )
+}
+
+fn shaping(state: &AppState, batch: &Batch) -> Table {
+    Table {
+        id: "batch-shaping".to_owned(),
+        caption: t(state, "batch-shaping"),
+        head: vec![
+            Cell::text(t(state, "batches-manual-product")),
+            Cell::number(t(state, "batch-pieces")),
+            Cell::number(t(state, "batch-net-dough")),
+        ],
+        rows: batch
+            .outputs
+            .iter()
+            .map(|output| {
+                let net = u64::from(output.dough_g_per_piece) * u64::from(output.planned_pieces);
+                vec![
+                    Cell::text(size_name(state, output)),
+                    Cell::number(output.planned_pieces.to_string()),
+                    Cell::number(t_with(state, "batch-kg", &[("kg", kg_text(net))])),
+                ]
+            })
+            .collect(),
+    }
 }
 
 fn facts(state: &AppState, batch: &Batch, recipe: &recipes::Recipe) -> Table {
@@ -1118,6 +1357,7 @@ async fn render_batch(
         state,
         status,
         &BatchPage {
+            outputs_stamp: outputs_stamp(&stored),
             layout: layout(state, session).await?,
             heading: t_with(state, "batch-heading", &[("code", code.clone())]),
             back: list_path(day),
@@ -1126,6 +1366,7 @@ async fn render_batch(
             locked,
             editable,
             facts: facts(state, &stored, &recipe),
+            shaping: shaping(state, batch),
             health,
             flour_warning,
             flour_lines,
@@ -1151,7 +1392,7 @@ async fn render_batch(
             add,
             add_errors,
             add_action: format!("{path}/lines"),
-            mix_text: t_with(state, "batch-mix-text", &[("code", code)]),
+            mix_text: mix_confirmation(state, &stored, code),
             mix_action: format!("{path}/mixed"),
             actual_fields: actual_fields(state, &stored, &actuals.0),
             actuals_error: actuals.1,
@@ -1208,9 +1449,13 @@ pub async fn batch_page(
     let run = async {
         require(&state, &staff, Permission::Production)?;
         let (day, batch) = load_batch(&state, &id, &batch).await?;
-        let answer = BatchAnswer::Plain {
-            saved: flash.saved(),
-            query,
+        let answer = if query.checked("stale") {
+            BatchAnswer::Refused(t(&state, "batch-error-stale-counts"))
+        } else {
+            BatchAnswer::Plain {
+                saved: flash.saved(),
+                query,
+            }
         };
         render_batch(&state, &session, StatusCode::OK, &day, batch, answer).await
     };
@@ -1274,6 +1519,80 @@ async fn locked_answer(
     .await
 }
 
+fn mix_confirmation(state: &AppState, batch: &Batch, code: String) -> String {
+    let text = t_with(state, "batch-mix-text", &[("code", code)]);
+    if batch.outputs.len() < 2 {
+        return text;
+    }
+    let pieces = batch
+        .outputs
+        .iter()
+        .map(|output| format!("{} × {}", output.planned_pieces, size_name(state, output)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let saved = t_with(state, "batch-mix-saved", &[("pieces", pieces)]);
+    format!("{saved} {text}")
+}
+
+fn outputs_stamp(batch: &Batch) -> Option<String> {
+    if batch.outputs.len() < 2 {
+        return None;
+    }
+    let outputs = batch.outputs.iter().map(|o| {
+        format!(
+            "{}:{}:{:?}:{:?}",
+            o.product_id.get(),
+            o.planned_pieces,
+            o.actual_pieces,
+            o.waste_pieces
+        )
+    });
+    let lines = batch
+        .lines
+        .iter()
+        .map(|l| format!("{}:{}", l.id.get(), l.actual_pct.thousandths()));
+    Some(outputs.chain(lines).collect::<Vec<_>>().join(","))
+}
+
+async fn edit_batch(
+    state: &AppState,
+    session: &Session,
+    headers: &HeaderMap,
+    raw_day: &str,
+    raw_batch: &str,
+    fields: &Fields,
+) -> Step<(BakeDay, Batch, sqlx::Transaction<'static, sqlx::Postgres>)> {
+    let day = bake_days::load(state, raw_day).await?;
+    let id = BatchId::new(path_id(state, raw_batch)?);
+    let mut tx = state.pool.begin().await.map_err(|e| fail(state, &e))?;
+    batches::lock(&mut tx, id)
+        .await
+        .map_err(|e| production_error(state, &e))?;
+    let batch = batches::get(&mut tx, id)
+        .await
+        .map_err(|e| production_error(state, &e))?;
+    if batch.bake_day_id != day.id {
+        return Err(not_found(state).into());
+    }
+    if let Some(stamp) = outputs_stamp(&batch)
+        && fields.text("outputs") != stamp
+    {
+        drop(tx);
+        if is_htmx(headers) {
+            return Err(
+                super::redirect(headers, format!("{}?stale=1", batch_path(&day, id))).into(),
+            );
+        }
+        let answer = BatchAnswer::Refused(t(state, "batch-error-stale-counts"));
+        return Err(
+            render_batch(state, session, invalid_status(headers), &day, batch, answer)
+                .await?
+                .into(),
+        );
+    }
+    Ok((day, batch, tx))
+}
+
 pub async fn save(
     State(state): State<AppState>,
     staff: Staff,
@@ -1284,12 +1603,15 @@ pub async fn save(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let (day, batch) = load_batch(&state, &id, &batch).await?;
+        let (day, batch, mut tx) =
+            edit_batch(&state, &session, &headers, &id, &batch, &fields).await?;
         if batch.status.is_locked() || day.status.is_final() {
+            drop(tx);
             return locked_answer(&state, &session, &headers, &day, batch.id).await;
         }
         let posted = apply(&state, batch.clone(), &fields);
         if !posted.errors.is_empty() {
+            drop(tx);
             let status = invalid_status(&headers);
             return render_batch(
                 &state,
@@ -1316,16 +1638,19 @@ pub async fn save(
                 .collect(),
             reason: Some(posted.reason.clone()),
         };
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let result = batches::adjust(
-            &mut conn,
+            &mut tx,
             batch.id,
             &adjustment,
             actor(&staff),
             state.clock.as_ref(),
         )
         .await;
-        drop(conn);
+        if result.is_ok() {
+            tx.commit().await.map_err(|e| fail(&state, &e))?;
+        } else {
+            drop(tx);
+        }
         match result {
             Ok(()) => Ok(saved(&headers, &batch_path(&day, batch.id))),
             Err(production::Error::Invalid("empty")) => {
@@ -1548,17 +1873,23 @@ pub async fn mixed(
     session: Session,
     headers: HeaderMap,
     Path((id, batch)): Path<(String, String)>,
+    Form(fields): Form<Fields>,
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let (day, batch) = load_batch(&state, &id, &batch).await?;
+        let (day, batch, mut tx) =
+            edit_batch(&state, &session, &headers, &id, &batch, &fields).await?;
         if batch.status.is_locked() || day.status.is_final() {
+            drop(tx);
             return locked_answer(&state, &session, &headers, &day, batch.id).await;
         }
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let result =
-            batches::mark_mixed(&mut conn, batch.id, actor(&staff), state.clock.as_ref()).await;
-        drop(conn);
+            batches::mark_mixed(&mut tx, batch.id, actor(&staff), state.clock.as_ref()).await;
+        if result.is_ok() {
+            tx.commit().await.map_err(|e| fail(&state, &e))?;
+        } else {
+            drop(tx);
+        }
         match result {
             Ok(()) => Ok(saved(&headers, &batch_path(&day, batch.id))),
             Err(production::Error::Invalid("empty")) => {
@@ -1585,7 +1916,8 @@ pub async fn actuals(
 ) -> Response {
     let run = async {
         require(&state, &staff, Permission::Production)?;
-        let (day, batch) = load_batch(&state, &id, &batch).await?;
+        let (day, batch, mut tx) =
+            edit_batch(&state, &session, &headers, &id, &batch, &fields).await?;
         let mut raw = Vec::new();
         let mut values = Vec::new();
         let mut error = String::new();
@@ -1610,25 +1942,30 @@ pub async fn actuals(
             raw.push((waste_name, waste));
         }
         if !batch.status.is_locked() {
+            drop(tx);
             let answer = BatchAnswer::Refused(t(&state, "batch-error-not-mixed"));
             let status = invalid_status(&headers);
             return render_batch(&state, &session, status, &day, batch, answer).await;
         }
         if !error.is_empty() {
+            drop(tx);
             let status = invalid_status(&headers);
             let answer = BatchAnswer::Actuals { raw, error };
             return render_batch(&state, &session, status, &day, batch, answer).await;
         }
-        let mut conn = state.pool.acquire().await.map_err(|e| fail(&state, &e))?;
         let result = batches::record_actuals(
-            &mut conn,
+            &mut tx,
             batch.id,
             &values,
             actor(&staff),
             state.clock.as_ref(),
         )
         .await;
-        drop(conn);
+        if result.is_ok() {
+            tx.commit().await.map_err(|e| fail(&state, &e))?;
+        } else {
+            drop(tx);
+        }
         match result {
             Ok(()) => Ok(saved(&headers, &batch_path(&day, batch.id))),
             Err(production::Error::Invalid("frozen pieces")) => {

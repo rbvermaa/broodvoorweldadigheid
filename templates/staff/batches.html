@@ -10,11 +10,32 @@
 <h1>{{ heading }}</h1>
 <p><a href="{{ back }}">{{ layout.t("batches-back")? }}</a></p>
 {% call s::status(saved) %}{% endcall %}
+{% if !mix_error.is_empty() %}{% call fb::alert("error", mix_error) %}{% endcall %}{% endif %}
+{% if editable %}
+{%- for mix in mixes %}
+{% call l::card() %}
+<h2 id="mix-{{ mix.version_id }}">{{ mix.heading }}</h2>
+<p>{{ mix.total }}</p>
+<p class="field-hint">{{ layout.t("batches-mix-hint")? }}</p>
+<form method="post" action="{{ mix_action }}" aria-labelledby="mix-{{ mix.version_id }}">
+{% call s::csrf() %}{% endcall %}
+<input type="hidden" name="version_id" value="{{ mix.version_id }}">
+<input type="hidden" name="seen" value="{{ mix.seen }}">
+{% call l::form_grid() %}
+{%- for field in mix.fields %}
+{% call f::field("whole", field.name, field.label, value = field.value, error = field.error, required = true) %}{% endcall %}
+{%- endfor %}
+{% call b::button(layout.t("batches-mix-start")?, kind = "submit") %}{% endcall %}
+{% endcall %}
+</form>
+{% endcall %}
+{%- endfor %}
+{% endif %}
 {%- for message in messages %}
 {% call fb::alert(message.kind, message.text) %}{% if let Some(link) = message.link %} <a href="{{ link.href }}">{{ link.label }}</a>{% endif %}{% endcall %}
 {%- endfor %}
 {% if !editable %}{% call fb::alert("info", layout.t("day-final")?) %}{% endcall %}{% endif %}
-{% if let Some(batches) = batches %}{% call tb::table(batches) %}{% endcall %}{% else %}{% call fb::empty_state(layout.t("batches-empty-title")?, layout.t("batches-empty-text")?) %}{% endcall %}{% endif %}
+{% if let Some(batches) = batches %}{% call tb::table(batches) %}{% endcall %}{% else if mixes.is_empty() %}{% call fb::empty_state(layout.t("batches-empty-title")?, layout.t("batches-empty-text")?) %}{% endcall %}{% endif %}
 {% if editable %}
 <h2 id="start-batch">{{ layout.t("batches-manual-title")? }}</h2>
 {% if !errors.is_empty() %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}

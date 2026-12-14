@@ -2,6 +2,8 @@
 //! pieces that went into the freezer (F18, F18a, ADR 0047). Every file is made anew after
 //! the F17 label check; a blocked label shows why instead.
 
+use std::collections::BTreeMap;
+
 use askama::Template;
 use auth::Permission;
 use axum::Router;
@@ -134,9 +136,18 @@ pub struct ProductView {
     pub check_href: String,
     pub kinds: Vec<KindView>,
     pub freeze_action: String,
+    pub frozen_field: String,
     pub frozen: String,
     pub frozen_error: String,
     pub baked: bool,
+}
+
+fn frozen_field(batch: &Batch, product: ProductId) -> String {
+    if batch.outputs.len() > 1 {
+        format!("frozen-{}", product.get())
+    } else {
+        "frozen".to_owned()
+    }
 }
 
 /// What a render adds to the page: a refused download, a refused freezer count.
@@ -254,6 +265,43 @@ async fn kind_view(
     })
 }
 
+async fn label_headings(state: &AppState, batch: &Batch) -> Step<BTreeMap<ProductId, String>> {
+    if let [output] = batch.outputs.as_slice() {
+        return Ok(BTreeMap::from([(output.product_id, output.name.clone())]));
+    }
+    let mut conn = state.pool.acquire().await.map_err(|e| fail(state, &e))?;
+    let sizes: Vec<_> = catalog::products::list_all(&mut conn)
+        .await
+        .map_err(|e| fail(state, &e))?
+        .into_iter()
+        .filter(|p| batch.outputs.iter().any(|o| o.product_id == p.id))
+        .collect();
+    let mut headings = BTreeMap::new();
+    for product in &sizes {
+        let duplicate = sizes.iter().any(|other| {
+            other.id != product.id
+                && other.name_nl == product.name_nl
+                && other.unit_weight_g == product.unit_weight_g
+        });
+        let key = if duplicate {
+            "batch-labels-size-id"
+        } else {
+            "batch-labels-size"
+        };
+        let heading = t_with(
+            state,
+            key,
+            &[
+                ("product", product.name_nl.clone()),
+                ("grams", super::decimal(i64::from(product.unit_weight_g), 0)),
+                ("id", product.id.get().to_string()),
+            ],
+        );
+        headings.insert(product.id, heading);
+    }
+    Ok(headings)
+}
+
 async fn render(
     state: &AppState,
     session: &Session,
@@ -264,6 +312,7 @@ async fn render(
 ) -> Outcome {
     let back = batch_path(day, batch.id);
     let base = path(&back);
+    let mut headings = label_headings(state, batch).await?;
     let mut products = Vec::new();
     for output in &batch.outputs {
         let mut kinds = Vec::new();
@@ -285,10 +334,13 @@ async fn render(
             ),
         };
         products.push(ProductView {
-            name: output.name.clone(),
+            name: headings
+                .remove(&output.product_id)
+                .ok_or_else(|| not_found(state))?,
             check_href: super::batch_labels::path(&back, output.product_id),
             kinds,
             freeze_action: format!("{base}/{}/vriezer", output.product_id.get()),
+            frozen_field: frozen_field(batch, output.product_id),
             frozen,
             frozen_error,
             baked: output.actual_pieces.is_some(),
@@ -427,7 +479,7 @@ pub async fn download(
         let Some(index) = index else {
             let csv = label_files::csv(&label, &files, &state.i18n)
                 .map_err(|e| production_error(&state, &e))?;
-            let name = format!("{}-{}.csv", label.label().batch_code, kind.slug());
+            let name = format!("{}.csv", label.file_stem());
             return Ok(file_response(
                 "text/csv; charset=utf-8",
                 &name,
@@ -462,7 +514,7 @@ pub async fn freeze(
         require(&state, &staff, Permission::Production)?;
         let (day, batch) = load(&state, &day, &batch).await?;
         let product = product_of(&state, &batch, &product)?;
-        let raw = fields.text("frozen").to_owned();
+        let raw = fields.text(&frozen_field(&batch, product)).to_owned();
         let refuse = |error_id: &str| Some((product, raw.clone(), t(&state, error_id)));
         let error = match parse_count(&raw) {
             None => refuse("batch-labels-error-frozen"),

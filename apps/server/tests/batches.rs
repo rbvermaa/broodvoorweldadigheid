@@ -375,6 +375,7 @@ async fn counter_staff_cannot_see_or_change_batches(pool: PgPool) {
     }
     for path in [
         format!("{list}/new"),
+        format!("{list}/mix"),
         batch.clone(),
         format!("{batch}/preview"),
         format!("{batch}/lines"),
@@ -407,6 +408,7 @@ async fn changes_need_the_csrf_token(pool: PgPool) {
     let batch = batch_path(b.day, id);
     for path in [
         format!("{list}/new"),
+        format!("{list}/mix"),
         batch.clone(),
         format!("{batch}/preview"),
         format!("{batch}/lines"),
@@ -469,6 +471,333 @@ async fn the_batches_page_lists_pieces_still_in_no_batch(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
     page.shows("Batch 261205-1");
     page.shows(&english_with("batch-lines-caption", &[("grams", "22,500")]));
+}
+
+async fn second_size(pool: &PgPool, b: &Bakery, clock: &FakeClock) -> ProductId {
+    let recipe = domain::RecipeId::new(recipe_of(pool, b.bread).await);
+    let mut conn = pool.acquire().await.expect("conn");
+    let small: i64 = sqlx::query_scalar(
+        "INSERT INTO product (name_nl, price_incl_cents, vat_rate, unit_weight_g,
+            dough_g_per_piece, sold_online)
+         VALUES ('Desem klein', 250, 9, 400, 450, true) RETURNING id",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .expect("product");
+    let small = ProductId::new(small);
+    store::link_product(&mut conn, recipe, small)
+        .await
+        .expect("link");
+    range::set_product(
+        &mut conn,
+        b.day,
+        &BakeDayProduct {
+            product_id: small,
+            max_qty: None,
+        },
+    )
+    .await
+    .expect("range");
+    extras::add(
+        &mut conn,
+        b.day,
+        small,
+        &ExtraInput {
+            qty: 10,
+            purpose: Purpose::Freezer,
+            note: None,
+        },
+        &Orders::new(clock),
+    )
+    .await
+    .expect("extra");
+    small
+}
+
+fn mix_inputs(page: &Reply) -> [(&str, &str); 2] {
+    ["version_id", "seen"].map(|field| {
+        let (_, value) = page
+            .text
+            .split_once(&format!(r#"name="{field}" value=""#))
+            .expect("mix form");
+        (field, value.split_once('"').expect("value").0)
+    })
+}
+
+fn shared_counts(page: &Reply) -> (&'static str, &str) {
+    let (_, value) = page
+        .text
+        .split_once(r#"name="outputs" value=""#)
+        .expect("shared counts");
+    ("outputs", value.split_once('"').expect("value").0)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_one_mix_for_two_sizes_has_one_weigh_sheet_and_one_bake_record(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let small = second_size(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let list = list_path(b.day);
+    let mix = format!("{list}/mix");
+    let large_field = format!("pieces-{}", b.bread.get());
+    let small_field = format!("pieces-{}", small.get());
+    let page = baker.get(&list).await;
+    page.shows(&format!(r#"action="{mix}""#));
+    page.shows("Desembrood");
+    page.shows("Desem wit");
+    page.shows("Desem klein");
+    page.shows("900 g");
+    page.shows("450 g");
+    page.shows("27 kg");
+    page.shows(&format!(r#"name="{large_field}" value="25""#));
+    page.shows(&format!(r#"name="{small_field}" value="10""#));
+    page.shows(&format!(r#"action="{list}/new""#));
+    let [version, seen] = mix_inputs(&page);
+    let fields = [version, seen, (&large_field, "10"), (&small_field, "6")];
+    let started = baker.post(&mix, &fields).await;
+    let mut conn = pool.acquire().await.expect("conn");
+    let made = batches::list(&mut conn, b.day).await.expect("list");
+    drop(conn);
+    assert_eq!(made.len(), 1, "{}", started.text);
+    let id = made[0].id;
+    let path = batch_path(b.day, id);
+    started.redirects_to(&format!("{path}?opgeslagen=1"));
+    let batch = stored(&pool, id).await;
+    assert_eq!(batch.outputs.len(), 2);
+    assert_eq!(batch.net_dough_g(), 11_700);
+    let detail = baker.get(&path).await;
+    let sheet = english_with("batch-lines-caption", &[("grams", "11,700")]);
+    assert_eq!(detail.text.matches(&sheet).count(), 1);
+    assert_eq!(detail.text.matches(r#"for="dough_temp""#).count(), 1);
+    detail.shows(&english("batch-shaping"));
+    detail.shows("Desem wit");
+    detail.shows("Desem klein");
+    detail.shows("900 g");
+    detail.shows("450 g");
+
+    let stale = baker.post(&mix, &fields).await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    stale.shows(&english("batches-mix-stale"));
+    stale.shows(&format!(r#"name="{large_field}" value="15""#));
+    stale.shows(&format!(r#"name="{small_field}" value="4""#));
+    let [version, seen] = mix_inputs(&stale);
+    let split = [version, seen, (&large_field, "0"), (&small_field, "4")];
+    assert_eq!(baker.post(&mix, &split).await.status, StatusCode::SEE_OTHER);
+    let rest = baker.get(&list).await;
+    rest.lacks(&format!(r#"action="{mix}""#));
+    rest.shows("15 pieces of Desem wit aren’t in a batch yet.");
+
+    let pct = |i: usize| format!("pct-{}", batch.lines[i].id.get());
+    let change = [
+        shared_counts(&detail),
+        (&pct(0), "100"),
+        (&pct(1), "75"),
+        (&pct(2), "2"),
+        (&large_field, "10"),
+        (&small_field, "5"),
+    ];
+    let mut unsaved = change;
+    unsaved[4].1 = "9";
+    unsaved[5].1 = "8";
+    let preview = baker.post(&format!("{path}/preview"), &unsaved).await;
+    let dialog = preview
+        .text
+        .split_once(r#"<dialog class="dialog" id="mengen""#)
+        .unwrap()
+        .1;
+    let dialog = dialog.split_once("</dialog>").unwrap().0;
+    assert!(dialog.contains("10 × Desem wit (900 g each)"), "{dialog}");
+    assert!(dialog.contains("6 × Desem klein (450 g each)"), "{dialog}");
+    assert!(dialog.contains(r#"name="outputs""#));
+    assert_eq!(
+        baker.post(&path, &change).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let mut stale_change = change;
+    stale_change[4].1 = "9";
+    stale_change[5].1 = "6";
+    let stale = baker.post(&path, &stale_change).await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    stale.shows(&english("batch-error-stale-counts"));
+    stale.shows(&format!(r#"name="{small_field}" value="5""#));
+
+    let mixed = format!("{path}/mixed");
+    let refused = baker.post(&mixed, &[shared_counts(&detail)]).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    refused.shows(&english("batch-error-stale-counts"));
+    assert!(!stored(&pool, id).await.status.is_locked());
+    let htmx = baker
+        .send(
+            Request::post(&mixed)
+                .header(COOKIE, &baker.cookie)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("hx-request", "true")
+                .header("x-csrf-token", &baker.token)
+                .body(Body::from(Client::body(&[shared_counts(&detail)])))
+                .unwrap(),
+        )
+        .await;
+    let refresh = format!("{path}?stale=1");
+    assert_eq!(htmx.headers["hx-redirect"], refresh);
+    baker
+        .get(&refresh)
+        .await
+        .shows(&english("batch-error-stale-counts"));
+    baker
+        .post(&mixed, &[shared_counts(&refused)])
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let locked = baker.get(&path).await;
+    locked.shows(&english("batch-shaping"));
+    locked.shows("900 g");
+    locked.shows("450 g");
+    baker
+        .post(
+            &format!("{path}/actuals"),
+            &[
+                shared_counts(&locked),
+                (&format!("actual-{}", b.bread.get()), "10"),
+                (&format!("waste-{}", b.bread.get()), "1"),
+                (&format!("actual-{}", small.get()), "5"),
+                (&format!("waste-{}", small.get()), "0"),
+            ],
+        )
+        .await
+        .redirects_to(&format!("{path}?opgeslagen=1"));
+    let stale = baker
+        .post(
+            &format!("{path}/actuals"),
+            &[
+                shared_counts(&locked),
+                (&format!("actual-{}", b.bread.get()), "9"),
+                (&format!("waste-{}", b.bread.get()), "0"),
+                (&format!("actual-{}", small.get()), "4"),
+                (&format!("waste-{}", small.get()), "0"),
+            ],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    stale.shows(&english("batch-error-stale-counts"));
+    sqlx::query("UPDATE product SET name_nl = 'Desem wit' WHERE id = $1")
+        .bind(small.get())
+        .execute(&pool)
+        .await
+        .expect("same name for both sizes");
+    let baked = stored(&pool, id).await;
+    assert_eq!(baked.status, Status::Baked);
+    let labels = baker.get(&format!("{path}/etiketten")).await;
+    labels.lacks("450 g");
+    labels.lacks("900 g");
+    for output in baked.outputs {
+        let field = format!("frozen-{}", output.product_id.get());
+        let grams = if output.product_id == small {
+            "400"
+        } else {
+            "800"
+        };
+        let heading = english_with(
+            "batch-labels-size",
+            &[("product", "Desem wit"), ("grams", grams)],
+        );
+        let section = labels
+            .text
+            .split_once(&format!("<h2>{heading}</h2>"))
+            .expect("label heading includes the finished net weight")
+            .1
+            .split("<h2>")
+            .next()
+            .expect("label section");
+        assert!(section.contains(&format!(r#"id="{field}""#)));
+        labels.shows(&format!(r#"for="{field}""#));
+        labels.shows(&format!(r#"id="{field}""#));
+        labels.shows(&format!(r#"aria-describedby="{field}-hint""#));
+        let expected = if output.product_id == small {
+            (5, 0)
+        } else {
+            (10, 1)
+        };
+        assert_eq!(output.actual_pieces, Some(expected.0));
+        assert_eq!(output.waste_pieces, Some(expected.1));
+    }
+    let freeze = format!("{path}/etiketten/{}/vriezer", small.get());
+    let field = format!("frozen-{}", small.get());
+    let result = baker.post(&freeze, &[(&field, "3")]).await;
+    assert_eq!(result.status, StatusCode::SEE_OTHER);
+    let labels = baker.get(&format!("{path}/etiketten")).await;
+    labels.shows(&format!(r#"name="{field}" value="3""#));
+    labels.shows(&format!(r#"name="frozen-{}" value="""#, b.bread.get()));
+    sqlx::query("UPDATE product SET unit_weight_g = 800 WHERE id = $1")
+        .bind(small.get())
+        .execute(&pool)
+        .await
+        .expect("same name and net weight");
+    let labels = baker.get(&format!("{path}/etiketten")).await;
+    for product in [small, b.bread] {
+        let heading = english_with(
+            "batch-labels-size-id",
+            &[
+                ("product", "Desem wit"),
+                ("grams", "800"),
+                ("id", &product.get().to_string()),
+            ],
+        );
+        labels.shows(&format!("<h2>{heading}</h2>"));
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_mix_rejects_bad_counts_and_stale_sizes(pool: PgPool) {
+    let app = app(pool.clone());
+    let b = bakery(&pool, &app.clock).await;
+    let small = second_size(&pool, &b, &app.clock).await;
+    let baker = client(&app, "Bakker Bas", Role::Baker).await;
+    let list = list_path(b.day);
+    let mix = format!("{list}/mix");
+    let big = format!("pieces-{}", b.bread.get());
+    let little = format!("pieces-{}", small.get());
+    let page = baker.get(&list).await;
+    let [version, seen] = mix_inputs(&page);
+    for values in [
+        vec![version, seen, (&big, "0"), (&little, "0")],
+        vec![version, seen, (&big, "26"), (&little, "1")],
+        vec![version, seen, (&big, "1"), (&little, "-1")],
+        vec![version, seen, (&big, "4")],
+        vec![version, seen, (&big, "4"), (&little, "3"), (&little, "2")],
+    ] {
+        let rejected = baker.post(&mix, &values).await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{values:?}"
+        );
+    }
+    let bad = baker
+        .post(&mix, &[version, seen, (&big, "abc"), (&little, "7")])
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    bad.shows(&format!(r#"name="{big}" value="abc""#));
+    bad.shows(&format!(r#"name="{little}" value="7""#));
+    sqlx::query("UPDATE product SET dough_g_per_piece = 500 WHERE id = $1")
+        .bind(small.get())
+        .execute(&pool)
+        .await
+        .expect("weight");
+    let stale = baker
+        .post(&mix, &[version, seen, (&big, "2"), (&little, "2")])
+        .await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    stale.shows(&english("batches-mix-stale"));
+    stale.shows("500 g");
+    stale.shows(&format!(r#"name="{big}" value="2""#));
+    stale.shows(&format!(r#"name="{little}" value="2""#));
+    let mut conn = pool.acquire().await.expect("conn");
+    assert!(
+        batches::list(&mut conn, b.day)
+            .await
+            .expect("list")
+            .is_empty()
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

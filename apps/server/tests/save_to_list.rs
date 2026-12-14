@@ -110,6 +110,12 @@ const ROUTES: &[(&str, &str, &str, After)] = &[
     ),
     (
         "batches.rs",
+        "/staff/bake-days/{id}/batches/mix",
+        "start_mix",
+        Hub,
+    ),
+    (
+        "batches.rs",
         "/staff/bake-days/{id}/batches/{batch}",
         "save",
         Hub,

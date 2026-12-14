@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM bake_day WHERE id = $1 FOR SHARE",
+  "query": "SELECT id FROM batch WHERE bake_day_id = $1 ORDER BY id FOR SHARE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "bake_day",
+            "table": "batch",
             "name": "id"
           }
         }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "12446e8487f998d85ca069354063a99a90f6e84374fc82b9e5ccb241ed7ff4ee"
+  "hash": "4ec77050059361793bb0e9b02be26a0219eed648b6298173d85ec766582ef61e"
 }

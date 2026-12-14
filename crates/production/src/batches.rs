@@ -242,9 +242,17 @@ struct ProductRecipe {
     name: String,
     dough_g_per_piece: i32,
     recipe_id: Option<i64>,
+    recipe_name: Option<String>,
     version_id: Option<i64>,
     has_lines: bool,
-    dough_loss: Option<i32>,
+}
+
+impl ProductRecipe {
+    fn grams(&self) -> Option<u32> {
+        u32::try_from(self.dough_g_per_piece)
+            .ok()
+            .filter(|g| (1..=MAX_DOUGH_G_PER_PIECE).contains(g))
+    }
 }
 
 async fn product_recipes(
@@ -253,7 +261,7 @@ async fn product_recipes(
 ) -> Result<HashMap<i64, ProductRecipe>, Error> {
     Ok(sqlx::query!(
         r#"SELECT p.id AS "id!", p.name_nl AS "name_nl!", p.dough_g_per_piece AS "dough_g_per_piece!",
-            p.recipe_id, r.dough_loss_pct_x1000 AS "dough_loss?",
+            p.recipe_id, r.name AS "recipe_name?",
             r.current_version_id AS "version_id?",
             EXISTS (SELECT 1 FROM recipe_line l WHERE l.recipe_version_id = r.current_version_id)
                 AS "has_lines!"
@@ -271,9 +279,9 @@ async fn product_recipes(
                 name: row.name_nl,
                 dough_g_per_piece: row.dough_g_per_piece,
                 recipe_id: row.recipe_id,
+                recipe_name: row.recipe_name,
                 version_id: row.version_id,
                 has_lines: row.has_lines,
-                dough_loss: row.dough_loss,
             },
         )
     })
@@ -328,24 +336,93 @@ pub async fn unbatched(
     conn: &mut PgConnection,
     day: BakeDayId,
 ) -> Result<Vec<(ProductId, String, u32)>, Error> {
+    Ok(remaining_products(conn, day)
+        .await?
+        .into_iter()
+        .map(|(id, product, pieces)| (id, product.name, pieces))
+        .collect())
+}
+
+async fn remaining_products(
+    conn: &mut PgConnection,
+    day: BakeDayId,
+) -> Result<Vec<(ProductId, ProductRecipe, u32)>, Error> {
     let pieces = to_bake(conn, day).await?;
     let already = planned(conn, day).await?;
     let ids: Vec<i64> = pieces.keys().map(|id| id.get()).collect();
-    let products = product_recipes(conn, &ids).await?;
-    let mut left: Vec<(ProductId, String, u32)> = pieces
+    let mut products = product_recipes(conn, &ids).await?;
+    let mut left: Vec<_> = pieces
         .into_iter()
         .filter_map(|(id, count)| {
             let left = count.saturating_sub(already.get(&id.get()).copied().unwrap_or(0));
-            let name = products.get(&id.get())?.name.clone();
-            (left > 0).then_some((id, name, left))
+            (left > 0).then_some((id, products.remove(&id.get())?, left))
         })
         .collect();
     left.sort_by(|a, b| {
-        a.1.to_lowercase()
-            .cmp(&b.1.to_lowercase())
+        a.1.name
+            .to_lowercase()
+            .cmp(&b.1.name.to_lowercase())
             .then(a.0.cmp(&b.0))
     });
     Ok(left)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixGroup {
+    pub version_id: RecipeVersionId,
+    pub recipe: String,
+    pub products: Vec<MixProduct>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixProduct {
+    pub product_id: ProductId,
+    pub name: String,
+    pub pieces: u32,
+    pub dough_g_per_piece: u32,
+}
+
+/// Products with unassigned pieces that share a recipe version in use (F7, F14a).
+///
+/// # Errors
+/// [`Error::Db`], [`Error::Orders`] or [`Error::BakeDays`].
+pub async fn mix_groups(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<MixGroup>, Error> {
+    if days::get(conn, day).await?.status.is_final() {
+        return Ok(Vec::new());
+    }
+    remaining_groups(conn, day).await
+}
+
+async fn remaining_groups(conn: &mut PgConnection, day: BakeDayId) -> Result<Vec<MixGroup>, Error> {
+    let mut groups = BTreeMap::new();
+    for (product_id, product, pieces) in remaining_products(conn, day).await? {
+        let (Some(dough_g_per_piece), Some(id), Some(recipe), true) = (
+            product.grams(),
+            product.version_id,
+            product.recipe_name,
+            product.has_lines,
+        ) else {
+            continue;
+        };
+        let version_id = RecipeVersionId::new(id);
+        let group = groups.entry(version_id).or_insert_with(|| MixGroup {
+            version_id,
+            recipe,
+            products: Vec::new(),
+        });
+        group.products.push(MixProduct {
+            product_id,
+            name: product.name,
+            pieces,
+            dough_g_per_piece,
+        });
+    }
+    let mut groups: Vec<_> = groups
+        .into_values()
+        .filter(|g| g.products.len() >= 2)
+        .collect();
+    groups.sort_by_cached_key(|g| g.recipe.to_lowercase());
+    Ok(groups)
 }
 
 /// Refuses a batch whose lines are all at 0%: there would be nothing to weigh.
@@ -364,24 +441,43 @@ async fn require_lines(conn: &mut PgConnection, id: BatchId) -> Result<(), Error
     }
 }
 
-/// Holds the bake day row, so it cannot be cancelled or finished while batches are made.
-async fn lock_day(conn: &mut PgConnection, day: BakeDayId) -> Result<(), Error> {
-    sqlx::query_scalar!("SELECT id FROM bake_day WHERE id = $1 FOR SHARE", day.get())
-        .fetch_optional(conn)
-        .await?;
-    Ok(())
+/// Batch starts must see all previous assignments before checking the remaining pieces.
+async fn lock_day(conn: &mut PgConnection, day: BakeDayId) -> Result<bakedays::BakeDay, Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM bake_day WHERE id = $1 FOR UPDATE",
+        day.get()
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let day = days::get(conn, day).await?;
+    if day.status.is_final() {
+        return Err(Error::DayFinal);
+    }
+    Ok(day)
 }
 
-async fn lock_numbering(conn: &mut PgConnection) -> Result<(), Error> {
+async fn prepare_batch(
+    conn: &mut PgConnection,
+    recipe_id: RecipeId,
+    version_id: RecipeVersionId,
+    clock: &dyn Clock,
+) -> Result<DoughLoss, Error> {
     sqlx::query!("SELECT pg_advisory_xact_lock($1)", NUMBERING_LOCK)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
-    Ok(())
+    recipes::recipes::freeze(conn, recipe_id, version_id, clock).await?;
+    let recipe = recipes::recipes::get(conn, recipe_id).await?;
+    if recipe.current_version_id != Some(version_id) {
+        return Err(Error::Invalid("stale"));
+    }
+    Ok(match recipe.dough_loss {
+        Some(own) => own,
+        None => catalog::company::dough_loss(conn).await?,
+    })
 }
 
 struct NewBatch<'a> {
     day: &'a bakedays::BakeDay,
-    recipe_id: RecipeId,
     version_id: RecipeVersionId,
     /// Product, dough grams per piece, pieces.
     outputs: &'a [(ProductId, u32, u32)],
@@ -398,12 +494,10 @@ async fn insert_batch(
 ) -> Result<BatchId, Error> {
     let NewBatch {
         day,
-        recipe_id,
         version_id,
         outputs,
         loss,
     } = *new;
-    recipes::recipes::freeze(conn, recipe_id, version_id, clock).await?;
     let now = clock.now();
     let id = sqlx::query_scalar!(
         "INSERT INTO batch (bake_day_id, recipe_version_id, code_date, mix_no, created_at,
@@ -472,8 +566,9 @@ async fn insert_batch(
 ///
 /// # Errors
 /// [`Error::Invalid`] with `pieces` outside 1 to [`MAX_PIECES`], `recipe` when the
-/// product has no recipe with a version in use that has lines, or `dough` without a dough
-/// weight per piece; [`Error::DayFinal`] for a cancelled or finished day.
+/// product has no recipe with a version in use that has lines, `dough` without a dough
+/// weight per piece, or `stale` if the version in use changed during the request.
+/// [`Error::DayFinal`] for a cancelled or finished day.
 pub async fn start_manual(
     conn: &mut PgConnection,
     day_id: BakeDayId,
@@ -486,11 +581,7 @@ pub async fn start_manual(
         return Err(Error::Invalid("pieces"));
     }
     let mut tx = conn.begin().await?;
-    lock_day(&mut tx, day_id).await?;
-    let day = days::get(&mut tx, day_id).await?;
-    if day.status.is_final() {
-        return Err(Error::DayFinal);
-    }
+    let day = lock_day(&mut tx, day_id).await?;
     let products = product_recipes(&mut tx, &[product_id.get()]).await?;
     let product = products.get(&product_id.get()).ok_or(Error::NotFound)?;
     let (Some(recipe_id), Some(version_id), true) =
@@ -498,21 +589,94 @@ pub async fn start_manual(
     else {
         return Err(Error::Invalid("recipe"));
     };
-    let grams = u32::try_from(product.dough_g_per_piece)
-        .ok()
-        .filter(|g| (1..=MAX_DOUGH_G_PER_PIECE).contains(g))
-        .ok_or(Error::Invalid("dough"))?;
-    let loss = match product.dough_loss {
-        Some(own) => DoughLoss::from_thousandths(i64::from(own))
-            .ok_or_else(|| Error::Corrupt("recipe.dough_loss_pct_x1000".to_owned()))?,
-        None => catalog::company::dough_loss(&mut tx).await?,
-    };
-    lock_numbering(&mut tx).await?;
+    let grams = product.grams().ok_or(Error::Invalid("dough"))?;
+    let version_id = RecipeVersionId::new(version_id);
+    let loss = prepare_batch(&mut tx, RecipeId::new(recipe_id), version_id, clock).await?;
     let new = NewBatch {
         day: &day,
-        recipe_id: RecipeId::new(recipe_id),
-        version_id: RecipeVersionId::new(version_id),
+        version_id,
         outputs: &[(product_id, grams, pieces)],
+        loss,
+    };
+    let id = insert_batch(&mut tx, &new, actor, clock).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Starts one batch if the group shown to the baker still matches [`mix_groups`].
+/// A zero quantity leaves that product out.
+///
+/// # Errors
+/// [`Error::Invalid`] with `pieces` for duplicates, all zeros or more than [`MAX_PIECES`]
+/// of one product, or `stale` if the selection no longer fits the group.
+/// [`Error::DayFinal`] for a cancelled or finished day.
+pub async fn start_mix(
+    conn: &mut PgConnection,
+    day_id: BakeDayId,
+    expected: &MixGroup,
+    pieces: &[(ProductId, u32)],
+    actor: Actor,
+    clock: &dyn Clock,
+) -> Result<BatchId, Error> {
+    let mut requested: BTreeMap<_, _> = pieces.iter().copied().collect();
+    if requested.len() != pieces.len()
+        || requested.values().all(|n| *n == 0)
+        || requested.values().any(|n| *n > MAX_PIECES)
+    {
+        return Err(Error::Invalid("pieces"));
+    }
+    let mut tx = conn.begin().await?;
+    let day = lock_day(&mut tx, day_id).await?;
+    let version_id = expected.version_id;
+    // An adjustment locks its batch before it changes the planned pieces.
+    sqlx::query!(
+        "SELECT id FROM batch WHERE bake_day_id = $1 ORDER BY id FOR SHARE",
+        day_id.get()
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let recipe_id = sqlx::query_scalar!(
+        "SELECT id FROM recipe WHERE current_version_id = $1",
+        version_id.get(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::Invalid("stale"))?;
+    let loss = prepare_batch(&mut tx, RecipeId::new(recipe_id), version_id, clock).await?;
+    // The recipe graph lock taken by freeze precedes product row locks, as in link_product.
+    let ids: Vec<_> = expected
+        .products
+        .iter()
+        .map(|p| p.product_id.get())
+        .collect();
+    sqlx::query!(
+        "SELECT id FROM product WHERE id = ANY($1) ORDER BY id FOR SHARE",
+        &ids
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if !remaining_groups(&mut tx, day_id).await?.contains(expected) {
+        return Err(Error::Invalid("stale"));
+    }
+    let mut outputs = Vec::new();
+    for product in &expected.products {
+        let Some(count) = requested.remove(&product.product_id) else {
+            continue;
+        };
+        if count > product.pieces {
+            return Err(Error::Invalid("stale"));
+        }
+        if count > 0 {
+            outputs.push((product.product_id, product.dough_g_per_piece, count));
+        }
+    }
+    if !requested.is_empty() {
+        return Err(Error::Invalid("stale"));
+    }
+    let new = NewBatch {
+        day: &day,
+        version_id,
+        outputs: &outputs,
         loss,
     };
     let id = insert_batch(&mut tx, &new, actor, clock).await?;
@@ -926,8 +1090,11 @@ pub async fn formulas_for_day(
     Ok(formulas)
 }
 
-/// Locks the batch row and returns its status.
-pub(crate) async fn lock(conn: &mut PgConnection, id: BatchId) -> Result<Status, Error> {
+/// Locks the batch row until the transaction ends and returns its status.
+///
+/// # Errors
+/// [`Error::NotFound`] for an unknown batch or [`Error::Db`] on a query failure.
+pub async fn lock(conn: &mut PgConnection, id: BatchId) -> Result<Status, Error> {
     let status = sqlx::query_scalar!(
         "SELECT status FROM batch WHERE id = $1 FOR UPDATE",
         id.get()

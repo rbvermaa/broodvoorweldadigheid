@@ -30,7 +30,7 @@
 {% if product.baked %}
 <form method="post" action="{{ product.freeze_action }}">
 {% call s::csrf() %}{% endcall %}
-{% call f::field("number", "frozen", layout.t("batch-labels-frozen")?, value = product.frozen, hint = layout.t("batch-labels-frozen-hint")?, error = product.frozen_error) %}{% endcall %}
+{% call f::field("number", product.frozen_field, layout.t("batch-labels-frozen")?, value = product.frozen, hint = layout.t("batch-labels-frozen-hint")?, error = product.frozen_error) %}{% endcall %}
 {% call b::button(layout.t("form-save")?, variant = "secondary", kind = "submit") %}{% endcall %}
 </form>
 {% endif %}

@@ -31,6 +31,7 @@
 <p><a href="{{ href }}">{{ text }}</a></p>
 {%- endfor %}
 <div id="grams">
+{% call tb::table(shaping) %}{% endcall %}
 {%- for message in messages %}
 {% call fb::alert(message.kind, message.text) %}{% endcall %}
 {%- endfor %}
@@ -66,6 +67,7 @@
 {% if has_errors %}{% call fb::alert("error", layout.t("form-has-errors")?) %}{% endcall %}{% endif %}
 <form method="post" action="{{ action }}">
 {% call s::csrf() %}{% endcall %}
+{% if let Some(stamp) = outputs_stamp %}<input type="hidden" name="outputs" value="{{ stamp }}">{% endif %}
 <div hx-post="{{ preview }}" hx-trigger="input delay:400ms" hx-include="closest form" hx-target="#grams" hx-select="#grams" hx-swap="outerHTML">
 {% call l::form_grid() %}
 {%- for field in line_fields %}
@@ -92,7 +94,9 @@
 {% endcall %}
 </form>
 {% call b::button(layout.t("batch-mix")?, opens = "mengen") %}{% endcall %}
-{% call d::confirm_dialog("mengen", layout.t("batch-mix")?, mix_text, layout.t("batch-mix-confirm")?, mix_action) %}{% endcall %}
+{% call d::confirm_dialog("mengen", layout.t("batch-mix")?, mix_text, layout.t("batch-mix-confirm")?, mix_action) %}
+{% if let Some(stamp) = outputs_stamp %}<input type="hidden" name="outputs" value="{{ stamp }}">{% endif %}
+{% endcall %}
 {% endif %}
 {% if let Some((text, link)) = promoted %}
 <p>{{ text }} <a href="{{ link }}">{{ layout.t("batch-promoted-link")? }}</a></p>
@@ -110,6 +114,7 @@
 {% if !actuals_error.is_empty() %}{% call fb::alert("error", actuals_error) %}{% endcall %}{% endif %}
 <form method="post" action="{{ actuals_action }}">
 {% call s::csrf() %}{% endcall %}
+{% if let Some(stamp) = outputs_stamp %}<input type="hidden" name="outputs" value="{{ stamp }}">{% endif %}
 {% call l::form_grid() %}
 {%- for field in actual_fields %}
 {% call f::field("number", field.pieces_name, field.pieces_label, value = field.pieces, required = true) %}{% endcall %}

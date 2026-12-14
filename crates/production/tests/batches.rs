@@ -169,6 +169,349 @@ async fn a_manual_batch_takes_any_quantity(pool: PgPool) {
     assert_eq!(batch.code.to_string(), "261205-1");
 }
 
+async fn two_sizes(conn: &mut PgConnection, k: &Kitchen) -> (ProductId, ProductId) {
+    let small = product(conn, "Desem 700 g", 700).await;
+    let large = product(conn, "Desem 1 kg", 1_000).await;
+    for (id, pieces) in [(small, 3), (large, 2)] {
+        store::link_product(conn, k.recipe, id).await.unwrap();
+        extra(conn, k.day, id, pieces).await;
+    }
+    (small, large)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_f15_two_sizes_share_one_mix_and_leave_the_rest_to_plan(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (small, large) = two_sizes(&mut conn, &k).await;
+    store::set_dough_loss(&mut conn, k.recipe, Some(loss(1_500)))
+        .await
+        .unwrap();
+    let groups = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].version_id, k.version);
+    assert_eq!(groups[0].recipe, "Desembrood");
+    let sizes = |group: &batches::MixGroup| {
+        group
+            .products
+            .iter()
+            .map(|p| (p.product_id, p.pieces, p.dough_g_per_piece))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(&groups[0]), [(large, 2, 1_000), (small, 3, 700)]);
+    let id = batches::start_mix(
+        &mut conn,
+        k.day,
+        &groups[0],
+        &[(small, 2), (large, 1)],
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    assert_eq!(batch.code.to_string(), "261205-1");
+    assert_eq!(batch.lines.len(), 3);
+    assert_eq!(batch.outputs.len(), 2);
+    assert_eq!(batch.net_dough_g(), 2_400);
+    assert_eq!(batch.dough_g(), 2_436);
+    assert!(
+        store::version(&mut conn, k.recipe, k.version)
+            .await
+            .unwrap()
+            .is_frozen()
+    );
+
+    let rest = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    assert_eq!(sizes(&rest[0]), [(large, 1, 1_000), (small, 1, 700)]);
+    let late = FakeClock::new("2026-12-05T05:00:00Z".parse().unwrap());
+    let needs = production::ingredient_needs(&mut conn, k.day, &late)
+        .await
+        .unwrap();
+    assert_eq!(needs.doughs.len(), 2);
+    assert_eq!(needs.doughs[0].batch, Some(batch.code));
+    assert_eq!(needs.doughs[0].products.len(), 2);
+    assert_eq!(needs.doughs[0].grams.total(), 2_436);
+    assert_eq!(needs.doughs[1].batch, None);
+    assert_eq!(needs.doughs[1].grams.total(), 1_726);
+    assert_eq!(
+        needs.ingredients.iter().map(|n| n.grams).sum::<u64>(),
+        4_162
+    );
+
+    let second = batches::start_mix(
+        &mut conn,
+        k.day,
+        &rest[0],
+        &[(small, 0), (large, 1)],
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    let batch = batches::get(&mut conn, second).await.unwrap();
+    assert_eq!(batch.outputs.len(), 1);
+    assert_eq!(batch.outputs[0].product_id, large);
+    assert!(
+        batches::mix_groups(&mut conn, k.day)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        batches::unbatched(&mut conn, k.day).await.unwrap(),
+        [(small, "Desem 700 g".to_owned(), 1)]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_only_current_eligible_sizes_on_the_same_drop_can_share_a_batch(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (small, large) = two_sizes(&mut conn, &k).await;
+    let other = days::create(
+        &mut conn,
+        &NewBakeDay {
+            date: jiff::civil::date(2026, 12, 12),
+            location_id: DE_PROEF,
+            online_ordering: true,
+            charity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    extra(&mut conn, other.id, k.bread, 10).await;
+    assert!(
+        batches::mix_groups(&mut conn, other.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let no_weight = product(&mut conn, "Geen gewicht", 0).await;
+    store::link_product(&mut conn, k.recipe, no_weight)
+        .await
+        .unwrap();
+    extra(&mut conn, k.day, no_weight, 4).await;
+    let unrelated = product(&mut conn, "Granola", 500).await;
+    extra(&mut conn, k.day, unrelated, 5).await;
+    let groups = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].products.len(), 2);
+    for pieces in [
+        vec![],
+        vec![(small, 0), (large, 0)],
+        vec![(small, 1), (small, 1)],
+        vec![(small, batches::MAX_PIECES + 1), (large, 0)],
+    ] {
+        let refused =
+            batches::start_mix(&mut conn, k.day, &groups[0], &pieces, BAKER, &clock()).await;
+        assert!(
+            matches!(refused, Err(Error::Invalid("pieces"))),
+            "{refused:?}"
+        );
+    }
+    for bad in [k.bread, no_weight, unrelated, ProductId::new(999_999)] {
+        let refused = batches::start_mix(
+            &mut conn,
+            k.day,
+            &groups[0],
+            &[(small, 1), (bad, 1)],
+            BAKER,
+            &clock(),
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(Error::Invalid("stale"))),
+            "{refused:?}"
+        );
+    }
+    let refused = batches::start_mix(
+        &mut conn,
+        k.day,
+        &groups[0],
+        &[(small, 1), (large, 3)],
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("stale"))),
+        "{refused:?}"
+    );
+    assert!(
+        !store::version(&mut conn, k.recipe, k.version)
+            .await
+            .unwrap()
+            .is_frozen()
+    );
+    store::freeze(&mut conn, k.recipe, k.version, &clock())
+        .await
+        .unwrap();
+    let next = store::new_version(&mut conn, k.recipe).await.unwrap();
+    store::set_current(&mut conn, &clock(), k.recipe, next.id, StaffUserId::new(1))
+        .await
+        .unwrap();
+    let refused = batches::start_mix(
+        &mut conn,
+        k.day,
+        &groups[0],
+        &[(small, 1), (large, 1)],
+        BAKER,
+        &clock(),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(Error::Invalid("stale"))),
+        "{refused:?}"
+    );
+    assert!(batches::list(&mut conn, k.day).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_mix_rechecks_remaining_pieces_after_a_concurrent_manual_batch(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (small, large) = two_sizes(&mut conn, &k).await;
+    let groups = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    let mut tx = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    batches::start_manual(&mut tx, k.day, small, 1, BAKER, &clock())
+        .await
+        .unwrap();
+    let attempt = tokio::spawn(async move {
+        let mut other = pool.acquire().await.unwrap();
+        batches::start_mix(
+            &mut other,
+            k.day,
+            &groups[0],
+            &[(small, 1), (large, 1)],
+            BAKER,
+            &clock(),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!attempt.is_finished());
+    tx.commit().await.unwrap();
+    let refused = attempt.await.unwrap();
+    assert!(
+        matches!(refused, Err(Error::Invalid("stale"))),
+        "{refused:?}"
+    );
+    assert_eq!(batches::list(&mut conn, k.day).await.unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f14a_partial_mix_cannot_be_submitted_twice_or_with_an_old_weight(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (small, large) = two_sizes(&mut conn, &k).await;
+    let groups = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    let pieces = [(small, 1), (large, 1)];
+    batches::start_mix(&mut conn, k.day, &groups[0], &pieces, BAKER, &clock())
+        .await
+        .unwrap();
+    let duplicate =
+        batches::start_mix(&mut conn, k.day, &groups[0], &pieces, BAKER, &clock()).await;
+    assert!(
+        matches!(duplicate, Err(Error::Invalid("stale"))),
+        "{duplicate:?}"
+    );
+    let current = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    sqlx::query("UPDATE product SET dough_g_per_piece = 750 WHERE id = $1")
+        .bind(small.get())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let stale = batches::start_mix(&mut conn, k.day, &current[0], &pieces, BAKER, &clock()).await;
+    assert!(matches!(stale, Err(Error::Invalid("stale"))), "{stale:?}");
+    assert_eq!(batches::list(&mut conn, k.day).await.unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn f16_mix_allocates_cost_by_good_weight_after_waste_per_size(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let k = kitchen(&mut conn).await;
+    let (small, large) = two_sizes(&mut conn, &k).await;
+    let groups = batches::mix_groups(&mut conn, k.day).await.unwrap();
+    let id = batches::start_mix(
+        &mut conn,
+        k.day,
+        &groups[0],
+        &[(small, 2), (large, 2)],
+        BAKER,
+        &clock(),
+    )
+    .await
+    .unwrap();
+    let batch = batches::get(&mut conn, id).await.unwrap();
+    let cents = domain::Money::from_cents;
+    for line in batch.lines {
+        let LineRef::Ingredient(ingredient) = line.part else {
+            unreachable!()
+        };
+        recipes::prices::add(
+            &mut conn,
+            &clock(),
+            &recipes::prices::NewPrice {
+                ingredient_id: ingredient.id,
+                price: recipes::cost::UnitPrice::per_kg(cents(100)),
+                valid_from: batch.code.date,
+                by: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    batches::mark_mixed(&mut conn, id, BAKER, &clock())
+        .await
+        .unwrap();
+    let mut actuals = [
+        Actual {
+            product_id: small,
+            pieces: 2,
+            waste: 1,
+        },
+        Actual {
+            product_id: large,
+            pieces: 2,
+            waste: 0,
+        },
+    ];
+    batches::record_actuals(&mut conn, id, &actuals, BAKER, &clock())
+        .await
+        .unwrap();
+    let cost = production::costing::batch_cost(&mut conn, id, batch.code.date)
+        .await
+        .unwrap();
+    assert_eq!(cost.actual(), Some(cents(340)));
+    assert_eq!(cost.good_g, Some(2_700));
+    assert_eq!(
+        cost.per_piece,
+        [(large, Some(cents(126))), (small, Some(cents(88)))]
+    );
+    let costs = production::costing::unit_costs(&mut conn, k.day, &[small, large])
+        .await
+        .unwrap();
+    assert_eq!(costs[&small].cost, Some(cents(88)));
+    assert_eq!(costs[&large].cost, Some(cents(126)));
+
+    actuals[0].waste = 2;
+    batches::record_actuals(&mut conn, id, &actuals, BAKER, &clock())
+        .await
+        .unwrap();
+    let cost = production::costing::batch_cost(&mut conn, id, batch.code.date)
+        .await
+        .unwrap();
+    assert_eq!(cost.actual(), Some(cents(340)));
+    assert_eq!(cost.good_g, Some(2_000));
+    assert_eq!(cost.per_piece, [(large, Some(cents(170))), (small, None)]);
+    let costs = production::costing::unit_costs(&mut conn, k.day, &[small, large])
+        .await
+        .unwrap();
+    assert_eq!(costs[&small].basis, production::costing::Basis::Standard);
+    assert_eq!(costs[&large].cost, Some(cents(170)));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_batch_copies_the_version_and_freezes_it(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
