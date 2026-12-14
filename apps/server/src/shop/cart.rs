@@ -514,7 +514,33 @@ pub async fn update(
     };
     let mut tile = match menu_tiles(&state, &mut conn, &drop, Some(&ordering), Some(product)).await
     {
-        Ok(tiles) => tiles.into_iter().flatten().next(),
+        Ok(menu) if menu.regrouped(&headers) => {
+            std::mem::drop(conn);
+            let who = match super::again::who(&state, &session).await {
+                Ok(who) => who,
+                Err(err) => return server_error(&state, "cannot read the customer login", &err),
+            };
+            let mut conn = match state.pool.acquire().await {
+                Ok(conn) => conn,
+                Err(err) => return server_error(&state, "no database connection", &err),
+            };
+            let requested = headers
+                .get("x-reorder-id")
+                .and_then(|id| id.to_str().ok()?.parse().ok())
+                .map(OrderId::new);
+            let mut extras = super::drops::Extras {
+                who,
+                requested,
+                ..super::drops::Extras::default()
+            };
+            if from_panel {
+                extras.cart_message = Some(answer.message);
+            } else {
+                extras.answer = Some(answer);
+            }
+            return super::drops::refresh_menu(&state, &mut conn, &session, day, extras).await;
+        }
+        Ok(menu) => menu.products.into_iter().flatten().next(),
         Err(err) => return server_error(&state, "cannot show the card", &err),
     };
     let message = match &mut tile {

@@ -8,6 +8,31 @@ document.addEventListener("htmx:configRequest", (event) => {
   }
 });
 
+function selectVariant(card, followLink = false) {
+  const options = card.querySelector("[data-variant-options]");
+  if (options.disabled) return;
+  const panels = [...card.querySelectorAll("[data-variant]")];
+  const target = followLink && panels.find((p) => p.id && "#" + p.id === location.hash);
+  if (target) document.getElementById("variant-" + target.dataset.variant).checked = true;
+  options.hidden = false;
+  const choice = options.querySelector(":checked");
+  for (const panel of panels) panel.hidden = panel.dataset.variant !== choice.value;
+  if (target) card.scrollIntoView({ block: "nearest" });
+}
+
+function showVariants(followLink = false) {
+  for (const card of document.querySelectorAll("[data-variants]")) selectVariant(card, followLink);
+}
+document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-variant-options] input")) selectVariant(event.target.closest("[data-variants]"));
+});
+document.addEventListener("htmx:afterSwap", () => {
+  if (document.querySelector("[data-variant-options][hidden]")) showVariants();
+});
+window.addEventListener("hashchange", () => showVariants(true));
+window.addEventListener("pageshow", () => showVariants());
+showVariants(true);
+
 // Confirmation dialogs (templates/components/dialog.html).
 document.addEventListener("click", (event) => {
   const opener = event.target.closest("[data-dialog-open]");

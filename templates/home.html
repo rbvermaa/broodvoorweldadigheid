@@ -19,8 +19,8 @@
 {% call dr::drop_feature(open.drop) %}{% endcall %}
 {%- if let Some(products) = open.menu %}
 <div class="product-grid">
-{%- for product in products %}
-{% call p::product_tile(product, false) %}{% endcall %}
+{%- for card in products %}
+{% call p::menu_card(card, false) %}{% endcall %}
 {%- endfor %}
 </div>
 {%- if !products.is_empty() %}

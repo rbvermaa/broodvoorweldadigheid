@@ -828,6 +828,41 @@ async fn a_customer_picks_an_older_order_from_mijn_bestellingen(pool: PgPool) {
         "{}",
         page.body
     );
+    let order = older.get().to_string();
+    assert!(page.body.contains(&format!(r#""X-Reorder-Id":"{order}""#)));
+    let id = bakery.landbrood.get().to_string();
+    let token = customer.csrf.borrow().clone();
+    let rejected = customer
+        .send(
+            Request::post(format!("{}/mandje", drop_path(&bakery.next)))
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("sec-fetch-site", "same-origin")
+                .header("hx-request", "true")
+                .header("x-menu-key", "outdated")
+                .header("x-reorder-id", &order),
+            Body::from(form(&[
+                ("_csrf", &token),
+                ("product", &id),
+                (&format!("aantal-{id}"), "1"),
+                (&format!("prijs-{id}"), "1,23"),
+            ])),
+        )
+        .await;
+    assert_eq!(rejected.header("hx-retarget"), "body");
+    assert!(
+        rejected
+            .body
+            .contains(&format!(r#"name="bestelling" value="{order}""#))
+    );
+    assert!(
+        rejected
+            .body
+            .contains(&format!(r#"name="prijs-{id}" value="1,23""#))
+    );
+    assert!(rejected.body.contains(&dutch_with(
+        "cart-error-price-low",
+        &[("min", "€\u{a0}4,00")]
+    )));
     let reply = customer.again(&bakery.next, Some(older), true).await;
     assert!(
         cart_panel(&reply.body).contains("€\u{a0}15,00"),

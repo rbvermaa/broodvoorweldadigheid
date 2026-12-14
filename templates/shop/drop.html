@@ -8,7 +8,7 @@
 {% block main_class %} site-main-bands{% endblock %}
 {% block content %}
 <div class="panel" data-tone="peach">
-<div class="wrap">
+<div class="wrap" hx-headers='{"X-Menu-Key":"{{ menu_key }}"{% if let Some(reorder) = again %},"X-Reorder-Id":"{{ reorder.order }}"{% endif %}}'>
 <p><a href="/drops">{{ layout.t("drop-back")? }}</a></p>
 <div class="drop-header">
 <h1>{{ drop.heading }}</h1>
@@ -28,8 +28,8 @@
 <div>
 {%- if let Some(products) = menu %}
 <div class="product-grid">
-{%- for product in products %}
-{% call p::product_tile(product) %}{% endcall %}
+{%- for card in products %}
+{% call p::menu_card(card) %}{% endcall %}
 {%- endfor %}
 </div>
 {%- else %}

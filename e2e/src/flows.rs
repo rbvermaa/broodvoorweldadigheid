@@ -89,10 +89,11 @@ pub enum Flow {
     RecipeImportPaste,
     RecipeLineSwap,
     ProductPhoto,
+    ProductVariants,
 }
 
 impl Flow {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::BuyALoaf,
         Self::PayAgain,
         Self::StaffBakeDay,
@@ -111,6 +112,7 @@ impl Flow {
         Self::RecipeImportPaste,
         Self::RecipeLineSwap,
         Self::ProductPhoto,
+        Self::ProductVariants,
     ];
 
     #[must_use]
@@ -150,6 +152,7 @@ impl Flow {
                 "swap the ingredient of a draft line on a phone; the percentage stays (F14)"
             }
             Self::ProductPhoto => "zoom, upload and reset a product photo (F4, F10)",
+            Self::ProductVariants => "choose and add two loaves from one recipe (F3, F4, F10)",
         }
     }
 
@@ -191,6 +194,7 @@ pub async fn run(ctx: &Ctx, flow: Flow) -> Result<(), Error> {
         Flow::RecipeImportPaste => recipe_import_paste(ctx, &driver).await,
         Flow::RecipeLineSwap => recipe_line_swap(ctx, &driver).await,
         Flow::ProductPhoto => product_photo(ctx, &driver).await,
+        Flow::ProductVariants => product_variants(ctx, &driver).await,
     };
     let quit = driver.quit().await;
     result?;
@@ -1353,6 +1357,118 @@ async fn max_qty_is(ctx: &Ctx, day: i64, product: i64, max: i32) -> Result<(), E
         .map(|_| ()))
     })
     .await
+}
+
+async fn product_variants(ctx: &Ctx, driver: &WebDriver) -> Result<(), Error> {
+    let drop = seed::open_drop(&ctx.pool).await?;
+    let recipe = seed::recipe(&ctx.pool).await?;
+    let (a, b) = (drop.product, recipe.product);
+    sqlx::query("UPDATE recipe SET current_version_id = $1 WHERE id = $2")
+        .bind(recipe.version)
+        .bind(recipe.recipe)
+        .execute(&ctx.pool)
+        .await?;
+    sqlx::query(
+        "UPDATE product SET recipe_id = $1,
+        dough_g_per_piece = CASE WHEN id = $2 THEN 700 ELSE 1000 END,
+        unit_weight_g = CASE WHEN id = $2 THEN 615 ELSE 875 END WHERE id IN ($2, $3)",
+    )
+    .bind(recipe.recipe)
+    .bind(a)
+    .bind(b)
+    .execute(&ctx.pool)
+    .await?;
+    staff_sign_in(ctx, driver, drop.owner).await?;
+    for id in [a, b] {
+        driver
+            .goto(ctx.url(&format!("/staff/products/{id}/approve")))
+            .await?;
+        click(
+            driver,
+            "form[action$='/approve-computed'] button[type=submit]",
+        )
+        .await?;
+        wait_for_text(driver, "#status", &ctx.staff_t("saved")?).await?;
+    }
+    sqlx::query("INSERT INTO bake_day_product (bake_day_id, product_id) VALUES ($1, $2)")
+        .bind(drop.day)
+        .bind(b)
+        .execute(&ctx.pool)
+        .await?;
+    driver.delete_all_cookies().await?;
+    driver
+        .goto(ctx.url(&format!("/drops/{}", drop.day)))
+        .await?;
+    let options = "[data-variants] [data-variant-options]";
+    let labels = driver.find_all(By::Css(format!("{options} label"))).await?;
+    if driver.find_all(By::Css("[data-variants]")).await?.len() != 1 || labels.len() != 2 {
+        return Err("expected one product card with two choices".into());
+    }
+    for (product, weight) in [(a, "615 g"), (b, "875 g")] {
+        wait_for_text(
+            driver,
+            &format!("{options} label[for=variant-{product}]"),
+            weight,
+        )
+        .await?;
+    }
+    axe(ctx, driver, "bread variants").await?;
+    for (selected, other) in [(a, b), (b, a)] {
+        click(driver, &format!("{options} label[for=variant-{selected}]")).await?;
+        shown(
+            driver,
+            &format!("[data-variant='{selected}'] .product-body"),
+            true,
+        )
+        .await?;
+        shown(
+            driver,
+            &format!("[data-variant='{other}'] .product-body"),
+            false,
+        )
+        .await?;
+        click(driver, &format!("#knop-{selected}")).await?;
+        wait_for_text(
+            driver,
+            &format!("#melding-{selected}"),
+            &ctx.t("cart-added")?,
+        )
+        .await?;
+    }
+    wait_for_text(driver, "#mandje-link .site-nav-count", "2").await?;
+    for id in [a, b] {
+        driver
+            .find(By::Css(format!("#mandje input[name=aantal-{id}]")))
+            .await?;
+    }
+    sqlx::query("UPDATE product SET sold_online = false WHERE id = $1")
+        .bind(a)
+        .execute(&ctx.pool)
+        .await?;
+    click(driver, &format!("#knop-{b}")).await?;
+    wait_for_text(driver, &format!("article#product-{b}"), "875 g").await?;
+    if !driver
+        .find_all(By::Css("[data-variants]"))
+        .await?
+        .is_empty()
+    {
+        return Err("a withdrawn size remained in the selector".into());
+    }
+    sqlx::query("UPDATE product SET sold_online = true WHERE id = $1")
+        .bind(a)
+        .execute(&ctx.pool)
+        .await?;
+    click(driver, &format!("#knop-{b}")).await?;
+    wait_for_text(driver, options, "615 g").await?;
+    click(driver, &format!("{options} label[for=variant-{a}]")).await?;
+    shown(driver, &format!("[data-variant='{a}'] .product-body"), true).await?;
+    shown(
+        driver,
+        &format!("[data-variant='{b}'] .product-body"),
+        false,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn choose_loaf_photo(driver: &WebDriver) -> Result<(), Error> {

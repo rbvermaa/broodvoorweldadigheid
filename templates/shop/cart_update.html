@@ -5,8 +5,7 @@
 {% import "components/product.html" as p %}
 {% call c::cart_panel(cart, focus) %}{% endcall %}
 {%- if let Some(product) = tile %}
-{% call p::product_buy(product, true) %}{% endcall %}
-{% call p::product_feedback(product, true) %}{% endcall %}
+{% call p::product_update(product) %}{% endcall %}
 {%- endif %}
 {%- if hide_again %}
 <div id="bestel-hetzelfde" hx-swap-oob="true"></div>

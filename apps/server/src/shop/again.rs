@@ -414,21 +414,25 @@ pub async fn fill(
         Err(err) => return server_error(&state, "missing text", &err),
     };
     let cart = if filled { Some(next) } else { existing };
+    let extras = super::drops::Extras {
+        cart_message: Some(message),
+        who,
+        requested: Some(earlier.id),
+        ..super::drops::Extras::default()
+    };
     if !htmx {
-        return super::drops::menu_page(
-            &state,
-            &mut conn,
-            &session,
-            day,
-            super::drops::Extras {
-                cart_message: Some(message),
-                who,
-                ..super::drops::Extras::default()
-            },
-        )
-        .await;
+        return super::drops::menu_page(&state, &mut conn, &session, day, extras).await;
     }
-    answer(&state, &mut conn, &session, &drop, cart.as_ref(), message).await
+    answer(
+        &state,
+        &mut conn,
+        &session,
+        &drop,
+        cart.as_ref(),
+        extras,
+        &headers,
+    )
+    .await
 }
 
 async fn answer(
@@ -437,7 +441,8 @@ async fn answer(
     session: &Session,
     drop: &PublicDrop,
     cart: Option<&Cart>,
-    message: Message,
+    extras: super::drops::Extras,
+    headers: &HeaderMap,
 ) -> Response {
     let day = drop.bake_day_id;
     let link = super::basket_link(day, cart, true);
@@ -455,11 +460,14 @@ async fn answer(
         cart,
     };
     let tiles = match menu_tiles(state, conn, drop, Some(&ordering), None).await {
-        Ok(tiles) => tiles.unwrap_or_default(),
+        Ok(menu) if menu.regrouped(headers) => {
+            return super::drops::refresh_menu(state, conn, session, day, extras).await;
+        }
+        Ok(menu) => menu.products.unwrap_or_default(),
         Err(err) => return server_error(state, "cannot show the cards", &err),
     };
     let menu = cart::menu_ids(drop);
-    match cart::view(state, day, cart, &shelf, &menu, true, Some(message)) {
+    match cart::view(state, day, cart, &shelf, &menu, true, extras.cart_message) {
         Ok(panel) => pages::render(
             state,
             StatusCode::OK,

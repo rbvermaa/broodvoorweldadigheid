@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bakedays::calendar::{PublicDrop, public_drops};
 use bakedays::capacity::Remaining;
@@ -39,9 +40,10 @@ struct Calendar<'a> {
 #[template(path = "shop/drop.html")]
 struct DropPage<'a> {
     layout: Layout<'a>,
+    menu_key: u64,
     drop: components::Drop,
     /// `None` until the menu is published.
-    menu: Option<Vec<components::Product>>,
+    menu: Option<Vec<MenuCard>>,
     /// `None` while the drop is open for orders.
     notice: Option<Notice>,
     /// `None` when nothing can be ordered and the cart holds nothing to show.
@@ -165,7 +167,7 @@ fn views(state: &AppState, drops: &[PublicDrop]) -> Result<Vec<components::Drop>
 pub(crate) struct Featured {
     pub drop: components::Drop,
     /// `None` until the menu is published.
-    pub menu: Option<Vec<components::Product>>,
+    pub menu: Option<Vec<MenuCard>>,
     /// The pickup moments after the first one.
     pub more_pickups: i64,
 }
@@ -184,6 +186,7 @@ pub(crate) async fn for_home(
         Some(drop) => Some(Featured {
             menu: menu_tiles(state, &mut conn, &drop, None, None)
                 .await
+                .map(|menu| menu.products.map(menu_cards))
                 .unwrap_or_else(|error| {
                     tracing::error!(%error, "home page without the menu");
                     None
@@ -314,6 +317,20 @@ pub(crate) struct Ordering<'a> {
     pub cart: Option<&'a orders::Cart>,
 }
 
+#[derive(Default)]
+pub(crate) struct MenuTiles {
+    pub products: Option<Vec<components::Product>>,
+    key: u64,
+}
+
+impl MenuTiles {
+    pub fn regrouped(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get("x-menu-key")
+            .is_some_and(|key| key != self.key.to_string().as_str())
+    }
+}
+
 /// The menu of `drop` as product cards, `None` until it is published. With `ordering`, a
 /// product that can be ordered gets its form; without, the cards are only to look at.
 /// With `only`, the cards of the other products are left out.
@@ -323,15 +340,26 @@ pub(crate) async fn menu_tiles(
     drop: &PublicDrop,
     ordering: Option<&Ordering<'_>>,
     only: Option<ProductId>,
-) -> Result<Option<Vec<components::Product>>, ListError> {
+) -> Result<MenuTiles, ListError> {
     let Some(menu) = &drop.menu else {
-        return Ok(None);
+        return Ok(MenuTiles::default());
     };
     let ids = cart::menu_ids(drop)
         .into_iter()
         .filter(|id| only.is_none_or(|only| only == *id));
     let shelf = cart::load_products(conn, ids).await?;
     let mut photos = catalog::showcase::for_products(conn, &cart::menu_ids(drop)).await?;
+    let mut recipe_counts = HashMap::new();
+    let mut groups = DefaultHasher::new();
+    for item in menu {
+        let recipe = photos
+            .get(&item.product_id)
+            .and_then(|style| style.recipe_id);
+        (item.product_id, recipe).hash(&mut groups);
+        if let Some(recipe) = recipe {
+            *recipe_counts.entry(recipe).or_insert(0) += 1;
+        }
+    }
     let path = drop_path(drop.bake_day_id);
     let clock = state.clock.as_ref();
     let stock = range::availability(conn, drop.bake_day_id, &Orders::new(clock)).await?;
@@ -382,9 +410,11 @@ pub(crate) async fn menu_tiles(
             }
             _ => None,
         };
+        let style = photos.remove(&product.id).unwrap_or_default();
         tiles.push(components::Product {
             details: Some(components::ProductDetails {
-                style: photos.remove(&product.id).unwrap_or_default(),
+                variant: style.recipe_id.is_some_and(|id| recipe_counts[&id] > 1),
+                style,
                 weight: i64::from(product.unit_weight_g),
                 photos: format!("{path}/foto/{}", product.id.get()),
                 order_href: format!("{path}#product-{}", product.id.get()),
@@ -403,7 +433,49 @@ pub(crate) async fn menu_tiles(
             feedback: None,
         });
     }
-    Ok(Some(tiles))
+    Ok(MenuTiles {
+        products: Some(tiles),
+        key: groups.finish(),
+    })
+}
+
+pub(crate) struct MenuCard {
+    pub products: Vec<components::Product>,
+    pub selected: i64,
+}
+
+fn menu_cards(tiles: Vec<components::Product>) -> Vec<MenuCard> {
+    let mut groups: Vec<Vec<components::Product>> = Vec::new();
+    let mut positions = HashMap::new();
+    for tile in tiles {
+        let next = groups.len();
+        let pos = tile
+            .details
+            .as_ref()
+            .and_then(|d| d.style.recipe_id)
+            .map_or(next, |recipe| *positions.entry(recipe).or_insert(next));
+        if pos == next {
+            groups.push(Vec::new());
+        }
+        groups[pos].push(tile);
+    }
+    groups
+        .into_iter()
+        .map(|products| {
+            let selected = products
+                .iter()
+                .min_by_key(|p| {
+                    (
+                        p.feedback.is_none(),
+                        p.sold_out || p.allergens.is_none(),
+                        p.order.as_ref().is_none_or(|o| o.in_cart.is_none()),
+                    )
+                })
+                .expect("a card starts with one product")
+                .id;
+            MenuCard { products, selected }
+        })
+        .collect()
 }
 
 /// The answer to a change in the cart: its message, and what the customer typed.
@@ -448,6 +520,20 @@ pub(crate) struct Extras {
     pub requested: Option<domain::OrderId>,
 }
 
+pub(crate) async fn refresh_menu(
+    state: &AppState,
+    conn: &mut PgConnection,
+    session: &Session,
+    day: BakeDayId,
+    extras: Extras,
+) -> Response {
+    let mut page = menu_page(state, conn, session, day, extras).await;
+    if page.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        *page.status_mut() = StatusCode::OK;
+    }
+    ([("hx-retarget", "body"), ("hx-reswap", "innerHTML")], page).into_response()
+}
+
 /// A drop's page.
 pub(crate) async fn menu_page(
     state: &AppState,
@@ -479,7 +565,10 @@ pub(crate) async fn menu_page(
         action: format!("{}/mandje", drop_path(day)),
         cart: cart.as_ref(),
     };
-    let mut tiles = match menu_tiles(state, conn, &drop, Some(&ordering), None).await {
+    let MenuTiles {
+        products: mut tiles,
+        key: menu_key,
+    } = match menu_tiles(state, conn, &drop, Some(&ordering), None).await {
         Ok(tiles) => tiles,
         Err(err) => return server_error(state, "cannot show the menu", &err),
     };
@@ -530,9 +619,10 @@ pub(crate) async fn menu_page(
     let page = drop_view(state, &drop, false).and_then(|view| {
         Ok(DropPage {
             layout,
+            menu_key,
             notice: notice(state, &drop, &view, &others)?,
             drop: view,
-            menu: tiles,
+            menu: tiles.map(menu_cards),
             again,
             cart: if basket {
                 Some(cart::view(

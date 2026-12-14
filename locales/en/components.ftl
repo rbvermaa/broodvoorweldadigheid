@@ -1,5 +1,6 @@
 # Texts of the components in templates/components/.
 product-preview = View on the Bread Drop
+product-choose-variant = Choose a variant
 product-approx-weight = About { $n } g
 product-photo-loaf = View the whole loaf of
 product-photo-crumb = See inside

@@ -38,13 +38,77 @@
 {%- endif %}
 {% endmacro %}
 
+{% macro menu_card(card, buy = true) %}
+{%- if card.products.len() == 1 %}
+{% call product_tile(card.products[0], buy) %}{% endcall %}
+{%- else %}
+<article class="product-tile" data-variants{% if buy %} hx-disabled-elt="#varianten-{{ card.products[0].id }}"{% endif %}>
+<fieldset class="choice-pills" id="varianten-{{ card.products[0].id }}" data-variant-options hidden>
+<legend class="field-label">{{ layout.t("product-choose-variant")? }}</legend>
+<div class="choice-pill-row">
+{%- for product in card.products %}
+<span class="choice-pill">
+<input class="choice-pill-input visually-hidden" type="radio" name="variant-{{ card.products[0].id }}" id="variant-{{ product.id }}" value="{{ product.id }}"{% if product.id == card.selected %} checked{% endif %}>
+{% call variant_label(product) %}{% endcall %}
+</span>
+{%- endfor %}
+</div>
+</fieldset>
+{%- for product in card.products %}
+<div data-variant="{{ product.id }}"{% if buy %} id="product-{{ product.id }}"{% endif %}>
+{% call product_content(product, buy) %}{% endcall %}
+</div>
+{%- endfor %}
+</article>
+{%- endif %}
+{%- endmacro %}
+
+{% macro variant_label(product, oob = false) %}
+<label class="choice-pill-label" for="variant-{{ product.id }}" id="variant-label-{{ product.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+<span>{{ product.name }}</span>
+<span>{% if let Some(detail) = product.details && detail.weight > 0 %}{{ layout.t_count("product-approx-weight", detail.weight)? }} · {% endif %}{% if product.pay_what_you_want %}{{ layout.t("product-price-suggested")? }} {% endif %}{{ layout.money(product.price_cents) }}</span>
+{%- if product.sold_out %}<span>{{ layout.t("product-sold-out")? }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro product_stock(product, oob = false) %}
+{%- if product.details.is_some() || product.remaining.is_some() || product.sold_out %}
+<p class="product-status"{% if product.details.is_some() %} id="voorraad-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}{% if !product.sold_out && product.remaining.is_none() %} hidden{% endif %}>{% if product.sold_out %}{% call fb::pill(layout.t("product-sold-out")?, "alert") %}{% endcall %}{% else if let Some(n) = product.remaining %}{{ layout.t_count("product-remaining", n)? }}{% endif %}</p>
+{%- endif %}
+{%- endmacro %}
+
+{% macro product_update(product) %}
+{%- if let Some(detail) = product.details && detail.variant %}
+{% call variant_label(product, true) %}{% endcall %}
+{% call product_photos(product, true) %}{% endcall %}
+{% call product_intro(product, true) %}{% endcall %}
+{%- endif %}
+{% call product_declaration(product, true) %}{% endcall %}
+{% call product_stock(product, true) %}{% endcall %}
+{% call product_buy(product, true) %}{% endcall %}
+{% call product_feedback(product, true) %}{% endcall %}
+{% endmacro %}
+
+{% macro product_intro(product, oob = false) %}
+<h3 class="product-name"{% if let Some(detail) = product.details && detail.variant %} id="variant-name-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ product.name }}</h3>
+<p class="product-description"{% if let Some(detail) = product.details && detail.variant %} id="beschrijving-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ product.description }}</p>
+{%- if let Some(detail) = product.details %}
+<p class="field-hint"{% if detail.variant %} id="variant-weight-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ layout.t_count("product-approx-weight", detail.weight)? }}{% if !detail.style.taste.is_empty() %} · {{ detail.style.taste }}{% endif %}{% if !detail.style.texture.is_empty() %} · {{ detail.style.texture }}{% endif %}</p>
+{%- endif %}
+{%- endmacro %}
+
 {# A product as a card: the photos, the
    texts and approved allergens, and price and amount on one row above the button.
    `buy = false` leaves out the form and the button, for a menu that is only to look at. #}
 {% macro product_tile(product, buy = true) %}
 <article class="product-tile{% if product.sold_out %} product-tile-sold-out{% endif %}"{% if buy %} id="product-{{ product.id }}"{% endif %}>
+{%- call product_content(product, buy) %}{% endcall %}
+</article>
+{% endmacro %}
+
+{% macro product_photos(product, oob = false) %}
 {%- if let Some(detail) = product.details && (detail.style.loaf.is_some() || detail.style.crumb.is_some()) %}
-<div class="product-photo">
+<div class="product-photo"{% if detail.variant %} id="foto-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- if let Some(revision) = detail.style.loaf %}
 {%- let loaf_alt = layout.t("product-photo-loaf")? %}
 <a href="{{ detail.photos }}/loaf/large?v={{ revision }}"><img loading="lazy" src="{{ detail.photos }}/loaf/small?v={{ revision }}" alt="{{ loaf_alt }} {{ product.name }}"></a>
@@ -55,13 +119,13 @@
 {%- endif %}
 </div>
 {%- else %}
-<div class="product-photo" aria-hidden="true">{{ layout.icon("croissant")? }}</div>
+<div class="product-photo" aria-hidden="true"{% if let Some(detail) = product.details && detail.variant %} id="foto-{{ product.id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ layout.icon("croissant")? }}</div>
 {%- endif %}
-<div class="product-body">
-<h3 class="product-name">{{ product.name }}</h3>
-<p class="product-description">{{ product.description }}</p>
-{%- if let Some(detail) = product.details %}
-<p class="field-hint">{{ layout.t_count("product-approx-weight", detail.weight)? }}{% if !detail.style.taste.is_empty() %} · {{ detail.style.taste }}{% endif %}{% if !detail.style.texture.is_empty() %} · {{ detail.style.texture }}{% endif %}</p>
+{%- endmacro %}
+
+{% macro product_declaration(product, oob = false) %}
+{%- if product.details.is_some() %}
+<div id="allergenen-{{ product.id }}" data-product-declaration{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- endif %}
 {%- if let Some(allergens) = product.allergens %}
 {% call allergen_list(allergens.contains()) %}{% endcall %}
@@ -72,13 +136,17 @@
 {%- else %}
 <p class="product-status">{{ layout.t("product-allergens-pending")? }}</p>
 {%- endif %}
-{%- if product.sold_out %}
-<p class="product-status">{% call fb::pill(layout.t("product-sold-out")?, "alert") %}{% endcall %}</p>
-{%- else %}
-{%- if let Some(n) = product.remaining %}
-<p class="product-status">{{ layout.t_count("product-remaining", n)? }}</p>
+{%- if product.details.is_some() %}
+</div>
 {%- endif %}
-{%- endif %}
+{%- endmacro %}
+
+{% macro product_content(product, buy) %}
+{%- call product_photos(product) %}{% endcall %}
+<div class="product-body">
+{%- call product_intro(product) %}{% endcall %}
+{%- call product_declaration(product) %}{% endcall %}
+{%- call product_stock(product) %}{% endcall %}
 {%- if !buy %}
 <div class="product-buy">
 {% call tile_price(product) %}{% endcall %}
@@ -91,8 +159,7 @@
 {% call product_feedback(product) %}{% endcall %}
 {%- endif %}
 </div>
-</article>
-{% endmacro %}
+{%- endmacro %}
 
 {# The tile's form, or its button disabled. The form posts to the cart with htmx, which
    swaps the cart panel and this part again (`oob`), so the button keeps its focus. Without

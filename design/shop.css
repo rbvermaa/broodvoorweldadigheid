@@ -883,6 +883,39 @@
   padding: 0;
 }
 
+.shop .product-tile [data-variant-options] {
+  margin: var(--space-4) var(--space-4) 0;
+  min-width: 0;
+}
+
+.shop .product-tile .choice-pill {
+  flex: 1 1 var(--size-thumb);
+  min-width: 0;
+}
+
+.shop .product-tile .choice-pill-label {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2);
+  border-radius: var(--radius-shop-field);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.shop .product-tile .choice-pill-label span:first-child {
+  font-weight: var(--font-weight-bold);
+}
+
+.shop [data-product-declaration],
+.shop [data-variant-options]:not([hidden]) ~ [data-variant]:not([hidden]) {
+  display: contents;
+}
+
+.shop [data-variant-options]:not([hidden]) ~ [data-variant] .product-body {
+  order: 1;
+}
+
 .shop .product-photo {
   display: flex;
   align-items: center;

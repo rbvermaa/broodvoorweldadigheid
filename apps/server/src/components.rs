@@ -29,6 +29,7 @@ pub struct Product {
 
 pub struct ProductDetails {
     pub style: catalog::showcase::Showcase,
+    pub variant: bool,
     pub weight: i64,
     pub photos: String,
     pub order_href: String,
